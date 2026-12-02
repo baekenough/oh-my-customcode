@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.30",
-  "generatedAt": "2026-11-27T00:28:54.583Z",
+  "generatedAt": "2026-12-02T05:05:46.574Z",
   "templateVersion": "2.0.30",
   "files": {
     ".claude/agents/agora-runner.md": {
@@ -630,13 +630,13 @@
       "component": "skills"
     },
     ".claude/skills/agora/SKILL.md": {
-      "templateHash": "a33922a64821f7ca384c46fd047edae708bf1b210ea1c24b48f3a8cafd85b4e8",
-      "size": 44745,
+      "templateHash": "23c88bd0e74d0386748cbe8de185483cb127dfe105c44a72a6e58ac638d41e12",
+      "size": 47334,
       "component": "skills"
     },
     ".claude/skills/agora/scripts/agora.sh": {
-      "templateHash": "8a2ed1d28907700e6e024b7085bd1666808b06ead935efaa1d451430001f537d",
-      "size": 37437,
+      "templateHash": "ab71ed77941bcdf6d9da0e36e7fcad900c9a9e7d95195c8ac498db75ae7b5966",
+      "size": 39248,
       "component": "skills"
     },
     ".claude/skills/agora/scripts/anonymize.sh": {
@@ -645,8 +645,8 @@
       "component": "skills"
     },
     ".claude/skills/agora/scripts/judge.sh": {
-      "templateHash": "18b08ecc8aa6be06eac0de655ea9c10072d5ee93163aaf4d9bd51cb19ed42170",
-      "size": 28424,
+      "templateHash": "8b7dffc935ed20ad79a8ef692131956c111650872e39eae92871b696ba0c1051",
+      "size": 35791,
       "component": "skills"
     },
     ".claude/skills/agora/scripts/response-schema.json": {
@@ -655,13 +655,13 @@
       "component": "skills"
     },
     ".claude/skills/agora/scripts/reviewers.sh": {
-      "templateHash": "8ee5dde68655efe1ffa00d0760b2864de46c1617134116799d62eee4dc72cca7",
+      "templateHash": "9056672702720a944d3ccebf4351e59de7def798c14c7aac82fc40a61e59ffda",
       "size": 21684,
       "component": "skills"
     },
     ".claude/skills/agora/scripts/verdict-schema.json": {
-      "templateHash": "e325b70b1d9a7adc6070e5e48af72e3c42fa48343c2f59dcd1cc12aaf5879a60",
-      "size": 1204,
+      "templateHash": "d3ceacb4a9c9170189fffc85f5a0a23a96843a43c33bc8eedccaeb4cf63a112f",
+      "size": 1315,
       "component": "skills"
     },
     ".claude/skills/airflow-best-practices/SKILL.md": {
@@ -1500,8 +1500,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "e731f210b2fc2554a80981331b1e2c1bb4ae20b776a679d3881d5bf957c22eae",
-      "size": 1039778,
+      "templateHash": "30f233bfe9537add6715cae338e260c8317d6359405f759c3548f929ab7f5b8d",
+      "size": 1042801,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {

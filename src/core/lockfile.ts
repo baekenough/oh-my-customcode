@@ -10,7 +10,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { fileExists, getPackageRoot, readJsonFile, writeJsonFile } from '../utils/fs.js';
@@ -631,39 +631,72 @@ async function buildLockfile(
 }
 
 /**
- * Whether two lockfiles describe the same content: identical format/generator/template
- * versions and identical per-file entries. `generatedAt` is deliberately NOT compared, and
+ * Every way `previous` (typically read from disk) differs in content from `next` (typically
+ * freshly generated), one human-readable line each: the three version fields, then paths only
+ * in `next`, paths only in `previous`, and paths whose `templateHash`/`size`/`component`
+ * differ. Empty when the content is the same. `generatedAt` is deliberately NOT compared, and
  * key order of `files` is irrelevant (comparison is by key lookup, not by serialization).
  * `previous` may come from disk, so its entries are checked defensively.
  */
-function hasSameLockfileContent(next: Lockfile, previous: Lockfile): boolean {
-  if (
-    next.lockfileVersion !== previous.lockfileVersion ||
-    next.generatorVersion !== previous.generatorVersion ||
-    next.templateVersion !== previous.templateVersion
-  ) {
-    return false;
-  }
+export function describeLockfileMismatches(next: Lockfile, previous: Lockfile): string[] {
+  return [...describeVersionMismatches(next, previous), ...describeEntryMismatches(next, previous)];
+}
 
-  const nextKeys = Object.keys(next.files);
-  if (nextKeys.length !== Object.keys(previous.files).length) {
-    return false;
-  }
-
-  return nextKeys.every((key) => {
-    if (!Object.hasOwn(previous.files, key)) {
-      return false;
+function describeVersionMismatches(next: Lockfile, previous: Lockfile): string[] {
+  const lines: string[] = [];
+  for (const field of ['lockfileVersion', 'generatorVersion', 'templateVersion'] as const) {
+    if (next[field] !== previous[field]) {
+      lines.push(
+        `${field}: lockfile has ${JSON.stringify(previous[field])}, tree generates ${JSON.stringify(next[field])}`
+      );
     }
-    const before = previous.files[key];
-    const after = next.files[key];
-    return (
-      typeof before === 'object' &&
-      before !== null &&
-      before.templateHash === after.templateHash &&
-      before.size === after.size &&
-      before.component === after.component
-    );
-  });
+  }
+  return lines;
+}
+
+function describeEntryMismatches(next: Lockfile, previous: Lockfile): string[] {
+  const nextKeys = Object.keys(next.files).sort();
+  const previousKeys = Object.keys(previous.files).sort();
+  const lines: string[] = [];
+  for (const key of nextKeys) {
+    if (!Object.hasOwn(previous.files, key)) {
+      lines.push(`in the tree but missing from the lockfile: ${key}`);
+    }
+  }
+  for (const key of previousKeys) {
+    if (!Object.hasOwn(next.files, key)) {
+      lines.push(`in the lockfile but not in the tree: ${key}`);
+    }
+  }
+  for (const key of nextKeys) {
+    if (Object.hasOwn(previous.files, key)) {
+      const line = describeChangedEntry(key, next.files[key], previous.files[key]);
+      if (line !== null) {
+        lines.push(line);
+      }
+    }
+  }
+  return lines;
+}
+
+/** The mismatch line for one path present on both sides, or `null` when its entries agree. */
+function describeChangedEntry(key: string, after: LockfileEntry, before: unknown): string | null {
+  if (typeof before !== 'object' || before === null) {
+    return `changed: ${key} (lockfile entry is not an object)`;
+  }
+  const entry = before as Partial<LockfileEntry>;
+  const changed = (['templateHash', 'size', 'component'] as const).filter(
+    (field) => entry[field] !== after[field]
+  );
+  return changed.length > 0 ? `changed: ${key} (${changed.join(', ')})` : null;
+}
+
+/**
+ * Whether two lockfiles describe the same content: identical format/generator/template
+ * versions and identical per-file entries (see {@link describeLockfileMismatches}).
+ */
+export function hasSameLockfileContent(next: Lockfile, previous: Lockfile): boolean {
+  return describeLockfileMismatches(next, previous).length === 0;
 }
 
 /**
@@ -742,6 +775,47 @@ function addCarriedEntries(
 }
 
 /**
+ * Generate the lockfile for a target directory in memory, exactly as
+ * {@link generateAndWriteLockfileForDir} would before writing it: versions come from the package
+ * root's package.json and templates/manifest.json, ownership filtering and `carriedEntries` follow
+ * `options`. Neither reads nor writes `.omcustom.lock.json`; `generatedAt` is a fresh timestamp.
+ *
+ * @throws on any failure (git failure when `options.excludeGitIgnored` is set, unreadable
+ *   package files, a template directory without any component file)
+ */
+export async function generateLockfileForDir(
+  targetDir: string,
+  options: LockfileWriteOptions = {}
+): Promise<Lockfile> {
+  const packageRoot = getPackageRoot();
+  const { templateOwned, carriedEntries, ...generationOptions } = options;
+  const retiredPaths = getRetiredPaths(generationOptions);
+  let templateFiles: Set<string> | null = null;
+  if (templateOwned !== false) {
+    const templateRoot = generationOptions.templateRoot ?? join(packageRoot, 'templates');
+    templateFiles = await listTemplateFiles(templateRoot);
+    if (templateFiles.size === 0) {
+      throw new Error(`no template files found under ${templateRoot}`);
+    }
+  }
+  const manifest = await readJsonFile<{ version: string }>(
+    join(packageRoot, 'templates', 'manifest.json')
+  );
+  const { version: generatorVersion } = await readJsonFile<{ version: string }>(
+    join(packageRoot, 'package.json')
+  );
+  const walked = await buildLockfile(
+    targetDir,
+    generatorVersion,
+    manifest.version,
+    generationOptions,
+    retiredPaths,
+    templateFiles
+  );
+  return addCarriedEntries(walked, carriedEntries, retiredPaths);
+}
+
+/**
  * Generate and write a lockfile for a target directory.
  * Reads package.json and manifest.json from the package root to determine versions.
  * Keeps the existing lockfile's `generatedAt` when nothing else changed (idempotent rebuild).
@@ -756,32 +830,7 @@ export async function generateAndWriteLockfileForDir(
   options: LockfileWriteOptions = {}
 ): Promise<{ fileCount: number; warning?: string }> {
   try {
-    const packageRoot = getPackageRoot();
-    const { templateOwned, carriedEntries, ...generationOptions } = options;
-    const retiredPaths = getRetiredPaths(generationOptions);
-    let templateFiles: Set<string> | null = null;
-    if (templateOwned !== false) {
-      const templateRoot = generationOptions.templateRoot ?? join(packageRoot, 'templates');
-      templateFiles = await listTemplateFiles(templateRoot);
-      if (templateFiles.size === 0) {
-        throw new Error(`no template files found under ${templateRoot}`);
-      }
-    }
-    const manifest = await readJsonFile<{ version: string }>(
-      join(packageRoot, 'templates', 'manifest.json')
-    );
-    const { version: generatorVersion } = await readJsonFile<{ version: string }>(
-      join(packageRoot, 'package.json')
-    );
-    const walked = await buildLockfile(
-      targetDir,
-      generatorVersion,
-      manifest.version,
-      generationOptions,
-      retiredPaths,
-      templateFiles
-    );
-    const generated = addCarriedEntries(walked, carriedEntries, retiredPaths);
+    const generated = await generateLockfileForDir(targetDir, options);
     const previous = await readLockfile(targetDir);
     const lockfile = preserveGeneratedAt(generated, previous);
     await writeLockfile(targetDir, lockfile);
@@ -790,6 +839,149 @@ export async function generateAndWriteLockfileForDir(
     const msg = err instanceof Error ? err.message : String(err);
     return { fileCount: 0, warning: `Lockfile generation failed: ${msg}` };
   }
+}
+
+/** Outcome of {@link checkLockfileForDir}. */
+export interface LockfileCheckResult {
+  /** `true` only when the lockfile on disk has the content a rebuild would produce. */
+  ok: boolean;
+  /** Why the check failed, one line each; empty exactly when `ok`. */
+  problems: string[];
+  /** Observations that do not fail the check (e.g. format-only drift). */
+  notes: string[];
+  /** Number of entries the tree generates (0 when generation failed). */
+  fileCount: number;
+}
+
+/** Appended to the problems a rebuild fixes. */
+const REBUILD_HINT = 'run `bun run build` and stage .omcustom.lock.json';
+
+/** Longest list of mismatch lines reported before the remainder is summarized as a count. */
+const MAX_REPORTED_MISMATCHES = 50;
+
+type RawLockfile = { lockfile: Lockfile; text: string } | { problem: string };
+
+/**
+ * Read `.omcustom.lock.json` from disk without the lenient `readLockfile` (which maps every
+ * failure to `null`), so a missing, unparsable or wrong-format file is reported distinctly.
+ */
+async function readRawLockfile(targetDir: string): Promise<RawLockfile> {
+  const path = join(targetDir, LOCKFILE_NAME);
+  let text: string;
+  try {
+    text = await readFile(path, 'utf-8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return {
+      problem:
+        code === 'ENOENT'
+          ? `${LOCKFILE_NAME} is missing — ${REBUILD_HINT}`
+          : `${LOCKFILE_NAME} cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return {
+      problem: `${LOCKFILE_NAME} is not valid JSON (${err instanceof Error ? err.message : String(err)}) — ${REBUILD_HINT}`,
+    };
+  }
+
+  const record = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+  if (record.lockfileVersion !== LOCKFILE_VERSION) {
+    return {
+      problem: `${LOCKFILE_NAME} has lockfileVersion ${JSON.stringify(record.lockfileVersion)}, expected ${LOCKFILE_VERSION} — ${REBUILD_HINT}`,
+    };
+  }
+  if (typeof record.files !== 'object' || record.files === null || Array.isArray(record.files)) {
+    return { problem: `${LOCKFILE_NAME} has no \`files\` object — ${REBUILD_HINT}` };
+  }
+  return { lockfile: data as Lockfile, text };
+}
+
+/**
+ * Verify, without writing anything, that the lockfile on disk has the content
+ * {@link generateAndWriteLockfileForDir} would produce for `targetDir` with the same `options`
+ * (`generatedAt` is ignored). Fails closed: a missing, unparsable or wrong-format lockfile, a
+ * generation failure (git failure, `targetDir` not the git work tree root, unreadable package
+ * files) and a generated lockfile without entries are all problems, as is any content mismatch.
+ * Never throws for those causes.
+ *
+ * Content equality is not byte equality: when the content is equal but the bytes a rebuild
+ * would write differ (key order, unknown fields, a non-ISO `generatedAt`, formatting), the check
+ * still passes and adds a note.
+ */
+export async function checkLockfileForDir(
+  targetDir: string,
+  options: LockfileWriteOptions = {}
+): Promise<LockfileCheckResult> {
+  const problems: string[] = [];
+  const notes: string[] = [];
+
+  let generated: Lockfile | null = null;
+  try {
+    generated = await generateLockfileForDir(targetDir, options);
+  } catch (err) {
+    problems.push(
+      `cannot generate the lockfile from the tree: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+
+  const raw = await readRawLockfile(targetDir);
+  if ('problem' in raw) {
+    problems.push(raw.problem);
+  }
+
+  if (generated === null) {
+    return { ok: false, problems, notes, fileCount: 0 };
+  }
+
+  const fileCount = Object.keys(generated.files).length;
+  if (fileCount === 0) {
+    problems.push('the tree generates a lockfile with 0 entries (no component files found)');
+  }
+  if (!('problem' in raw)) {
+    const drift = compareWithDisk(generated, raw);
+    problems.push(...drift.problems);
+    notes.push(...drift.notes);
+  }
+
+  return { ok: problems.length === 0, problems, notes, fileCount };
+}
+
+/**
+ * Compare a freshly generated lockfile with the one read from disk: content differences are
+ * problems (capped at {@link MAX_REPORTED_MISMATCHES} lines); equal content whose rebuilt bytes
+ * still differ is a note.
+ */
+function compareWithDisk(
+  generated: Lockfile,
+  raw: { lockfile: Lockfile; text: string }
+): { problems: string[]; notes: string[] } {
+  const mismatches = describeLockfileMismatches(generated, raw.lockfile);
+  if (mismatches.length === 0) {
+    const rebuilt = JSON.stringify(preserveGeneratedAt(generated, raw.lockfile), null, 2);
+    return {
+      problems: [],
+      notes:
+        rebuilt === raw.text
+          ? []
+          : [
+              `format-only drift: content is equal, but \`bun run build\` would rewrite the bytes of ${LOCKFILE_NAME}`,
+            ],
+    };
+  }
+
+  const problems = [
+    `${LOCKFILE_NAME} is out of date (${mismatches.length} difference${mismatches.length === 1 ? '' : 's'}) — ${REBUILD_HINT}`,
+    ...mismatches.slice(0, MAX_REPORTED_MISMATCHES).map((line) => `  ${line}`),
+  ];
+  if (mismatches.length > MAX_REPORTED_MISMATCHES) {
+    problems.push(`  ...and ${mismatches.length - MAX_REPORTED_MISMATCHES} more`);
+  }
+  return { problems, notes: [] };
 }
 
 /**

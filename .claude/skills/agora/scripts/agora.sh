@@ -10,6 +10,32 @@
 set -uo pipefail
 
 # ---------------------------------------------------------------------------
+# AGORA_JQ_CLEAN — jq definitions shared by every place that prints a
+# verdict-derived string (gate display, report, previous-round prompt).
+# The judge's strings are untrusted free text: a schema-valid `positions` or
+# `draft` can carry ESC/BEL sequences, line breaks or bidi overrides, and
+# `tostring` fixes only a wrong TYPE, never the content.
+#   agora_bad   — C0 controls (U+0000-U+001F), DEL and C1 controls
+#                 (U+007F-U+009F), bidi embeddings/overrides (U+202A-U+202E)
+#                 and bidi isolates (U+2066-U+2069).
+#   agora_line  — single-line text: tostring, drop agora_bad, and turn the
+#                 tab and line feed into a space so a field never gains a
+#                 line break.
+#   agora_text  — multi-line text (draft): like agora_line but keeps the line
+#                 feed and the tab.
+# judge.sh escapes the same character set (its _JQ_ESC) for stderr instead
+# of removing it.
+# ---------------------------------------------------------------------------
+AGORA_JQ_CLEAN='
+  def agora_bad: (. < 32) or (. >= 127 and . <= 159)
+    or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);
+  def agora_line: tostring | explode
+    | map(if . == 9 or . == 10 then 32 elif agora_bad then empty else . end) | implode;
+  def agora_text: tostring | explode
+    | map(select((agora_bad | not) or . == 9 or . == 10)) | implode;
+'
+
+# ---------------------------------------------------------------------------
 # decide_stop — PURE function (spec §9).
 # Reads a state.json document on stdin, writes exactly one of
 # CONSENSUS | STALLED | MAX_ROUNDS | USER | CONTINUE on stdout.
@@ -231,8 +257,8 @@ build_reviewer_prompt() {
     if [ "$round" -gt 1 ]; then
       local prev=$(( round - 1 ))
       printf '직전 라운드 의제:\n'
-      jq -r '.[]? | "  - " + .' <<< "$agenda_json"
-      printf '\n직전 라운드 통합 초안:\n%s\n\n' "$(jq -r '.draft // ""' "$dir/verdict/round-$prev.json")"
+      jq -r "$AGORA_JQ_CLEAN"'.[]? | "  - " + agora_line' <<< "$agenda_json"
+      printf '\n직전 라운드 통합 초안:\n%s\n\n' "$(jq -r "$AGORA_JQ_CLEAN"'(.draft // "") | agora_text' "$dir/verdict/round-$prev.json")"
       printf '직전 라운드 익명 의견 요약:\n%s\n\n' "$(jq -c '.reviewers | map({label, overall})' "$dir/anon/round-$prev.json")"
     fi
     printf '아래 JSON 스키마를 정확히 따르는 JSON 객체 하나만 출력하십시오.\n'
@@ -397,18 +423,18 @@ gate_display() {
 
   printf -- '─── Agora Round %s/%s ───────────────────────────────\n' "$round" "$max_rounds"
   printf '심판:      (모델 로테이션 #%s)\n' "$(( (round - 1) % 3 + 1 ))"
-  printf 'Consensus: %-16s Verdict: %s\n' "$(jq -r '.consensus' "$v")" "$(jq -r '.verdict' "$v")"
+  printf 'Consensus: %-16s Verdict: %s\n' "$(jq -r "$AGORA_JQ_CLEAN"'.consensus | agora_line' "$v")" "$(jq -r "$AGORA_JQ_CLEAN"'.verdict | agora_line' "$v")"
   printf '리뷰어:    %s\n' "$(jq -r '[.reviewers[] | .label + " " + .overall] | join(" · ")' "$a")"
   printf '신규 지적: %s건               최고 심각도: %s\n' \
     "$(jq -r '.new_findings' "$v")" \
     "$(jq -r --argjson r "$round" '.history[] | select(.round == $r) | .max_severity' "$dir/state.json")"
   printf '라운드 소요: %s초 (참고: 심판 로테이션 3슬롯 순차 재시도 시 최악 약 15분)\n' "$elapsed"
   printf '\n해소됨(%s)\n' "$(jq -r '.resolved | length' "$v")"
-  jq -r '.resolved[]? | "  " + .id + "  " + .resolution' "$v"
+  jq -r "$AGORA_JQ_CLEAN"'.resolved[]? | "  " + (.id | agora_line) + "  " + (.resolution | agora_line)' "$v"
   printf '\n미해소(%s)\n' "$(jq -r '.unresolved | length' "$v")"
-  jq -r '.unresolved[]? | "  " + .id + "  [" + .severity + "] " + .positions' "$v"
+  jq -r "$AGORA_JQ_CLEAN"'.unresolved[]? | "  " + (.id | agora_line) + "  [" + (.severity | agora_line) + "] " + (.positions | agora_line)' "$v"
   printf '\n다음 라운드 의제\n'
-  jq -r '.agenda[]? | "  - " + .' "$v"
+  jq -r "$AGORA_JQ_CLEAN"'.agenda[]? | "  - " + agora_line' "$v"
   printf '\n[c] 계속  [s] 중단하고 보고서  [e] 의제 추가 후 계속\n'
 }
 
@@ -495,7 +521,7 @@ generate_report() {
       printf '> **정체로 조기 종료** — 잔존 쟁점을 그대로 보고하며 결론을 강제하지 않습니다.\n\n'
     fi
 
-    printf '## 최종 통합 초안\n\n%s\n\n' "$(jq -r '.draft // ""' "$dir/verdict/round-$last.json")"
+    printf '## 최종 통합 초안\n\n%s\n\n' "$(jq -r "$AGORA_JQ_CLEAN"'(.draft // "") | agora_text' "$dir/verdict/round-$last.json")"
 
     printf '## 라운드별 참여자 (익명 해제)\n\n'
     local n
@@ -506,7 +532,7 @@ generate_report() {
     done
 
     printf '## 잔존 쟁점\n\n'
-    jq -r '.unresolved[]? | "- " + .id + " [" + .severity + "] " + .positions' "$dir/verdict/round-$last.json"
+    jq -r "$AGORA_JQ_CLEAN"'.unresolved[]? | "- " + (.id | agora_line) + " [" + (.severity | agora_line) + "] " + (.positions | agora_line)' "$dir/verdict/round-$last.json"
     printf '\n'
   } > "$tmp"
 

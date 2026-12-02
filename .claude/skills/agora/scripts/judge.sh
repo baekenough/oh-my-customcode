@@ -193,7 +193,7 @@ run_sanitized() {
 # false for agy: agy in its headless default mode reads, writes and runs shell
 # commands with no flag at all (#1985), so agy slots run only when opted in
 # (AGORA_AGY_ENABLE=1, see _agy_enabled). reviewers.sh now passes agy no
-# bypass flag either; its claude --enable-auto-mode stays (follow-up #1994).
+# bypass flag either; its claude --enable-auto-mode stays (follow-up #2011).
 # Reviewers need no filesystem access: attachments are inlined into their
 # prompt (agora.sh build_reviewer_prompt).
 #
@@ -319,7 +319,7 @@ _agy_mkfile() {
 # timeout). agy's rc is saved first and returned unchanged (124 included);
 # a cwd or schema-copy cleanup failure (rm error) returns 70, also over 124. Not covered: a
 # TERM/INT/HUP/KILL delivered to this script leaves the paths behind
-# (deferred, #1994).
+# (deferred, #2011).
 #
 # On rc 0 the captured stdout must be exactly one top-level JSON object with
 # .status == "SUCCESS" and an object .structured_output; that object is
@@ -442,14 +442,71 @@ _emit_judge_stderr_tail() {
 # only covers USER input into that slot, and the judge's own output lands in
 # the same slot with no equivalent guard. This closes it at the source.
 #
-# Prints every rejection reason to stderr; returns 0 only when every
-# required field is present (and non-null), every field's value matches the
-# type the schema declares for it, and every enum value it carries is one of
-# the schema's allowed values.
+# Nested levels: the checks above only covered the top level, so
+# `unresolved[].positions: 3`, `severity: "SEVERE"` or `agenda: [1]` passed
+# and later aborted agora.sh's gate display or report join. Every array
+# property whose schema declares `items` is now walked recursively: each item
+# must have the declared type, carry every required field (non-null), match
+# each declared property type and stay inside each declared enum.
+#
+# Unknown keys are not a rejection. They are STRIPPED after validation
+# succeeded: the allowed key sets are the keys of the schema's `.properties`
+# (top level) and of `.properties.<array property>.items.properties` (items),
+# read from the schema file, never hardcoded. This function does not read the
+# schema's `additionalProperties`; there it is documentation for the judge
+# (judge_prompt embeds the schema file) and the --json-schema constraint for
+# agy. A harmless extra key therefore costs no rotation slot, but it never
+# reaches the verdict file. Because items are checked as objects before
+# anything is stripped, the strip never runs on a non-object item.
+#
+# Exactly one document (F6): `jq -e .` accepts a stream of several JSON
+# documents, and the type check then read the stream as a multi-line `type`
+# result and failed by accident with a misleading message. The first check
+# now counts the documents (`jq -n '[inputs] | length'`) and rejects anything
+# but one, naming the count.
+#
+# Enum values at the top level are compared EXACTLY against the schema's enum
+# with jq (F1). The earlier `grep -qxF` over a newline-joined value matched if
+# ANY line equalled an enum value (so "SPLIT\nUNANIMOUS" passed), and an empty
+# string was skipped by an `-n` test. Both now fail.
+#
+# Every rejected value that is echoed to stderr (top-level enum, nested
+# type/enum messages) and every stripped key name is escaped by the `esc`
+# definition in _JQ_ESC: jq `tojson` escapes C0 controls and DEL, and `esc`
+# additionally writes C1 controls (U+0080-U+009F) and the bidi controls
+# (U+202A-U+202E, U+2066-U+2069) as \uXXXX, after cutting the value to a
+# fixed length. agora.sh holds the same character set in AGORA_JQ_CLEAN, where
+# those characters are removed instead of escaped, for the gate and report.
+#
+# Prints every rejection reason to stderr; returns 0 only when the output is
+# exactly one JSON document, every required field is present (and non-null),
+# every field's value matches the type the schema declares for it, and every
+# enum value it carries is one of the schema's allowed values, at the top
+# level and in every item. On success with unknown keys it names them on
+# stderr and rewrites <file> through a second temp file.
 # ---------------------------------------------------------------------------
+_JQ_ESC='
+  def hex4: ("0123456789abcdef") as $h
+    | [(. / 4096 | floor) % 16, (. / 256 | floor) % 16, (. / 16 | floor) % 16, . % 16]
+    | map($h[.:. + 1]) | join("");
+  def esc($n):
+    (if type == "string" then .[0:$n] | tojson | .[1:-1] else (tojson | .[0:$n]) end)
+    | explode
+    | map(if (. >= 128 and . <= 159) or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297)
+          then "\\u" + hex4 else ([.] | implode) end)
+    | join("");
+  def qesc($n): if type == "string" then "\"" + esc($n) + "\"" else esc($n) end;
+'
 validate_verdict() {
   local file="$1"
-  local reasons=() key val want got enum_field enum_values r
+  local reasons=() key val want got enum_field r nested doc_n
+
+  # Exactly one JSON document (F6); anything else stops here with one reason.
+  doc_n=$(jq -n '[inputs] | length' "$file" 2>/dev/null) || doc_n=0
+  if [ "$doc_n" != 1 ]; then
+    printf '[agora] verdict schema violation: output must be exactly one JSON document, found %s\n' "$doc_n" >&2
+    return 1
+  fi
 
   while IFS= read -r key; do
     [ -n "$key" ] || continue
@@ -479,20 +536,102 @@ validate_verdict() {
     | select(.value.type | type == "string")
     | "\(.key)\t\(.value.type)"' "$VERDICT_SCHEMA")
 
+  # Exact comparison in jq. An absent or null field is skipped here: the
+  # required-field loop above already reports it.
   for enum_field in consensus verdict; do
-    val=$(jq -r --arg f "$enum_field" '.[$f] // empty' "$file")
-    [ -n "$val" ] || continue
-    enum_values=$(jq -r --arg f "$enum_field" '.properties[$f].enum[]' "$VERDICT_SCHEMA")
-    if ! printf '%s\n' "$enum_values" | grep -qxF -- "$val"; then
-      reasons+=("invalid $enum_field: $val")
+    if jq -e --arg f "$enum_field" --slurpfile sch "$VERDICT_SCHEMA" \
+      '.[$f] as $v | ($v == null) or ($sch[0].properties[$f].enum | any(. == $v))' \
+      "$file" >/dev/null 2>&1; then
+      continue
     fi
+    val=$(jq -r --arg f "$enum_field" "$_JQ_ESC"'.[$f] | esc(60)' "$file" 2>/dev/null) || val='?'
+    reasons+=("invalid $enum_field: $val")
   done
+
+  # Nested check. Only array-typed top-level fields are walked; a top-level
+  # field of the wrong type is already reported above and is skipped here.
+  # Fail closed: a jq failure here is a rejection, never a silent pass.
+  nested=$(jq -r --slurpfile sch "$VERDICT_SCHEMA" "$_JQ_ESC"'
+    def chk($v; $s; $p):
+      ( if (($s.type | type) == "string") and (($v | type) != $s.type)
+          then "\($p): expected \($s.type), got \($v | type)"
+        elif (($s.enum | type) == "array") and (($s.enum | any(. == $v)) | not)
+          then "\($p): invalid value \($v | qesc(60))"
+        else empty end ),
+      ( if ($s.type == "object") and (($v | type) == "object") then
+          ( ($s.required // [])[] as $k
+            | select((($v | has($k)) | not) or ($v[$k] == null))
+            | "\($p).\($k): missing required field" ),
+          ( ($s.properties // {}) | to_entries[] as $e
+            | select(($v | has($e.key)) and ($v[$e.key] != null))
+            | chk($v[$e.key]; $e.value; "\($p).\($e.key)") )
+        elif ($s.type == "array") and (($v | type) == "array") and (($s.items | type) == "object") then
+          ( $v | to_entries[] as $it | chk($it.value; $s.items; "\($p)[\($it.key)]") )
+        else empty end );
+    . as $doc
+    | ($sch[0].properties // {}) | to_entries[] as $e
+    | select((($e.value.items | type) == "object") and (($doc[$e.key] | type) == "array"))
+    | $doc[$e.key] | to_entries[] as $it
+    | chk($it.value; $e.value.items; "\($e.key)[\($it.key)]")' "$file" 2>/dev/null) \
+    || reasons+=("could not evaluate nested fields")
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    reasons+=("$r")
+  done <<< "$nested"
 
   if [ "${#reasons[@]}" -gt 0 ]; then
     for r in "${reasons[@]}"; do
       printf '[agora] verdict schema violation: %s\n' "$r" >&2
     done
     return 1
+  fi
+
+  # Strip unknown keys (validated above, so every array item is an object).
+  # The list of stripped keys is reported before the rewrite; the key text is
+  # judge output, so it is cut to 40 characters and JSON-escaped.
+  local stripped=() stripped_n=0 stripped_list='' stripped_raw tmp2
+  stripped_raw=$(jq -r --slurpfile sch "$VERDICT_SCHEMA" "$_JQ_ESC"'
+    def unk($o; $keys; $p):
+      $o | keys_unsorted[] | select(. as $k | ($keys | any(. == $k)) | not)
+      | "\($p)\(esc(40))";
+    . as $doc
+    | ($sch[0].properties // {}) as $props
+    | unk($doc; $props | keys; ""),
+      ( $props | to_entries[] as $e
+        | select((($e.value.items.properties | type) == "object") and (($doc[$e.key] | type) == "array"))
+        | $doc[$e.key] | to_entries[] as $it
+        | unk($it.value; $e.value.items.properties | keys; "\($e.key)[\($it.key)].") )' "$file" 2>/dev/null) || {
+    printf '[agora] verdict schema violation: could not evaluate unknown keys\n' >&2
+    return 1
+  }
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    stripped+=("$r")
+  done <<< "$stripped_raw"
+  stripped_n="${#stripped[@]}"
+  if [ "$stripped_n" -gt 0 ]; then
+    tmp2=$(mktemp) || return 1
+    if jq -c --slurpfile sch "$VERDICT_SCHEMA" '
+        def keep($o; $keys): $o | with_entries(select(.key as $k | $keys | any(. == $k)));
+        ($sch[0].properties // {}) as $props
+        | keep(.; $props | keys)
+        | reduce ($props | to_entries[]) as $e (.;
+            if (($e.value.items.properties | type) == "object") and ((.[$e.key] | type) == "array")
+              then .[$e.key] |= map(keep(.; $e.value.items.properties | keys))
+              else . end)' "$file" > "$tmp2" 2>/dev/null; then
+      mv -f "$tmp2" "$file" || { rm -f "$tmp2"; return 1; }
+    else
+      rm -f "$tmp2"
+      printf '[agora] verdict schema violation: could not strip unknown keys\n' >&2
+      return 1
+    fi
+    for r in "${stripped[@]:0:20}"; do
+      stripped_list="${stripped_list:+$stripped_list, }$r"
+    done
+    printf '[agora] verdict: stripped %s unknown key(s): %s\n' "$stripped_n" "$stripped_list" >&2
+    if [ "$stripped_n" -gt 20 ]; then
+      printf '[agora] verdict: (+%s more stripped keys not listed)\n' "$(( stripped_n - 20 ))" >&2
+    fi
   fi
   return 0
 }

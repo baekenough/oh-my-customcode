@@ -110,7 +110,7 @@ bash agora.sh --report --session-dir <dir>
 
 | 호출 | CLI | 붙는 플래그 |
 |------|-----|-------------|
-| 리뷰어 | `claude` | `--enable-auto-mode` (후속 이슈 #1994) |
+| 리뷰어 | `claude` | `--enable-auto-mode` (후속 이슈 #2011) |
 | 리뷰어 | `omx` | 없음 |
 | 리뷰어 | `agy` | **없음** — 빈 임시 cwd에서 실행되며 기본으로 꺼져 있습니다 |
 | 심판 슬롯 1 | `claude` | **없음** |
@@ -152,7 +152,7 @@ bash agora.sh --report --session-dir <dir>
 - 리뷰어: `agy`는 시작하지 않고 재시도 없이 결측으로 셉니다. 따라서 `claude`와 `omx` 중 하나만 결측이어도 결측이 2가 되어 `2 or more reviewers missing`과 함께 exit `3`으로 라운드가 중단됩니다. 둘 다 응답해도 하나가 스키마를 위반하면 `anonymize.sh`의 유효 응답 2개 하한(`valid reviewer response(s); 2 or more are required`)에 걸려 같은 exit `3`입니다.
 - 심판: 로테이션의 `agy` 슬롯 2개를 건너뛰므로 매 라운드 슬롯 1(`claude-opus-5-5`)만 시도하고, 그 슬롯이 실패하면 exit `4`입니다. 라운드마다 바뀌는 심판(REQ-3 로테이션)은 켜져 있을 때만 성립합니다.
 
-**켠 경우의 한계**(모두 후속 이슈 #1994로 연기했습니다):
+**켠 경우의 한계**(모두 후속 이슈 #2011로 연기했습니다):
 
 - 빈 cwd, `OLDPWD`·`PWD`·`CLAUDE*` 제거, 스키마 사본은 경계가 아닙니다. 리뷰어 프롬프트에는 첨부 본문이 인라인되고 첨부 경로 헤더(`--- <경로> ---`)가 함께 들어가며(`agora.sh`의 `build_reviewer_prompt`), 스크립트 자신의 명령줄에는 위 [라운드 파이프라인](#라운드-파이프라인) 표대로 세션 경로가 인자로 들어 있습니다. `agy`가 이 명령줄을 읽을 수 있는지(`ps` 등)는 측정하지 않았습니다 [가설].
 - TERM·INT·HUP·KILL 신호로 중단되면 `agora-agy.*`, `agora-schema.*`, `agora-agyout.*` 임시 경로가 남을 수 있고, `gtimeout` 분기에서는 `agy` 프로세스도 남을 수 있습니다 [가설: `gtimeout` 분기는 측정하지 않았습니다].
@@ -201,15 +201,20 @@ bash agora.sh --report --session-dir <dir>
 
 ### 심판 응답 검증
 
-`judge.sh`는 심판 출력이 구문상 JSON인지만 보지 않고, `verdict-schema.json`을 기준으로 세 가지를 검사합니다. 필수 필드 목록·선언 타입·enum 값을 모두 **스키마 파일에서 읽어오므로** 스키마가 바뀌면 검사도 따라갑니다.
+`judge.sh`는 심판 출력이 구문상 JSON인지만 보지 않고, `verdict-schema.json`을 기준으로 아래 표의 네 가지를 검사합니다. JSON 문서 하나인지는 가장 먼저 확인하고, 나머지 세 가지는 **최상위와 `resolved`·`unresolved`·`agenda`의 각 항목 모두**에서 확인합니다. 필수 필드 목록·선언 타입·enum 값과 허용 키 목록을 모두 **스키마 파일에서 읽어오므로** 스키마가 바뀌면 검사도 따라갑니다.
 
 | 검사 | 위반 예 |
 |------|---------|
-| 필수 필드 존재(그리고 non-null) | `draft` 누락 |
-| **선언 타입 일치** | 스키마가 배열로 선언한 `agenda`에 `"1. 단일 의제"` 문자열이 옴 |
-| enum 값(`consensus`·`verdict`) | `verdict: "MERGE"` |
+| 필수 필드 존재(그리고 non-null), 항목 포함 | `draft` 누락, `resolved[0]`에 `resolution` 없음, `resolved[0].id: null` |
+| **선언 타입 일치**, 항목 포함 | 스키마가 배열로 선언한 `agenda`에 `"1. 단일 의제"` 문자열이 옴, `agenda: [1]`, `unresolved[0].positions: 3`, `resolved: ["x"]`(객체가 아닌 항목) |
+| enum 값(`consensus`·`verdict`·`unresolved[].severity`) — 스키마 enum과 **정확히 일치**해야 합니다 | `verdict: "MERGE"`, `severity: "SEVERE"`, 개행으로 이은 `"SPLIT\nUNANIMOUS"`, 빈 문자열 `""` |
+| 출력이 JSON 문서 **하나** | 문서 둘 이상을 이어 붙인 출력(`exactly one JSON document, found 2`) |
 
-셋 중 하나라도 걸리면 그 슬롯은 실패로 처리되어 **로테이션이 다음 슬롯으로 전진**하고, 시도한 슬롯이 모두 소진되면 exit `4`입니다. 타입 검사가 특히 중요한 이유는, 타입이 틀린 `agenda`가 검증을 통과해 저장되면 다음 라운드의 `jq '. + $extra'` 병합이 죽고 → 의제가 빈 값으로 붕괴하고 → 리뷰어 프롬프트에 의제 섹션이 **비어 있는 채로** 3벤더(`AGORA_AGY_ENABLE=1`일 때)가 전부 호출·과금된 뒤에야 문제가 드러나기 때문입니다.
+위 검사 중 하나라도 걸리면 그 슬롯은 실패로 처리되어 **로테이션이 다음 슬롯으로 전진**하고, 시도한 슬롯이 모두 소진되면 exit `4`입니다. 타입 검사가 특히 중요한 이유는, 타입이 틀린 `agenda`가 검증을 통과해 저장되면 다음 라운드의 `jq '. + $extra'` 병합이 죽고 → 의제가 빈 값으로 붕괴하고 → 리뷰어 프롬프트에 의제 섹션이 **비어 있는 채로** 3벤더(`AGORA_AGY_ENABLE=1`일 때)가 전부 호출·과금된 뒤에야 문제가 드러나기 때문입니다.
+
+**스키마에 없는 키는 거부하지 않고 제거합니다.** 위 검사를 모두 통과한 뒤, 스키마의 `properties`(최상위)와 `resolved`·`unresolved`의 `items.properties`(항목)에 없는 키를 지우고 stderr에 제거한 키 이름을 알립니다(`[agora] verdict: stripped N unknown key(s): confidence, unresolved[0].owner`). 무해한 여분 키 때문에 슬롯 하나를 잃지 않으면서, 그 키가 `verdict/round-N.json`에 남지 않게 하려는 것입니다. 이 검증기는 스키마의 `additionalProperties`를 읽지 않습니다. 스키마의 `additionalProperties: false`는 심판 프롬프트에 실려 심판에게 알려 주는 문서이자 `agy`의 `--json-schema` 제약입니다. 여분 키가 없는 응답은 알림 없이 그대로 저장되고, 이후 `.judge`·`.round`가 덧붙습니다.
+
+**제어 문자는 두 곳에서 다룹니다.** (1) stderr에 찍는 거부 값과 제거한 키 이름은 `judge.sh`가 길이를 자른 뒤 찍습니다. C0 제어 문자와 DEL은 `tojson`이 `\n`·`\t` 같은 짧은 형태나 `\uXXXX`로 쓰고, C1 제어 문자(U+0080–U+009F)와 양방향 제어 문자(U+202A–U+202E, U+2066–U+2069)는 `judge.sh`가 `\uXXXX`로 바꿔 찍습니다. (2) 심판이 쓴 문자열은 스키마상 유효해도 제어 문자를 담을 수 있으므로 저장된 파일은 그대로 두고, `agora.sh`가 게이트 표시·보고서·직전 라운드 프롬프트(의제·초안)에 **찍는 시점에** 제거합니다. 제거 대상은 `\n`·`\t`를 제외한 C0 제어 문자, DEL, C1 제어 문자, 위 양방향 제어 문자입니다. 한 줄 필드(`id`·`resolution`·`severity`·`positions`·의제·`consensus`·`verdict`)는 `\n`·`\t`도 공백으로 바꿔 줄이 늘지 않게 하고, 여러 줄인 `draft`만 `\n`·`\t`를 유지합니다. 한국어 등 일반 텍스트는 바뀌지 않습니다.
 
 ## 사용자 게이트
 
@@ -316,7 +321,7 @@ Consensus: MAJORITY          Verdict: BUILD_WITH_CHANGES
 
 **한계 3 — `claude`·`omx` 자식은 cwd를 상속하고, `agy`의 빈 cwd는 경계가 아님**: 벤더·심판 CLI는 `AGORA_*` 환경변수를 제거한 채 실행되지만(아래 [벤더 호출 환경 정화](#벤더-호출-환경-정화)), `claude` 리뷰어·`claude` 심판·`omx`는 **작업 디렉토리를 상속합니다**. 기본 출력 루트 `AGORA_OUTPUT_ROOT`가 상대경로(`.claude/outputs/sessions`)이므로, 상속받은 cwd에서 `.claude/outputs/sessions/**`를 훑으면 세션 트리 — `SEALED/` 포함 — 에 도달할 수 있습니다. 환경 정화는 세션 좌표를 **건네주지** 않는 것까지만 보장하고, 찾을 수 **없게** 하는 것은 보장하지 않습니다. 절대경로 `AGORA_OUTPUT_ROOT`를 세션 트리 밖으로 지정하면 이 경로는 좁아지지만, cwd 상속 자체는 남습니다.
 
-`agy`(켠 경우)는 시도마다 새 빈 임시 디렉토리에서 시작하므로 상속받은 cwd를 통해 세션 트리에 닿는 경로는 줄어듭니다. 그러나 이것은 경계가 아닙니다. 빈 cwd와 `OLDPWD`·`PWD`·`CLAUDE*` 정리는 수동적인 위치 단서를 줄일 뿐이고, 켠 `agy`는 cwd 밖 절대경로에 쓰고 읽고 셸 명령을 실행할 수 있습니다. 리뷰어 프롬프트에는 첨부 경로가, 스크립트 명령줄에는 세션 경로가 남습니다. 이 때문에 `agy`는 기본으로 꺼져 있으며, 상세와 후속 이슈 #1994는 [agy는 기본으로 꺼져 있습니다](#agy는-기본으로-꺼져-있습니다)에 있습니다.
+`agy`(켠 경우)는 시도마다 새 빈 임시 디렉토리에서 시작하므로 상속받은 cwd를 통해 세션 트리에 닿는 경로는 줄어듭니다. 그러나 이것은 경계가 아닙니다. 빈 cwd와 `OLDPWD`·`PWD`·`CLAUDE*` 정리는 수동적인 위치 단서를 줄일 뿐이고, 켠 `agy`는 cwd 밖 절대경로에 쓰고 읽고 셸 명령을 실행할 수 있습니다. 리뷰어 프롬프트에는 첨부 경로가, 스크립트 명령줄에는 세션 경로가 남습니다. 이 때문에 `agy`는 기본으로 꺼져 있으며, 상세와 후속 이슈 #2011은 [agy는 기본으로 꺼져 있습니다](#agy는-기본으로-꺼져-있습니다)에 있습니다.
 
 ### 지문 검사
 

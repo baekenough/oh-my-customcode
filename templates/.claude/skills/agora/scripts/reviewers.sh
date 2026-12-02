@@ -263,7 +263,7 @@ _agy_mkfile() {
 # timeout). agy's rc is saved first and returned unchanged (124 included);
 # a cwd or schema-copy cleanup failure (rm error) returns 70, also over 124. Not covered: a
 # TERM/INT/HUP/KILL delivered to this script leaves the paths behind
-# (deferred, #1994).
+# (deferred, #2011).
 #
 # On rc 0 the captured stdout must be exactly one top-level JSON object with
 # .status == "SUCCESS" and an object .structured_output; that object is
