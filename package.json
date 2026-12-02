@@ -106,6 +106,7 @@
     "picomatch": "^4.0.7",
     "devalue": "^5.9.4",
     "vue": "^3.5.45",
-    "@vue/shared": "^3.5.45"
+    "@vue/shared": "^3.5.45",
+    "cross-spawn": "^7.1.0"
   }
 }
