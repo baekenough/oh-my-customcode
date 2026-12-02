@@ -297,6 +297,21 @@ describe('ci.yml — gate application scope', () => {
     }
   });
 
+  it('should run the source lockfile drift check (#2005) in version-sync, after setup-bun, on the exact run gate', async () => {
+    const jobs = await loadJobs();
+    const steps = jobs['version-sync']?.steps ?? [];
+    const checkIndex = steps.findIndex((st) =>
+      (st.run ?? '').includes('sync-source-lockfile.ts --check')
+    );
+    expect(checkIndex).toBeGreaterThan(0);
+    expect(steps[checkIndex]?.if).toBe(RUN_GATE);
+    // The script needs bun and (per #2005) no `bun install`: setup-bun must come first, also gated.
+    const setupBunIndex = steps.findIndex((st) => (st.uses ?? '').startsWith('oven-sh/setup-bun'));
+    expect(setupBunIndex).toBeGreaterThan(0);
+    expect(setupBunIndex).toBeLessThan(checkIndex);
+    expect(steps[setupBunIndex]?.if).toBe(RUN_GATE);
+  });
+
   it('should expose only merge_commit as an output of the changes job', async () => {
     const jobs = await loadJobs();
     expect(Object.keys(jobs.changes?.outputs ?? {})).toEqual(['merge_commit']);

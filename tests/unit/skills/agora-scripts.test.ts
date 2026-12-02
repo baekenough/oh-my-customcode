@@ -6164,3 +6164,513 @@ describe('#1985 agy: timeout path cleans up (B15)', () => {
     }, 60_000);
   }
 });
+
+// -------------------------------------------------------------------
+// #1994 B2: verdict schema closure, nested validation, unknown-key stripping.
+// Every rejection case is paired with the accepted counterpart so a validator
+// that rejects everything (or nothing) cannot pass.
+// -------------------------------------------------------------------
+describe('judge.sh B2: nested verdict validation and unknown-key stripping', () => {
+  type Verdict = Record<string, unknown>;
+  const baseVerdict = (): Verdict => JSON.parse(VALID_VERDICT) as Verdict;
+  const SLOT_1 = 'claude:claude-opus-5-5';
+
+  // agy is off by default (_agy_enabled), so claude is the only slot tried:
+  // a rejected verdict exhausts the rotation (exit 4), an accepted one exits 0.
+  async function judgeWith(
+    verdict: unknown,
+    opts: { raw?: string; env?: Record<string, string> } = {}
+  ): Promise<{ exitCode: number; stderr: string; written: Verdict | null }> {
+    const bin = await makeStubBin({
+      claude: `printf '%s' '${opts.raw ?? JSON.stringify(verdict)}'`,
+      agy: 'exit 1',
+    });
+    const dir = await mkdtemp(join(tmpdir(), 'agora-judge-b2-'));
+    await mkdir(join(dir, 'anon'), { recursive: true });
+    await mkdir(join(dir, 'verdict'), { recursive: true });
+    await writeFile(
+      join(dir, 'anon/round-1.json'),
+      JSON.stringify({ round: 1, topic: 't', reviewers: [] })
+    );
+    const outFile = join(dir, 'verdict/round-1.json');
+    try {
+      const result = await runScript(
+        JUDGE_SCRIPT,
+        [
+          '--run',
+          '--anon-file',
+          join(dir, 'anon/round-1.json'),
+          '--out-file',
+          outFile,
+          '--round',
+          '1',
+        ],
+        '',
+        { PATH: `${bin}:${process.env.PATH}`, ...(opts.env ?? {}) }
+      );
+      const written = existsSync(outFile)
+        ? (JSON.parse(await readFile(outFile, 'utf-8')) as Verdict)
+        : null;
+      return { exitCode: result.exitCode, stderr: result.stderr, written };
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async function expectRejected(verdict: unknown, reason: string): Promise<void> {
+    const r = await judgeWith(verdict);
+    expect(r.exitCode).toBe(4);
+    expect(r.written).toBeNull();
+    expect(r.stderr).toContain(`verdict schema violation: ${reason}`);
+    expect(r.stderr).toContain(`judge ${SLOT_1} returned a schema-violating verdict`);
+    expect(r.stderr).toContain('every rotation model failed');
+  }
+
+  async function expectAccepted(verdict: Verdict): Promise<Verdict> {
+    const r = await judgeWith(verdict);
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).not.toContain('schema violation');
+    expect(r.written).not.toBeNull();
+    return r.written as Verdict;
+  }
+
+  it('closes the schema: additionalProperties false at the top level and in both item schemas', async () => {
+    const schema = JSON.parse(await readFile(join(SCRIPTS_DIR, 'verdict-schema.json'), 'utf-8'));
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.resolved.items.additionalProperties).toBe(false);
+    expect(schema.properties.unresolved.items.additionalProperties).toBe(false);
+  });
+
+  it('pair 0: a valid verdict is written as input plus judge/round, with no strip notice', async () => {
+    const written = await expectAccepted(baseVerdict());
+    expect(written).toEqual({ ...baseVerdict(), judge: SLOT_1, round: 1 });
+  });
+
+  it('pair 1: an extra top-level key is stripped, the file lacks it, stderr names it', async () => {
+    const r = await judgeWith({ ...baseVerdict(), confidence: 0.9 });
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).toContain('verdict: stripped 1 unknown key(s): confidence');
+    expect(r.written).not.toBeNull();
+    expect(r.written).not.toHaveProperty('confidence');
+    expect(r.written).toEqual({ ...baseVerdict(), judge: SLOT_1, round: 1 });
+  });
+
+  it('pair 1 (negative control): a valid verdict prints no strip notice', async () => {
+    const r = await judgeWith(baseVerdict());
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).not.toContain('stripped');
+  });
+
+  it('pair 2: an extra key on an unresolved or resolved item is stripped and named with its path', async () => {
+    const v = baseVerdict();
+    (v.unresolved as Verdict[])[0] = { ...(v.unresolved as Verdict[])[0], owner: 'alice' };
+    (v.resolved as Verdict[])[0] = { ...(v.resolved as Verdict[])[0], note: 'x' };
+    const r = await judgeWith(v);
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).toContain('verdict: stripped 2 unknown key(s):');
+    expect(r.stderr).toContain('unresolved[0].owner');
+    expect(r.stderr).toContain('resolved[0].note');
+    expect(r.written).toEqual({ ...baseVerdict(), judge: SLOT_1, round: 1 });
+  });
+
+  it('strip notice escapes control characters in a judge-supplied key name', async () => {
+    const r = await judgeWith({ ...baseVerdict(), 'x\u001b[31m': 1 });
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).not.toContain('\u001b');
+    expect(r.stderr).toContain('stripped 1 unknown key(s): x\\u001b[31m');
+  });
+
+  it('pair 3: unresolved[].positions must be a string (3 fails, "A: x" passes)', async () => {
+    const bad = baseVerdict();
+    bad.unresolved = [{ id: 'F2', severity: 'HIGH', positions: 3 }];
+    await expectRejected(bad, 'unresolved[0].positions: expected string, got number');
+    const good = baseVerdict();
+    good.unresolved = [{ id: 'F2', severity: 'HIGH', positions: 'A: x' }];
+    const written = await expectAccepted(good);
+    expect((written.unresolved as Verdict[])[0].positions).toBe('A: x');
+  });
+
+  it('pair 4: unresolved[].severity must be in the enum ("SEVERE" fails, "HIGH" passes)', async () => {
+    const bad = baseVerdict();
+    bad.unresolved = [{ id: 'F2', severity: 'SEVERE', positions: 'A: x' }];
+    await expectRejected(bad, 'unresolved[0].severity: invalid value "SEVERE"');
+    const good = baseVerdict();
+    good.unresolved = [{ id: 'F2', severity: 'HIGH', positions: 'A: x' }];
+    await expectAccepted(good);
+  });
+
+  it('pair 5: agenda items must be strings ([1] fails, ["x"] passes)', async () => {
+    const bad = baseVerdict();
+    bad.agenda = [1];
+    await expectRejected(bad, 'agenda[0]: expected string, got number');
+    const good = baseVerdict();
+    good.agenda = ['x'];
+    const written = await expectAccepted(good);
+    expect(written.agenda).toEqual(['x']);
+  });
+
+  it('pair 6: resolved[] items need resolution (missing fails, present passes)', async () => {
+    const bad = baseVerdict();
+    bad.resolved = [{ id: 'F1' }];
+    await expectRejected(bad, 'resolved[0].resolution: missing required field');
+    const good = baseVerdict();
+    good.resolved = [{ id: 'F1', resolution: 'ok' }];
+    await expectAccepted(good);
+  });
+
+  it('pair 7: resolved[0].id null fails (a string id passes in pair 6)', async () => {
+    const bad = baseVerdict();
+    bad.resolved = [{ id: null, resolution: 'ok' }];
+    await expectRejected(bad, 'resolved[0].id: missing required field');
+  });
+
+  it('pair 8: resolved items must be objects (["x"] fails, [{"id","resolution"}] passes)', async () => {
+    const bad = baseVerdict();
+    bad.resolved = ['x'];
+    await expectRejected(bad, 'resolved[0]: expected object, got string');
+    const good = baseVerdict();
+    good.resolved = [{ id: 'x', resolution: 'y' }];
+    const written = await expectAccepted(good);
+    expect(written.resolved).toEqual([{ id: 'x', resolution: 'y' }]);
+  });
+
+  it('a non-object item is rejected, never stripped, even when the top level carries an unknown key', async () => {
+    const bad = { ...baseVerdict(), confidence: 0.9, resolved: ['x'] };
+    const r = await judgeWith(bad);
+    expect(r.exitCode).toBe(4);
+    expect(r.written).toBeNull();
+    expect(r.stderr).toContain(
+      'verdict schema violation: resolved[0]: expected object, got string'
+    );
+    expect(r.stderr).not.toContain('stripped');
+  });
+
+  // ---- correction round 1 (F1, F3, F4, F6) ----
+
+  // F1: the top-level enum is an EXACT comparison. The old grep -qxF over a
+  // newline-joined value passed when any one line matched, and an empty string
+  // was skipped by a non-empty test.
+  it('F1: a newline-joined enum value is rejected and printed escaped', async () => {
+    const r = await judgeWith({ ...baseVerdict(), verdict: 'BUILD\n\u001b[31mOWNED' });
+    expect(r.exitCode).toBe(4);
+    expect(r.written).toBeNull();
+    expect(r.stderr).toContain(
+      'verdict schema violation: invalid verdict: BUILD\\n\\u001b[31mOWNED'
+    );
+    expect(r.stderr).not.toContain('\u001b');
+  });
+
+  it('F1: another newline-joined value on consensus is rejected', async () => {
+    const r = await judgeWith({ ...baseVerdict(), consensus: 'SPLIT\nUNANIMOUS' });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('invalid consensus: SPLIT\\nUNANIMOUS');
+  });
+
+  it('F1: an empty-string enum value is rejected', async () => {
+    const r = await judgeWith({ ...baseVerdict(), verdict: '' });
+    expect(r.exitCode).toBe(4);
+    expect(r.written).toBeNull();
+    expect(r.stderr).toMatch(/verdict schema violation: invalid verdict: \n/);
+  });
+
+  it('F1: an ESC/BEL-bearing enum value is rejected with an escaped message', async () => {
+    const r = await judgeWith({ ...baseVerdict(), verdict: '\u001b]0;pwn\u0007MERGE' });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('invalid verdict: \\u001b]0;pwn\\u0007MERGE');
+    expect(r.stderr).not.toContain('\u001b');
+    expect(r.stderr).not.toContain('\u0007');
+  });
+
+  it('F1: an ordinary invalid enum value keeps its plain message', async () => {
+    const r = await judgeWith({ ...baseVerdict(), verdict: 'MERGE' });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('invalid verdict: MERGE');
+  });
+
+  // F3: tojson escapes C0 and DEL but not C1 or bidi controls; esc does.
+  it('F3: C1 and bidi controls in a stripped key name are escaped in the notice', async () => {
+    const r = await judgeWith({ ...baseVerdict(), 'k\u007f\u009b31m\u202eevil': 1 });
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).toContain('stripped 1 unknown key(s): k\\u007f\\u009b31m\\u202eevil');
+    expect(r.stderr).not.toContain('\u009b');
+    expect(r.stderr).not.toContain('\u202e');
+    expect(Buffer.from(r.stderr, 'utf-8').includes(Buffer.from([0xc2, 0x9b]))).toBe(false);
+    expect(Buffer.from(r.stderr, 'utf-8').includes(Buffer.from([0xe2, 0x80, 0xae]))).toBe(false);
+  });
+
+  it('F3: C1 and bidi controls in a rejected nested value are escaped', async () => {
+    const bad = baseVerdict();
+    bad.unresolved = [{ id: 'F2', severity: 'A\u009b\u202eB', positions: 'x' }];
+    const r = await judgeWith(bad);
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('unresolved[0].severity: invalid value "A\\u009b\\u202eB"');
+    expect(Buffer.from(r.stderr, 'utf-8').includes(Buffer.from([0xc2, 0x9b]))).toBe(false);
+    expect(Buffer.from(r.stderr, 'utf-8').includes(Buffer.from([0xe2, 0x80, 0xae]))).toBe(false);
+  });
+
+  // L2: a string is cut BEFORE tojson, so the cut can never fall inside an
+  // escape. 59 visible characters plus one control character fill the 60
+  // character limit exactly; the control character must print whole.
+  it('L2: a 59-character value ending in U+009B or ESC prints the escape whole at the cut', async () => {
+    const prefix = 'A'.repeat(59);
+    const c1 = await judgeWith({ ...baseVerdict(), verdict: `${prefix}\u009b` });
+    expect(c1.exitCode).toBe(4);
+    expect(c1.stderr).toContain(`invalid verdict: ${prefix}\\u009b\n`);
+    const esc = await judgeWith({ ...baseVerdict(), verdict: `${prefix}\u001b[2J` });
+    expect(esc.exitCode).toBe(4);
+    expect(esc.stderr).toContain(`invalid verdict: ${prefix}\\u001b\n`);
+    expect(esc.stderr).not.toContain('[2J');
+  });
+
+  // F6: a stream of several JSON documents passes `jq -e .`; it must be
+  // rejected with an explicit message, not by an accidental type mismatch.
+  it('F6: output that is two JSON documents is rejected with an explicit message', async () => {
+    const r = await judgeWith(null, { raw: `${VALID_VERDICT} ${VALID_VERDICT}` });
+    expect(r.exitCode).toBe(4);
+    expect(r.written).toBeNull();
+    expect(r.stderr).toContain(
+      'verdict schema violation: output must be exactly one JSON document, found 2'
+    );
+    expect(r.stderr).not.toContain('expected number, got number');
+  });
+
+  it('F6 (negative control): a single document with surrounding whitespace is accepted', async () => {
+    const r = await judgeWith(null, { raw: `\n  ${VALID_VERDICT}  \n` });
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).not.toContain('exactly one JSON document');
+  });
+
+  // F4 / M12: the notice lists at most 20 keys and counts the rest.
+  it('F4: 25 unknown keys are stripped, 20 are listed, the remaining 5 are counted', async () => {
+    const extra: Verdict = {};
+    for (let i = 1; i <= 25; i++) extra[`x${String(i).padStart(2, '0')}`] = i;
+    const r = await judgeWith({ ...baseVerdict(), ...extra });
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).toContain('verdict: stripped 25 unknown key(s): x01, x02');
+    expect(r.stderr).toContain('x20');
+    expect(r.stderr).not.toContain('x21');
+    expect(r.stderr).toContain('(+5 more stripped keys not listed)');
+    expect(r.written).toEqual({ ...baseVerdict(), judge: SLOT_1, round: 1 });
+  });
+
+  // F4 / M8 and M11: the two jq evaluations that cannot fail on the shipped
+  // schema are exercised with an edited schema read through
+  // AGORA_VERDICT_SCHEMA. A jq failure must reject, never accept.
+  async function withSchema(
+    edit: (schema: { properties: Record<string, { items: Record<string, unknown> }> }) => void
+  ): Promise<{ path: string; cleanup: () => Promise<void> }> {
+    const schema = JSON.parse(await readFile(join(SCRIPTS_DIR, 'verdict-schema.json'), 'utf-8'));
+    edit(schema);
+    const dir = await mkdtemp(join(tmpdir(), 'agora-judge-b2-schema-'));
+    const path = join(dir, 'verdict-schema.json');
+    await writeFile(path, JSON.stringify(schema));
+    return { path, cleanup: () => rm(dir, { recursive: true, force: true }) };
+  }
+
+  it('F4/M8: a nested-check jq failure rejects the verdict (fail closed)', async () => {
+    // items.required is a string, so iterating it with [] fails in the nested check.
+    const s = await withSchema((sch) => {
+      sch.properties.resolved.items.required = 'id';
+    });
+    try {
+      const r = await judgeWith(baseVerdict(), { env: { AGORA_VERDICT_SCHEMA: s.path } });
+      expect(r.exitCode).toBe(4);
+      expect(r.written).toBeNull();
+      expect(r.stderr).toContain('verdict schema violation: could not evaluate nested fields');
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  it('F4/M11: an unknown-key jq failure rejects the verdict (fail closed)', async () => {
+    // With "type" removed from the item schema the nested check skips the
+    // non-object item, so only the unknown-key evaluation (keys of a string) fails.
+    const s = await withSchema((sch) => {
+      sch.properties.resolved.items.type = undefined;
+    });
+    try {
+      const bad = baseVerdict();
+      bad.resolved = ['x'];
+      const r = await judgeWith(bad, { env: { AGORA_VERDICT_SCHEMA: s.path } });
+      expect(r.exitCode).toBe(4);
+      expect(r.written).toBeNull();
+      expect(r.stderr).toContain('verdict schema violation: could not evaluate unknown keys');
+      // Same edited schema, a normal verdict: the schema edit alone does not reject.
+      const ok = await judgeWith(baseVerdict(), { env: { AGORA_VERDICT_SCHEMA: s.path } });
+      expect(ok.exitCode).toBe(0);
+    } finally {
+      await s.cleanup();
+    }
+  });
+});
+
+// -------------------------------------------------------------------
+// #1994 B2 correction: verdict-derived strings are sanitized where agora.sh
+// prints them (gate display, report, previous-round prompt). The stored verdict
+// file is left as the judge wrote it.
+// -------------------------------------------------------------------
+describe('agora.sh: control characters are removed where verdict text is printed', () => {
+  type Verdict = Record<string, unknown>;
+  const GOOD = (): Verdict => JSON.parse(VALID_VERDICT) as Verdict;
+  // Every byte the sanitizer must remove from printed text: C0 except \n and \t,
+  // DEL, C1 and the bidi controls.
+  const FORBIDDEN =
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the test asserts their absence
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/;
+
+  async function session(): Promise<{
+    dir: string;
+    env: Record<string, string>;
+    cleanup: () => Promise<void>;
+  }> {
+    const bin = await makeStubBin({
+      claude: `case "$*" in *claude-opus-4-8*) printf '%s' '${VALID_RESPONSE}';; *) printf '%s' '${VALID_VERDICT}';; esac`,
+      omx: OK_STUB,
+      agy: AGY_OK_STUB,
+    });
+    const root = join(tmpdir(), `agora-out-clean-${uniqueSuffix()}`);
+    await mkdir(root, { recursive: true });
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      ...AGY_ON,
+      AGORA_OMX_BIN: join(bin, 'omx'),
+      AGORA_OUTPUT_ROOT: root,
+      AGORA_SESSION_EPOCH: '1755230400',
+    };
+    const started = await runScript(
+      AGORA_SCRIPT,
+      ['--start', '상태 저장 방식 재검토', '--max-rounds', '1', '--auto'],
+      '',
+      env
+    );
+    expect(started.exitCode).toBe(0);
+    const dir = started.stdout.trim().split('\n').pop() as string;
+    return {
+      dir,
+      env,
+      cleanup: async () => {
+        await rm(bin, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+      },
+    };
+  }
+
+  async function printed(
+    verdict: Verdict
+  ): Promise<{ gate: string; report: string; stored: string; cleanup: () => Promise<void> }> {
+    const s = await session();
+    await writeFile(join(s.dir, 'verdict/round-1.json'), JSON.stringify(verdict));
+    const gate = await runScript(
+      AGORA_SCRIPT,
+      ['--gate', '--session-dir', s.dir, '--round', '1'],
+      ''
+    );
+    expect(gate.exitCode).toBe(0);
+    const rep = await runScript(AGORA_SCRIPT, ['--report', '--session-dir', s.dir], '');
+    expect(rep.exitCode).toBe(0);
+    return {
+      gate: gate.stdout,
+      report: await readFile(join(s.dir, 'report.md'), 'utf-8'),
+      stored: await readFile(join(s.dir, 'verdict/round-1.json'), 'utf-8'),
+      cleanup: s.cleanup,
+    };
+  }
+
+  it('F2 negative control: ordinary text, Korean included, prints unchanged at the gate and in the report', async () => {
+    const p = await printed(GOOD());
+    try {
+      expect(p.gate).toContain('  F1  세션 디렉토리 격리로 충분');
+      expect(p.gate).toContain('  F2  [HIGH] A REJECT / C KEEP / B 미언급');
+      expect(p.gate).toContain('  - F2 의 심각도 판정 근거를 각자 제시할 것');
+      expect(p.report).toContain('## 최종 통합 초안\n\n## 통합 초안\n\n본문');
+      expect(p.report).toContain('- F2 [HIGH] A REJECT / C KEEP / B 미언급');
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  it('F2: control characters are removed from the gate lines and the report join; single-line fields gain no line break', async () => {
+    const v = GOOD();
+    v.resolved = [{ id: 'R\u001b]0;t\u0007\n1', resolution: 'ok‮txt\u009b' }];
+    v.unresolved = [{ id: 'U\u007f1', severity: 'HIGH', positions: 'p\u001b[2J\r\nq⁦z' }];
+    v.agenda = ['a\u001b[1mb\nc\td'];
+    const p = await printed(v);
+    try {
+      expect(p.gate).not.toMatch(FORBIDDEN);
+      expect(p.gate).toContain('  R]0;t 1  oktxt\n');
+      expect(p.gate).toContain('  U1  [HIGH] p[2J qz\n');
+      expect(p.gate).toContain('  - a[1mb c d\n');
+      expect(p.report).not.toMatch(FORBIDDEN);
+      expect(p.report).toContain('- U1 [HIGH] p[2J qz\n');
+      // the stored verdict still holds exactly what the judge wrote
+      expect(JSON.parse(p.stored).unresolved[0].positions).toBe('p\u001b[2J\r\nq⁦z');
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  it('F2: the draft loses control characters but keeps its line feeds and tabs', async () => {
+    const v = GOOD();
+    v.draft = 'line1\n\ttab\u001b[31mred\u0001\r\nline3‮';
+    const p = await printed(v);
+    try {
+      expect(p.report).toContain('## 최종 통합 초안\n\nline1\n\ttab[31mred\nline3\n');
+      expect(p.report).not.toMatch(FORBIDDEN);
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  it('F2: consensus and verdict are cleaned at the gate header', async () => {
+    const v = GOOD();
+    v.consensus = 'MAJORITY\u001b[2J';
+    v.verdict = 'BUILD‮';
+    const p = await printed(v);
+    try {
+      expect(p.gate).not.toMatch(FORBIDDEN);
+      expect(p.gate).toContain('Consensus: MAJORITY[2J');
+      expect(p.gate).toContain('Verdict: BUILD\n');
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  // F5: the previous-round agenda join (build_reviewer_prompt) used
+  // `"  - " + .`, which aborts on a number. --extra-agenda only checks that the
+  // value is an array.
+  it('F5/L1: a mixed --extra-agenda and a hostile previous draft are cleaned in the next round prompt', async () => {
+    const s = await session();
+    try {
+      // round 1 ran with --max-rounds 1; allow a second round to be driven by hand
+      const state = JSON.parse(await readFile(join(s.dir, 'state.json'), 'utf-8'));
+      state.max_rounds = 5;
+      await writeFile(join(s.dir, 'state.json'), JSON.stringify(state));
+      // L1: the round-1 draft is what the round-2 prompt quotes; give it controls.
+      await writeFile(
+        join(s.dir, 'verdict/round-1.json'),
+        JSON.stringify({ ...GOOD(), draft: 'D1\u001b[31mred\u009b\u202eX\nD2' })
+      );
+      const round = await runScript(
+        AGORA_SCRIPT,
+        [
+          '--round',
+          '2',
+          '--session-dir',
+          s.dir,
+          '--extra-agenda',
+          JSON.stringify(['a', 1, 'c\u001b[2Jd', 'b']),
+        ],
+        '',
+        s.env
+      );
+      expect(round.exitCode).toBe(0);
+      const prompt = await readFile(join(s.dir, 'SEALED/raw/round-2.prompt.txt'), 'utf-8');
+      expect(prompt).toContain('  - a\n  - 1\n  - c[2Jd\n  - b\n');
+      expect(prompt).toContain('직전 라운드 통합 초안:\nD1[31mredX\nD2\n\n');
+      expect(prompt).not.toMatch(FORBIDDEN);
+    } finally {
+      await s.cleanup();
+    }
+  }, 120_000);
+});

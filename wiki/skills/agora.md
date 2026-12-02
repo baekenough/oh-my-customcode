@@ -1,7 +1,7 @@
 ---
 title: Agora
 type: skill
-updated: 2026-11-23
+updated: 2026-12-02
 sources:
   - .claude/skills/agora/SKILL.md
 related:
@@ -85,7 +85,11 @@ Reviewer vendors and judge rotation slots do NOT overlap at the model-ID level, 
 
 ## Judge Verdict Validation
 
-`judge.sh` checks required-field presence, **declared type match**, and enum values (`consensus`, `verdict`) against `verdict-schema.json` — all read from the schema file, so schema changes propagate. Any violation fails that slot and advances the rotation; exhausting the attempted slots is exit `4`. Type checking matters most because a string where the schema declares an array (`agenda`) would survive, break the next round's `jq '. + $extra'` merge, and collapse the agenda to empty only after all 3 vendors were called and billed.
+`judge.sh` checks four things against `verdict-schema.json`: the output is **exactly one JSON document** (checked first; concatenated documents fail with `exactly one JSON document, found 2`), then required-field presence (and non-null), **declared type match**, and enum values (`consensus`, `verdict`, `unresolved[].severity`). The last three apply to the top level **and to every item of `resolved`, `unresolved` and `agenda`**. Enums must match **exactly** (`"SPLIT\nUNANIMOUS"` and `""` fail). All of this is read from the schema file, so schema changes propagate. Any violation fails that slot and advances the rotation; exhausting the attempted slots is exit `4`. Type checking matters most because a string where the schema declares an array (`agenda`) would survive, break the next round's `jq '. + $extra'` merge, and collapse the agenda to empty only after all 3 vendors were called and billed.
+
+**Unknown keys are stripped, not rejected.** After the checks pass, keys absent from the schema's `properties` (top level) and from the `items.properties` of `resolved`/`unresolved` are removed, and the removed key names are reported on stderr, so a harmless extra key neither costs a slot nor lands in `verdict/round-N.json`. The validator does not read `additionalProperties`: the schema's `additionalProperties: false` is documentation carried in the judge prompt and an `agy` `--json-schema` constraint.
+
+**Control characters are handled in two places.** (1) Rejected values and stripped key names printed to stderr are length-truncated and escaped by `judge.sh` (C1 controls and bidi controls become `\uXXXX`). (2) Judge-authored strings may validly contain control characters, so stored files are left as is and `agora.sh` removes them **at print time** — at the gate display, in the report, and in the next round's prompt (agenda, draft). Removed: C0 except `\n`/`\t`, DEL, C1, and bidi controls. One-line fields also have `\n`/`\t` turned into spaces; only the multi-line `draft` keeps them. Ordinary Korean text is unchanged.
 
 ## Permission-Bypass Flags (asymmetric)
 
@@ -93,7 +97,7 @@ Only one reviewer CLI is invoked with a permission-skipping flag, automatically 
 
 | Call | CLI | Flag |
 |------|-----|------|
-| Reviewer | `claude` | `--enable-auto-mode` (follow-up #1994) |
+| Reviewer | `claude` | `--enable-auto-mode` (follow-up #2011) |
 | Reviewer | `omx` | none |
 | Reviewer | `agy` | **none** — runs in an empty temp cwd and is off by default |
 | Judge slot 1 | `claude` | **none** |
@@ -110,7 +114,7 @@ When on, identities are reviewer `agy:gemini-4-neon-high`, judge slot 2 `agy:cla
 - **Reviewer** — `agy` is not started and counts as missing, so one more missing `claude`/`omx` reviewer aborts the round with exit `3`.
 - **Judge** — both `agy` slots are skipped and only slot 1 (`claude-opus-5-5`) judges; if it fails the round exits `4`. The per-round model rotation (REQ-3) holds only when agy is enabled.
 
-The limitations of the enabled path are deferred to issue #1994 (see SKILL.md `### agy는 기본으로 꺼져 있습니다`).
+The limitations of the enabled path are deferred to issue #2011 (see SKILL.md `### agy는 기본으로 꺼져 있습니다`).
 
 ## Trust Boundary
 
