@@ -3,7 +3,7 @@
   "workspaces": [
     "packages/*"
   ],
-  "version": "2.0.30",
+  "version": "2.0.31",
   "description": "Batteries-included agent harness for Claude Code",
   "type": "module",
   "bin": {
