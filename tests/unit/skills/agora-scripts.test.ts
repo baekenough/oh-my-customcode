@@ -1279,13 +1279,26 @@ const VALID_RESPONSE = JSON.stringify({
   rationale: '스텁이 만든 정상 응답이다. 계약을 만족한다.',
 });
 
+/**
+ * #2011 B1: reviewers.sh and judge.sh run `"$AGORA_CLAUDE_BIN" --version` before every claude
+ * call and refuse the slot below 2.1.305. Every stub NAMED `claude` answers that one call first,
+ * with a version above the gate, and exits before its own body runs — so bodies that count calls,
+ * dump argv/env or fail never see the gate call. The gate tests use stubs under other names.
+ */
+const CLAUDE_STUB_VERSION = '2.1.333 (Claude Code)';
+const CLAUDE_VERSION_PREAMBLE = `if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf '%s\\n' '${CLAUDE_STUB_VERSION}'; exit 0; fi`;
+
+function stubBody(name: string, body: string): string {
+  return name === 'claude' ? `${CLAUDE_VERSION_PREAMBLE}\n${body}` : body;
+}
+
 /** Create a stub CLI dir. `behaviour` maps a vendor slug to a bash body. */
 async function makeStubBin(behaviour: Record<string, string>): Promise<string> {
   const dir = join(tmpdir(), `agora-bin-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   await mkdir(dir, { recursive: true });
   for (const [name, body] of Object.entries(behaviour)) {
     const path = join(dir, name);
-    await writeFile(path, `#!/usr/bin/env bash\n${body}\n`);
+    await writeFile(path, `#!/usr/bin/env bash\n${stubBody(name, body)}\n`);
     await chmod(path, 0o755);
   }
   return dir;
@@ -1502,7 +1515,7 @@ describe('reviewers.sh --run', () => {
   // These stubs record the ACTUAL argv each vendor CLI received and assert
   // against it, so a Ruling 12 regression (alias flag silently dropped) fails
   // this test even though "one raw file per vendor" above would still pass.
-  it('invokes each vendor CLI with the correct argument shape (claude Ruling 12 flag kept, agy bypass flag gone)', async () => {
+  it('invokes each vendor CLI with the correct argument shape (claude without tools or auto mode, agy bypass flag gone)', async () => {
     const dir = join(tmpdir(), `agora-rv-args-${Date.now()}`);
     await mkdir(dir, { recursive: true });
     const promptFile = join(dir, 'prompt.txt');
@@ -1524,16 +1537,19 @@ describe('reviewers.sh --run', () => {
       expect(result.exitCode).toBe(0);
 
       const claudeArgs = (await readFile(join(dir, 'args-claude.txt'), 'utf-8')).trim().split('\n');
-      // Ruling 12: the user's shell `claude` alias appends --enable-auto-mode;
-      // aliases do not expand under non-interactive `bash script.sh`
-      // execution. The claude argv is unchanged by #1985, byte for byte.
+      // #2011 B1: no tools and no MCP servers; --enable-auto-mode (the shell
+      // alias's flag, Ruling 12) is no longer passed. `--tools ""` is one empty
+      // value, followed by another option so the prompt stays positional.
       expect(claudeArgs).toEqual([
         '-p',
         '--model',
         'claude-opus-4-8',
-        '--enable-auto-mode',
+        '--tools',
+        '',
+        '--strict-mcp-config',
         'PROMPT_TEXT',
       ]);
+      expect(claudeArgs).not.toContain('--enable-auto-mode');
 
       const omxArgs = (await readFile(join(dir, 'args-omx.txt'), 'utf-8')).trim().split('\n');
       // omx is a plain binary, not a shell alias (spec §2) — no extra flag.
@@ -5116,7 +5132,10 @@ async function makeAgyLab(): Promise<AgyLab> {
 async function labBin(lab: AgyLab, behaviour: Record<string, string>): Promise<string> {
   for (const [name, body] of Object.entries(behaviour)) {
     const path = join(lab.bin, name);
-    await writeFile(path, body.startsWith('#!') ? `${body}\n` : `#!/usr/bin/env bash\n${body}\n`);
+    await writeFile(
+      path,
+      body.startsWith('#!') ? `${body}\n` : `#!/usr/bin/env bash\n${stubBody(name, body)}\n`
+    );
     await chmod(path, 0o755);
   }
   return lab.bin;
@@ -5540,7 +5559,7 @@ describe.concurrent('#1985 agy: argv shape and models (B2, B4, B7)', () => {
     }
   }, 60_000);
 
-  it('B2 judge slot 1: claude argv is unchanged and carries no permission-bypass flag', async () => {
+  it('B2 judge slot 1: claude argv carries no tools, no MCP servers and no permission-bypass flag (#2011 B1)', async () => {
     const lab = await makeAgyLab();
     try {
       await labBin(lab, {
@@ -5550,9 +5569,16 @@ describe.concurrent('#1985 agy: argv shape and models (B2, B4, B7)', () => {
       const { result } = await runLabJudge(lab, 1);
       expect(result.exitCode).toBe(0);
       const args = obsArgv(lab, 'claude-argv');
-      expect(args.length).toBe(4);
-      expect(args.slice(0, 3)).toEqual(['-p', '--model', 'claude-opus-5-5']);
-      expect(args[3].split('\n')[0]).toBe('당신은 익명 리뷰 합의 절차의 심판입니다.');
+      expect(args.length).toBe(7);
+      expect(args.slice(0, 6)).toEqual([
+        '-p',
+        '--model',
+        'claude-opus-5-5',
+        '--tools',
+        '',
+        '--strict-mcp-config',
+      ]);
+      expect(args[6].split('\n')[0]).toBe('당신은 익명 리뷰 합의 절차의 심판입니다.');
       for (const flag of ['--dangerously-skip-permissions', '--enable-auto-mode']) {
         expect(args).not.toContain(flag);
       }
@@ -6409,6 +6435,45 @@ describe('judge.sh B2: nested verdict validation and unknown-key stripping', () 
     expect(Buffer.from(r.stderr, 'utf-8').includes(Buffer.from([0xe2, 0x80, 0xae]))).toBe(false);
   });
 
+  // #2011 F2: `tojson` leaves U+061C, U+200B, U+200E, U+200F, U+2028, U+2029
+  // and U+FEFF as they are; esc writes them as \uXXXX. U+200C/U+200D stay.
+  it('#2011 F2: U+061C, U+200B, U+200E, U+200F, U+2028, U+2029 and U+FEFF in a rejected value are escaped', async () => {
+    const r = await judgeWith({
+      ...baseVerdict(),
+      verdict: 'B\u061c\u200b\u200e\u200f\u2028\u2029\ufeffZ',
+    });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain(
+      'invalid verdict: B\\u061c\\u200b\\u200e\\u200f\\u2028\\u2029\\ufeffZ\n'
+    );
+    expect(r.stderr).not.toMatch(/[\u061c\u200b\u200e\u200f\u2028\u2029\ufeff]/);
+  });
+
+  it('review r1 Low 3: U+00AD, U+180E, U+2060 and U+FFF9-U+FFFB in a rejected value are escaped', async () => {
+    const r = await judgeWith({
+      ...baseVerdict(),
+      verdict: `B${ch(0xad, 0x180e, 0x2060, 0xfff9, 0xfffa, 0xfffb)}Z`,
+    });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('invalid verdict: B\\u00ad\\u180e\\u2060\\ufff9\\ufffa\\ufffbZ\n');
+    for (const c of [0xad, 0x180e, 0x2060, 0xfff9, 0xfffa, 0xfffb]) {
+      expect(r.stderr).not.toContain(ch(c));
+    }
+  });
+
+  it('review r1 Low 3 negative control: a variation selector and a tag character print unchanged', async () => {
+    const value = `A${ch(0xfe0f)}B${ch(0xe0041)}C`;
+    const r = await judgeWith({ ...baseVerdict(), verdict: value });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain(`invalid verdict: ${value}\n`);
+  });
+
+  it('#2011 F2 negative control: U+200C and U+200D in a rejected value print unchanged', async () => {
+    const r = await judgeWith({ ...baseVerdict(), verdict: 'A\u200cB\u200dC' });
+    expect(r.exitCode).toBe(4);
+    expect(r.stderr).toContain('invalid verdict: A\u200cB\u200dC\n');
+  });
+
   // L2: a string is cut BEFORE tojson, so the cut can never fall inside an
   // escape. 59 visible characters plus one control character fill the 60
   // character limit exactly; the control character must print whole.
@@ -6622,6 +6687,69 @@ describe('agora.sh: control characters are removed where verdict text is printed
     }
   });
 
+  // #2011 F2: the added set. U+2028/U+2029 become a space in single-line
+  // fields and a line feed in the draft; U+200C/U+200D are ordinary text.
+  const ADDED_F2 = /[\u061c\u200b\u200e\u200f\u2028\u2029\ufeff]/;
+
+  it('#2011 F2: U+061C, U+200B, U+200E, U+200F and U+FEFF are removed and U+2028/U+2029 become a space in gate and report lines; U+200C/U+200D stay', async () => {
+    const v = GOOD();
+    v.unresolved = [
+      {
+        id: 'U\u200b1',
+        severity: 'HIGH',
+        positions: 'a\u061cb\u200bc\u200ed\u200fe\ufefff\u2028g\u2029h\u200ci\u200dj',
+      },
+    ];
+    v.agenda = ['x\u2028y\ufeff'];
+    const p = await printed(v);
+    try {
+      expect(p.gate).not.toMatch(ADDED_F2);
+      expect(p.gate).toContain('  U1  [HIGH] abcdef g h\u200ci\u200dj\n');
+      expect(p.gate).toContain('  - x y\n');
+      expect(p.report).not.toMatch(ADDED_F2);
+      expect(p.report).toContain('- U1 [HIGH] abcdef g h\u200ci\u200dj\n');
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  it('#2011 F2: U+2028/U+2029 in the draft become line feeds and the zero-width set is removed', async () => {
+    const v = GOOD();
+    v.draft = 'P1\u2028P2\u2029P3\u200b\ufeff\u200e\u200f\u061cX';
+    const p = await printed(v);
+    try {
+      expect(p.report).toContain('## 최종 통합 초안\n\nP1\nP2\nP3X\n');
+      expect(p.report).not.toMatch(ADDED_F2);
+    } finally {
+      await p.cleanup();
+    }
+  });
+
+  it('review r1 Low 3: U+00AD, U+180E, U+2060 and U+FFF9-U+FFFB are removed; a variation selector and a tag character stay', async () => {
+    const v = GOOD();
+    const kept = `g${ch(0xfe0f)}h${ch(0xe0041)}i`;
+    v.unresolved = [
+      {
+        id: 'U1',
+        severity: 'HIGH',
+        positions: `a${ch(0xad)}b${ch(0x180e)}c${ch(0x2060)}d${ch(0xfff9)}e${ch(0xfffa)}f${ch(0xfffb)}${kept}`,
+      },
+    ];
+    v.draft = `D${ch(0xad, 0x180e, 0x2060, 0xfff9, 0xfffa, 0xfffb)}E${kept}`;
+    const p = await printed(v);
+    try {
+      expect(p.gate).toContain(`  U1  [HIGH] abcdef${kept}\n`);
+      expect(p.report).toContain(`- U1 [HIGH] abcdef${kept}\n`);
+      expect(p.report).toContain(`## 최종 통합 초안\n\nDE${kept}\n`);
+      for (const c of [0xad, 0x180e, 0x2060, 0xfff9, 0xfffa, 0xfffb]) {
+        expect(p.gate).not.toContain(ch(c));
+        expect(p.report).not.toContain(ch(c));
+      }
+    } finally {
+      await p.cleanup();
+    }
+  });
+
   it('F2: consensus and verdict are cleaned at the gate header', async () => {
     const v = GOOD();
     v.consensus = 'MAJORITY\u001b[2J';
@@ -6673,4 +6801,794 @@ describe('agora.sh: control characters are removed where verdict text is printed
       await s.cleanup();
     }
   }, 120_000);
+});
+
+// -------------------------------------------------------------------
+// #2011 / #1996 (v2.0.32 lane L3): claude version gate (B1), sanitized CLI
+// stderr tails (F1), relative AGORA_AGY_BIN (F3 = #1996 #10), CDPATH-proof
+// SCRIPT_DIR (#1996 #1) and the SKILL.md wording that documents them.
+// -------------------------------------------------------------------
+
+/** runScript, but stderr is kept as raw bytes (invalid UTF-8 must stay visible). */
+function runScriptBytes(
+  scriptPath: string,
+  args: string[],
+  env: EnvOverrides,
+  cwd?: string
+): Promise<{ exitCode: number; stderr: Buffer }> {
+  return new Promise((resolve_) => {
+    const child = spawn('bash', [scriptPath, ...args], {
+      env: mergeChildEnv(process.env, env),
+      cwd: cwd ?? tmpdir(),
+    });
+    const chunks: Buffer[] = [];
+    child.stdout.resume();
+    child.stderr.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    child.on('close', (code: number | null) => {
+      resolve_({ exitCode: code ?? -1, stderr: Buffer.concat(chunks) });
+    });
+    child.stdin.end();
+  });
+}
+
+interface GateCase {
+  label: string;
+  /** Bash lines run for `--version`; they end the stub themselves. */
+  version: string;
+  accept: boolean;
+  message?: string;
+  /** AGORA_CLAUDE_BIN names a path that does not exist (the stub is never run). */
+  missing?: boolean;
+}
+
+const BELOW = (v: string): string =>
+  `CLI version ${v} is below 2.1.305; refusing the claude slot (--tools "" needs 2.1.305 or later)`;
+const UNREADABLE = (rc: number): string =>
+  `cannot read a version from the claude CLI (AGORA_CLAUDE_BIN --version, rc=${rc}); refusing the claude slot (needs 2.1.305 or later)`;
+const PRERELEASE = (v: string): string =>
+  `CLI version ${v} with a prerelease suffix is below 2.1.305; refusing the claude slot (--tools "" needs 2.1.305 or later)`;
+const versionOut = (text: string, rc = 0): string => `printf '%s\\n' '${text}'; exit ${rc}`;
+
+const GATE_CASES: GateCase[] = [
+  { label: '2.1.305 (the floor)', version: versionOut('2.1.305 (Claude Code)'), accept: true },
+  { label: '2.1.333', version: versionOut('2.1.333 (Claude Code)'), accept: true },
+  { label: '2.2.0', version: versionOut('2.2.0'), accept: true },
+  { label: '10.0.0', version: versionOut('10.0.0 (Claude Code)'), accept: true },
+  {
+    label: '2.1.304',
+    version: versionOut('2.1.304 (Claude Code)'),
+    accept: false,
+    message: BELOW('2.1.304'),
+  },
+  { label: '1.9.999', version: versionOut('1.9.999'), accept: false, message: BELOW('1.9.999') },
+  { label: 'no output', version: 'exit 0', accept: false, message: UNREADABLE(0) },
+  {
+    label: 'text before the version',
+    version: versionOut('Claude Code 2.1.333'),
+    accept: false,
+    message: UNREADABLE(0),
+  },
+  {
+    label: 'a v-prefixed version',
+    version: versionOut('v2.1.333'),
+    accept: false,
+    message: UNREADABLE(0),
+  },
+  {
+    label: 'two components only',
+    version: versionOut('2.1'),
+    accept: false,
+    message: UNREADABLE(0),
+  },
+  {
+    label: 'a valid version with a non-zero exit',
+    version: versionOut('2.1.333 (Claude Code)', 1),
+    accept: false,
+    message: UNREADABLE(1),
+  },
+  // Review r1 Low 6: an old CLI (2.1.88 was observed on PATH next to 2.1.333),
+  // a missing binary, and prerelease versions (Low 2).
+  {
+    label: '2.1.88 (an old CLI)',
+    version: versionOut('2.1.88 (Claude Code)'),
+    accept: false,
+    message: BELOW('2.1.88'),
+  },
+  {
+    label: 'a missing binary',
+    version: 'exit 0',
+    accept: false,
+    message: UNREADABLE(127),
+    missing: true,
+  },
+  {
+    label: '2.1.305-beta (a prerelease of the floor)',
+    version: versionOut('2.1.305-beta'),
+    accept: false,
+    message: PRERELEASE('2.1.305'),
+  },
+  {
+    label: '2.1.306-beta (a prerelease above the floor)',
+    version: versionOut('2.1.306-beta'),
+    accept: true,
+  },
+];
+
+/**
+ * Claude CLI stub under a name other than `claude` (so makeStubBin adds no
+ * version preamble): `--version` runs `version` and is logged; every other call
+ * is logged with its NUL-separated argv and then runs `ok`.
+ */
+function gateStub(obs: string, version: string, ok: string): string {
+  return [
+    `if [ "$#" -eq 1 ] && [ "$1" = --version ]; then printf 'v\\n' >> '${obs}/cc-version-calls'; ${version}; fi`,
+    `printf '%s\\0' "$@" > '${obs}/cc-argv'`,
+    `printf 'x\\n' >> '${obs}/cc-calls'`,
+    ok,
+  ].join('\n');
+}
+
+function lineCount(path: string): number {
+  return existsSync(path) ? readFileSync(path, 'utf-8').split('\n').filter(Boolean).length : 0;
+}
+
+async function makeL3Box(prefix: string): Promise<{ base: string; obs: string; session: string }> {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), `agora-l3-${prefix}-`)));
+  const obs = join(base, 'obs');
+  const session = join(base, 'session');
+  await mkdir(obs, { recursive: true });
+  await mkdir(session, { recursive: true });
+  return { base, obs, session };
+}
+
+async function anonFile(session: string): Promise<string> {
+  const anon = join(session, 'anon', 'round-1.json');
+  await mkdir(dirname(anon), { recursive: true });
+  await writeFile(anon, JSON.stringify({ round: 1, topic: 't', reviewers: [] }));
+  return anon;
+}
+
+describe.concurrent('#2011 B1: claude version gate on the binary actually executed', () => {
+  for (const c of GATE_CASES) {
+    it(`reviewers.sh: ${c.label} → ${c.accept ? 'claude runs without tools' : 'claude slot refused'}`, async () => {
+      const box = await makeL3Box('gate-rv');
+      const bin = await makeStubBin({
+        cc: gateStub(box.obs, c.version, OK_STUB),
+        omx: OK_STUB,
+        agy: AGY_OK_STUB,
+      });
+      const promptFile = join(box.obs, 'prompt.txt');
+      await writeFile(promptFile, 'x');
+      try {
+        const result = await runScript(
+          REVIEWERS_SCRIPT,
+          ['--run', '--session-dir', box.session, '--round', '1', '--prompt-file', promptFile],
+          '',
+          {
+            PATH: `${bin}:${process.env.PATH}`,
+            ...AGY_ON,
+            AGORA_OMX_BIN: join(bin, 'omx'),
+            AGORA_CLAUDE_BIN: join(bin, c.missing ? 'cc-missing' : 'cc'),
+          }
+        );
+        expect(result.exitCode).toBe(0);
+        const raw = join(box.session, 'SEALED/raw/round-1/claude.json');
+        if (c.accept) {
+          expect(lineCount(join(box.obs, 'cc-version-calls'))).toBe(1);
+          expect(lineCount(join(box.obs, 'cc-calls'))).toBe(1);
+          expect(existsSync(raw)).toBe(true);
+          const argv = readFileSync(join(box.obs, 'cc-argv'), 'utf-8').split('\0');
+          argv.pop();
+          expect(argv).toEqual([
+            '-p',
+            '--model',
+            'claude-opus-4-8',
+            '--tools',
+            '',
+            '--strict-mcp-config',
+            'x',
+          ]);
+          expect(argv).not.toContain('--enable-auto-mode');
+        } else {
+          // ∃: the gate really asked the configured binary (once per attempt).
+          expect(lineCount(join(box.obs, 'cc-version-calls'))).toBe(c.missing ? 0 : 2);
+          expect(lineCount(join(box.obs, 'cc-calls'))).toBe(0);
+          expect(existsSync(raw)).toBe(false);
+          expect(result.stderr).toContain(`[agora] claude: ${c.message}`);
+          expect(result.stderr).toContain('claude exited 69 on attempt 1');
+          expect(result.stderr).toContain('claude missing after retry');
+        }
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it(`judge.sh: ${c.label} → ${c.accept ? 'claude slot runs without tools' : 'claude slot fails'}`, async () => {
+      const box = await makeL3Box('gate-jd');
+      const bin = await makeStubBin({
+        cc: gateStub(box.obs, c.version, CLAUDE_VERDICT_STUB),
+        agy: 'exit 1',
+      });
+      const out = join(box.session, 'verdict', 'round-1.json');
+      try {
+        const result = await runScript(
+          JUDGE_SCRIPT,
+          ['--run', '--anon-file', await anonFile(box.session), '--out-file', out, '--round', '1'],
+          '',
+          {
+            PATH: `${bin}:${process.env.PATH}`,
+            ...AGY_OFF,
+            AGORA_CLAUDE_BIN: join(bin, c.missing ? 'cc-missing' : 'cc'),
+          }
+        );
+        expect(lineCount(join(box.obs, 'cc-version-calls'))).toBe(c.missing ? 0 : 1);
+        if (c.accept) {
+          expect(result.exitCode).toBe(0);
+          expect(lineCount(join(box.obs, 'cc-calls'))).toBe(1);
+          expect(JSON.parse(readFileSync(out, 'utf-8')).judge).toBe('claude:claude-opus-5-5');
+          const argv = readFileSync(join(box.obs, 'cc-argv'), 'utf-8').split('\0');
+          argv.pop();
+          expect(argv.slice(0, 6)).toEqual([
+            '-p',
+            '--model',
+            'claude-opus-5-5',
+            '--tools',
+            '',
+            '--strict-mcp-config',
+          ]);
+          expect(argv).toHaveLength(7);
+          expect(argv).not.toContain('--enable-auto-mode');
+        } else {
+          expect(result.exitCode).toBe(4);
+          expect(lineCount(join(box.obs, 'cc-calls'))).toBe(0);
+          expect(existsSync(out)).toBe(false);
+          expect(result.stderr).toContain('judge claude:claude-opus-5-5 failed (rc=69)');
+          expect(result.stderr).toContain(`[agora] claude: ${c.message}`);
+        }
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
+
+  // The gate asks AGORA_CLAUDE_BIN, not whatever `claude` PATH would find: a
+  // current `claude` on PATH must not rescue an old configured binary.
+  for (const script of AGY_SCRIPTS) {
+    it(`${script}: an old AGORA_CLAUDE_BIN is refused even when PATH has a current claude`, async () => {
+      const box = await makeL3Box('gate-path');
+      const bin = await makeStubBin({
+        cc: gateStub(box.obs, versionOut('2.1.304 (Claude Code)'), OK_STUB),
+        omx: OK_STUB,
+        agy: script === 'reviewers' ? AGY_OK_STUB : 'exit 1',
+      });
+      // Written without the shared preamble so that even a --version call is logged.
+      const pathClaude = join(bin, 'claude');
+      await writeFile(
+        pathClaude,
+        `#!/usr/bin/env bash\nprintf 'p\\n' >> '${box.obs}/path-claude-calls'\n${versionOut('2.1.333 (Claude Code)')}\n`
+      );
+      await chmod(pathClaude, 0o755);
+      try {
+        const env: EnvOverrides = {
+          PATH: `${bin}:${process.env.PATH}`,
+          AGORA_CLAUDE_BIN: join(bin, 'cc'),
+        };
+        let stderr: string;
+        if (script === 'reviewers') {
+          const promptFile = join(box.obs, 'prompt.txt');
+          await writeFile(promptFile, 'x');
+          const result = await runScript(
+            REVIEWERS_SCRIPT,
+            ['--run', '--session-dir', box.session, '--round', '1', '--prompt-file', promptFile],
+            '',
+            { ...env, ...AGY_ON, AGORA_OMX_BIN: join(bin, 'omx') }
+          );
+          expect(result.exitCode).toBe(0);
+          stderr = result.stderr;
+        } else {
+          const out = join(box.session, 'verdict', 'round-1.json');
+          const result = await runScript(
+            JUDGE_SCRIPT,
+            [
+              '--run',
+              '--anon-file',
+              await anonFile(box.session),
+              '--out-file',
+              out,
+              '--round',
+              '1',
+            ],
+            '',
+            { ...env, ...AGY_OFF }
+          );
+          expect(result.exitCode).toBe(4);
+          stderr = result.stderr;
+        }
+        expect(lineCount(join(box.obs, 'cc-version-calls'))).toBeGreaterThanOrEqual(1);
+        expect(lineCount(join(box.obs, 'cc-calls'))).toBe(0);
+        expect(lineCount(join(box.obs, 'path-claude-calls'))).toBe(0);
+        expect(stderr).toContain(BELOW('2.1.304'));
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
+});
+
+/** Build a string from code points (keeps invisible characters out of the source text). */
+const ch = (...codePoints: number[]): string => String.fromCodePoint(...codePoints);
+
+/**
+ * A failing CLI whose stderr carries ESC/BEL, U+202E, U+200B, U+FEFF, U+2028,
+ * two invalid bytes, a tab and U+200C on line 1; DEL, U+009B, U+061C,
+ * U+200E, U+200F, U+2029, U+2066, U+2069, U+2060, U+180E, U+00AD and
+ * U+FFF9-U+FFFB, then the kept VS16 (U+FE0F) and tag character U+E0041 on
+ * line 2 (review r1 Low 3/4: every member of tail_bad except the C0 range is
+ * named); then a 700-character line.
+ */
+const HOSTILE_STDERR_STUB = [
+  "printf 'X\\033]0;t\\007Y\\342\\200\\256Z\\342\\200\\213W\\357\\273\\277V\\342\\200\\250U\\377\\376T\\tTAB \\342\\200\\214J\\n' >&2",
+  "printf 'a\\177b\\302\\233c\\330\\234d\\342\\200\\216e\\342\\200\\217f\\342\\200\\251g\\342\\201\\246h\\342\\201\\251i\\342\\201\\240j\\341\\240\\216k\\302\\255l\\357\\277\\271m\\357\\277\\272n\\357\\277\\273o\\357\\270\\217p\\363\\240\\201\\201q\\n' >&2",
+  "head -c 700 /dev/zero | tr '\\0' L >&2",
+  "printf '\\n' >&2",
+  'exit 1',
+].join('\n');
+const HOSTILE_LINE_SHOWN =
+  'X\\u001b]0;t\\u0007Y\\u202eZ\\u200bW\\ufeffV\\u2028U\ufffd\ufffdT\tTAB \u200cJ';
+
+const HOSTILE_LINE2_SHOWN = `a\\u007fb\\u009bc\\u061cd\\u200ee\\u200ff\\u2029g\\u2066h\\u2069i\\u2060j\\u180ek\\u00adl\\ufff9m\\ufffan\\ufffbo${ch(0xfe0f)}p${ch(0xe0041)}q`;
+
+function expectNoRawHostileBytes(stderr: Buffer): void {
+  for (const seq of [
+    [0x1b],
+    [0x07],
+    [0xff],
+    [0xfe],
+    [0xe2, 0x80, 0xae], // U+202E
+    [0xe2, 0x80, 0x8b], // U+200B
+    [0xef, 0xbb, 0xbf], // U+FEFF
+    [0xe2, 0x80, 0xa8], // U+2028
+    [0x7f], // DEL
+    [0xc2, 0x9b], // U+009B
+    [0xd8, 0x9c], // U+061C
+    [0xe2, 0x80, 0x8e], // U+200E
+    [0xe2, 0x80, 0x8f], // U+200F
+    [0xe2, 0x80, 0xa9], // U+2029
+    [0xe2, 0x81, 0xa6], // U+2066
+    [0xe2, 0x81, 0xa9], // U+2069
+    [0xe2, 0x81, 0xa0], // U+2060
+    [0xe1, 0xa0, 0x8e], // U+180E
+    [0xc2, 0xad], // U+00AD
+    [0xef, 0xbf, 0xb9], // U+FFF9
+    [0xef, 0xbf, 0xba], // U+FFFA
+    [0xef, 0xbf, 0xbb], // U+FFFB
+  ]) {
+    expect(stderr.includes(Buffer.from(seq))).toBe(false);
+  }
+}
+
+describe.concurrent('#2011 F1: vendor and judge stderr tails are printed sanitized', () => {
+  it('reviewers.sh: a failing vendor stderr tail is escaped, cut at 500 characters and never raw', async () => {
+    const box = await makeL3Box('f1-rv');
+    const bin = await makeStubBin({ claude: OK_STUB, omx: HOSTILE_STDERR_STUB, agy: AGY_OK_STUB });
+    const promptFile = join(box.obs, 'prompt.txt');
+    await writeFile(promptFile, 'x');
+    try {
+      const r = await runScriptBytes(
+        REVIEWERS_SCRIPT,
+        ['--run', '--session-dir', box.session, '--round', '1', '--prompt-file', promptFile],
+        { PATH: `${bin}:${process.env.PATH}`, ...AGY_ON, AGORA_OMX_BIN: join(bin, 'omx') }
+      );
+      expect(r.exitCode).toBe(0);
+      const text = r.stderr.toString('utf-8');
+      expect(text).toContain('[agora] omx stderr (last 20 lines):\n');
+      expect(text).toContain(`${HOSTILE_LINE_SHOWN}\n`);
+      expect(text).toContain(`${HOSTILE_LINE2_SHOWN}\n`);
+      expect(text).toContain(`\n${'L'.repeat(500)} [cut]\n`);
+      expect(text).not.toContain('L'.repeat(501));
+      expectNoRawHostileBytes(r.stderr);
+      // The raw log stays on disk for audit, unchanged.
+      const log = readFileSync(join(box.session, 'SEALED/raw/round-1/omx.attempt-1.stderr.log'));
+      expect(log.includes(Buffer.from([0x1b]))).toBe(true);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await rm(box.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('judge.sh: a failing judge stderr tail is escaped, cut at 500 characters and never raw', async () => {
+    const box = await makeL3Box('f1-jd');
+    const bin = await makeStubBin({ claude: HOSTILE_STDERR_STUB, agy: 'exit 1' });
+    const out = join(box.session, 'verdict', 'round-1.json');
+    try {
+      const r = await runScriptBytes(
+        JUDGE_SCRIPT,
+        ['--run', '--anon-file', await anonFile(box.session), '--out-file', out, '--round', '1'],
+        { PATH: `${bin}:${process.env.PATH}`, ...AGY_OFF }
+      );
+      expect(r.exitCode).toBe(4);
+      const text = r.stderr.toString('utf-8');
+      expect(text).toContain('[agora] judge claude:claude-opus-5-5 stderr (last 20 lines):\n');
+      expect(text).toContain(`${HOSTILE_LINE_SHOWN}\n`);
+      expect(text).toContain(`${HOSTILE_LINE2_SHOWN}\n`);
+      expect(text).toContain(`\n${'L'.repeat(500)} [cut]\n`);
+      expect(text).not.toContain('L'.repeat(501));
+      expectNoRawHostileBytes(r.stderr);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await rm(box.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  // jq failure → one fixed line, never the raw tail. The shim fails only the
+  // `jq -R` call the tail uses and hands every other call to the real jq.
+  const REAL_JQ = Bun.which('jq') ?? '/usr/bin/jq';
+  const JQ_R_FAILS = `if [ "\${1:-}" = -R ]; then exit 3; fi\nexec '${REAL_JQ}' "$@"`;
+  const FIXED_LINE =
+    '[agora] (stderr tail not shown: it could not be made printable; the per-attempt log is kept)';
+  const RAW_MARKER_STUB = "printf 'RAW_TAIL_MARKER\\033[2J\\n' >&2\nexit 1";
+
+  it('reviewers.sh: when jq cannot render the tail, one fixed line is printed instead', async () => {
+    const box = await makeL3Box('f1-jqfail-rv');
+    const bin = await makeStubBin({
+      claude: OK_STUB,
+      omx: RAW_MARKER_STUB,
+      agy: AGY_OK_STUB,
+      jq: JQ_R_FAILS,
+    });
+    const promptFile = join(box.obs, 'prompt.txt');
+    await writeFile(promptFile, 'x');
+    try {
+      const r = await runScript(
+        REVIEWERS_SCRIPT,
+        ['--run', '--session-dir', box.session, '--round', '1', '--prompt-file', promptFile],
+        '',
+        { PATH: `${bin}:${process.env.PATH}`, ...AGY_ON, AGORA_OMX_BIN: join(bin, 'omx') }
+      );
+      expect(r.exitCode).toBe(0);
+      // ∃: the other vendors still succeeded through the shim's real-jq path.
+      expect(existsSync(join(box.session, 'SEALED/raw/round-1/claude.json'))).toBe(true);
+      expect(r.stderr).toContain(`[agora] omx stderr (last 20 lines):\n${FIXED_LINE}\n`);
+      expect(r.stderr).not.toContain('RAW_TAIL_MARKER');
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await rm(box.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('judge.sh: when jq cannot render the tail, one fixed line is printed instead', async () => {
+    const box = await makeL3Box('f1-jqfail-jd');
+    const bin = await makeStubBin({ claude: RAW_MARKER_STUB, agy: 'exit 1', jq: JQ_R_FAILS });
+    const out = join(box.session, 'verdict', 'round-1.json');
+    try {
+      const r = await runScript(
+        JUDGE_SCRIPT,
+        ['--run', '--anon-file', await anonFile(box.session), '--out-file', out, '--round', '1'],
+        '',
+        { PATH: `${bin}:${process.env.PATH}`, ...AGY_OFF }
+      );
+      expect(r.exitCode).toBe(4);
+      expect(r.stderr).toContain(
+        `[agora] judge claude:claude-opus-5-5 stderr (last 20 lines):\n${FIXED_LINE}\n`
+      );
+      expect(r.stderr).not.toContain('RAW_TAIL_MARKER');
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await rm(box.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+describe.concurrent('#2011 F3 (= #1996 #10): a relative AGORA_AGY_BIN with a slash resolves against the caller cwd', () => {
+  // The PATH `agy` (lab.bin) always fails, so a pass proves the relative path
+  // itself was run; both targets sit outside PATH.
+  const FORMS: Array<[string, (lab: AgyLab) => string, string]> = [
+    ['relbin/agy', (lab) => join(lab.caller, 'relbin'), 'relbin/agy'],
+    ['../up/agy', (lab) => join(lab.base, 'up'), '../up/agy'],
+  ];
+  for (const script of AGY_SCRIPTS) {
+    for (const [label, targetDir, value] of FORMS) {
+      it(`${script}: AGORA_AGY_BIN=${label} runs that binary from the empty per-attempt cwd`, async () => {
+        const lab = await makeAgyLab();
+        try {
+          const dir = targetDir(lab);
+          await mkdir(dir, { recursive: true });
+          const target = join(dir, 'agy');
+          await writeFile(target, `#!/usr/bin/env bash\n${agyProbe(lab.obs, agyOkFor(script))}\n`);
+          await chmod(target, 0o755);
+          const { result, agyUsed } = await runAgyScenario(lab, script, 'exit 1', {
+            AGORA_AGY_BIN: value,
+          });
+          expect(result.exitCode).toBe(0);
+          expect(agyCalls(lab)).toBe(1);
+          expect(agyUsed).toBe(true);
+          expect(obsText(lab, 'agy-pwd-1').startsWith(`${lab.tmp}/agora-agy.`)).toBe(true);
+          expectLabIntact(lab);
+        } finally {
+          await rm(lab.base, { recursive: true, force: true });
+        }
+      }, 60_000);
+    }
+
+    it(`${script}: negative control — a relative AGORA_AGY_BIN that does not exist is still a failure, not a PATH fallback`, async () => {
+      const lab = await makeAgyLab();
+      try {
+        const { result, agyUsed, judge } = await runAgyScenario(
+          lab,
+          script,
+          agyProbe(lab.obs, agyOkFor(script)),
+          { AGORA_AGY_BIN: 'nope/agy' }
+        );
+        expect(result.exitCode).toBe(0);
+        expect(agyCalls(lab)).toBe(0);
+        expect(agyUsed).toBe(false);
+        if (script === 'reviewers') {
+          expect(result.stderr).toContain('agy missing after retry');
+        } else {
+          expect(judge).toBe('claude:claude-opus-5-5');
+        }
+        expectLabIntact(lab);
+      } finally {
+        await rm(lab.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
+});
+
+describe.concurrent('#1996 #1: SCRIPT_DIR survives an exported CDPATH and a relative script path', () => {
+  // `scripts/<name>.sh` from the skill dir: dirname is `scripts`, which a
+  // CDPATH entry `.` matches, and `cd` then prints the directory as well.
+  const SKILL_DIR = dirname(SCRIPTS_DIR);
+  const CDPATHS: Array<[string, string | null]> = [
+    ['without CDPATH', null],
+    ["with an exported CDPATH='.:/nonexistent'", '.:/nonexistent'],
+  ];
+  for (const [label, cdpath] of CDPATHS) {
+    it(`judge.sh ${label}: the shipped verdict schema is found (no exit 68)`, async () => {
+      const box = await makeL3Box('cdpath-jd');
+      const bin = await makeStubBin({ claude: CLAUDE_VERDICT_STUB, agy: 'exit 1' });
+      const out = join(box.session, 'verdict', 'round-1.json');
+      try {
+        const r = await runScript(
+          'scripts/judge.sh',
+          ['--run', '--anon-file', await anonFile(box.session), '--out-file', out, '--round', '1'],
+          '',
+          { PATH: `${bin}:${process.env.PATH}`, ...AGY_OFF, CDPATH: cdpath },
+          SKILL_DIR
+        );
+        expect(r.stderr).not.toContain('cannot read or parse verdict schema');
+        expect(r.exitCode).toBe(0);
+        expect(JSON.parse(readFileSync(out, 'utf-8')).judge).toBe('claude:claude-opus-5-5');
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it(`reviewers.sh ${label}: agy gets its copy of the shipped response schema`, async () => {
+      const box = await makeL3Box('cdpath-rv');
+      const bin = await makeStubBin({ claude: OK_STUB, omx: OK_STUB, agy: AGY_OK_STUB });
+      const promptFile = join(box.obs, 'prompt.txt');
+      await writeFile(promptFile, 'x');
+      try {
+        const r = await runScript(
+          'scripts/reviewers.sh',
+          ['--run', '--session-dir', box.session, '--round', '1', '--prompt-file', promptFile],
+          '',
+          {
+            PATH: `${bin}:${process.env.PATH}`,
+            ...AGY_ON,
+            AGORA_OMX_BIN: join(bin, 'omx'),
+            CDPATH: cdpath,
+          },
+          SKILL_DIR
+        );
+        expect(r.exitCode).toBe(0);
+        expect(r.stderr).not.toContain('cannot create the per-attempt --json-schema copy');
+        expect(existsSync(join(box.session, 'SEALED/raw/round-1/agy.json'))).toBe(true);
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it(`agora.sh ${label}: --start --auto reaches reviewers.sh, anonymize.sh and judge.sh`, async () => {
+      const box = await makeL3Box('cdpath-ag');
+      const bin = await makeStubBin({
+        claude: `case "$*" in *claude-opus-4-8*) printf '%s' '${VALID_RESPONSE}';; *) printf '%s' '${VALID_VERDICT}';; esac`,
+        omx: OK_STUB,
+        agy: AGY_OK_STUB,
+      });
+      try {
+        const r = await runScript(
+          'scripts/agora.sh',
+          ['--start', '상태 저장 방식 재검토', '--max-rounds', '1', '--auto'],
+          '',
+          {
+            PATH: `${bin}:${process.env.PATH}`,
+            ...AGY_ON,
+            AGORA_OMX_BIN: join(bin, 'omx'),
+            AGORA_OUTPUT_ROOT: box.session,
+            AGORA_SESSION_EPOCH: '1755230400',
+            CDPATH: cdpath,
+          },
+          SKILL_DIR
+        );
+        expect(r.exitCode).toBe(0);
+        const dir = r.stdout.trim().split('\n').pop() as string;
+        expect(dir.startsWith(box.session)).toBe(true);
+        expect(existsSync(join(dir, 'verdict/round-1.json'))).toBe(true);
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 120_000);
+
+    // Review r1 Low 1: resolve_abs_dir runs `cd` on the session dir, which is
+    // relative under the DEFAULT AGORA_OUTPUT_ROOT (.claude/outputs/sessions).
+    it(`agora.sh ${label}: --start with the default relative AGORA_OUTPUT_ROOT succeeds`, async () => {
+      const box = await makeL3Box('cdpath-root');
+      const bin = await makeStubBin({
+        claude: `case "$*" in *claude-opus-4-8*) printf '%s' '${VALID_RESPONSE}';; *) printf '%s' '${VALID_VERDICT}';; esac`,
+        omx: OK_STUB,
+        agy: AGY_OK_STUB,
+      });
+      try {
+        const r = await runScript(
+          AGORA_SCRIPT,
+          ['--start', '상태 저장 방식 재검토', '--max-rounds', '1', '--auto'],
+          '',
+          {
+            PATH: `${bin}:${process.env.PATH}`,
+            ...AGY_ON,
+            AGORA_OMX_BIN: join(bin, 'omx'),
+            AGORA_OUTPUT_ROOT: null,
+            AGORA_SESSION_EPOCH: '1755230400',
+            CDPATH: cdpath,
+          },
+          box.base
+        );
+        expect(r.stderr).not.toContain('session dir not found');
+        expect(r.exitCode).toBe(0);
+        const lines = r.stdout.trim().split('\n');
+        expect(lines).toHaveLength(1);
+        expect(lines[0].startsWith(join(box.base, '.claude/outputs/sessions/'))).toBe(true);
+        expect(existsSync(join(lines[0], 'verdict/round-1.json'))).toBe(true);
+      } finally {
+        await rm(bin, { recursive: true, force: true });
+        await rm(box.base, { recursive: true, force: true });
+      }
+    }, 120_000);
+  }
+});
+
+describe.concurrent('agora SKILL.md documents the v2.0.32 lane L3 behaviour', () => {
+  it('#2011 B1: the claude rows name --tools "" and --strict-mcp-config, and no row attaches --enable-auto-mode', async () => {
+    const src = await readFile(SKILL_MD, 'utf-8');
+    const rows = src
+      .split('\n')
+      .filter((l) => /^\|\s*(리뷰어|심판 슬롯 1)\s*\|\s*`claude`\s*\|/.test(l));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toContain('`--tools ""` `--strict-mcp-config`');
+      expect(row).not.toContain('--enable-auto-mode');
+    }
+    expect(src).toContain('2.1.305');
+  });
+
+  it('#1996 #5: the internal-code note covers agy itself exiting 70', async () => {
+    const src = await readFile(SKILL_MD, 'utf-8');
+    const note = src.split('\n').find((l) => l.startsWith('내부 전용 코드:'));
+    expect(note).toBeDefined();
+    expect(note).toContain('`agy` 자체가 70으로 끝난 경우');
+    expect(note).toContain('`69`');
+  });
+});
+
+describe.concurrent('review r1 Low 5: an AGORA_AGY_BIN path containing "=" is refused before env sees it', () => {
+  const EQ_MESSAGE =
+    '[agora] agy: AGORA_AGY_BIN resolves to a path that contains "=" (env would read it as a variable assignment); not starting agy';
+  const FORMS: Array<[string, (lab: AgyLab) => Promise<string>]> = [
+    [
+      'an absolute path with "=" in a directory name',
+      async (lab) => {
+        const dir = join(lab.base, 'x=y');
+        await mkdir(dir, { recursive: true });
+        return join(dir, 'agy');
+      },
+    ],
+    [
+      'a relative path resolved against a caller cwd named "c=d"',
+      async (lab) => {
+        lab.caller = join(lab.base, 'c=d');
+        await mkdir(join(lab.caller, 'relbin'), { recursive: true });
+        return 'relbin/agy';
+      },
+    ],
+  ];
+  for (const script of AGY_SCRIPTS) {
+    for (const [label, setup] of FORMS) {
+      it(`${script}: ${label} → agy not started, rc 69 with one clear line`, async () => {
+        const lab = await makeAgyLab();
+        try {
+          const value = await setup(lab);
+          const target = value.startsWith('/') ? value : join(lab.caller, value);
+          // The target exists and would answer OK: only the refusal keeps it idle.
+          await writeFile(target, `#!/usr/bin/env bash\n${agyProbe(lab.obs, agyOkFor(script))}\n`);
+          await chmod(target, 0o755);
+          const { result, agyUsed, judge } = await runAgyScenario(lab, script, 'exit 1', {
+            AGORA_AGY_BIN: value,
+          });
+          expect(result.exitCode).toBe(0);
+          expect(agyCalls(lab)).toBe(0);
+          expect(agyUsed).toBe(false);
+          expect(result.stderr).toContain(EQ_MESSAGE);
+          if (script === 'reviewers') {
+            expect(result.stderr).toContain('agy exited 69 on attempt 1');
+            expect(result.stderr).toContain('agy missing after retry');
+          } else {
+            expect(result.stderr).toContain('failed (rc=69)');
+            expect(judge).toBe('claude:claude-opus-5-5');
+          }
+          expectLabIntact(lab);
+        } finally {
+          await rm(lab.base, { recursive: true, force: true });
+        }
+      }, 60_000);
+    }
+  }
+});
+
+describe.concurrent('review r1 Low 8: --version runs under the fixed 10 s gate timeout, not AGORA_TIMEOUT_SECS', () => {
+  it('judge.sh: a hanging --version with AGORA_TIMEOUT_SECS=300 is refused with rc=124 after about 10 s', async () => {
+    const box = await makeL3Box('gate-hang');
+    const marker = String(100000 + Math.floor(Math.random() * 900000));
+    const bin = await makeStubBin({
+      cc: gateStub(box.obs, `exec sleep ${marker}`, CLAUDE_VERDICT_STUB),
+      agy: 'exit 1',
+    });
+    const out = join(box.session, 'verdict', 'round-1.json');
+    try {
+      const started = Date.now();
+      const result = await runScript(
+        JUDGE_SCRIPT,
+        ['--run', '--anon-file', await anonFile(box.session), '--out-file', out, '--round', '1'],
+        '',
+        {
+          PATH: `${bin}:${process.env.PATH}`,
+          ...AGY_OFF,
+          AGORA_CLAUDE_BIN: join(bin, 'cc'),
+          AGORA_TIMEOUT_SECS: '300',
+        }
+      );
+      const elapsed = Date.now() - started;
+      expect(result.exitCode).toBe(4);
+      expect(result.stderr).toContain(`[agora] claude: ${UNREADABLE(124)}`);
+      expect(lineCount(join(box.obs, 'cc-calls'))).toBe(0);
+      expect(elapsed).toBeGreaterThanOrEqual(9_000);
+      expect(elapsed).toBeLessThan(60_000);
+      expect(await pgrepUntilGone(`sleep ${marker}`)).toBe('');
+    } finally {
+      await execAsync(`pkill -f 'sleep ${marker}' 2>/dev/null || true`).catch(() => {});
+      await rm(bin, { recursive: true, force: true });
+      await rm(box.base, { recursive: true, force: true });
+    }
+  }, 90_000);
+});
+
+describe.concurrent('agora SKILL.md documents the review r1 follow-up', () => {
+  it('names the prerelease rule, the 10 s --version timeout, the "=" refusal and the kept emoji characters', async () => {
+    const src = await readFile(SKILL_MD, 'utf-8');
+    expect(src).toContain('`2.1.305-beta`');
+    expect(src).toContain('고정 10초 타임아웃');
+    expect(src).toContain('AGORA_AGY_BIN resolves to a path that contains');
+    expect(src).toContain('U+FE00–U+FE0F');
+    expect(src).toContain('U+E0000–U+E007F');
+    expect(src).not.toContain('`claude` 심판의 실제 읽기 범위는 측정하지 않았습니다');
+  });
 });

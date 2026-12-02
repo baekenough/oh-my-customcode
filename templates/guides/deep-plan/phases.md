@@ -118,7 +118,7 @@ Phase 3: Plan Verification Research
 | **PASS** | All 3 teams verify without critical issues | Display implementation advisory |
 | **REVISE** | Any team finds blocking issues | Return to Phase 2 with feedback for plan refinement |
 
-**REVISE limit**: After 2 REVISE cycles, escalate to user for manual judgment.
+**REVISE limit**: After 2 REVISE cycles, escalate; the options include scope reduction (drop the non-converging item, register a follow-up issue, continue), applied automatically when `unattended_mode` is true and offered to the user otherwise, and a "don't ask" instruction never waives the cap (#1997).
 
 ## Artifact Persistence
 
@@ -240,7 +240,7 @@ Agent(
 |----------|----------|
 | Phase 1 `/research` fails | Manual analysis, then proceed to Phase 2 |
 | Phase 2 EnterPlanMode unavailable | Perform analysis without plan mode context |
-| Phase 3 REVISE ≥ 2 times | Escalate to user for manual judgment |
+| Phase 3 REVISE ≥ 2 times | Escalate with scope reduction as an option (automatic when `unattended_mode` is true, offered to the user otherwise; never waived by "don't ask") |
 | Explore agent failure | Reduce parallel count, retry with remaining |
 | Partial team failure | Synthesize from available results, note gaps |
 

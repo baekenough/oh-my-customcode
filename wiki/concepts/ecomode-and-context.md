@@ -1,7 +1,7 @@
 ---
 title: Ecomode and Context Management
 type: concept
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/rules/SHOULD-ecomode.md
   - .claude/rules/MAY-optimization.md
@@ -74,6 +74,8 @@ The `context-budget-advisor.sh` hook monitors usage and emits warnings as thresh
 [Context Budget] Task: research | Threshold: 40% | Current: 38%
 [Context Budget] ⚠ Approaching budget limit — consider /compact or ecomode
 ```
+
+Since v2.0.32 (#2009) the hook reads its state file as allow-listed `key=value` data instead of sourcing it, replaces the file atomically (per-instance `mktemp` then `mv -f`), and exits 2 once per session when the task-type threshold is first reached, so the feedback reaches the conversation (`continueOnBlock`); otherwise it exits 0. The once-per-session marker is `/tmp/.claude-budget-blocked-$PPID`.
 
 ## Input Context Pruning
 

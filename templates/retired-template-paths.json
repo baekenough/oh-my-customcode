@@ -222,6 +222,12 @@
       ]
     },
     {
+      "path": ".claude/skills/diagram-design/SKILL.md",
+      "sha256": [
+        "803dadc56c8d1dcffb31a3b56efaf29525c4180113e4dccc9c021cf42ce2227e"
+      ]
+    },
+    {
       "path": ".claude/skills/gemini-exec/SKILL.md",
       "sha256": [
         "f66595a61e69442c1738ff83c4ed5020eb98ccd4c68f0b7792bd0a36dfbd135c"

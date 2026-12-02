@@ -9,13 +9,16 @@
 - 머지 등에서 `--admin` 같은 우회 플래그는 실측 branch protection과 대조해 실제 필요할 때만 쓰고 우회 대상·근거를 명시합니다. (R010 「우회 플래그는 우회 대상과 근거를 명시」)
 - 같은 세션·브랜치에서 사용자가 git commit/push를 한 번 허용하면 동일 작업은 재확인 없이 반복합니다(advisory 경고만). (R015 「Destructive Operation Approval Persistence (Generalized)」)
 - `hooks.json`만 편집하고 커밋하면 settings.json `hooks` 블록이 재생성되지 않습니다 — 편집 후 `bun run sync:hooks`(또는 `bun run build`)를 실행해 settings.json(+local+templates) 재생성을 확인하고 커밋합니다. (R021 「Enforcement Tiers」)
-- R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집) 커밋 전 게이트를 최종 상태에서 재실행합니다. 같은 파일 내 리뷰 정정(게이트 판정 PASS, 게이트 대상 변경 집합의 기존 파일만 정정)은 `bun run lint`, `bun run typecheck`, `bash .github/scripts/verify-template-sync.sh`, `bun .github/scripts/validate-docs.ts --programmatic-only`, 전체 `bun test`를 최종 상태에서 재통과하면 mgr-sauron 재실행을 생략할 수 있고 생략 사실을 기록합니다. FAIL 후 정정은 PASS까지 재실행하고, 새 파일·새 구조 표면이 생기면 재실행합니다. 리뷰 후 위키 재동기화 산출물은 `verify-wiki-sync.sh` 소관이라 그것만으로는 재실행 사유가 아닙니다. (R017 「Post-Gate Scope-Expansion Re-Run」)
+- 모든 `git push`(새 브랜치 첫 push·태그 push 포함)는 변경 경로와 무관하게 push 직전 깨끗한 커밋 트리에서 실행한 전체 `mgr-sauron:watch` PASS가 필요합니다. push 위임서에는 그 verdict 파일 경로와 `HEAD:`·`Tree: clean`·`Verdict: PASS` 줄을 동봉하고, `HEAD:`가 push할 HEAD(`git rev-parse HEAD`)와 다르면 watch를 재실행합니다. 범위·부분 검사는 대체하지 못합니다. (R017 「Core Rule」)
+- R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집) 커밋 전 게이트를 최종 상태에서 재실행합니다. 같은 파일 내 리뷰 정정(게이트 판정 PASS, 게이트 대상 변경 집합의 기존 파일만 정정, commit gate only)은 `bun run lint`, `bun run typecheck`, `bash .github/scripts/verify-template-sync.sh`, `bun .github/scripts/validate-docs.ts --programmatic-only`, 전체 `bun test`를 최종 상태에서 재통과하면 mgr-sauron 재실행을 생략할 수 있고 생략 사실을 기록합니다. FAIL 후 정정은 PASS까지 재실행하고, 새 파일·새 구조 표면이 생기면 재실행합니다. 리뷰 후 위키 재동기화 산출물은 `verify-wiki-sync.sh` 소관이라 그것만으로는 재실행 사유가 아닙니다. (R017 「Post-Gate Scope-Expansion Re-Run」)
 
 ## 2. 릴리즈 착수 전
 
 - 분기 전 `git pull origin develop`로 최신화합니다(stale이면 PR CONFLICTING, ≥3회 재발). PR 생성 후 mergeStateStatus를 확인하고 CONFLICTING이면 재해결합니다. (R017 「Pre-Branch Freshness Gate」)
 - target 버전은 `git tag`+`npm view`의 max+patch로 확정하며 메모리 스냅샷은 참고용입니다. (R017 「릴리즈 착수 전 실측 게이트」)
 - NPM_TOKEN 만료 가능성을 `gh secret list` 갱신일 90일 경과 여부로 확인합니다(메타데이터만, R001). npm publish 인증 실패가 404로 위장될 수 있으므로 `npm view` 확정 → 비파괴 재실행 → 재현 시 토큰 검증 순서로 진단합니다. (R017 「릴리즈 착수 전 실측 게이트」)
+- npm publish가 E403인데 토큰이 유효하면 `npm token list --json`의 권한·범위를 패키지 이름과 대조합니다(`@scope` 범위 토큰은 unscoped 패키지에 쓸 수 없음). 토큰 값은 출력하지 않습니다. (R001 「Credential & Privileged-Scope Guardrails」, #2001)
+- 시크릿 등록 시 `!` 실행에는 TTY가 없어 대화형 입력이 빈 값으로 등록되므로 값을 표준 입력으로 넘깁니다(macOS: `pbpaste | gh secret set NAME --repo R`, 그 외는 파일이나 클립보드 도구의 값을 파이프로 전달). (R001 「Credential & Privileged-Scope Guardrails」, #2001)
 - CI 시크릿은 잡이 시작될 때 주입되므로, "같은 자격 증명이 성공했다"고 주장하기 전에 `gh secret list`의 updatedAt과 성공한 게시 잡의 startedAt(`gh run view <id> --json jobs`)을 대조합니다. 게시 시각은 npm `time`이 아니라 잡 로그의 `+ <pkg>@<ver>` 줄 시각으로 판정합니다. (R020 「CI Publish-Step Error vs Published-Artifact Ground Truth」, #1998)
 - 자율 모드 진입 시 첫 동작 전에 워크플로우·최근 run·외부 publish 대상·수동 개입 지점·작업이 트리거할 워크플로우를 인벤토리합니다(미수행은 R020 위반). (R020 「Self-Check (Before Declaring Done)」)
 
@@ -76,7 +79,7 @@ none (R006 has no commit/release-time items).
 - **npm publish 오진 위험**: 인증 실패가 **404로 위장**될 수 있다 — (a) `npm view` 확정, (b) 비파괴 재실행, (c) 재현 시 토큰 검증. (R017 「릴리즈 전 배포 자격증명 유효성 (Origin: #1619 #5)」)
 - | 릴리즈 착수 전 토큰 만료 가능성을 확인하지 않고 진행 → fail-late | 착수 전 `gh secret list` 갱신일 + 90일 경과 여부 사전 확인 | (R017 「릴리즈 전 배포 자격증명 유효성 (Origin: #1619 #5)」)
 - R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집), 커밋 전 게이트를 **최종 상태에서 재실행**한다. (R017 「Post-Gate Scope-Expansion Re-Run (Origin: #1433 #2)」)
-- **경계 (#1760)**: 이 경계는 위 재실행 규칙을 취소하지 않고 같은 파일 내 리뷰 정정에 한해 좁힙니다. "리뷰 정정"은 이 게이트의 리뷰 위임(mgr-sauron R017, 적대적 리뷰)의 지적에 따라 게이트 대상 변경 집합에 이미 있는 파일만 바꾼 정정입니다. 그런 정정 후 결정론 검사(`bun run lint`, `bun run typecheck`, `bash .github/scripts/verify-template-sync.sh`, `bun .github/scripts/validate-docs.ts --programmatic-only`, 전체 `bun test`)를 최종 상태에서 재통과했다면 구조 재검증(mgr-sauron 재실행)을 생략할 수 있으며 생략 사실을 기록합니다. 이 생략은 게이트 판정이 PASS였던 경우에만 적용되며, FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다. #1688이 요구하는 리뷰 후 위키 재동기화가 만든 위키 페이지·매니페스트는 `verify-wiki-sync.sh`가 다루므로 그것만으로는 재실행 사유가 아닙니다. 그 외 새 파일이나 새 구조 표면이 생기면 게이트를 재실행합니다. (R017 「Post-Gate Scope-Expansion Re-Run (Origin: #1433 #2)」)
+- **경계 (#1760) (commit gate only)**: 이 경계는 위 재실행 규칙을 취소하지 않고 같은 파일 내 리뷰 정정에 한해 좁힙니다. "리뷰 정정"은 이 게이트의 리뷰 위임(mgr-sauron R017, 적대적 리뷰)의 지적에 따라 게이트 대상 변경 집합에 이미 있는 파일만 바꾼 정정입니다. 그런 정정 후 결정론 검사(`bun run lint`, `bun run typecheck`, `bash .github/scripts/verify-template-sync.sh`, `bun .github/scripts/validate-docs.ts --programmatic-only`, 전체 `bun test`)를 최종 상태에서 재통과했다면 구조 재검증(mgr-sauron 재실행)을 생략할 수 있으며 생략 사실을 기록합니다. 이 생략은 게이트 판정이 PASS였던 경우에만 적용되며, FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다. #1688이 요구하는 리뷰 후 위키 재동기화가 만든 위키 페이지·매니페스트는 `verify-wiki-sync.sh`가 다루므로 그것만으로는 재실행 사유가 아닙니다. 그 외 새 파일이나 새 구조 표면이 생기면 게이트를 재실행합니다. (R017 「Post-Gate Scope-Expansion Re-Run (Origin: #1433 #2)」)
 - R022 / R012: 커밋·릴리즈 시점으로 옮긴 본문 없음.
 
 ### moved-r018.md

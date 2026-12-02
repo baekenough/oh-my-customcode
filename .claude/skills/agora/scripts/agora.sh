@@ -16,23 +16,39 @@ set -uo pipefail
 # `draft` can carry ESC/BEL sequences, line breaks or bidi overrides, and
 # `tostring` fixes only a wrong TYPE, never the content.
 #   agora_bad   — C0 controls (U+0000-U+001F), DEL and C1 controls
-#                 (U+007F-U+009F), bidi embeddings/overrides (U+202A-U+202E)
-#                 and bidi isolates (U+2066-U+2069).
+#                 (U+007F-U+009F), U+061C (Arabic letter mark), U+200B (zero
+#                 width space), U+200E/U+200F (LRM/RLM), U+2028/U+2029 (line
+#                 and paragraph separators), bidi embeddings/overrides
+#                 (U+202A-U+202E), bidi isolates (U+2066-U+2069), U+FEFF
+#                 (zero width no-break space), U+00AD (soft hyphen), U+180E
+#                 (Mongolian vowel separator), U+2060 (word joiner) and
+#                 U+FFF9-U+FFFB (interlinear annotation controls).
+#                 U+200C/U+200D (ZWNJ/ZWJ) are NOT in the set: ordinary text
+#                 in several scripts needs them. Neither are the variation
+#                 selectors (U+FE00-U+FE0F) or the tag characters
+#                 (U+E0000-U+E007F): emoji sequences use them.
 #   agora_line  — single-line text: tostring, drop agora_bad, and turn the
-#                 tab and line feed into a space so a field never gains a
-#                 line break.
+#                 tab, line feed, U+2028 and U+2029 into a space so a field
+#                 never gains a line break.
 #   agora_text  — multi-line text (draft): like agora_line but keeps the line
-#                 feed and the tab.
+#                 feed and the tab, and turns U+2028/U+2029 into a line feed.
 # judge.sh escapes the same character set (its _JQ_ESC) for stderr instead
-# of removing it.
+# of removing it (#2011 F2 added U+061C, U+200B, U+200E, U+200F, U+2028,
+# U+2029 and U+FEFF to all three; review r1 Low 3 added U+00AD, U+180E,
+# U+2060 and U+FFF9-U+FFFB).
 # ---------------------------------------------------------------------------
 AGORA_JQ_CLEAN='
-  def agora_bad: (. < 32) or (. >= 127 and . <= 159)
-    or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);
+  def agora_bad: (. < 32) or (. >= 127 and . <= 159) or . == 173
+    or . == 1564 or . == 6158 or . == 8203 or . == 8206 or . == 8207
+    or . == 8232 or . == 8233 or (. >= 8234 and . <= 8238) or . == 8288
+    or (. >= 8294 and . <= 8297) or . == 65279 or (. >= 65529 and . <= 65531);
   def agora_line: tostring | explode
-    | map(if . == 9 or . == 10 then 32 elif agora_bad then empty else . end) | implode;
+    | map(if . == 9 or . == 10 or . == 8232 or . == 8233 then 32
+          elif agora_bad then empty else . end) | implode;
   def agora_text: tostring | explode
-    | map(select((agora_bad | not) or . == 9 or . == 10)) | implode;
+    | map(if . == 8232 or . == 8233 then 10
+          elif (agora_bad | not) or . == 9 or . == 10 then .
+          else empty end) | implode;
 '
 
 # ---------------------------------------------------------------------------
@@ -88,7 +104,10 @@ stop_vocabulary() {
     | sort -u
 }
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1996 #1: `CDPATH= cd --` so an exported CDPATH can neither redirect the
+# lookup nor make `cd` print the directory (a relative call such as
+# `bash scripts/agora.sh` otherwise captured two lines here).
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REVIEWERS_SH="$SCRIPT_DIR/reviewers.sh"
 ANONYMIZE_SH="$SCRIPT_DIR/anonymize.sh"
 JUDGE_SH="$SCRIPT_DIR/judge.sh"
@@ -111,7 +130,10 @@ topic_slug() {
 # ---------------------------------------------------------------------------
 resolve_abs_dir() {
   local dir="$1"
-  ( cd "$dir" 2>/dev/null && pwd ) || {
+  # Review r1 Low 1: `CDPATH= cd --`, the SCRIPT_DIR pattern (#1996 #1). With an
+  # exported CDPATH and the default relative AGORA_OUTPUT_ROOT, a plain `cd`
+  # printed the directory as well and --start failed with exit 66.
+  ( CDPATH= cd -- "$dir" 2>/dev/null && pwd ) || {
     printf 'agora.sh: session dir not found: %s\n' "$dir" >&2
     return 66
   }

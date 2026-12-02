@@ -175,6 +175,10 @@ const LEGACY_SUBAGENT_STOP =
   'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory on subagent completion (autonomous-loop re-entry, #1545)';
 const LEGACY_SESSION_START =
   'Re-inject project CLAUDE.md into model context on session start/resume/clear and compact re-entry — matcher "*" covers all SessionStart sources including "compact" (#1617)';
+const LEGACY_MD_NOTICE_EXIT1 =
+  'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated';
+const CURRENT_MD_NOTICE =
+  'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated';
 
 describe('mergeHookBlocks', () => {
   describe('generated-only and unusable input', () => {
@@ -452,7 +456,37 @@ describe('mergeHookBlocks', () => {
       expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(
         'Validate externally modified files — advisory staleness warning (v2.1.83+)'
       );
-      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toHaveLength(6);
+      // v2.0.32 (#2009): .md-notice group moved from exit 1 to exit 0 + additionalContext.
+      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(LEGACY_MD_NOTICE_EXIT1);
+      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toHaveLength(7);
+    });
+
+    it('replaces the pre-#2009 exit-1 .md notice group with the generated one (#2009)', () => {
+      const legacy = {
+        matcher: 'Write',
+        description: LEGACY_MD_NOTICE_EXIT1,
+        hooks: [{ type: 'command', command: '#!/bin/sh\necho notice >&2\nexit 1' }],
+      };
+      const current = {
+        matcher: 'Write',
+        description: CURRENT_MD_NOTICE,
+        hooks: [{ type: 'command', command: '#!/bin/sh\nexit 0' }],
+      };
+      const generated = { ...makeGenerated(), PreToolUse: [current] };
+      const merged = mergeHookBlocks({ PreToolUse: [legacy] }, generated);
+      expect(merged.PreToolUse).toEqual([current]);
+      // Idempotent: re-merging the result adds nothing.
+      expect(mergeHookBlocks(merged, generated).PreToolUse).toEqual([current]);
+    });
+
+    it('keeps a user group whose description only resembles the retired .md notice (control)', () => {
+      const lookalike = {
+        matcher: 'Write',
+        description: 'Non-blocking notice on new .md/.txt files (exit 2) - keeps docs consolidated',
+        hooks: [{ type: 'command', command: 'echo mine' }],
+      };
+      const merged = mergeHookBlocks({ PreToolUse: [lookalike] }, makeGenerated());
+      expect(merged.PreToolUse).toEqual([lookalike]);
     });
 
     it('drops the v1.1.53-v1.1.55 SubagentStop auto-continue prompt group', () => {

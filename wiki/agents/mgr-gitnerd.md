@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -69,9 +69,9 @@ Nine-bullet safety rules enforcing [[r001]] Destructive Git Commands section:
 
 For full pre-flight checks and recovery procedures, see [[git-safety]].
 
-## Push Rules (R016)
+## Push Rules (R017)
 
-All pushes require prior `mgr-sauron:watch` verification. If sauron was not run, REFUSE the push.
+Every push, whatever paths it changes, requires a full `mgr-sauron:watch` PASS run on the clean committed tree right before it (#1993). `mgr-gitnerd` pushes only when the delegation prompt gives the verdict file path and that file shows `HEAD:`, `Tree: clean` and `Verdict: PASS`, its `HEAD:` equals `git rev-parse "<ref>^{commit}"` of the ref being pushed (a branch's HEAD, or the commit a tag points to), and `git status --porcelain --untracked-files=no` is empty. Otherwise it refuses the push and asks for a new full watch. One ref per push delegation; `--all`, `--mirror`, `--tags` and multi-refspec pushes are refused. The section previously cited the wrong rule number (R016); the push gate belongs to [[r017]].
 
 ## Milestone Query Robustness (#1287)
 

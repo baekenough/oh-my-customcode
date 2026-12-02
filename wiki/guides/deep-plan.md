@@ -1,7 +1,7 @@
 ---
 title: Deep Plan Guide
 type: guide
-updated: 2026-10-05
+updated: 2026-12-02
 sources:
   - guides/deep-plan/README.md
   - guides/deep-plan/phases.md
@@ -25,7 +25,7 @@ Research-validated planning that eliminates the gap between research assumptions
 - Teams mode vs orchestrator mode differences (inline research vs `Skill(research)`)
 - Deliverable dependency matrix construction and override semantics
 - Sensitive-path artifact protocol for Phase 3 verification report
-- REVISE loop limit (2 cycles before user escalation)
+- REVISE loop limit (2 cycles before escalation; scope reduction is an option, automatic when `unattended_mode` is true and never waived by "don't ask", #1997)
 
 ## 3-Phase Architecture
 
@@ -63,3 +63,4 @@ When running inside an Agent Teams member, Phase 1 executes the research workflo
 - [[skills/structured-dev-cycle]] — next step after a PASS verdict for complex implementations
 - [R009](../rules/r009.md) — parallel execution for Phase 2 Explore agents and Phase 3 teams
 - [R018](../rules/r018.md) — Agent Teams preferred for Phase 3 (3-team threshold)
+- Content-drift resync 2026-12-02 (v2.0.32, #1997): `phases.md` REVISE-limit wording now includes the scope-reduction escalation option.

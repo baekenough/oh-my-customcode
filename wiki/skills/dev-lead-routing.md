@@ -1,7 +1,7 @@
 ---
 title: Dev Lead Routing
 type: skill
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/skills/dev-lead-routing/SKILL.md
 related:
@@ -26,6 +26,10 @@ Routing skill for software development tasks. Detects the appropriate language o
 
 Step 1 evaluates Agent Teams eligibility ([[R018]]), Step 2 selects the expert agent. Teams is available only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` is present in the tool list — the env var alone is not sufficient, and `SendMessage` presence is not evidence of Teams. When that Detection resolves to **No**, Step 1 is skipped entirely and routing proceeds via the Agent tool under [[R009]]/[[R010]]; the skill loses no capability, since expert selection never depended on Teams. Teams is preferred for multi-language feature work, full-stack implementation, and cross-layer (FE + BE + DB) debugging; the Agent tool for single-language tasks and simple file search/validation.
 
+## Diagram Routing
+
+The table now splits diagram requests (v2.0.32, #1989, #1990): `architecture`, `adr`, `openapi`, `swagger`, `mermaid`, `plantuml` go to [[arch-documenter]]; `diagram` goes to `general-purpose` with [[skills/archify-integration]]; `stack diagram` and `logo diagram` go to `general-purpose` with [[skills/stack-diagram-integration]]. The most specific row wins (stack/logo over diagram, diagram over architecture, so "architecture diagram" takes the diagram row), and Mermaid/PlantUML requests, or requests with no named format that target a repository Markdown document rendering Mermaid, stay with arch-documenter. Both wrappers are `scope: package`, which `init`/`update` do not install, so a row applies only when `.claude/skills/<skill>/SKILL.md` exists in the project; otherwise the request falls back to arch-documenter (Mermaid/PlantUML), and for stack diagrams to archify first when that one is installed.
+
 ## Key Details
 
 - **Scope**: core
@@ -42,3 +46,4 @@ Step 1 evaluates Agent Teams eligibility ([[R018]]), Step 2 selects the expert a
 
 - `.claude/skills/dev-lead-routing/SKILL.md` — skill definition
 - Content-drift resync 2026-08-15 (v1.1.47, #1582): documented the Step 1/Step 2 routing order and the tightened Agent Teams availability check — env var **AND** `TeamCreate` present (previously "env var or TeamCreate/SendMessage present"), plus the newly added explicit fallback that a **No** Detection skips Step 1 and routes via the Agent tool under [[R009]]/[[R010]].
+- Content-drift resync 2026-12-02 (v2.0.32): added the Diagram Routing section for the archify and stack-diagram wrappers, replacing the old `diagram` keyword under arch-documenter.

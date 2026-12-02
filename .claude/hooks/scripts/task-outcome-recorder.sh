@@ -113,7 +113,8 @@ else
 fi
 
 # Session-scoped outcome log and agent count tracker
-OUTCOME_FILE="/tmp/.claude-task-outcomes-${PPID}"
+# OMCUSTOM_TASK_OUTCOMES_FILE overrides the outcome log path (tests; precedent #1800).
+OUTCOME_FILE="${OMCUSTOM_TASK_OUTCOMES_FILE:-/tmp/.claude-task-outcomes-${PPID}}"
 TASK_COUNT_FILE="/tmp/.claude-task-count-${PPID}"
 
 # --- Pattern Detection ---
@@ -197,14 +198,42 @@ entry=$(jq -cn \
   --arg dur "$duration_seconds" \
   '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber)}')
 
-printf '%s\n' "$entry" >> "$OUTCOME_FILE"
+# Append to a predictable state path (#2009 H1). Append only to a regular, non-symlink
+# file this user owns that has no other name (link count 1), so a planted symlink, hard link
+# (e.g. to a shell rc file), FIFO or directory is skipped silently and never opened.
+# A missing file is created with link(2) from our own mktemp name, which never opens or
+# follows a node planted in the meantime (a noclobber redirect opened a racing FIFO and hung;
+# review r2 measured 0 hangs for the ln form without the rm; the rm only unlinks our own temp
+# name and opens nothing). `|| true`: losing that race must not exit under set -e. The temp
+# name is removed before the check below, so the new file has link count 1. `ln -n` (BSD and
+# GNU coreutils): a symlink to a directory planted in that window is not followed (File exists).
+# A missing parent directory is reported and fails the hook as an unguarded append did (#1800).
+state_append() {
+  local t
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    t=$(mktemp "$1.XXXXXX" 2>/dev/null) && { ln -n "$t" "$1" 2>/dev/null || true; rm -f "$t"; }
+  fi
+  if [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && [ -n "$(find "$1" -prune -type f -links 1 2>/dev/null)" ]; then
+    printf '%s\n' "$2" >> "$1"
+  elif [ ! -d "$(dirname -- "$1")" ]; then
+    printf '%s: No such file or directory\n' "$1" >&2
+    return 1
+  fi
+}
 
-# Ring buffer: keep last 50 entries
+state_append "$OUTCOME_FILE" "$entry"
+
+# Ring buffer: keep last 50 entries. Per-instance mktemp sibling + mv -f (#2009), never a
+# shared fixed `.tmp` name; failures are benign (own temp removed).
 if [ -f "$OUTCOME_FILE" ]; then
   line_count=$(wc -l < "$OUTCOME_FILE")
   if [ "$line_count" -gt 50 ]; then
-    tail -50 "$OUTCOME_FILE" > "${OUTCOME_FILE}.tmp"
-    mv "${OUTCOME_FILE}.tmp" "$OUTCOME_FILE"
+    ring_tmp=$(mktemp "${OUTCOME_FILE}.XXXXXX" 2>/dev/null) || ring_tmp=""
+    if [ -n "$ring_tmp" ]; then
+      if ! { tail -50 "$OUTCOME_FILE" > "$ring_tmp" && mv -f "$ring_tmp" "$OUTCOME_FILE"; } 2>/dev/null; then
+        rm -f "$ring_tmp" 2>/dev/null || true
+      fi
+    fi
   fi
 fi
 

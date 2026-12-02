@@ -1,7 +1,7 @@
 ---
 title: Omcustom Loop
 type: skill
-updated: 2026-10-26
+updated: 2026-12-02
 sources:
   - .claude/skills/omcustom-loop/SKILL.md
 related:
@@ -28,7 +28,7 @@ The skill is marked **PoC status**: the hooks only record and advise. Claude Cod
 
 - **Scope**: core
 - **User-invocable**: yes
-- **Command**: `/omcustom-loop` is a skill entry point; no status command exists, and the consecutive-completion counter lives in `/tmp/.claude-loop-count-${PPID}`
+- **Command**: `/omcustom-loop` is a skill entry point; no status command exists, and the consecutive-completion counter lives in `/tmp/.claude-loop-count-${PPID}` (read as digits only and written atomically since v2.0.32, #2009)
 - **Activation**: active by default — `.claude/hooks/hooks.json` is the source and Claude Code loads the generated `.claude/settings.json` in this repo ([[r021]]); installed projects get the wiring merged into `.claude/settings.local.json` when the hooks component is installed. No explicit activation needed
 - **Consecutive-completion advisory**: `auto-continue-guard.sh` counts SubagentStop events (counter resets after more than 60 s idle since the last completion, so the window chains); from the 4th completion within the window (count >= 4) it prints a stderr line "[ConsecutiveCompletions] ADVISORY: 4+ consecutive subagent completions, each within 60s of the previous (advisory only; nothing is paused)." (human-visible only, not a model-visible signal) and contains no `exit 2` statement (its only explicit exit is `exit 0`); it echoes the input payload to stdout (three of the four hooks — `task-outcome-recorder.sh`, `stall-detection-advisor.sh`, `auto-continue-guard.sh` — echo the payload), and the CC 2.1.310 SubagentStop payload has no top-level `decision`/`continue` key (CC 2.1.310 binary SubagentStop payload builder, inspected during the v2.0.6/v2.0.7 reviews), so it does not block. Among these four SubagentStop hooks only `r007-r008-drift-advisor.sh` uses `additionalContext`
 - **Independent monitors**: the PostToolUse stuck-detector intervenes if the same action repeats 3+ times, and cost-cap-advisor monitoring is independent of these hooks

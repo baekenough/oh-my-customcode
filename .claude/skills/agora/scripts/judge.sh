@@ -7,7 +7,10 @@
 # environment — the judge process has no route back to who said what.
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1996 #1: `CDPATH= cd --` so an exported CDPATH can neither redirect the
+# lookup nor make `cd` print the directory (a relative call such as
+# `bash scripts/judge.sh` otherwise captured two lines here).
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # AGORA_VERDICT_SCHEMA points this script at a substitute schema path. Unset —
 # which is every non-test invocation — it resolves to the file shipped next to
 # this script, byte-for-byte the previous behaviour. Same override convention
@@ -20,6 +23,17 @@ VERDICT_SCHEMA="${AGORA_VERDICT_SCHEMA:-$SCRIPT_DIR/verdict-schema.json}"
 AGORA_CLAUDE_BIN="${AGORA_CLAUDE_BIN:-claude}"
 AGORA_AGY_BIN="${AGORA_AGY_BIN:-agy}"
 AGORA_TIMEOUT_SECS="${AGORA_TIMEOUT_SECS:-300}"
+
+# #2011 F3 (= #1996 #10): _invoke_agy runs agy from an empty per-attempt cwd,
+# so a relative AGORA_AGY_BIN that contains `/` (`relbin/agy`, `../bin/agy`)
+# used to resolve against that temp cwd and fail. It is resolved here, once,
+# against the caller's cwd at read time. An absolute path is kept as is, and a
+# bare name without `/` is still looked up on PATH. A result that contains `=`
+# is refused in _invoke_agy (review r1 Low 5).
+case "$AGORA_AGY_BIN" in
+  /*) ;;
+  */*) AGORA_AGY_BIN="$PWD/$AGORA_AGY_BIN" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # _child_env_strip — the `env -u NAME` list that removes every AGORA_*
@@ -178,6 +192,75 @@ run_sanitized() {
 }
 
 # ---------------------------------------------------------------------------
+# _claude_version_gate — #2011 B1: the claude slot runs only on a Claude Code
+# CLI at or above AGORA_CLAUDE_MIN_VERSION. Checked on the binary that is
+# actually executed ("$AGORA_CLAUDE_BIN" --version, under run_sanitized), not
+# on whatever `claude` a shell would find. Same code as reviewers.sh (this
+# directory's scripts do not import one another).
+#
+# Why 2.1.305: `--tools` applies to built-in tools registered after launch only
+# from CC 2.1.295, and 2.1.304 failed every request in gateway environments
+# when ToolSearch was left out of `--tools` (fixed in 2.1.305; guide 15). Since
+# 2.1.333 some `--tools` lists given as several values stop the launch;
+# `--tools ""` is one value.
+#
+# The first output line must start with <major>.<minor>.<patch> (1-9 digits
+# each, then a non-digit or the end), and the command must exit 0. Anything
+# else — no output, a non-zero exit, a timeout, text before the version — is
+# "cannot read a version" and the slot is refused (fail closed). The raw
+# output is never printed: it is the output of an operator-chosen binary.
+#
+# The three numbers compared come from AGORA_CLAUDE_MIN_VERSION, so moving the
+# floor is a one-line change. A prerelease of the floor itself (`2.1.305-beta`:
+# a `-` right after the triple) sorts below the floor in semver order and is
+# refused; a prerelease of a later version (`2.1.306-beta`) is accepted.
+# `--version` runs under its own short timeout (AGORA_CLAUDE_VERSION_TIMEOUT_SECS,
+# 10 s), not AGORA_TIMEOUT_SECS: a CLI whose --version hangs is refused after
+# 10 s (rc=124 in the refusal line) instead of after the full model-call
+# timeout.
+#
+# Returns 0 when the slot may run; 69 (EX_UNAVAILABLE) with one stderr line
+# otherwise. run_judge handles 69 like any failed slot and advances the
+# rotation.
+# ---------------------------------------------------------------------------
+AGORA_CLAUDE_MIN_VERSION='2.1.305'
+AGORA_CLAUDE_VERSION_TIMEOUT_SECS=10
+_claude_version_gate() {
+  local out='' line='' rc=0 suffix='' i=0 order=0
+  local re='^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})([^0-9]|$)'
+  local have=() floor=()
+  out=$(run_sanitized "$AGORA_CLAUDE_VERSION_TIMEOUT_SECS" "$AGORA_CLAUDE_BIN" --version 2>/dev/null) || rc=$?
+  line="${out%%$'\n'*}"
+  if [ "$rc" -ne 0 ] || ! [[ "$line" =~ $re ]]; then
+    printf '[agora] claude: cannot read a version from the claude CLI (AGORA_CLAUDE_BIN --version, rc=%s); refusing the claude slot (needs %s or later)\n' \
+      "$rc" "$AGORA_CLAUDE_MIN_VERSION" >&2
+    return 69
+  fi
+  have=("$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))")
+  suffix="${BASH_REMATCH[4]}"
+  if ! [[ "$AGORA_CLAUDE_MIN_VERSION" =~ $re ]]; then
+    printf '[agora] claude: internal error: AGORA_CLAUDE_MIN_VERSION is not <major>.<minor>.<patch>; refusing the claude slot\n' >&2
+    return 69
+  fi
+  floor=("$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))")
+  for i in 0 1 2; do
+    if [ "${have[$i]}" -gt "${floor[$i]}" ]; then order=1; break; fi
+    if [ "${have[$i]}" -lt "${floor[$i]}" ]; then order=-1; break; fi
+  done
+  if [ "$order" -gt 0 ] || { [ "$order" -eq 0 ] && [ "$suffix" != '-' ]; }; then
+    return 0
+  fi
+  if [ "$order" -eq 0 ]; then
+    printf '[agora] claude: CLI version %s.%s.%s with a prerelease suffix is below %s; refusing the claude slot (--tools "" needs %s or later)\n' \
+      "${have[0]}" "${have[1]}" "${have[2]}" "$AGORA_CLAUDE_MIN_VERSION" "$AGORA_CLAUDE_MIN_VERSION" >&2
+  else
+    printf '[agora] claude: CLI version %s.%s.%s is below %s; refusing the claude slot (--tools "" needs %s or later)\n' \
+      "${have[0]}" "${have[1]}" "${have[2]}" "$AGORA_CLAUDE_MIN_VERSION" "$AGORA_CLAUDE_MIN_VERSION" >&2
+  fi
+  return 69
+}
+
+# ---------------------------------------------------------------------------
 # invoke_judge <model_id> <prompt> — dispatches to the vendor-specific CLI
 # argument shape, applying run_sanitized uniformly so the judge runs under
 # both the timeout and the env strip. argv carries only the prompt string
@@ -189,11 +272,16 @@ run_sanitized() {
 # (--anon-file, turned into argv above), and a bypass flag would let the
 # judge CLI touch the filesystem without prompting — what this skill's
 # sealing exists to deny (the sealed mapping directory holds the
-# label-to-vendor record the judge must never read). Not measured for claude;
-# false for agy: agy in its headless default mode reads, writes and runs shell
+# label-to-vendor record the judge must never read). For claude the reason is
+# now moot: since #2011 B1 the claude judge runs with `--tools ""
+# --strict-mcp-config`, and the B1 probe (CC 2.1.333, stream-json system/init
+# event) listed tools [] and mcp_servers [], so it has no file-reading tool.
+# False for agy: agy in its headless default mode reads, writes and runs shell
 # commands with no flag at all (#1985), so agy slots run only when opted in
-# (AGORA_AGY_ENABLE=1, see _agy_enabled). reviewers.sh now passes agy no
-# bypass flag either; its claude --enable-auto-mode stays (follow-up #2011).
+# (AGORA_AGY_ENABLE=1, see _agy_enabled). reviewers.sh passes agy no bypass
+# flag either, and since #2011 B1 neither script passes claude
+# --enable-auto-mode: both claude calls run with `--tools ""
+# --strict-mcp-config` behind _claude_version_gate.
 # Reviewers need no filesystem access: attachments are inlined into their
 # prompt (agora.sh build_reviewer_prompt).
 #
@@ -220,8 +308,13 @@ invoke_judge() {
   local cli="${model_id%%:*}" model="${model_id#*:}"
   case "$cli" in
     claude)
+      # #2011 B1: no tools and no MCP servers, same argv shape as the claude
+      # reviewer (reviewers.sh invoke_vendor). The prompt stays positional;
+      # another option follows `--tools ""` so the prompt is never read as a
+      # tool list. A refused version gate (69) is a failed slot.
+      _claude_version_gate || return $?
       run_sanitized "$AGORA_TIMEOUT_SECS" "$AGORA_CLAUDE_BIN" \
-        -p --model "$model" "$prompt"
+        -p --model "$model" --tools "" --strict-mcp-config "$prompt"
       ;;
     agy)
       # #1985: the prompt is the value of -p (it used to trail a bare -p and
@@ -330,6 +423,19 @@ _invoke_agy() (
   local cwd='' schema_copy='' out='' name='' body='' rc=0 clean=0
   local child_env=()
 
+  # Review r1 Low 5: env(1) reads a leading NAME=VALUE word as an assignment,
+  # so a resolved AGORA_AGY_BIN that contains `=` (a caller cwd such as `a=b`,
+  # or such an absolute path) made env exec the next argument (`--model`)
+  # instead of agy. Refused before anything is created: rc 69, handled like a
+  # CLI that is not installed (reviewer: retry, then missing; judge: slot
+  # failure).
+  case "$AGORA_AGY_BIN" in
+    *=*)
+      printf '[agora] agy: AGORA_AGY_BIN resolves to a path that contains "=" (env would read it as a variable assignment); not starting agy\n' >&2
+      return 69
+      ;;
+  esac
+
   cwd=$(mktemp -d "${TMPDIR:-/tmp}/agora-agy.XXXXXX") || {
     printf '[agora] agy: cannot create the per-attempt working directory; not starting agy\n' >&2
     return 70
@@ -408,12 +514,40 @@ _invoke_agy() (
 # stderr into this script's diagnostic output instead of discarding it, so
 # the actual cause (auth, rate-limit, model deprecation, timeout) is
 # debuggable.
+#
+# #2011 F1: the tail is judge CLI output, so it is printed through
+# AGORA_JQ_TAIL, never raw. `jq -R` reads each line as a string (invalid UTF-8
+# bytes become U+FFFD), cuts it to 500 characters (marked " [cut]"), and
+# writes these characters as \uXXXX: C0 controls except the tab, DEL, C1
+# controls (U+0080-U+009F), U+00AD, U+061C, U+180E, U+200B, U+200E, U+200F,
+# U+2028, U+2029, the bidi embeddings/overrides (U+202A-U+202E), U+2060, the
+# bidi isolates (U+2066-U+2069), U+FEFF and U+FFF9-U+FFFB. U+200C/U+200D are
+# kept (joiners in ordinary text), and so are the variation selectors
+# (U+FE00-U+FE0F) and tag characters (U+E0000-U+E007F): emoji sequences use
+# them. If jq fails, one fixed line is printed instead of any of the tail.
+# Same definition as reviewers.sh.
 # ---------------------------------------------------------------------------
+AGORA_JQ_TAIL='
+  def hex4: ("0123456789abcdef") as $h
+    | [(. / 4096 | floor) % 16, (. / 256 | floor) % 16, (. / 16 | floor) % 16, . % 16]
+    | map($h[.:. + 1]) | join("");
+  def tail_bad: (. < 32 and . != 9) or (. >= 127 and . <= 159) or . == 173
+    or . == 1564 or . == 6158 or . == 8203 or . == 8206 or . == 8207
+    or (. >= 8232 and . <= 8238) or . == 8288 or (. >= 8294 and . <= 8297)
+    or . == 65279 or (. >= 65529 and . <= 65531);
+  def tail_line($n):
+    (if length > $n then [.[0:$n], " [cut]"] else [., ""] end) as [$s, $mark]
+    | ($s | explode | map(if tail_bad then "\\u" + hex4 else ([.] | implode) end) | join(""))
+      + $mark;
+  tail_line(500)
+'
 _emit_judge_stderr_tail() {
-  local model_id="$1" err_file="$2"
+  local model_id="$1" err_file="$2" shown=''
   if [ -s "$err_file" ]; then
     printf '[agora] judge %s stderr (last 20 lines):\n' "$model_id" >&2
-    tail -n 20 "$err_file" >&2
+    shown=$(tail -n 20 "$err_file" | jq -R -r "$AGORA_JQ_TAIL" 2>/dev/null) \
+      || shown='[agora] (stderr tail not shown: it could not be made printable; the per-attempt log is kept)'
+    printf '%s\n' "$shown" >&2
   fi
 }
 
@@ -473,10 +607,15 @@ _emit_judge_stderr_tail() {
 # Every rejected value that is echoed to stderr (top-level enum, nested
 # type/enum messages) and every stripped key name is escaped by the `esc`
 # definition in _JQ_ESC: jq `tojson` escapes C0 controls and DEL, and `esc`
-# additionally writes C1 controls (U+0080-U+009F) and the bidi controls
-# (U+202A-U+202E, U+2066-U+2069) as \uXXXX, after cutting the value to a
-# fixed length. agora.sh holds the same character set in AGORA_JQ_CLEAN, where
-# those characters are removed instead of escaped, for the gate and report.
+# additionally writes C1 controls (U+0080-U+009F), U+00AD, U+061C, U+180E,
+# U+200B, U+200E, U+200F, U+2028, U+2029, the bidi controls (U+202A-U+202E,
+# U+2066-U+2069), U+2060, U+FEFF and U+FFF9-U+FFFB as \uXXXX (#2011 F2 and
+# review r1 Low 3; `tojson` leaves all of these as they are), after cutting
+# the value to a fixed length. U+200C/U+200D, the variation selectors
+# (U+FE00-U+FE0F) and the tag characters (U+E0000-U+E007F) are kept: ordinary
+# text and emoji sequences use them. agora.sh
+# holds the same character set in AGORA_JQ_CLEAN, where those characters are
+# removed instead of escaped, for the gate and report.
 #
 # Prints every rejection reason to stderr; returns 0 only when the output is
 # exactly one JSON document, every required field is present (and non-null),
@@ -492,7 +631,10 @@ _JQ_ESC='
   def esc($n):
     (if type == "string" then .[0:$n] | tojson | .[1:-1] else (tojson | .[0:$n]) end)
     | explode
-    | map(if (. >= 128 and . <= 159) or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297)
+    | map(if (. >= 128 and . <= 159) or . == 173 or . == 1564 or . == 6158
+             or . == 8203 or . == 8206 or . == 8207 or (. >= 8232 and . <= 8238)
+             or . == 8288 or (. >= 8294 and . <= 8297) or . == 65279
+             or (. >= 65529 and . <= 65531)
           then "\\u" + hex4 else ([.] | implode) end)
     | join("");
   def qesc($n): if type == "string" then "\"" + esc($n) + "\"" else esc($n) end;

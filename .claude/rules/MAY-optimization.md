@@ -58,7 +58,10 @@ zsh 내장 `echo`는 이스케이프를 확장합니다(#1625) — JSON 문자�
 > **zsh 내장 `echo`는 이스케이프를 확장한다 (#1625)**: zsh(이 저장소 Bash 도구 실행 셸)의 내장 `echo`는 `\n` 등 백슬래시 이스케이프를 기본 확장하므로, JSON 문자열을 파이프에 실을 때 `echo "$var"`를 쓰면 valid JSON을 스스로 깨뜨려 하류 파서 오진을 유발한다(v1.1.53 세션 훅 오진의 실제 원인). JSON/구조화 문자열 전달은 `printf '%s' "$var"`를 표준으로 한다.
 -->
 
-zsh 단어분할(#1683 #5): 미인용 `$var`는 분할되지 않으니 `${=var}`·배열·`read -r a b c <<< "$line"`을 쓰고, 즉석 순회는 `xargs`·배열·`bash -c`, 띄운 프로세스는 `pgrep -f <패턴> | wc -l`로 잔여 0을 확인합니다. `zsh -c`·CC 2.1.328 미만 Bash 도구에서 `=`로 시작하는 단어(`===A`)는 `=cmd` 확장입니다("`==A not found`" 2026-11-14 세션 관측).
+zsh 단어분할(#1683 #5): 미인용 `$var`는 분할되지 않으니 `${=var}`·배열·`read -r a b c <<< "$line"`을 쓰고, 즉석 순회는 `xargs`·배열·`bash -c`, 띄운 프로세스는 `pgrep -f <패턴> | wc -l`로 잔여 0을 확인합니다. `zsh -c`·CC 2.1.328 미만 Bash 도구에서 `=`로 시작하는 단어(`===A`)는 `=cmd` 확장입니다("`==A not found`" 2026-11-14 세션 관측). `${x:+--label "$x"}`도 한 단어로 남으니 배열을 쓰고, `Q=<(…)`는 대입 직후 fd가 닫히니 파일이나 파이프로 넘깁니다(#1984 #5).
+<!-- DETAIL: zsh conditional-option expansion and process-substitution assignment (Origin: #1984 #5, v2.0.32)
+Two further variants of the zsh no-splitting family above. (a) `cmd ${x:+--label "$x"}` is the bash idiom for "pass the option only when x is set"; zsh does not split the result, so the command receives one argument `--label value` instead of two and rejects or misreads it. Build an array instead: `args=(); [ -n "$x" ] && args+=(--label "$x"); cmd "${args[@]}"`. (b) `Q=<(cmd)` stores a `/dev/fd/N` path, but the descriptor belongs to the assignment and is closed as soon as it completes, so a later `reader "$Q"` reads nothing or fails. Write the output to a file (`mktemp`) or pipe it straight into the reader. Reported in #1984 #5 (first variant and the "second variant", r1 M3); the exact zsh error text is not reproduced here.
+-->
 <!-- DETAIL: zsh word splitting (line 43) original wording
 zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할이 필요하면 `${=var}`나 배열을, 여러 필드는 `read -r a b c <<< "$line"`을 사용합니다. 즉석 순회는 `xargs`·배열·`bash -c`로 쓰고, 프로세스를 띄운 스크립트는 정리 직후 `pgrep -f <패턴> | wc -l`로 잔여 개수를 출력해 0이 아니면 즉시 조치합니다.
 -->
@@ -103,7 +106,10 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 > **`readdir` 순서는 플랫폼·런타임 의존이며 정렬되지 않는다 (#1599)**: 디렉토리 열거 결과는 **정렬순도 생성순도 아니다**. bun의 `readdir`는 APFS에서 파일시스템의 이름 해시 순서를 그대로 반환하며 node의 `readdirSync`와도 다른 순서를 낸다 — 같은 코드가 런타임·파일시스템·항목 이름에 따라 다른 순서를 낸다. 따라서 "첫 항목"·"마지막 항목"으로 대상을 고르지 말고 **정렬 키를 명시**(`.sort()`, mtime 기준 정렬)하거나 **필터로 유일성을 보장**한다. 함께: 열거 결과의 모든 항목이 디렉토리라고 가정하지 말고 `withFileTypes: true` + `isDirectory()`로 판별한다 — 관측 파일·`.DS_Store` 등이 섞이면 "첫 항목"이 디렉토리가 아닐 수 있다. **테스트에서의 파급**: 대상 디렉토리명이 `date -u +%Y-%m-%d`처럼 날짜에서 파생되면 이름이 바뀌는 날 해시 순서가 뒤집혀 **clean clone 첫 실행부터 달력 날짜의 절반에서 실패**한다(실측: 8/15 통과, 8/16~17 실패). 위 `ls | tail` 시계열 오판(#1417)의 **API 각도 변형**이다 — 도구가 순서를 보장한다는 미확인 전제에서 결과를 해석한 같은 계열. Origin: #1599 (agora 테스트 `findSessionDir`가 출력 루트를 readdir 후 전 항목을 디렉토리로 가정; 코드 조치는 `withFileTypes:true` + `isDirectory()` 필터 + 관측 파일 분리로 완료). Cross-ref: R005 「계수/매칭 방법 확인」(도구 기본 동작 미확인), R023(Conditional-Output Verification).
 -->
 
-파이프 뒤 `$?`(#1492, zsh 변형 #1540): 검증은 단독 실행하고, 불가피하면 bash `${PIPESTATUS[0]}` / zsh `$pipestatus[1]`을 씁니다.
+파이프 뒤 `$?`(#1492, zsh 변형 #1540): 검증은 단독 실행하고, 불가피하면 bash `${PIPESTATUS[0]}` / zsh `$pipestatus[1]`을 씁니다. 백그라운드 watch 래퍼는 종료코드를 출력한 뒤 `exit $rc`로 전파합니다(auto-dev.yaml, #1997 P5).
+<!-- DETAIL: background watch wrapper cross-ref (Origin: #1997 P5, v2.0.32)
+A command started in the background (e.g. `gh run watch`) is read later from its output file, and a wrapper that ends with `echo` reports exit 0 even when the watch failed (#1997 #8). The wrapper form `rc=$?; echo watch_rc=$rc; exit $rc` is wired in the auto-dev.yaml pipeline (4 copies); this line only points to it.
+-->
 <!-- DETAIL: pipe exit code (line 73) original wording
 파이프 뒤 `$?`는 마지막 명령의 종료코드입니다(#1492, zsh 변형 #1540) — 검증 스크립트는 단독 실행하고, 부득이 파이프를 쓸 때는 셸을 확인한 뒤 문법(bash `${PIPESTATUS[0]}` / zsh `$pipestatus[1]`)을 구분합니다.
 -->

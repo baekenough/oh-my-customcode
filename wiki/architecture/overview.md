@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -20,7 +20,7 @@ oh-my-customcode is a meta-layer for Claude Code that structures AI agent behavi
 
 ## Overview
 
-The system contains **50 agents**, **114 skills**, **23 rules**, and **56 guides** organized across four directories under `.claude/` and `guides/`. Every component has a single clear responsibility, and interactions between them are governed by explicit delegation rules.
+The system contains **50 agents**, **115 skills**, **23 rules**, and **56 guides** organized across four directories under `.claude/` and `guides/`. Every component has a single clear responsibility, and interactions between them are governed by explicit delegation rules.
 
 The core philosophy is the **compilation metaphor**: skills are source code, agents are build artifacts, rules are the compiler spec, routing skills are the linker, and guides are the standard library. This isn't merely decorative — it drives every architectural decision about where knowledge lives and how components evolve.
 
@@ -29,7 +29,7 @@ The core philosophy is the **compilation metaphor**: skills are source code, age
 | Layer | Contents | Purpose |
 |-------|----------|---------|
 | **Rules** (`.claude/rules/`) | 23 files, IDs through R023 | Behavioral constraints and enforcement policy |
-| **Skills** (`.claude/skills/`) | 114 skill definitions | Reusable, composable instructions |
+| **Skills** (`.claude/skills/`) | 115 skill definitions | Reusable, composable instructions |
 | **Agents** (`.claude/agents/`) | 50 specialist definitions | Skills composed into executable experts |
 
 Supporting this structure are `guides/` (56 reference topic directories) and `.claude/hooks/` (enforcement scripts).
@@ -53,7 +53,7 @@ The main Claude Code conversation acts as the **sole orchestrator**. It uses fou
 ```
 .claude/
 ├── agents/          # 50 agent definitions
-├── skills/          # 114 skill directories (each with SKILL.md)
+├── skills/          # 115 skill directories (each with SKILL.md)
 ├── rules/           # R000-R023 rule files
 ├── hooks/           # PreToolUse/PostToolUse enforcement scripts
 ├── contexts/        # Context files (ecomode, L2 event packs: delegation, commit-release)
@@ -75,4 +75,4 @@ guides/              # 56 reference topic directories
 - `.claude/rules/MUST-orchestrator-coordination.md` — R010 delegation model
 - Count resync 2026-08-05: "57 guides" corrected to "56 guides" (measured: `find guides -mindepth 1 -maxdepth 1 -type d` = 56 topic directories) and the File System Map's "R000-R021 rule files" comment corrected to "R000-R023" (measured highest rule ID). Other counts in this page (agent/skill/guide figures inside the Three-Layer Structure table and File System Map, e.g. "47 specialist definitions", "103 workflow definitions", "36 reference documents", "33 reference topic directories") were left untouched — out of scope for this pass, not re-verified here. This paragraph records that earlier limited update; the current counts above are resynchronized on 2026-10-06.
 
-- Current file inventory on 2026-10-06: 50 agent definitions, 114 SKILL.md files, 23 rule files, and 56 direct guide topic directories. Highest rule ID R023 does not imply every number from R000 through R023 is present.
+- Current file inventory on 2026-12-02: 50 agent definitions, 115 SKILL.md files, 23 rule files, and 56 direct guide topic directories. Highest rule ID R023 does not imply every number from R000 through R023 is present.

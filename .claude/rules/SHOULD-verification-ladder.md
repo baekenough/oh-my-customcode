@@ -161,7 +161,11 @@ Fable 5 실행 에이전트/스킬은 지시(instruction) 장문화가 오히려
 
 ### 문구 작성·정정
 
-새 주석/JSDoc/문서 문구의 작성·정정 시(#1816 H1): 사실 절마다 코드 앵커 또는 관측 출력을 대응표에 기록하고 독립 문구 검토로 대응을 확인합니다. lint·typecheck·테스트 통과만으로 사실 정확성을 확정하지 않습니다.
+새 주석/JSDoc/문서 문구의 작성·정정 시(#1816 H1): 사실 절마다 코드 앵커 또는 관측 출력을 대응표에 기록하고 독립 문구 검토로 대응을 확인합니다. lint·typecheck·테스트 통과만으로 사실 정확성을 확정하지 않습니다. 과거 서사를 정정할 때는 그 서사가 가리키는 SHA에 고정한 채 고치고, 현재 상태를 말하는 문장에는 측정 명령과 측정 SHA를 함께 적습니다(#2017 #5). 보증 범위를 말하는 문장("X를 막는다" 류)은 그것을 강제하는 코드 줄과 적대적 입력 1건의 결과를 인용합니다(#2017 #6).
+
+<!-- DETAIL: 과거 서사 SHA 고정 / 보증 범위 근거 (Origin: #2017 #5·#6, v2.0.32)
+#5: A sentence that narrates what was true at an older commit is historical; correcting it against HEAD rewrites history and makes the anchor lie. Keep the old SHA and fix the claim as of that SHA; a sentence about the current state is a separate sentence carrying its measuring command and the SHA it was measured at, so the next reader can re-run it. #6: "guarantees / blocks / never" wording is the most expensive kind of wrong, because readers stop checking. Such a sentence names the code line that enforces it (as a 「heading」 or unique string anchor, not a line number) and quotes one adversarial input and its observed result; without both it is written as intent, not guarantee.
+-->
 
 <!-- DETAIL: 문구 작성·정정, original wording
 ### 문구 작성·정정

@@ -1,7 +1,7 @@
 ---
 title: NPM Audit
 type: skill
-updated: 2026-04-12
+updated: 2026-12-02
 sources:
   - .claude/skills/npm-audit/SKILL.md
 related:
@@ -16,7 +16,7 @@ Audit npm dependencies for security vulnerabilities and outdated packages.
 
 ## Overview
 
-Runs `npm audit` and `npm outdated`, analyzes results, and presents actionable remediation steps. Categorizes findings by severity (critical/high/moderate/low), identifies direct vs. transitive vulnerabilities, and suggests upgrade paths. Integrates with `cve-triage` for detailed CVE analysis of critical findings. Used by `tool-npm-expert`.
+Runs `npm audit` and `npm outdated`, analyzes results, and presents actionable remediation steps. Categorizes findings by severity (critical/high/moderate/low), identifies direct vs. transitive vulnerabilities, and suggests upgrade paths. Integrates with `cve-triage` for detailed CVE analysis of critical findings.
 
 ## Key Details
 
@@ -27,7 +27,7 @@ Runs `npm audit` and `npm outdated`, analyzes results, and presents actionable r
 
 ## Relationships
 
-- **Used by agents**: [[tool-npm-expert]]
+- **Used by agents**: none declared — `.claude/agents/tool-npm-expert.md` has no `skills:` frontmatter and the skill source names no agent; [[tool-npm-expert]] covers the same Publish/Version/Audit modes separately
 - **Related skills**: [[cve-triage]], [[npm-publish]], [[npm-version]]
 - **See also**: [[R001]]
 

@@ -1,7 +1,7 @@
 ---
 title: "Hook Data Flow Guide"
 type: guide
-updated: 2026-11-10
+updated: 2026-12-02
 sources:
   - guides/hook-data-flow/README.md
 related:
@@ -28,6 +28,7 @@ Documents the three-script pipeline introduced in v0.78.0: `agent-start-recorder
 - Hook commands are anchored to the project root: `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/<name>.sh"` — Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and the `:-.` fallback keeps relative-path behavior when it is unset
 - `hooks.json` is the source; the tracked `settings.json` hooks blocks are generated from it by `bun run sync:hooks` (also run at the end of `bun run build`) and must never be hand-edited
 - Integration with R009 Adaptive Parallel Splitting rule
+- State-file hardening (v2.0.32, #2009): `agent-start-recorder.sh` appends to `/tmp/.claude-agent-starts-$PPID` only when it is a regular, non-symlink file the user owns with link count 1, creates a missing file with `ln` from its own `mktemp` name, and trims the ring buffer through a per-instance `mktemp` sibling plus `mv -f`. `auto-continue-guard.sh` validates the counter text (digits only, at most 9) before any arithmetic and writes it atomically. Each script accepts a test-only path override (`OMCUSTOM_AGENT_STARTS_FILE`, `OMCUSTOM_LOOP_COUNT_FILE`, `OMCUSTOM_CONTEXT_BUDGET_FILE`). The source guide README is unchanged; these notes come from the hook scripts and `.claude/hooks/PARALLEL-GROUPS.md`.
 
 ## Relationships
 

@@ -16,12 +16,14 @@ paths:
 
 ## Core Rule
 
-After modifying agents/skills/guides: full verification before commit AND push — never ask to commit/push before `mgr-sauron:watch` passes.<!-- DETAIL: Core Rule paragraph, original wording
+After modifying agents/skills/guides (scope: 「When Required」): full verification before commit — never ask to commit before `mgr-sauron:watch` passes.<!-- DETAIL: Core Rule paragraph, original wording
 After modifying agents, skills, or guides: run full verification before committing AND pushing. Never ask to commit/push before `mgr-sauron:watch` passes.
 -->
 
-Every push requires: `mgr-sauron:watch` pass first.<!-- DETAIL: Core Rule 2nd line, original wording
+Every `git push` (incl. a new branch's first push and tag pushes), whatever it changes, needs a full `mgr-sauron:watch` PASS run on the clean committed tree right before it, whose verdict `HEAD:` equals the HEAD being pushed; otherwise re-run the watch. Range or partial checks never substitute.<!-- DETAIL: Core Rule 2nd line, original wording
 Every `git push` requires: `mgr-sauron:watch` → all pass → `git push`
+--><!-- DETAIL: push gate rationale (Origin: #1993, user decision U1′, v2.0.32)
+The commit gate (full watch before structural commits, path scope in 「When Required」) is unchanged. The push gate is separate and path-independent: the watch runs on the committed tree after the last commit (in auto-dev: after the bump commit), records `HEAD: <git rev-parse HEAD>` taken after any sauron-watch 「Phase 3: Fix Issues」 auto-fix plus `Tree: clean` (`git status --porcelain --untracked-files=no` empty), and the push delegation carries that verdict file path with its `HEAD:`, `Tree: clean` and `Verdict: PASS` lines. If sauron-watch 「Phase 3: Fix Issues」 modified files, commit them first and re-run the watch. No bump-only exception, no diff hash, no version-line check. Before v2.0.32 a commit-gate PASS was read as also covering the first push; any commit made after that PASS (bump, CI fix) then reached the remote unverified. Cost accepted: one extra sauron run per release. The #1760 re-run skip in 「Post-Gate Scope-Expansion Re-Run」 applies to the commit gate only and never substitutes for this push-gate evidence.
 -->
 
 ## Verification Phases
@@ -40,18 +42,18 @@ Also run: mgr-claude-code-bible:verify (official spec compliance)
 | 3 | Philosophy: R006 separation, R009 parallel, R010 delegation, R007/R008 identification |
 -->
 
-**Phase 3** (위키 동기화): 누락 → `/omcustom:wiki`, stale → `/omcustom:wiki ingest <path>`, 깨진 참조 → `/omcustom:wiki lint`, index.md 개수 일치. CI(`.github/workflows/wiki-sync.yml`)도 강제합니다.<!-- DETAIL: Phase 3 table rows, original wording
+**Phase 3** (위키 동기화): 누락 → `/omcustom:wiki`, stale → `/omcustom:wiki ingest <path>`, 깨진 참조 → `/omcustom:wiki lint`, index.yaml 개수 일치. CI(`.github/workflows/wiki-sync.yml`)도 강제합니다.<!-- DETAIL: Phase 3 table rows, original wording
 | Missing pages | Source entities without wiki pages → run `/omcustom:wiki` |
 | Stale pages | Source modification date newer than wiki `updated` field → run `/omcustom:wiki ingest <path>` |
 | Broken cross-refs | Wiki links pointing to non-existent pages → run `/omcustom:wiki lint` |
-| index.md accuracy | Wiki index page count matches actual page count |
+| index.yaml accuracy | Wiki index page count matches actual page count (wiki index is `wiki/index.yaml`, log is `wiki/log.jsonl`, #1972 P3) |
 --><!-- DETAIL: Wiki CI enforcement line, original wording
 Wiki verification is also enforced by CI (`.github/workflows/wiki-sync.yml`).
 -->
 
-**Phase 4-6**: 발견한 문제를 모두 수정 → mgr-gitnerd로 커밋 → sauron 통과 후에만 mgr-gitnerd로 푸시.
+**Phase 4-6**: 발견한 문제를 모두 수정 → mgr-gitnerd로 커밋 → push 직전 전체 sauron 통과(verdict `HEAD:` 일치) 후에만 mgr-gitnerd로 푸시.
 
-## Self-Check — 6-point commit check + 3-point push check. See full checklist via Read tool.<!-- DETAIL: Self-Check Before Commit and Push
+## Self-Check — 6-point commit check + 2-point push check. See full checklist via Read tool.<!-- DETAIL: Self-Check Before Commit and Push
 
 ```
 ╔══════════════════════════════════════════════════════════════════╗
@@ -70,9 +72,11 @@ Wiki verification is also enforced by CI (`.github/workflows/wiki-sync.yml`).
 ╔══════════════════════════════════════════════════════════════════╗
 ║  BEFORE PUSHING, ASK YOURSELF:                                   ║
 ║                                                                   ║
-║  1. Did mgr-sauron:watch complete successfully?                  ║
-║  2. Were all issues from sauron verification fixed?              ║
-║  3. Am I delegating to mgr-gitnerd for the push?                 ║
+║  1. Did a full `mgr-sauron:watch` PASS on the clean committed    ║
+║     tree right before this push, with verdict `HEAD:` ==         ║
+║     `git rev-parse HEAD` and `Tree: clean`? (any later change    ║
+║     → commit, then re-run)                                       ║
+║  2. Am I delegating to mgr-gitnerd for the push?                 ║
 ║                                                                   ║
 ║  If NO to any → wait until sauron verification passes            ║
 ║                                                                   ║
@@ -137,13 +141,15 @@ Origin: #1521 (찐빠 #2 — v1.1.32 skills 118→114 동기화에서 파일 열
 
 ## When Required
 
-Any change to: agents, skills, guides, routing patterns, rules, wiki pages.<!-- DETAIL: When Required line, original wording
+Any change to: agents, skills, guides, routing patterns, rules, wiki pages. This list is the commit-gate scope; the push gate does not depend on it.<!-- DETAIL: When Required line, original wording
 Any change to: agents, agent frontmatter, skills, guides, routing patterns, rules, wiki pages.
 -->
 
 ### auto-dev.yaml 압축 티어와의 양방향 참조 (Origin: #1650 C 부수)
 
-auto-dev.yaml은 모든 티어에서 커밋 전(첫 push 전) mgr-sauron:watch를 1회 실행하며 구조 표면이 없어도 생략하지 않습니다 — 한쪽을 바꾸면 같은 커밋에서 갱신(R016).<!-- DETAIL: auto-dev.yaml 압축 티어 paragraph, original wording
+auto-dev.yaml은 모든 티어에서 커밋 게이트 watch를 커밋 전 1회 실행하며(위치 불변) 구조 표면이 없어도 생략하지 않고, bump 커밋 뒤 별도 전체 watch로 push를 게이트합니다 — 한쪽을 바꾸면 같은 커밋에서 갱신(R016).<!-- DETAIL: push-gate wiring note (Origin: #1993, U1′, v2.0.32)
+Until v2.0.31 this sentence read "커밋 전(첫 push 전)", i.e. the commit-gate watch was taken to cover the first push. Under U1′ the commit-gate watch still runs once before the commit in every tier, and the release step of auto-dev.yaml runs a second full watch on the clean committed tree between the bump commit and the push (verdict `HEAD:` + `Tree: clean` + `Verdict: PASS`). The history paragraph below keeps its "따라서 첫 push 전에" wording as a record of v1.1.105.
+--><!-- DETAIL: auto-dev.yaml 압축 티어 paragraph, original wording
 이력 (v1.1.105, #1799 찐빠 #1): v1.1.58에서 `.claude/rules/**` 변경 시에만 mgr-sauron R017을 필수 실행하는 carve-out을 도입했으나, v1.1.105에서 docs-only·lite·standard 전 티어가 커밋 전, 따라서 첫 push 전에 mgr-sauron:watch 단일 목표 위임을 1회 실행하는 기준으로 바꾸었습니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 아래 원문은 v1.1.58 도입 당시의 서술입니다.
 이 소절은 R017 적용 범위 자체를 넓히지 않는다 — 위 범위 열거가 압축 파이프라인에서 어떻게 배선되는지를 기록한다. `.claude/skills/pipeline/workflows/auto-dev.yaml`의 compression-mode-eval은 docs-only 티어에서 deep-verify를 self-review로 대체하되, 변경 집합에 `.claude/rules/**`(또는 agents/skills frontmatter 등 구조 표면)가 포함되면 mgr-sauron R017 검증을 단일 목표 위임으로 **필수 실행**하는 carve-out을 둔다(v1.1.58 세션 — docs-only 티어였으나 sauron이 R002/R010 모순 advisory 1건을 포착). 이 절의 적용 조건과 그 carve-out은 같은 조건을 서로 가리킨다 — 한쪽을 바꾸면 다른 쪽도 같은 커밋에서 갱신한다(R016 Rule Wiring Check). 이전까지는 yaml → R017 단방향 인용만 있어 R017 쪽에서 carve-out의 존재를 알 수 없었다.
 -->
@@ -270,7 +276,7 @@ Origin: #1584 #1 (v1.1.46 세션) — 이슈 생성(8/11~14)과 작업(8/15) 사
 
 ## Post-Gate Scope-Expansion Re-Run (Origin: #1433 #2)
 
-R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집), 커밋 전 게이트를 **최종 상태에서 재실행**합니다. **경계 (#1760)**: 같은 파일 내 리뷰 정정은 결정론 검사 5종(lint·typecheck·verify-template-sync·validate-docs·전체 `bun test`) 최종 재통과 + 게이트 판정 PASS일 때만 sauron 재실행을 생략하고 그 사실을 기록합니다. FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다. 새 파일·구조 표면도 재실행합니다.<!-- DETAIL: Post-Gate Scope-Expansion Re-Run intro, original wording
+R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집), 커밋 전 게이트를 **최종 상태에서 재실행**합니다. **경계 (#1760) (commit gate only)**: 같은 파일 내 리뷰 정정은 결정론 검사 5종(lint·typecheck·verify-template-sync·validate-docs·전체 `bun test`) 최종 재통과 + 게이트 판정 PASS일 때만 sauron 재실행을 생략하고 그 사실을 기록합니다. FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다. 새 파일·구조 표면도 재실행합니다. 이 생략은 push 게이트(Core Rule)를 대체하지 않습니다.<!-- DETAIL: Post-Gate Scope-Expansion Re-Run intro, original wording
 R017 게이트(mgr-sauron) 통과 선언 후 신규 결함 발견 등으로 스코프가 확장되면(추가 파일 편집), 커밋 전 게이트를 **최종 상태에서 재실행**한다. 게이트 통과 시점 이후의 변경은 형식적으로 미검증이므로, 확장분 미검증 커밋은 R017이 최종 산출물을 커버하지 못하게 만든다.
 -->
 
@@ -294,7 +300,7 @@ Origin: #1584 #4 (v1.1.45 세션) — R021 자기 서술 staleness 반영을 R01
 
 ## Quick Verification Commands — agent/skill/guide/wiki counts via ls/find/wc. See commands via Read tool.<!-- DETAIL: Quick Verification Commands
 
-Key checks: agent count (`ls .claude/agents/*.md | wc -l`), skill count (`find .claude/skills -name "SKILL.md" | wc -l`), guide count (`find guides -mindepth 1 -maxdepth 1 -type d | wc -l`), wiki page count (`find wiki -name "*.md" ! -name "index.md" ! -name "log.md" | wc -l`).
+Key checks: agent count (`ls .claude/agents/*.md | wc -l`), skill count (`find .claude/skills -name "SKILL.md" | wc -l`), guide count (`find guides -mindepth 1 -maxdepth 1 -type d | wc -l`), wiki page count (`find wiki -name "*.md" | wc -l` — the wiki index is `wiki/index.yaml` and the log is `wiki/log.jsonl`, neither matches `*.md`).
 
 Full verification bash scripts:
 ```bash

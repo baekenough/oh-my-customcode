@@ -789,14 +789,43 @@ entry=$(jq -cn \
   --arg readonly "$is_readonly" \
   '{timestamp: $ts, tool: $tool, path: $path, is_error: $err, error_hash: $hash, edit_hash: $ehash, preview: $preview, readonly: $readonly}')
 
-printf '%s\n' "$entry" >> "$HISTORY_FILE"
+# Append to a predictable state path (#2009 H1). Append only to a regular, non-symlink
+# file this user owns that has no other name (link count 1), so a planted symlink, hard link
+# (e.g. to a shell rc file), FIFO or directory is skipped silently and never opened.
+# A missing file is created with link(2) from our own mktemp name, which never opens or
+# follows a node planted in the meantime (a noclobber redirect opened a racing FIFO and hung;
+# review r2 measured 0 hangs for the ln form without the rm; the rm only unlinks our own temp
+# name and opens nothing). `|| true`: losing that race must not exit under set -e. The temp
+# name is removed before the check below, so the new file has link count 1. `ln -n` (BSD and
+# GNU coreutils): a symlink to a directory planted in that window is not followed (File exists).
+# A missing parent directory is reported and fails the hook as an unguarded append did (#1800).
+state_append() {
+  local t
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    t=$(mktemp "$1.XXXXXX" 2>/dev/null) && { ln -n "$t" "$1" 2>/dev/null || true; rm -f "$t"; }
+  fi
+  if [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && [ -n "$(find "$1" -prune -type f -links 1 2>/dev/null)" ]; then
+    printf '%s\n' "$2" >> "$1"
+  elif [ ! -d "$(dirname -- "$1")" ]; then
+    printf '%s: No such file or directory\n' "$1" >&2
+    return 1
+  fi
+}
 
-# Ring buffer: keep last 100 entries
+state_append "$HISTORY_FILE" "$entry"
+
+# Ring buffer: keep last 100 entries. Per-instance mktemp sibling + mv -f (#2009): a
+# shared fixed `.tmp` name let a concurrent instance rename it away first (mv: No such
+# file). An append racing the trim may be lost — acceptable for this advisory history.
 if [ -f "$HISTORY_FILE" ]; then
   line_count=$(wc -l < "$HISTORY_FILE")
   if [ "$line_count" -gt 100 ]; then
-    tail -100 "$HISTORY_FILE" > "${HISTORY_FILE}.tmp"
-    mv "${HISTORY_FILE}.tmp" "$HISTORY_FILE"
+    history_tmp=$(mktemp "${HISTORY_FILE}.XXXXXX" 2>/dev/null) || history_tmp=""
+    if [ -n "$history_tmp" ]; then
+      if ! { tail -100 "$HISTORY_FILE" > "$history_tmp" && mv -f "$history_tmp" "$HISTORY_FILE"; } 2>/dev/null; then
+        rm -f "$history_tmp" 2>/dev/null || true
+      fi
+    fi
   fi
 fi
 

@@ -1,7 +1,7 @@
 ---
 title: Skill Taxonomy
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/rules/MUST-agent-design.md
   - CLAUDE.md
@@ -15,7 +15,7 @@ related:
 
 # Skill Taxonomy
 
-114 skills are the "source code" of the system — reusable, composable instruction sets that agents reference. Skills are organized by scope (core/harness/package) and functional type (routing, best-practice, workflow, utility).
+115 skills are the "source code" of the system — reusable, composable instruction sets that agents reference. Skills are organized by scope (core/harness/package) and functional type (routing, best-practice, workflow, utility).
 
 ## Overview
 
@@ -27,10 +27,10 @@ Skills live at `.claude/skills/{name}/SKILL.md`. They define HOW to perform task
 |----------------|-------|---------|--------------------|----------------|
 | `core` | 82 | Universal development tools | Yes | `dev-review`, `research`, `deep-plan` |
 | `harness` | 25 | Agent/skill/rule maintenance | Yes | `sauron-watch`, `create-agent`, `audit-agents` |
-| `package` | 6 | Package-specific workflows | No | `npm-publish`, `npm-version`, `npm-audit` |
+| `package` | 7 | Package-specific workflows | No | `npm-publish`, `npm-version`, `npm-audit`, `archify-integration`, `stack-diagram-integration` |
 | Omitted | 1 | No declared scope | Not inferred from this inventory | `systematic-debugging` |
 
-The counts describe current SKILL.md frontmatters and sum to 114. The omitted field is recorded separately from explicit `core` declarations. R006 documents `core` as the omitted-field default; this inventory does not measure runtime deployment. The `core` and `harness` scopes form the documented deployed baseline. `package` skills are opt-in for specific project types.
+The counts describe current SKILL.md frontmatters and sum to 115. The omitted field is recorded separately from explicit `core` declarations. R006 documents `core` as the omitted-field default; this inventory does not measure runtime deployment. The `core` and `harness` scopes form the documented deployed baseline. `package` skills are opt-in for specific project types.
 
 ## Functional Types
 

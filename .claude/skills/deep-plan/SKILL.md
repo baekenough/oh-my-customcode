@@ -58,7 +58,11 @@ Research-only analysis produces findings based on assumptions about the codebase
 | Orchestrator only | Main conversation manages all phases (R010) |
 | Intent display | Show phase plan before execution (R015) |
 | Ecomode | Auto-activate for team result aggregation (R013) |
-| REVISE limit | Max 2 cycles before user escalation |
+| REVISE limit | Max 2 cycles before escalation (below) |
+
+**Cap escalation (#1997)**: at the REVISE limit the escalation options include scope reduction (drop the non-converging item from this plan, register it as a follow-up issue, continue), which is applied automatically when `unattended_mode` is true (`pipeline auto-dev` pre-triage Phase 0.6) and offered to the user otherwise. A "don't ask, follow the recommendation" instruction never waives this cap.
+
+**Forked execution (#2017)**: when this skill runs forked and cannot spawn its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step.
 
 ## Lightweight Mode (conditional)
 

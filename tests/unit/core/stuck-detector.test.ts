@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -236,6 +247,104 @@ describe('stuck-detector.sh', () => {
         expect(lines.every((line) => JSON.parse(line).path === '/src/isolated.ts')).toBe(true);
       }
       expect(existsSync(historyFilePath())).toBe(false);
+    });
+  });
+
+  // #2009 r1 H1: `>>` followed a symlink planted at the predictable history path, and the
+  // appended JSON (tool output preview) runs as shell code once a shell sources the target.
+  describe('history append refuses a planted symlink (#2009 r1 H1)', () => {
+    const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
+    const hostile = (marker: string) =>
+      JSON.stringify({
+        tool_name: 'Bash',
+        tool_input: { command: 'cat notes.txt' },
+        tool_output: { is_error: false, output: `hello $(touch ${marker}) world` },
+      });
+
+    it('does not write through a symlink to an rc file', async () => {
+      const victim = join(testRuntime, 'victim_rc');
+      writeFileSync(victim, VICTIM_TEXT);
+      symlinkSync(victim, historyFilePath());
+      const result = await runStuckDetector(hostile(join(testRuntime, 'PWNED')));
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(victim, 'utf-8')).toBe(VICTIM_TEXT);
+      expect(lstatSync(historyFilePath()).isSymbolicLink()).toBe(true);
+    });
+
+    it('does not append through a hard link to an rc file (#2009 r2 H1)', async () => {
+      const victim = join(testRuntime, 'victim_rc');
+      writeFileSync(victim, VICTIM_TEXT);
+      linkSync(victim, historyFilePath());
+      const result = await runStuckDetector(hostile(join(testRuntime, 'PWNED')));
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(victim, 'utf-8')).toBe(VICTIM_TEXT);
+    });
+
+    it('appends to a regular history file (positive control)', async () => {
+      writeFileSync(historyFilePath(), '');
+      const result = await runStuckDetector(hostile(join(testRuntime, 'PWNED')));
+      expect(result.exitCode).toBe(0);
+      const lines = (await readFile(historyFilePath(), 'utf-8')).trim().split('\n');
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]).path).toBe('cat notes.txt');
+    });
+  });
+
+  // #2009: the ring-buffer trim used a fixed `${HISTORY_FILE}.tmp`; a concurrent instance
+  // could rename it away first (`mv: ….tmp: No such file or directory`, exit 1).
+  describe('ring buffer trim uses a per-instance temp (#2009)', () => {
+    const seedEntry = (i: number): string =>
+      JSON.stringify({
+        timestamp: '2026-01-01T00:00:00Z',
+        tool: 'Read',
+        path: `/src/seed-${i}.ts`,
+        is_error: 'false',
+        error_hash: '',
+        edit_hash: '',
+        preview: '',
+        readonly: 'false',
+      });
+
+    const seed = (count: number): void => {
+      const lines = Array.from({ length: count }, (_, i) => seedEntry(i));
+      writeFileSync(historyFilePath(), `${lines.join('\n')}\n`);
+    };
+
+    /** Entries next to the history file other than the fixture subdirectories. */
+    const strayEntries = (): string[] =>
+      readdirSync(testRuntime).filter(
+        (name) => !['home', 'tmp', 'cache', 'history.jsonl'].includes(name)
+      );
+
+    it('trims to the last 100 entries and leaves no temp file', async () => {
+      seed(105);
+      const result = await runStuckDetector(
+        makeInput({ tool_name: 'Read', file_path: '/src/new-entry.ts' })
+      );
+      expect(result.exitCode).toBe(0);
+      const lines = (await readFile(historyFilePath(), 'utf-8')).trim().split('\n');
+      expect(lines).toHaveLength(100);
+      expect(JSON.parse(lines[99]).path).toBe('/src/new-entry.ts');
+      expect(JSON.parse(lines[0]).path).toBe('/src/seed-6.ts');
+      expect(strayEntries()).toEqual([]);
+    });
+
+    it('concurrent trims never fail on a vanished temp and keep every line valid', async () => {
+      seed(100);
+      const results = await Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          runStuckDetector(makeInput({ tool_name: 'Read', file_path: `/src/par-${i}.ts` }))
+        )
+      );
+      for (const result of results) {
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).not.toContain('No such file or directory');
+      }
+      const lines = (await readFile(historyFilePath(), 'utf-8')).trim().split('\n');
+      expect(lines.length).toBeGreaterThanOrEqual(100);
+      expect(lines.length).toBeLessThanOrEqual(112);
+      for (const line of lines) expect(typeof JSON.parse(line).path).toBe('string');
+      expect(strayEntries()).toEqual([]);
     });
   });
 
