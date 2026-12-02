@@ -47,7 +47,7 @@ Orchestrator
 │   ├── Reads source file
 │   ├── Creates/updates wiki page
 │   ├── Updates cross-references
-│   └── Updates index.md
+│   └── Updates index.yaml (and appends log.jsonl)
 └── Verifies via wiki lint
 ```
 --><!-- DETAIL: Integration
@@ -63,7 +63,7 @@ Orchestrator
 ## Self-Check — wiki pages updated, index refreshed, lint passed.<!-- DETAIL: Self-Check
 Before completing a session that modified agents/skills/rules/guides:
 1. Were wiki pages updated for all changes?
-2. Was index.md refreshed?
+2. Was index.yaml refreshed?
 3. Did wiki lint pass?
 
 If any NO → run `/omcustom:wiki ingest` for affected paths.

@@ -2,7 +2,7 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/skills/fsd/SKILL.md
 related:
@@ -58,7 +58,7 @@ Extracted from the manual pattern used in Session 114 (2026-06-09), which ran 2 
 Each FSD iteration:
 
 ```
-[FSD Entry]              → write marker /tmp/.claude-fsd-$PPID
+[FSD Entry]              → write marker /tmp/.claude-fsd-$PPID; run the R020 autonomous-mode inventory once, before the first action (workflows, recent runs, publish target, manual points, workflows this work will trigger; #1984)
 [FSD Iteration N]
 ├── /pipeline auto-dev     → one release (PR → merge → npm publish → milestone close)
 ├── /homework              → retrospective 찐빠 audit gate (pauses for user confirmation if needed)
@@ -135,7 +135,7 @@ FSD operates under full project rules without relaxation:
 | [R009](../rules/r009.md) | Independent subtasks within each iteration run in parallel |
 | [R010](../rules/r010.md) | All file modifications delegated to specialist subagents; mgr-gitnerd for git and PR merges |
 | [R015](../rules/r015.md) | User directive persistence — explicitly skipped PRs are not retried |
-| [R017](../rules/r017.md) | mgr-sauron must pass before any commit/push |
+| [R017](../rules/r017.md) | mgr-sauron must pass before structural commits and right before every push (#1993) |
 | [R020](../rules/r020.md) | Each release and PR merge verified via ground-truth checks before `[Done]` |
 | Cost-cap advisory | `CLAUDE_COST_CAP`-driven cost-cap advisory is a **notification, not a loop-stop signal** — when the gate surfaces it, FSD reports it and continues the loop rather than halting on it |
 
@@ -192,3 +192,4 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - Content-drift resync 2026-10-26 (v2.0.8): the expression's bare `/goal` is now described as Claude Code's built-in completion-condition command (CHANGELOG 2.1.139); the `omcustom:goal` skill (`/omcustom:goal`) is a separate planning workflow renamed in v0.130.0 and is not invoked by the expression. Completion verification is owned by R020 and this skill's own loop contract, so `[[goal]]` is no longer listed as a delegate; the inline-execution wording now reads `/goal`/`/loop` calls and "command/skill" overhead.
 - Content-drift resync 2026-11-10 (v2.0.22): documented the expected "[Merge Without Review]" classifier denial on PR merge delegation (stop, user runs `! gh pr merge <N> --merge`) and the user-runs-via-`!` choice in homework gate questions about unconfirmed shared directories.
 - Content-drift resync 2026-11-10 (v2.0.22, #1947): the unattended-mode marker is now removed with `[ -e ... ] && rm ...` (no `-f`, no `command rm` bypass of a safety wrapper) on every exit path; the diagram and the exit-path table were updated to match.
+- Content-drift resync 2026-12-02 (v2.0.32): the R017 row now reads "before structural commits and right before every push" (#1993), and the FSD entry step runs the R020 autonomous-mode inventory once per FSD run, not per iteration (#1984).

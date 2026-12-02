@@ -4,7 +4,7 @@
 
 ## 1. 시스템 개요
 
-oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 50개의 사전 구축된 서브에이전트, 114개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
+oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 50개의 사전 구축된 서브에이전트, 115개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
 
 npm 패키지명 `oh-my-customcode`, CLI: `omcustom`. 현재 버전은 `package.json` 참조.
 
@@ -81,7 +81,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | 시스템 | 4 | sys-memory-keeper, sys-naggy, wiki-curator, tracker-checkpoint |
 | **합계** | **50** | |
 
-### 3.3 스킬 카탈로그 (114개)
+### 3.3 스킬 카탈로그 (115개)
 
 **라우팅 스킬 (4개, context: fork, 캡 12)**
 
@@ -108,15 +108,15 @@ analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, de
 
 intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout
 
-**디자인 & 제품 스킬 (5개)**
+**디자인 & 제품 스킬 (6개)**
 
-design-shotgun, diagram-design, impeccable-design, product-strategy, grill-with-docs
+design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
 
 **합의 스킬 (1개)**
 
 | 스킬 | 설명 |
 |------|------|
-| agora | 익명 다중 라운드 합의 리뷰 — 설계·결정 주제를 3개 독립 벤더 CLI에 걸쳐 봉인된 A/B/C 라벨로 검토시키고, (`AGORA_AGY_ENABLE=1`일 때) 라운드마다 모델이 바뀌는 심판이 판정한다. 익명성은 결정적으로 보장되지 않으며 그 한계가 스킬 본문에 명시돼 있다. `agora-runner`(3.2 에이전트 분류, Agora)가 위임받아 라운드 1개를 실행하고 verdict 요약만 반환한다. |
+| agora | 익명 다중 라운드 합의 리뷰 — 설계·결정 주제를 독립 벤더 CLI(기본 2개, `AGORA_AGY_ENABLE=1`이면 3개)에 걸쳐 봉인된 A/B/C 라벨로 검토시키고, (`AGORA_AGY_ENABLE=1`일 때) 라운드마다 모델이 바뀌는 심판이 판정한다. 익명성은 결정적으로 보장되지 않으며 그 한계가 스킬 본문에 명시돼 있다. `agora-runner`(3.2 에이전트 분류, Agora)가 위임받아 라운드 1개를 실행하고 verdict 요약만 반환한다. |
 
 ### 3.4 가이드 라이브러리 (56개 토픽)
 
@@ -640,7 +640,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 | 동적 생성 (Dynamic Creation) | 매칭되는 에이전트가 없을 때 mgr-creator가 자동으로 새 전문가를 생성하는 폴백 패턴. |
 | Ecomode | 컨텍스트 사용량이 작업 유형별 임계값을 초과할 때 자동 활성화되는 압축 출력 모드. |
 | context: fork | 라우팅 및 오케스트레이션 스킬에 사용되는 격리된 컨텍스트로 스킬을 실행하는 SKILL.md 프론트매터 플래그. |
-| R017 (Sauron) | 구조적 변경 사항을 푸시하기 전에 필요한 5라운드 매니저 + 3라운드 심층 리뷰 검증 사이클. |
+| R017 (Sauron) | 변경 내용과 무관하게 모든 푸시 직전에 필요한 5라운드 매니저 + 3라운드 심층 리뷰 검증 사이클. |
 | R020 (완료 검증) | 작업 완료 선언 전 task-type-specific 기준을 검증하는 규칙. 거짓 완료 방지. |
 | 컴파일레이션 메타포 | 에이전트 사양을 소스 코드로, 실행 세션을 컴파일된 런타임으로 취급하는 설계 철학. |
 | Takeover | 기존 프로젝트의 `.claude/` 구성을 oh-my-customcode 사양으로 역컴파일하는 패턴. |

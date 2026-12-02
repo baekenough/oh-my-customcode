@@ -1,7 +1,7 @@
 ---
 title: Release Workflow
 type: workflow
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-completion-verification.md
@@ -56,14 +56,14 @@ Development work proceeds via the [[development-workflow]]. For release-sized ch
 
 ### R017 Sauron Verification
 
-If the release includes structural changes (new agents, skills, guides), `mgr-sauron:watch` must pass before any push. The full verification protocol:
+If the release includes structural changes (new agents, skills, guides), `mgr-sauron:watch` must pass before the commit. Separately, every push (branch, tag, or fix commit) needs its own full watch on the clean committed tree right before it (v2.0.32, #1993). The full verification protocol:
 
 ```
 Phase 1: 5 manager rounds (mgr-supplier:audit + mgr-updater:docs + mgr-claude-code-bible:verify)
 Phase 2: 3 deep review rounds (workflow alignment, reference integrity, philosophy compliance)
 Phase 3: Fix all discovered issues
 Phase 4: Commit via mgr-gitnerd
-Phase 5: Push via mgr-gitnerd (only after sauron passes)
+Phase 5: Push via mgr-gitnerd (only after a full sauron PASS whose verdict HEAD equals the HEAD being pushed)
 ```
 
 ## Phase 6: Release Execution
@@ -75,6 +75,7 @@ Phase 5: Push via mgr-gitnerd (only after sauron passes)
 All git operations are delegated to [[wiki/agents/mgr-gitnerd]]:
 1. Version bump in `manifest.json` and `package.json`
 2. Commit: `chore: bump version to X.Y.Z`
+   - Push gate (v2.0.32, #1993): after the bump commit lands and before the push delegation, run a full `mgr-sauron:watch` on the clean committed tree. The verdict records `HEAD:`, `Tree: clean` and `Verdict: PASS`; mgr-gitnerd pushes only when it matches `git rev-parse HEAD` and the tracked tree is clean. The tag push and any CI fix-commit push pass the same gate on the new HEAD.
 3. PR creation with structured body (summary, test plan)
 4. PR merge after CI passes
 5. GitHub Release creation with generated release notes
@@ -114,3 +115,4 @@ Per [[wiki/rules/r020]], a release is only `[Done]` when:
 - `CLAUDE.md` — slash command descriptions for release skills
 - Content-drift resync 2026-09-25 (v1.1.83, #1733/#1734): renamed the triage label to `triage-complete` in Phase 1/Phase 2 (meaning unchanged); added release step 0a (user-execution constraint check, holds an unattended loop at the first covered merge/tag/publish command) and the `ci-check` scoped `verify-ready` cleanup for this release's closed issues.
 - Content-drift resync 2026-11-14 (v2.0.26, #1970)
+- Content-drift resync 2026-12-02 (v2.0.32, #1993): R017 split into a commit gate and a push gate; the release flow gained the push-gate watch after the bump commit.

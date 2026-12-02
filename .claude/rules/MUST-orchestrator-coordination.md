@@ -348,12 +348,15 @@ Origin: #1584 #6 — v1.1.45·v1.1.46 릴리즈 PR 머지에서 하니스가 "no
 
 | Anti-pattern | Required |
 |--------------|----------|
-| 위임 프롬프트에 사용자 발언을 승인 근거로 인용 (예: `사용자가 "커밋하고 푸시해"라고 승인했다`) | 허용 작업·금지 작업·완료 조건만 열거 (예: "release/v1.1.43 브랜치에 커밋 후 push. 금지: force-push, develop 직접 push") |
+| 위임 프롬프트에 사용자 발언을 승인 근거로 인용 (예: `사용자가 "커밋하고 푸시해"라고 승인했다`) | 허용 작업·금지 작업·완료 조건만 열거 (예: "release/v1.1.43 브랜치에 커밋(push는 push 직전 watch PASS 뒤 별도 위임). 금지: force-push, develop 직접 push") |
 | 승인 인용으로 거부당한 뒤 같은 프레이밍으로 재위임 | 프레이밍에서 승인 인용을 제거해 재위임; 프롬프트 억제가 필요하면 `settings.json` allow 규칙으로 해결 |
 -->
 ### Delegation Prompt Command Examples — 실측 확인 또는 예시 명시
 
-명령·플래그는 `--help`로 실측한 것만 확정형으로 적고, 아니면 예시라고 표기합니다.
+명령·플래그는 `--help`로 실측한 것만 확정형으로 적고, 아니면 예시라고 표기합니다. 스킬 블록의 명령을 바꾸는 위임서는 최종 명령 줄을 생략 없이 전문으로 적습니다.
+<!-- DETAIL: full final command line (Origin: #2010 #10, v2.0.32)
+When a delegation changes a command inside a skill/workflow block, the prompt states the complete resulting command line, not a delta such as "add flag X" or "same as before plus …". A delta lets the agent reconstruct the rest from memory and drop or reorder arguments. The full line is still subject to the sentence before it (measured, or marked as an example). This does not conflict with 「출처 인용과 인접 문구 점검도 같은 규율」 #1698 #1: a measured command line is a delegation premise like the measured facts listed there, not orchestrator-written rule prose.
+-->
 <!-- DETAIL: 실측 확인 norm (restated by table)
 위임 프롬프트에 구체적 명령·플래그를 적을 때는 **실측으로 확인한 것만 적거나**, 확인하지 않았다면 "예시이며 실제 플래그는 확인 후 사용"을 명시한다. 미확인 플래그를 확정형으로 적으면 서브에이전트가 실행 중 `unknown flag`를 만나 복구 왕복을 소비하고, 복구에 실패하면 잘못된 대체 경로를 택한다. 확인 수단은 `--help` 또는 `command -v` 한 줄이면 충분하다.
 -->
@@ -415,7 +418,10 @@ git branch --list
 -->
 #### 출처 인용과 인접 문구 점검도 같은 규율 (Origin: #1688 — Iteration 3 #1, Iteration 4 #1·#2)
 
-Origin 사실은 원문 인용으로 동봉하고, 조항 삽입 위임에는 같은 주제 문장 점검을 완료 조건에 넣습니다.
+Origin 사실은 원문 인용으로 동봉하고, 조항 삽입 위임에는 같은 주제 문장 점검을 완료 조건에 넣습니다. 편집 위치는 줄 번호가 아니라 파일 안에서 유일한 앵커 문자열로 지정합니다.
+<!-- DETAIL: unique anchor string, not line number (Origin: #2010 #11, v2.0.32)
+Line numbers drift as soon as a sibling or an earlier edit in the same file inserts lines, so a delegation that says "insert after line N" lands in the wrong place without any error. Name the position by a string that occurs exactly once in the target file (check with `grep -c -F` = 1), e.g. a 「heading」 or a full sentence. Same family as the line-anchor drift sweep wired into auto-dev.yaml implement.
+-->
 <!-- DETAIL: 출처 인용 norm (restated by table)
 (heading map v2.0.26: R017 「메모리 TODO를 위임 전제로 쓸 때」 → 「릴리즈 착수 전 실측 게이트」)
 위임서에 **Origin 이슈·CHANGELOG·메모리에서 가져온 사실**을 적을 때는 그 출처의 해당 문장을 `gh issue view <N> --json body` 또는 원문 파일에서 **인용 형태로 동봉합니다**. 기억이나 메모리 요약을 전제로 옮겨 적으면 서브에이전트가 그것을 사실로 기재하고, 위키까지 전파된 뒤에야 적대적 리뷰가 잡습니다 — v1.1.66에서 CHANGELOG에 없는 원인("부모가 mid-turn일 때")을, v1.1.67에서 메모리의 세션 번호를 릴리즈 번호로 잘못 옮긴 것("v1.1.61" — 실제 #1660은 v1.1.63 반복)이 각각 High로 적발되었습니다. R017 「메모리 TODO를 위임 전제로 쓸 때」의 위임서 각도이며, 위 「저장소 상태 기재도 같은 규율」이 SHA에 대해 요구하는 것을 **출처 문장**에 대해 요구합니다.
@@ -478,7 +484,10 @@ Origin: #1595 #2 (v1.1.48 세션 — `git checkout -b release/v1.1.48 develop`�
 -->
 ### Parallel Delegation — Sibling-Agent Disclosure
 
-병렬 위임서마다 동시 실행 수·각자 담당 범위·"자기 담당 범위만 기준으로 보고"와 공유 검증 명령·`$TMPDIR`을 고지합니다.
+병렬 위임서마다 동시 실행 수·각자 담당 범위·"자기 담당 범위만 기준으로 보고"와 공유 검증 명령·`$TMPDIR`을 고지합니다. 에이전트가 실행 중일 때 새로 스폰하면 실행 중인 각 에이전트에 SendMessage로 새 형제와 그 담당 범위를 알립니다.
+<!-- DETAIL: late-spawn sibling notice (Origin: #2017 #2, v2.0.32)
+The disclosure in each prompt covers only the siblings known at spawn time. An agent spawned later (rolling slots, R009 Adaptive Parallel Splitting) is invisible to agents already running, which then misread its edits in the shared `git status` view. Send each running agent one SendMessage naming the new sibling and its file scope. `SendMessage` to a named agent works without `TeamCreate` (R002 Tier 5); if it is absent from the tool list, record that the running agents were not notified and attribute shared-view changes yourself.
+-->
 <!-- DETAIL: sibling disclosure intro (restated by table)
 2개 이상의 서브에이전트를 같은 메시지에서 병렬 스폰할 때, 각 위임 프롬프트는 **형제 에이전트의 존재와 각자의 담당 범위**를 고지해야 한다. 서브에이전트는 격리된 컨텍스트에서 실행되어 형제를 인지할 수 없으므로, 고지가 없으면 `git status` 같은 **저장소 전역 공유 뷰**의 출력을 자기 변경분으로 오독하거나 경합 원인을 "외부 세션/프로세스"로 오귀속한다.
 -->
@@ -725,6 +734,10 @@ Before delegating a task to a subagent, MUST verify the target agent's tool capa
 | Read/Write/MCP | `tools:`의 Read·Write, `mcpServers:`의 서버 |
 | 특정 경로 | 존재(`ls`/`find`; `git ls-files`는 untracked를 부재로 보고) |
 | 기존 파일 편집·커밋 | tracked(`git ls-files <path>`); untracked면 위임 전 범위 결정. 신규 생성 대상은 제외 |
+| 모든 작업 | frontmatter `limitations:`가 작업을 배제하지 않음 |
+<!-- DETAIL: limitations row (Origin: #2010 #8, v2.0.32)
+Tool lists alone do not show every refusal: an agent's frontmatter `limitations:` (e.g. mgr-updater "cannot modify rules", mgr-gitnerd "cannot modify source code") is a declared scope limit the agent applies to itself, so a delegation that falls under it is declined after a round-trip. Read `limitations:` together with `tools:`/`disallowedTools:` before choosing the agent.
+-->
 <!-- DETAIL: path-existence clarification (restated by Required Checks row)
 > **Path existence ≠ tool capability (#1269 ③)**: the pre-check above verifies the agent HAS Read/Write/Bash, but not that the target path actually exists. Delegating a read/write to a missing or renamed path causes the same round-trip waste the capability pre-check is meant to prevent. Verify path existence (Glob/ls) before delegating path-specific work.
 -->
@@ -793,6 +806,7 @@ Before delegating a task to a subagent, MUST verify the target agent's tool capa
 | `arch-documenter` | Bash 금지(`gh`·`diff`/`md5`/`verify-*.sh` 불가) | 사전 수집 또는 Bash 부분만 `general-purpose`로; 그 실행을 완료 조건에 넣지 않음 |
 | `arch-documenter`, `fe-design-expert`, `mgr-supplier`, `qa-planner`, `qa-writer`, `sys-naggy` | Bash 없음 — 검색은 `tools:`의 `Grep`/`Glob`뿐(`sys-naggy`는 `Grep`만) | `Grep`/`Glob`을 `tools:`에서 빼지 않음 |
 | `qa-engineer` | (verify each invocation) | — |
+| `mgr-updater` | `limitations:` "cannot modify rules" — `.claude/rules/**` 편집 불가 | 룰 편집은 arch-documenter 등 다른 에이전트에 위임 |
 <!-- DETAIL: Known Limitations Common Violation example (moved from visible text; heading "### Common Violation")
 ```
 ❌ WRONG: Delegate `gh issue view` to arch-documenter without pre-check

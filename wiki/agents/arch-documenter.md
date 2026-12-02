@@ -1,7 +1,7 @@
 ---
 title: arch-documenter
 type: agent
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/agents/arch-documenter.md
 related:
@@ -32,6 +32,8 @@ The agent operates with `local`-scoped memory (`.claude/agent-memory-local/`, gi
 - **Effort**: medium
 - **Permission mode**: bypassPermissions
 - **Limitations**: cannot execute commands, cannot deploy
+
+Rendered diagrams (architecture, workflow, sequence, ERD, logo stack diagrams) go to `general-purpose` with the package-scope wrapper skills [[skills/archify-integration]] (default) and [[skills/stack-diagram-integration]] when those skills are installed in the project; if they are not installed, diagram requests come to this agent and are delivered as Mermaid/PlantUML, which always stays here. See [[skills/dev-lead-routing]].
 
 ## Document Types Produced
 

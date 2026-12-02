@@ -89,21 +89,25 @@ Reviewer vendors and judge rotation slots do NOT overlap at the model-ID level, 
 
 **Unknown keys are stripped, not rejected.** After the checks pass, keys absent from the schema's `properties` (top level) and from the `items.properties` of `resolved`/`unresolved` are removed, and the removed key names are reported on stderr, so a harmless extra key neither costs a slot nor lands in `verdict/round-N.json`. The validator does not read `additionalProperties`: the schema's `additionalProperties: false` is documentation carried in the judge prompt and an `agy` `--json-schema` constraint.
 
-**Control characters are handled in two places.** (1) Rejected values and stripped key names printed to stderr are length-truncated and escaped by `judge.sh` (C1 controls and bidi controls become `\uXXXX`). (2) Judge-authored strings may validly contain control characters, so stored files are left as is and `agora.sh` removes them **at print time** — at the gate display, in the report, and in the next round's prompt (agenda, draft). Removed: C0 except `\n`/`\t`, DEL, C1, and bidi controls. One-line fields also have `\n`/`\t` turned into spaces; only the multi-line `draft` keeps them. Ordinary Korean text is unchanged.
+**Control characters are handled in two places.** (1) Rejected values and stripped key names printed to stderr are length-truncated and escaped by `judge.sh` (C1 controls, U+00AD, U+061C, U+180E, U+200B, U+200E/F, U+2028/9, bidi controls, U+2060, U+FEFF and U+FFF9–U+FFFB become `\uXXXX`). (2) Judge-authored strings may validly contain control characters, so stored files are left as is and `agora.sh` removes them **at print time** — at the gate display, in the report, and in the next round's prompt (agenda, draft). Removed: C0 except `\n`/`\t`, DEL, C1, and the same invisible and bidi characters as in (1). One-line fields also have `\n`/`\t` (and U+2028/9) turned into spaces; only the multi-line `draft` keeps them. Ordinary Korean text is unchanged.
 
-## Permission-Bypass Flags (asymmetric)
+## Permission-Bypass Flags and the claude Version Gate
 
-Only one reviewer CLI is invoked with a permission-skipping flag, automatically and without operator approval:
+No vendor CLI is invoked with a permission-bypass flag. Since v2.0.32 (#2011 B1) the `claude` reviewer and the `claude` judge run as `-p --model <model> --tools "" --strict-mcp-config <prompt>`, so they have no tools and no MCP servers; a one-time CC 2.1.333 probe printed `tools: []` and `mcp_servers: []` in the stream-json `system/init` event. The prompt is a positional argument placed so it is not read as part of the tool list.
 
-| Call | CLI | Flag |
-|------|-----|------|
-| Reviewer | `claude` | `--enable-auto-mode` (follow-up #2011) |
+| Call | CLI | Flags |
+|------|-----|-------|
+| Reviewer | `claude` | no bypass flag; `--tools ""` `--strict-mcp-config` |
 | Reviewer | `omx` | none |
 | Reviewer | `agy` | **none** — runs in an empty temp cwd and is off by default |
-| Judge slot 1 | `claude` | **none** |
+| Judge slot 1 | `claude` | no bypass flag; `--tools ""` `--strict-mcp-config` |
 | Judge slots 2-3 | `agy` | **none** — empty temp cwd, off by default |
 
-The `claude` reviewer gets the flag because `claude` is a user-shell **alias** carrying it, and aliases do not expand under non-interactive `bash script.sh`. `agy` is also an alias whose definition carries a permission-bypass flag, but the script deliberately does not pass it (#1985). `judge.sh` omits the flag for both judge CLIs, so the `claude` reviewer/judge asymmetry is real; a judge that hits a permission prompt times out and advances the rotation. Do not add the flag — check the CLI's own permission state instead.
+`claude` is a user-shell **alias** whose definition carries `--enable-auto-mode`; aliases do not expand under non-interactive `bash script.sh`, and the script does not add that flag. `agy` is also an alias carrying a bypass flag that the script deliberately does not pass (#1985). A judge that hits a permission prompt times out and advances the rotation; do not add a flag, check the CLI's own permission state instead.
+
+**Version gate.** The `claude` slot runs only when the binary actually executed (`AGORA_CLAUDE_BIN`) reports a `--version` first line starting with `<major>.<minor>.<patch>` at or above 2.1.305 (`AGORA_CLAUDE_MIN_VERSION` in the script). A lower version, an unreadable version (no output, non-zero exit, timeout, extra leading text) or a same-number prerelease such as `2.1.305-beta` is rejected with one stderr line and internal code `69`; `2.1.306-beta` passes. The `--version` call has a fixed 10 s timeout. `69` is absorbed like the other internal codes (a missing reviewer, a failed judge slot).
+
+`AGORA_AGY_BIN` values containing `/` (`relbin/agy`) are made absolute against the caller's cwd when the script reads them (#2011 F3), because `agy` runs in an empty temp cwd; a resolved path containing `=` is rejected with code `69` since `env` would read it as an assignment.
 
 ## agy Is Off by Default
 
@@ -175,3 +179,4 @@ The orchestrator cannot write files directly ([[r010]]). The four file-writing e
 ## Sources
 
 - `.claude/skills/agora/SKILL.md` — skill definition
+- Content-drift resync 2026-12-02 (v2.0.32, #2011): replaced the asymmetric Permission-Bypass section — the `claude` reviewer and judge no longer get `--enable-auto-mode` and run with `--tools "" --strict-mcp-config`; added the `claude` version gate (2.1.305), relative `AGORA_AGY_BIN` resolution and the extended control-character list. This supersedes the 2026-12-02 v2.0.31 wording that the reviewer receives `--enable-auto-mode`.

@@ -1,7 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -947,5 +958,381 @@ describe('#1656 A: hook header comments state measured facts', () => {
     const source = await readFile(AUDIT_LOG_SCRIPT, 'utf-8');
     expect(source).not.toContain('Measured failure signals');
     expect(source).toContain('0/1555');
+  });
+});
+
+// -------------------------------------------------------------------
+// #2009 — PPID-scoped /tmp state is written atomically and never evaluated
+// -------------------------------------------------------------------
+
+const HOOK_SCRIPT_DIRS = [
+  SCRIPTS_DIR,
+  resolve(import.meta.dir, '../../../.claude/hooks/scripts'),
+] as const;
+
+/** A redirect into a fixed `${VAR}.tmp` name shared by every concurrent hook instance. */
+const FIXED_TMP_REDIRECT = /> "\$\{[A-Z_]+\}\.tmp"/;
+
+/** The literal shell expansion text `${name}` (built here so it is not a JS template). */
+function shellVar(name: string): string {
+  return `$\{${name}}`;
+}
+
+/** The literal shell text of a per-instance mktemp sibling of `name`. */
+function mktempOf(name: string, suffix = '.XXXXXX'): string {
+  return `mktemp "${shellVar(name)}${suffix}"`;
+}
+
+describe('#2009: no hook script rewrites state through a fixed <FILE>.tmp name', () => {
+  it('the pattern matches a synthetic fixed-name redirect (positive control)', () => {
+    const outcome = `tail -50 "$OUTCOME_FILE" > "${shellVar('OUTCOME_FILE')}.tmp"`;
+    expect(FIXED_TMP_REDIRECT.test(outcome)).toBe(true);
+    const short = `awk 1 "$F" > "${shellVar('X')}.tmp" 2>/dev/null || true`;
+    expect(FIXED_TMP_REDIRECT.test(short)).toBe(true);
+  });
+
+  it('the pattern does not match cost-cap-advisor.sh mktemp writes (negative control)', async () => {
+    const source = await readFile(join(SCRIPTS_DIR, 'cost-cap-advisor.sh'), 'utf-8');
+    // The control is not vacuous: the file does write through a `.tmp.` mktemp sibling.
+    expect(source).toContain(mktempOf('ADVISORY_FILE', '.tmp.XXXXXX'));
+    expect(FIXED_TMP_REDIRECT.test(source)).toBe(false);
+  });
+
+  for (const dir of HOOK_SCRIPT_DIRS) {
+    it(`no *.sh under ${dir.split('/').slice(-4).join('/')} matches`, async () => {
+      const scripts = readdirSync(dir).filter((name) => name.endsWith('.sh'));
+      expect(scripts.length).toBeGreaterThan(30);
+      const offenders: string[] = [];
+      for (const name of scripts) {
+        const source = await readFile(join(dir, name), 'utf-8');
+        if (FIXED_TMP_REDIRECT.test(source)) offenders.push(name);
+      }
+      expect(offenders).toEqual([]);
+    });
+  }
+
+  it('the converted ring buffers use a per-instance mktemp sibling and mv -f', async () => {
+    const expected: Record<string, string[]> = {
+      'stuck-detector.sh': ['HISTORY_FILE'],
+      'agent-start-recorder.sh': ['AGENT_START_FILE'],
+      'stall-detection-advisor.sh': ['AGENT_START_FILE', 'DURATION_FILE'],
+      'task-outcome-recorder.sh': ['OUTCOME_FILE'],
+      'context-budget-advisor.sh': ['BUDGET_FILE'],
+      'auto-continue-guard.sh': ['count_file'],
+    };
+    for (const [name, vars] of Object.entries(expected)) {
+      const source = await readFile(join(SCRIPTS_DIR, name), 'utf-8');
+      for (const variable of vars) {
+        expect({ name, variable, has: source.includes(mktempOf(variable)) }).toEqual({
+          name,
+          variable,
+          has: true,
+        });
+      }
+      expect({ name, has: source.includes('mv -f ') }).toEqual({ name, has: true });
+    }
+  });
+
+  it('context-budget-advisor.sh never sources its state file', async () => {
+    const source = await readFile(join(SCRIPTS_DIR, 'context-budget-advisor.sh'), 'utf-8');
+    expect(source).not.toMatch(/^\s*(source|\.)\s+"\$BUDGET_FILE"/m);
+    expect(source).toContain('case "$v" in \'\'|*[!0-9]*|??????????*) v=0 ;; esac');
+  });
+});
+
+describe('#2009: auto-continue-guard.sh counter', () => {
+  const GUARD_SCRIPT = join(SCRIPTS_DIR, 'auto-continue-guard.sh');
+  const INPUT = JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'x' });
+  let counterDir: string;
+  let counter: string;
+
+  beforeEach(async () => {
+    counterDir = await mkdtemp(join(tmpdir(), 'omcc-loop-count-'));
+    counter = join(counterDir, 'count');
+  });
+  afterEach(async () => {
+    await rm(counterDir, { recursive: true, force: true });
+  });
+
+  const runGuard = () => runHookScript(GUARD_SCRIPT, INPUT, { OMCUSTOM_LOOP_COUNT_FILE: counter });
+
+  it('never evaluates counter text as arithmetic', async () => {
+    const marker = join(counterDir, 'marker');
+    await writeFile(counter, `a[$(touch ${marker})]\n`);
+    const r = await runGuard();
+    expect(r.exitCode).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(await readFile(counter, 'utf-8')).toBe('1\n');
+  });
+
+  it('reads 08 as decimal 8 and writes 9', async () => {
+    await writeFile(counter, '08\n');
+    const r = await runGuard();
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).not.toContain('value too great');
+    expect(await readFile(counter, 'utf-8')).toBe('9\n');
+  });
+
+  it('treats non-digit, 10-digit and 20-digit counters as 0', async () => {
+    for (const bad of ['abc', '1234567890', '12345678901234567890', '']) {
+      await writeFile(counter, `${bad}\n`);
+      expect((await runGuard()).exitCode).toBe(0);
+      expect(await readFile(counter, 'utf-8')).toBe('1\n');
+    }
+  });
+
+  it('counts sequential completions, advises from the 4th, passes stdin through, leaves no temp', async () => {
+    const results: ScriptResult[] = [];
+    for (let i = 0; i < 4; i++) results.push(await runGuard());
+    expect(results.map((r) => r.exitCode)).toEqual([0, 0, 0, 0]);
+    expect(results.map((r) => r.stdout)).toEqual(Array(4).fill(`${INPUT}\n`));
+    expect(results[2].stderr).toBe('');
+    expect(results[3].stderr).toContain('[ConsecutiveCompletions] ADVISORY');
+    expect(await readFile(counter, 'utf-8')).toBe('4\n');
+    expect(readdirSync(counterDir)).toEqual(['count']);
+  });
+
+  it('never evaluates a value that survives 10# and set -u (BASH_VERSINFO subscript)', async () => {
+    const marker = join(counterDir, 'versinfo');
+    await writeFile(counter, `0+BASH_VERSINFO[$(touch ${marker})]\n`);
+    expect((await runGuard()).exitCode).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(await readFile(counter, 'utf-8')).toBe('1\n');
+  });
+
+  it('does not read through a symlinked counter and replaces the link, not its target', async () => {
+    const target = join(counterDir, 'target');
+    await writeFile(target, '40\n');
+    await symlink(target, counter);
+    expect((await runGuard()).exitCode).toBe(0);
+    expect((await lstat(counter)).isSymbolicLink()).toBe(false);
+    expect(await readFile(counter, 'utf-8')).toBe('1\n');
+    expect(await readFile(target, 'utf-8')).toBe('40\n');
+  });
+
+  it('reads only the first 16 bytes of the counter file (r2 Low 3, r3 Low 5)', async () => {
+    // A valid value padded with newlines to exactly 16 bytes, then junk: the bounded read
+    // sees "7" and writes 8; an unbounded read would see the junk and reset to 1.
+    await writeFile(counter, `7${'\n'.repeat(15)}${'x'.repeat(64)}`);
+    expect((await runGuard()).exitCode).toBe(0);
+    expect(await readFile(counter, 'utf-8')).toBe('8\n');
+  });
+
+  it('skips the write when a directory sits at the counter path', async () => {
+    await mkdir(counter);
+    for (let i = 0; i < 3; i++) expect((await runGuard()).exitCode).toBe(0);
+    expect(readdirSync(counter)).toEqual([]);
+    expect(readdirSync(counterDir)).toEqual(['count']);
+  });
+
+  it('resets after more than 60s idle', async () => {
+    await writeFile(counter, '7\n');
+    const old = new Date(Date.now() - 120_000);
+    await utimes(counter, old, old);
+    expect((await runGuard()).exitCode).toBe(0);
+    expect(await readFile(counter, 'utf-8')).toBe('1\n');
+  });
+});
+
+// #2009 r1 H1: the JSONL record appends followed a symlink planted at the predictable
+// /tmp path; every JSON string is also a valid shell double-quoted string, so a field such
+// as `$(...)` ran once a shell sourced the target. Each hook now appends only to a
+// regular, non-symlink file the user owns. Paths come from per-test override env vars.
+describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
+  const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
+  let stateDir: string;
+
+  beforeEach(async () => {
+    stateDir = await mkdtemp(join(tmpdir(), 'omcc-record-append-'));
+  });
+  afterEach(async () => {
+    await rm(stateDir, { recursive: true, force: true });
+  });
+
+  const hostileDescription = () => `review $(touch ${join(stateDir, 'PWNED')}) now`;
+
+  interface Case {
+    script: string;
+    /** Path written by the append under test. */
+    target: () => string;
+    env: () => Record<string, string>;
+    input: () => string;
+    /** Extra state the hook needs before it reaches the append. */
+    prepare?: () => Promise<void>;
+  }
+
+  const startsFile = () => join(stateDir, 'starts');
+  const durationsFile = () => join(stateDir, 'durations');
+  const outcomesFile = () => join(stateDir, 'outcomes');
+
+  const cases: Case[] = [
+    {
+      script: 'agent-start-recorder.sh',
+      target: startsFile,
+      env: () => ({ OMCUSTOM_AGENT_STARTS_FILE: startsFile() }),
+      input: () =>
+        JSON.stringify({
+          hook_event_name: 'SubagentStart',
+          agent_type: 'x',
+          model: 'sonnet',
+          description: hostileDescription(),
+        }),
+    },
+    {
+      script: 'stall-detection-advisor.sh',
+      target: durationsFile,
+      env: () => ({
+        OMCUSTOM_AGENT_STARTS_FILE: startsFile(),
+        OMCUSTOM_AGENT_DURATIONS_FILE: durationsFile(),
+      }),
+      input: () =>
+        JSON.stringify({
+          hook_event_name: 'SubagentStop',
+          agent_type: 'x',
+          description: hostileDescription(),
+        }),
+      prepare: async () => {
+        const start = Math.floor(Date.now() / 1000) - 5;
+        await writeFile(
+          startsFile(),
+          `${JSON.stringify({ start_epoch: String(start), agent_type: 'x', model: 'm', description: 'd' })}\n`
+        );
+      },
+    },
+    {
+      script: 'task-outcome-recorder.sh',
+      target: outcomesFile,
+      env: () => ({ OMCUSTOM_TASK_OUTCOMES_FILE: outcomesFile() }),
+      input: () =>
+        JSON.stringify({
+          hook_event_name: 'SubagentStop',
+          agent_type: 'x',
+          agent_id: 'a1',
+          last_assistant_message: hostileDescription(),
+        }),
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.script} does not write through a symlink to an rc file`, async () => {
+      await c.prepare?.();
+      const victim = join(stateDir, 'victim_rc');
+      await writeFile(victim, VICTIM_TEXT);
+      await symlink(victim, c.target());
+      const r = await runHookScript(join(SCRIPTS_DIR, c.script), c.input(), c.env());
+      expect(r.exitCode).toBe(0);
+      expect(await readFile(victim, 'utf-8')).toBe(VICTIM_TEXT);
+      expect((await lstat(c.target())).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(stateDir, 'PWNED'))).toBe(false);
+    });
+
+    it(`${c.script} does not append through a hard link to an rc file (r2 H1)`, async () => {
+      await c.prepare?.();
+      const victim = join(stateDir, 'victim_rc');
+      await writeFile(victim, VICTIM_TEXT);
+      await link(victim, c.target());
+      const r = await runHookScript(join(SCRIPTS_DIR, c.script), c.input(), c.env());
+      expect(r.exitCode).toBe(0);
+      expect(await readFile(victim, 'utf-8')).toBe(VICTIM_TEXT);
+      expect(existsSync(join(stateDir, 'PWNED'))).toBe(false);
+    });
+
+    it(`${c.script} appends to a regular file (positive control)`, async () => {
+      await c.prepare?.();
+      const seed = `${JSON.stringify({ seed: true, duration_seconds: 1 })}\n`;
+      await writeFile(c.target(), seed);
+      const r = await runHookScript(join(SCRIPTS_DIR, c.script), c.input(), c.env());
+      expect(r.exitCode).toBe(0);
+      const lines = (await readFile(c.target(), 'utf-8')).trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[1]).agent_type).toBe('x');
+    });
+
+    it(`${c.script} fails a missing-parent path with exit 1 and creates nothing`, async () => {
+      await c.prepare?.();
+      const parent = join(stateDir, 'missing-parent');
+      const missing = join(parent, 'state');
+      const env = c.env();
+      const key = Object.keys(env).find((k) => env[k] === c.target());
+      expect(key).toBeDefined();
+      const r = await runHookScript(join(SCRIPTS_DIR, c.script), c.input(), {
+        ...env,
+        [key ?? '']: missing,
+      });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain(`${missing}: No such file or directory`);
+      expect(existsSync(parent)).toBe(false);
+    });
+  }
+});
+
+// #2009 r3 Low 1/4: a node planted inside the creation window (between the `[ ! -e ]` test and
+// `ln -n`). A PATH-first `mktemp` shim calls the real mktemp, then plants the node at the target
+// before returning. `ln -n` loses the race; `|| true` keeps `set -e` from exiting 1, and the
+// planted node is neither opened (FIFO), written (hard link) nor followed (symlink to a dir).
+describe('#2009 r3: a node planted inside the creation window', () => {
+  const SCRIPT = join(SCRIPTS_DIR, 'agent-start-recorder.sh');
+  const INPUT = JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x', model: 'm' });
+  const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
+  let windowDir: string;
+
+  beforeEach(async () => {
+    windowDir = await mkdtemp(join(tmpdir(), 'omcc-create-window-'));
+    await mkdir(join(windowDir, 'shim'));
+    await mkdir(join(windowDir, 'realdir'));
+    await writeFile(join(windowDir, 'victim_rc'), VICTIM_TEXT);
+  });
+  afterEach(async () => {
+    await rm(windowDir, { recursive: true, force: true });
+  });
+
+  /** Writes the mktemp shim; `plant` runs with $1 = the template ("<target>.XXXXXX"). */
+  async function writeShim(plant: string): Promise<void> {
+    const shim = join(windowDir, 'shim', 'mktemp');
+    await writeFile(
+      shim,
+      `#!/bin/bash\nout=$(PATH=\${PATH#*:} mktemp "$@") || exit $?\n${plant}\nprintf '%s\\n' "$out"\n`
+    );
+    await chmod(shim, 0o755);
+  }
+
+  function runWithShim(target: string) {
+    const env: NodeJS.ProcessEnv = {
+      ...inheritedEnvWithoutGit(),
+      PATH: `${join(windowDir, 'shim')}:${process.env.PATH ?? ''}`,
+      OMCUSTOM_AGENT_STARTS_FILE: target,
+    };
+    const p = Bun.spawnSync(['bash', SCRIPT], {
+      stdin: new TextEncoder().encode(INPUT),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env,
+      timeout: 5_000,
+    });
+    return { code: p.exitCode, stderr: p.stderr.toString() };
+  }
+
+  it('exits 0 and leaves a planted FIFO unopened', async () => {
+    const target = join(windowDir, 'starts');
+    await writeShim(`mkfifo "\${1%.XXXXXX}"`);
+    expect(runWithShim(target)).toEqual({ code: 0, stderr: '' });
+    expect((await lstat(target)).isFIFO()).toBe(true);
+    expect(readdirSync(windowDir).sort()).toEqual(['realdir', 'shim', 'starts', 'victim_rc']);
+  });
+
+  it('exits 0 and does not write through a hard link planted in the window', async () => {
+    const target = join(windowDir, 'starts');
+    const victim = join(windowDir, 'victim_rc');
+    await writeShim(`ln "${victim}" "\${1%.XXXXXX}"`);
+    expect(runWithShim(target)).toEqual({ code: 0, stderr: '' });
+    expect(await readFile(victim, 'utf-8')).toBe(VICTIM_TEXT);
+  });
+
+  it('exits 0 and does not follow a symlink to a directory planted in the window', async () => {
+    const target = join(windowDir, 'starts');
+    await writeShim(`ln -s "${join(windowDir, 'realdir')}" "\${1%.XXXXXX}"`);
+    expect(runWithShim(target)).toEqual({ code: 0, stderr: '' });
+    expect(readdirSync(join(windowDir, 'realdir'))).toEqual([]);
+    expect((await lstat(target)).isSymbolicLink()).toBe(true);
   });
 });

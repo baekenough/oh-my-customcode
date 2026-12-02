@@ -82,9 +82,13 @@ This directive is preserved inline because Agent-tool prompt synthesis can drop 
 | docker, dockerfile, container, compose | infra-docker-expert |
 | aws, cloudformation, vpc, iam, s3, lambda, cdk, terraform | infra-aws-expert |
 | security, codeql, cve, vulnerability, sarif, sast, security audit | sec-codeql-expert |
-| architecture, adr, openapi, swagger, diagram | arch-documenter |
+| architecture, adr, openapi, swagger, mermaid, plantuml | arch-documenter |
+| diagram | general-purpose (skill: archify-integration); if that skill is not installed in this project: arch-documenter (Mermaid/PlantUML) |
+| stack diagram, logo diagram | general-purpose (skill: stack-diagram-integration); if that skill is not installed in this project: general-purpose (skill: archify-integration) when that one is installed, otherwise arch-documenter (Mermaid/PlantUML) |
 | spec, specification, tdd, requirements | arch-speckit-agent |
 | slack, slack-cli, slack app, slack deploy, slack trigger, slack datastore | slack-cli-expert |
+
+Diagram precedence: the most specific row wins — stack/logo diagram over `diagram`, and `diagram` over `architecture` (so "architecture diagram" takes the `diagram` row); Mermaid/PlantUML requests, and requests that name no format but target a repository Markdown document that renders Mermaid, stay with arch-documenter. "Installed" means `.claude/skills/<skill>/SKILL.md` exists in this project (both wrappers are `scope: package`, which init/update do not install).
 
 ## Model Selection
 

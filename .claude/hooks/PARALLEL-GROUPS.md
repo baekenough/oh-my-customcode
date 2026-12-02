@@ -14,7 +14,7 @@ which hooks are theoretically parallelizable and which require serial ordering.
 | Hook script | Trigger (PostToolUse) | Reads | Writes | Blocks? |
 |---|---|---|---|---|
 | `audit-log.sh` | Edit, Write, Bash, Agent | none | `~/.claude/audit.jsonl` | never (exit 0) |
-| `context-budget-advisor.sh` | Edit, Write, Agent, Task, Read, Glob, Grep, Bash | `/tmp/.claude-context-budget-$PPID` | `/tmp/.claude-context-budget-$PPID` | never (exit 0) |
+| `context-budget-advisor.sh` | Edit, Write, Agent, Task, Read, Glob, Grep, Bash | `/tmp/.claude-context-budget-$PPID` | `/tmp/.claude-context-budget-$PPID`, `/tmp/.claude-budget-blocked-$PPID` | exits 2 once per session when the task-type threshold is first reached (continueOnBlock feedback); otherwise exit 0 |
 | `stuck-detector.sh` | Edit, Write, Bash, Task, Agent | `/tmp/.claude-tool-history-$PPID` | `/tmp/.claude-tool-history-$PPID` | exits 1 on hard-block only |
 | `cost-cap-advisor.sh` | Edit, Write, Bash, Task, Agent | `/tmp/.claude-cost-$PPID`, `/tmp/.claude-cost-advisory-$PPID` | `/tmp/.claude-cost-advisory-$PPID` | never (exit 0) |
 | `content-hash-validator.sh` (PostToolUse/Read+Edit+Write) | Read, Edit, Write | none | `/tmp/.claude-content-hashes-${PPID}.d/` | never (exit 0) |
@@ -51,7 +51,10 @@ These hooks READ state and emit `stderr` warnings only. They do not write shared
 that other hooks depend on within the same invocation.
 
 - **`context-budget-advisor.sh`** → reads+writes `/tmp/.claude-context-budget-$PPID`
-  (self-contained counter; no other hook reads this file)
+  (self-contained counter; no other hook reads this file). The file is parsed as allow-listed
+  `key=value` data and replaced via a per-instance `mktemp` + `mv -f` (#2009), so concurrent
+  instances never tear it; a concurrent instance may lose an increment (last rename wins),
+  which is acceptable for an advisory counter
 - **`cost-cap-advisor.sh`** → reads `/tmp/.claude-cost-$PPID` (written by `statusline.sh`, not a hook);
   reads+writes `/tmp/.claude-cost-advisory-$PPID` (self-contained dedup state)
 - **`stuck-detector.sh`** → reads+writes `/tmp/.claude-tool-history-$PPID` (self-contained ring buffer);

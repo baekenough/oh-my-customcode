@@ -1,7 +1,7 @@
 ---
 title: Hada Scout
 type: skill
-updated: 2026-11-23
+updated: 2026-12-02
 sources:
   - .claude/skills/hada-scout/SKILL.md
 related:
@@ -53,3 +53,4 @@ The v1.0 design ran as an external K8s CronJob with a keyword-regex layer. That 
 
 - `.claude/skills/hada-scout/SKILL.md` - skill definition
 - Related: [[scout]] performs the per-article analysis in phase 3.
+- Content-drift resync 2026-12-02 (v2.0.32): the source's sample project description now reads "50 agents, 115 skills" (was 114); no behavior change.

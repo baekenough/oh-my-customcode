@@ -1,6 +1,6 @@
 ---
 name: omcustom:sauron-watch
-description: Full R017 verification (5+3 rounds) before commit
+description: Full R017 verification (5+3 rounds) before commit and every push
 scope: harness
 disable-model-invocation: true
 user-invocable: true
@@ -12,7 +12,7 @@ Execute full R017 verification process with 5 rounds of manager agent verificati
 
 ## Purpose
 
-Ensure complete synchronization of agents, skills, documentation, and project structure before committing changes.
+Ensure complete synchronization of agents, skills, documentation, and project structure before committing changes and before every push.
 
 ## Workflow
 
@@ -245,9 +245,14 @@ Starting full R017 verification...
 ═══════════════════════════════════════════════════════════
 
 Status: ✓ ALL CHECKS PASSED
+HEAD: <git rev-parse HEAD>
+Tree: clean|dirty
+Verdict: PASS|FAIL
 
-Ready to commit. 커밋할까요?
+Ready to commit (or, for a push-gate run, to push this HEAD). 진행할까요?
 ```
+
+`HEAD:` is `git rev-parse HEAD` taken after 「Phase 3: Fix Issues」, and `Tree:` is `clean` only when `git status --porcelain --untracked-files=no` prints nothing (tracked changes only). `Verdict: PASS` with `Tree: dirty` is not push-eligible. mgr-sauron writes this report to `.claude/outputs/sessions/{YYYY-MM-DD}/sauron-<short HEAD>.md` and returns that path, which a push delegation to mgr-gitnerd must cite (R017, #1993).
 
 ## Related
 

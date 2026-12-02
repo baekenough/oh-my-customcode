@@ -22,6 +22,7 @@ old label name to the renamed label and still returns matching issues (#1740 찐
 | `claude-code-release` | CC version compat docs trigger | INCLUDE (preferred) |
 | `documentation` | Docs scope | INCLUDE (preferred for docs-only release) |
 | `enhancement-yaml-only` | YAML/config-only scope change | INCLUDE (eligible for docs-only compression) |
+| `upstream-release` | 외부 스킬 upstream 새 릴리즈 자동 알림(`app/github-actions`가 upstream release monitor로 등록, 본문은 태그·날짜·URL뿐, #1989) | INCLUDE (standard, P3로 취급) |
 
 ## Selection Rule
 
@@ -35,6 +36,7 @@ INCLUDE (preferred tier):
 
 INCLUDE (standard tier):
   - P1/P2/P3 issues not in excluded set
+  - labels ∋ upstream-release (treated as P3)
 
 Tie-break priority: P1 > P2 > P3 > unclassified
 ```

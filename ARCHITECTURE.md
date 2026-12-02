@@ -4,7 +4,7 @@
 
 ## 1. System Overview
 
-oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 50 pre-built subagents, 114 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
+oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 50 pre-built subagents, 115 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
 
 The harness operates on three engineering pillars — **Context Engineering** (what goes into the prompt), **Architectural Constraints** (rules that shape agent behavior), and **Entropy Management** (hooks, verification, and observability that keep the system coherent at scale).
 
@@ -93,7 +93,7 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 
 Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specifying model, tools, skills, memory scope, and optional features (soul identity, isolation mode).
 
-### 3.3 Skill Catalog (114 skills)
+### 3.3 Skill Catalog (115 skills)
 
 **Routing skills (4, context: fork)**
 
@@ -120,15 +120,15 @@ analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, de
 
 intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout
 
-**Design & product skills (5)**
+**Design & product skills (6)**
 
-design-shotgun, diagram-design, impeccable-design, product-strategy, grill-with-docs
+design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
 
 **Consensus skill (1)**
 
 | Skill | Description |
 |-------|-------------|
-| agora | Anonymous multi-round consensus review — reviews design/decision topics across 3 independent vendor CLIs under sealed A/B/C labels, judged each round by a judge that rotates per round only when agy is enabled with `AGORA_AGY_ENABLE=1`. Anonymity is not guaranteed deterministic; the limitation is documented in the skill body. `agora-runner` (Agora, 3.2) executes a single round on delegation and returns only the verdict summary. |
+| agora | Anonymous multi-round consensus review — reviews design/decision topics across independent vendor CLIs (2 by default, a third with `AGORA_AGY_ENABLE=1`) under sealed A/B/C labels, judged each round by a judge that rotates per round only when agy is enabled with `AGORA_AGY_ENABLE=1`. Anonymity is not guaranteed deterministic; the limitation is documented in the skill body. `agora-runner` (Agora, 3.2) executes a single round on delegation and returns only the verdict summary. |
 
 ### 3.4 Guide Library (56 topics)
 
@@ -711,7 +711,7 @@ The `context-budget-advisor.sh` PostToolUse hook monitors usage and emits adviso
 | Dynamic creation | The fallback pattern where mgr-creator auto-builds a new specialist when no existing agent matches. |
 | Ecomode | Compact output mode that activates automatically when context usage exceeds task-type thresholds. |
 | context: fork | A SKILL.md frontmatter flag that runs the skill in an isolated context — used for routing and orchestration skills (10 active, 12 cap). |
-| R017 (Sauron) | The 5-round manager + 3-round deep-review verification cycle required before any structural push. |
+| R017 (Sauron) | The 5-round manager + 3-round deep-review verification cycle required before every push, whatever it changes. |
 | Compilation metaphor | The conceptual framework treating skill/rule authoring as source code that compiles into agent behavior. |
 | Takeover | Reverse compilation — analyzing existing code to generate structured agent/skill specs. |
 | Completion contract | An upfront declaration of verifiable criteria that must be satisfied before declaring a task done (R020). |

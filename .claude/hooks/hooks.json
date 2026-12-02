@@ -47,17 +47,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "#!/bin/sh\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\ncase \"$file_path\" in\n  *README.md|*CLAUDE.md|*AGENT.md|*SKILL.md) ;;\n  *.md|*.txt)\n    echo \"[Hook] NOTICE (non-blocking): new documentation file - the write is not blocked\" >&2\n    echo \"[Hook] File: $file_path\" >&2\n    echo \"[Hook] Prefer README.md or AGENT.md for documentation if this is not a deliberate new doc\" >&2\n    exit 1\n    ;;\nesac\n\nprintf '%s\\n' \"$input\""
+            "command": "#!/bin/sh\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\ncase \"$file_path\" in\n  *README.md|*CLAUDE.md|*AGENT.md|*SKILL.md) ;;\n  *.md|*.txt)\n    jq -cn --arg f \"$file_path\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",additionalContext:(\"[Hook] NOTICE (non-blocking): new documentation file - the write is not blocked. File: \" + $f + \". Prefer README.md or AGENT.md for documentation if this is not a deliberate new doc.\")}}'\n    ;;\nesac\nexit 0"
           }
         ],
-        "description": "Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated"
+        "description": "Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated"
       },
       {
         "matcher": "tool == \"Edit\" || tool == \"Write\"",
         "hooks": [
           {
             "type": "command",
-            "command": "#!/bin/bash\nCOUNTER_FILE=\"/tmp/claude-tool-count-$PPID\"\nTHRESHOLD=${COMPACT_THRESHOLD:-50}\nif [ -f \"$COUNTER_FILE\" ]; then COUNT=$(cat \"$COUNTER_FILE\"); COUNT=$((COUNT + 1)); else COUNT=1; fi\necho \"$COUNT\" > \"$COUNTER_FILE\"\nif [ \"$COUNT\" -eq \"$THRESHOLD\" ]; then echo '[StrategicCompact] Reached '$THRESHOLD' tool calls' >&2; echo '[StrategicCompact] Consider /compact if at a logical breakpoint' >&2; fi\nif [ \"$COUNT\" -gt \"$THRESHOLD\" ] && [ $(((COUNT - THRESHOLD) % 25)) -eq 0 ]; then echo \"[StrategicCompact] $COUNT tool calls - /compact reminder\" >&2; fi\ncat"
+            "command": "#!/bin/bash\nCOUNTER_FILE=\"${OMCUSTOM_COMPACT_COUNTER_FILE:-/tmp/claude-tool-count-$PPID}\"\nTHRESHOLD=${COMPACT_THRESHOLD:-50}\ncase \"$THRESHOLD\" in ''|*[!0-9]*|??????????*) THRESHOLD=50 ;; esac\nTHRESHOLD=${THRESHOLD#\"${THRESHOLD%%[!0]*}\"}; THRESHOLD=${THRESHOLD:-0}\nCOUNT=0\nif [ -f \"$COUNTER_FILE\" ] && [ ! -L \"$COUNTER_FILE\" ]; then COUNT=$(head -c 16 \"$COUNTER_FILE\" 2>/dev/null); fi\ncase \"$COUNT\" in ''|*[!0-9]*|??????????*) COUNT=0 ;; esac\nCOUNT=${COUNT#\"${COUNT%%[!0]*}\"}; COUNT=${COUNT:-0}\nCOUNT=$((COUNT + 1))\nif [ ! -d \"$COUNTER_FILE\" ]; then TMP=$(mktemp \"${COUNTER_FILE}.XXXXXX\" 2>/dev/null) && { { printf '%s\\n' \"$COUNT\" > \"$TMP\" && mv -f \"$TMP\" \"$COUNTER_FILE\"; } 2>/dev/null || rm -f \"$TMP\" 2>/dev/null; }; fi\nif [ \"$COUNT\" -eq \"$THRESHOLD\" ]; then echo '[StrategicCompact] Reached '$THRESHOLD' tool calls' >&2; echo '[StrategicCompact] Consider /compact if at a logical breakpoint' >&2; fi\nif [ \"$COUNT\" -gt \"$THRESHOLD\" ] && [ $(((COUNT - THRESHOLD) % 25)) -eq 0 ]; then echo \"[StrategicCompact] $COUNT tool calls - /compact reminder\" >&2; fi\ncat"
           }
         ],
         "description": "Suggest manual compaction at logical intervals"

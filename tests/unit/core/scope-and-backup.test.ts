@@ -229,7 +229,13 @@ describe('update applies the init skill scope and backup layout', () => {
     expect(result.success).toBe(true);
     const skills = await readdir(join(dir, '.claude/skills'));
     expect(skills).toContain('secretary-routing');
-    for (const name of ['diagram-design', 'monitoring-setup', 'npm-audit', 'npm-version']) {
+    for (const name of [
+      'archify-integration',
+      'stack-diagram-integration',
+      'monitoring-setup',
+      'npm-audit',
+      'npm-version',
+    ]) {
       expect(skills).not.toContain(name);
     }
     expect(await readFile(join(dir, '.claude/skills/npm-publish/SKILL.md'), 'utf-8')).toContain(

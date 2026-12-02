@@ -624,10 +624,11 @@ export const CLASSIFICATION_TABLE: ClassificationEntry[] = [
   },
   {
     event: 'PreToolUse',
-    description: 'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated',
+    description:
+      'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated',
     decision: 'drop-condition',
     reason:
-      'inline script re-parses tool_input.file_path via jq and re-tests both the `\\.(md|txt)$` and the README/CLAUDE/AGENT/SKILL exclusion with its own POSIX `case` patterns before printing its non-blocking exit-1 notice (per a CC 2.1.310 runtime probe, neither the tool block nor the stderr of an exit-1 PreToolUse hook reaches the model) — the matcher condition is fully redundant with the script body',
+      'inline script re-parses tool_input.file_path via jq and re-tests both the `\\.(md|txt)$` and the README/CLAUDE/AGENT/SKILL exclusion with its own POSIX `case` patterns before printing its non-blocking notice as PreToolUse hookSpecificOutput.additionalContext JSON (always exit 0; the silent path prints nothing — #2009: the former exit 1 showed as "hook failed", and per a CC 2.1.310 runtime probe its stderr never reached the model) — the matcher condition is fully redundant with the script body',
   },
   {
     event: 'PreToolUse',

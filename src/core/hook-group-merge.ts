@@ -51,6 +51,8 @@ export const LEGACY_OMCUSTOM_DESCRIPTIONS: readonly string[] = [
   'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory + failure advisory on subagent completion (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook)',
   // FileChanged group; description reworded in v2.0.8 (#1775) together with its matcher ("*" registered a literal file named "*").
   'Validate externally modified files — advisory staleness warning (v2.1.83+)',
+  // PreToolUse .md/.txt group; description reworded in v2.0.32 (#2009): exit 1 -> exit 0 with additionalContext.
+  'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated',
 ];
 
 /**

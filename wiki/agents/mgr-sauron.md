@@ -1,7 +1,7 @@
 ---
 title: mgr-sauron
 type: agent
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/agents/mgr-sauron.md
 related:
@@ -16,11 +16,11 @@ related:
 
 # mgr-sauron
 
-Automated R017 verification specialist — the "all-seeing eye" that runs mandatory multi-round verification (5 manager rounds + 3 deep review rounds, with rounds 3-4 conditionally skipped when rounds 1-2 return 0 issues) before any commit or push.
+Automated R017 verification specialist — the "all-seeing eye" that runs mandatory multi-round verification (5 manager rounds + 3 deep review rounds, with rounds 3-4 conditionally skipped when rounds 1-2 return 0 issues) before structural commits and every push.
 
 ## Overview
 
-`mgr-sauron` is the system integrity guardian: no `git push` is permitted without `mgr-sauron:watch` passing first (enforced by [[mgr-gitnerd]]). It runs 5 rounds of manager checks (mgr-supplier:audit, mgr-updater:docs, mgr-claude-code-bible:verify) followed by 3 rounds of deep review (workflow alignment, reference integrity, philosophy compliance R006-R011) plus Claude-native compatibility verification — the full round-by-round procedure and report format live in the `sauron-watch` skill (single source of truth, R006 separation of concerns).
+`mgr-sauron` is the system integrity guardian: no `git push` is permitted without a full `mgr-sauron:watch` PASS on the clean committed tree right before it (enforced by [[mgr-gitnerd]], which checks the verdict file's `HEAD:`, `Tree: clean` and `Verdict: PASS` lines; #1993). The source description now reads "before commits and every push". It runs 5 rounds of manager checks (mgr-supplier:audit, mgr-updater:docs, mgr-claude-code-bible:verify) followed by 3 rounds of deep review (workflow alignment, reference integrity, philosophy compliance R006-R011) plus Claude-native compatibility verification — the full round-by-round procedure and report format live in the `sauron-watch` skill (single source of truth, R006 separation of concerns).
 
 Beyond count/reference checks, it runs spec density analysis (flags agents with excessive inline implementation detail, R006) and structural linting: routing coverage / unreachable-agent detection, orphan skill detection, circular dependency checks, and context:fork cap verification. It auto-fixes simple issues (count mismatches, missing fields) but flags missing agent files, invalid memory scopes, and philosophy violations for manual review.
 

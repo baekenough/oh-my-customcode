@@ -1,7 +1,7 @@
 ---
 title: Agent Eval Guide
 type: guide
-updated: 2026-10-25
+updated: 2026-12-02
 sources:
   - guides/agent-eval/README.md
 related:
@@ -59,3 +59,4 @@ Step traces live under `.claude/outputs/evals/` (JSONL + YAML); `MEMORY.md` `## 
 - Skill: [[agent-eval-framework]] — executes this methodology
 - Rule: [[R020]] — correctness check is R020's quantitative implementation
 - Issues: #1025 (origin), #1035 (OTEL export)
+- Content-drift resync 2026-12-02 (v2.0.32): the guide README's opening sentence now counts 115 skills (was 114) alongside 50 agents; no methodology change.

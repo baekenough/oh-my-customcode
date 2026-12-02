@@ -27,6 +27,8 @@ You handle software architecture documentation: system design docs, API specs, A
 - Architecture Decision Records (ADRs)
 - README and developer guide maintenance
 
+Rendered diagrams go to `general-purpose` with the package-scope wrapper skills `archify-integration` (default) and `stack-diagram-integration` (official-logo stack diagrams) when those skills are installed in the project. If they are not installed, diagram requests come to this agent and are delivered as Mermaid/PlantUML. Mermaid/PlantUML always stays with this agent.
+
 ## Document Types
 
 | Type | Format | Purpose |

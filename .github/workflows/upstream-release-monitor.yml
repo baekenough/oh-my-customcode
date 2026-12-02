@@ -1,0 +1,179 @@
+name: upstream-release-monitor
+
+on:
+  schedule:
+    - cron: "43 8 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the issues that would be created instead of creating them"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: upstream-release-monitor
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check upstream releases of wrapped skills and create issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python3 << 'PYEOF'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() == "true"
+
+          # name -> (wrapper SKILL.md holding the baseline in source.version, upstream owner/repo)
+          UPSTREAMS = [
+              ("archify", ".claude/skills/archify-integration/SKILL.md", "tt-a1i/archify"),
+              ("stack-diagram", ".claude/skills/stack-diagram-integration/SKILL.md", "caru-ini/stack-diagram"),
+          ]
+
+          TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+          DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z$")
+
+          def parse_version(tag):
+              return tuple(int(p) for p in tag[1:].split("."))
+
+          def read_baseline(path):
+              # Reads source.version from the YAML frontmatter without a YAML dependency.
+              with open(path, encoding="utf-8") as fh:
+                  lines = fh.read().split("\n")
+              if not lines or lines[0].strip() != "---":
+                  return None
+              in_source = False
+              for line in lines[1:]:
+                  if line.strip() == "---":
+                      break
+                  if re.match(r"^source:\s*$", line):
+                      in_source = True
+                      continue
+                  if in_source:
+                      if re.match(r"^\S", line):
+                          in_source = False
+                          continue
+                      m = re.match(r"^\s+version:\s*['\"]?([^'\"\s]+)['\"]?\s*$", line)
+                      if m:
+                          return m.group(1)
+              return None
+
+          def run(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True, env=os.environ)
+
+          print("=== upstream-release-monitor ===")
+          print(f"DRY_RUN={DRY_RUN}")
+
+          failures = 0
+          created = 0
+          skipped = 0
+
+          for name, skill_path, upstream in UPSTREAMS:
+              print(f"--- {name} ({upstream}) ---")
+              baseline = read_baseline(skill_path)
+              if baseline is None or not TAG_RE.match(baseline):
+                  print(f"ERROR: cannot read a vX.Y.Z baseline from {skill_path} (got {baseline!r})", file=sys.stderr)
+                  failures += 1
+                  continue
+              print(f"baseline={baseline}")
+
+              res = run(["gh", "api", f"repos/{upstream}/releases", "--paginate"])
+              if res.returncode != 0:
+                  print(f"ERROR: gh api failed for {upstream}: {res.stderr.strip()}", file=sys.stderr)
+                  failures += 1
+                  continue
+              try:
+                  releases = json.loads(res.stdout)
+              except json.JSONDecodeError as e:
+                  print(f"ERROR: cannot parse releases JSON for {upstream}: {e}", file=sys.stderr)
+                  failures += 1
+                  continue
+
+              candidates = []
+              for r in releases:
+                  if r.get("draft") or r.get("prerelease"):
+                      continue
+                  tag = r.get("tag_name", "")
+                  if not isinstance(tag, str) or not TAG_RE.match(tag):
+                      continue
+                  if parse_version(tag) <= parse_version(baseline):
+                      continue
+                  published = r.get("published_at") or ""
+                  if not DATE_RE.match(published):
+                      published = "unknown"
+                  candidates.append((parse_version(tag), tag, published))
+              candidates.sort()
+              print(f"{len(candidates)} release(s) newer than baseline.")
+
+              for _, tag, published in candidates:
+                  title = f"Upstream release: {name} {tag}"
+                  url = f"https://github.com/{upstream}/releases/tag/{tag}"
+
+                  check = run([
+                      "gh", "issue", "list",
+                      "--repo", REPO,
+                      "--state", "all",
+                      "--search", f'in:title "{title}"',
+                      "--limit", "100",
+                      "--json", "title",
+                  ])
+                  if check.returncode != 0:
+                      print(f"WARNING: issue list failed for {title}: {check.stderr.strip()}", file=sys.stderr)
+                      failures += 1
+                      continue
+                  existing = json.loads(check.stdout or "[]")
+                  if any(i.get("title") == title for i in existing):
+                      print(f"SKIP   {title} - issue already exists")
+                      skipped += 1
+                      continue
+
+                  # Body carries only tag, date and URL. The release body is never
+                  # copied: it is attacker-influenced text for a trusted-author upstream.
+                  body = (
+                      f"**Tag:** {tag}\n"
+                      f"**Published:** {published}\n"
+                      f"**Release:** {url}\n"
+                  )
+
+                  if DRY_RUN:
+                      print(f"DRYRUN {title}")
+                      print(body)
+                      continue
+
+                  create = run([
+                      "gh", "issue", "create",
+                      "--repo", REPO,
+                      "--title", title,
+                      "--body", body,
+                      "--label", "automated,upstream-release",
+                  ])
+                  if create.returncode != 0:
+                      print(f"ERROR  {title} - create failed: {create.stderr.strip()}", file=sys.stderr)
+                      failures += 1
+                      continue
+                  print(f"CREATE {title} - {create.stdout.strip()}")
+                  created += 1
+
+          print()
+          print(f"=== Summary: {created} created, {skipped} skipped, {failures} failure(s) ===")
+          sys.exit(1 if failures else 0)
+          PYEOF

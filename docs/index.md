@@ -18,7 +18,7 @@ features:
     title: 50 Pre-built Agents
     details: Specialized agents for development, testing, documentation, infrastructure, and more. Each agent has a clear role and expertise.
   - icon: "⚡"
-    title: 114 Skills
+    title: 115 Skills
     details: Development best practices, orchestration patterns, and system utilities. Skills encapsulate knowledge that agents can use.
   - icon: "📜"
     title: 23 Rules

@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // #1856 / #1775: behavior of three inline hooks in .claude/hooks/hooks.json.
@@ -11,7 +22,9 @@ const HOOKS_JSON = join(import.meta.dir, '..', '..', '..', '.claude', 'hooks', '
 
 const DEV =
   'Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible';
-const MD = 'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated';
+const MD =
+  'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated';
+const COMPACT = 'Suggest manual compaction at logical intervals';
 const PR = 'Log PR URL and provide review command after PR creation';
 
 function inlineCommand(description: string): string {
@@ -26,8 +39,11 @@ function inlineCommand(description: string): string {
   throw new Error(`no hook group with description: ${description}`);
 }
 
-function run(command: string, payload: unknown) {
-  const p = Bun.spawnSync(['bash', '-c', command], {
+/** Shells an inline command may run under; /bin/sh and /bin/dash only where present. */
+const HOOK_SHELLS = ['bash', ...['/bin/sh', '/bin/dash'].filter((s) => existsSync(s))];
+
+function run(command: string, payload: unknown, shell = 'bash') {
+  const p = Bun.spawnSync([shell, '-c', command], {
     stdin: new TextEncoder().encode(JSON.stringify(payload)),
     stdout: 'pipe',
     stderr: 'pipe',
@@ -139,15 +155,157 @@ describe('.md creation PreToolUse hook (#1856)', () => {
     tool_input: { file_path, content: 'x' },
   });
 
-  it('notices notes.md with exit 1, honest wording', () => {
-    const r = run(cmd, write('/work/notes.md'));
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain('non-blocking');
-    expect(r.stderr).not.toContain('BLOCKED');
+  const notice = (file_path: string, shell: string) => {
+    const r = run(cmd, write(file_path), shell);
+    // #2009: exit 1 was shown as "PreToolUse:Write hook failed"; the notice is now exit 0 JSON.
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.stdout) as {
+      hookSpecificOutput: { hookEventName: string; additionalContext: string };
+    };
+    expect(out.hookSpecificOutput.hookEventName).toBe('PreToolUse');
+    expect(out.hookSpecificOutput.additionalContext).toContain('NOTICE (non-blocking)');
+    expect(out.hookSpecificOutput.additionalContext).toContain(file_path);
+    expect(out.hookSpecificOutput.additionalContext).not.toContain('BLOCKED');
+    return r;
+  };
+
+  // r1 Low 8: CC runs inline commands through a shell that need not be bash.
+  for (const sh of HOOK_SHELLS) {
+    it(`notices notes.md with exit 0 and additionalContext JSON under ${sh} (#2009)`, () => {
+      notice('/work/notes.md', sh);
+    });
+
+    it(`notices a .txt file the same way under ${sh}`, () => {
+      notice('/work/notes.txt', sh);
+    });
+
+    it(`keeps valid JSON when the path contains quotes and a backslash under ${sh}`, () => {
+      notice('/work/it\'s "quoted" \\ name.md', sh);
+    });
+
+    for (const path of ['/work/README.md', '/work/skills/x/SKILL.md', '/work/main.ts']) {
+      it(`stays silent (exit 0, empty stdout) for ${path} under ${sh}`, () => {
+        const r = run(cmd, write(path), sh);
+        expect(r.code).toBe(0);
+        expect(r.stdout).toBe('');
+      });
+    }
+  }
+});
+
+describe('StrategicCompact PreToolUse counter (#2009)', () => {
+  const cmd = inlineCommand(COMPACT);
+  const edit = {
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Edit',
+    tool_input: { file_path: '/work/a.ts', old_string: 'a', new_string: 'b' },
+  };
+  let dir: string;
+  let counter: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'omcc-compact-counter-'));
+    counter = join(dir, 'count');
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it('exits 0 for README.md', () => {
-    expect(run(cmd, write('/work/README.md')).code).toBe(0);
+  const runCounter = (shell: string, extra: Record<string, string> = {}) => {
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.COMPACT_THRESHOLD;
+    const p = Bun.spawnSync([shell, '-c', cmd], {
+      stdin: new TextEncoder().encode(JSON.stringify(edit)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...env, OMCUSTOM_COMPACT_COUNTER_FILE: counter, ...extra },
+    });
+    return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
+  };
+
+  for (const sh of HOOK_SHELLS) {
+    it(`never evaluates counter text as arithmetic under ${sh}`, () => {
+      const marker = join(dir, 'marker');
+      writeFileSync(counter, `a[$(touch ${marker})]\n`);
+      const r = runCounter(sh);
+      expect(r.code).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+      expect(readFileSync(counter, 'utf-8')).toBe('1\n');
+    });
+
+    it(`never evaluates a BASH_VERSINFO subscript counter under ${sh}`, () => {
+      const marker = join(dir, 'versinfo');
+      writeFileSync(counter, `0+BASH_VERSINFO[$(touch ${marker})]\n`);
+      const r = runCounter(sh);
+      expect(r.code).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+      expect(readFileSync(counter, 'utf-8')).toBe('1\n');
+    });
+
+    it(`does not read through a symlinked counter under ${sh}`, () => {
+      const target = join(dir, 'target');
+      writeFileSync(target, '40\n');
+      symlinkSync(target, counter);
+      expect(runCounter(sh).code).toBe(0);
+      expect(lstatSync(counter).isSymbolicLink()).toBe(false);
+      expect(readFileSync(counter, 'utf-8')).toBe('1\n');
+      expect(readFileSync(target, 'utf-8')).toBe('40\n');
+    });
+
+    it(`reads only the first 16 bytes of the counter file under ${sh} (r2 Low 3, r3 Low 5)`, () => {
+      // A valid value padded with newlines to exactly 16 bytes, then junk: the bounded read
+      // sees "7" and writes 8; an unbounded read would see the junk and reset to 1.
+      writeFileSync(counter, `7${'\n'.repeat(15)}${'x'.repeat(64)}`);
+      expect(runCounter(sh).code).toBe(0);
+      expect(readFileSync(counter, 'utf-8')).toBe('8\n');
+    });
+
+    it(`skips the write when a directory sits at the counter path under ${sh}`, () => {
+      mkdirSync(counter);
+      for (let i = 0; i < 3; i++) expect(runCounter(sh).code).toBe(0);
+      expect(readdirSync(counter)).toEqual([]);
+      expect(readdirSync(dir)).toEqual(['count']);
+    });
+
+    it(`reads 08 as decimal 8 and writes 9 under ${sh}`, () => {
+      writeFileSync(counter, '08\n');
+      const r = runCounter(sh);
+      expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: '' });
+      expect(readFileSync(counter, 'utf-8')).toBe('9\n');
+    });
+  }
+
+  it('passes stdin through and counts sequential calls', () => {
+    for (let i = 1; i <= 3; i++) {
+      const r = runCounter('bash');
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.stdout)).toEqual(edit);
+      expect(readFileSync(counter, 'utf-8')).toBe(`${i}\n`);
+    }
+    expect(readdirSync(dir)).toEqual(['count']);
+  });
+
+  it('treats non-digit, 10-digit and 20-digit counters as 0', () => {
+    for (const bad of ['abc', '1234567890', '12345678901234567890', '-3', '']) {
+      writeFileSync(counter, `${bad}\n`);
+      expect(runCounter('bash').code).toBe(0);
+      expect(readFileSync(counter, 'utf-8')).toBe('1\n');
+    }
+  });
+
+  it('announces the threshold once it is reached', () => {
+    writeFileSync(counter, '49\n');
+    expect(runCounter('bash').stderr).toContain('[StrategicCompact] Reached 50 tool calls');
+    expect(runCounter('bash').stderr).toBe('');
+  });
+
+  it('falls back to threshold 50 for an invalid COMPACT_THRESHOLD', () => {
+    const marker = join(dir, 'threshold-marker');
+    writeFileSync(counter, '49\n');
+    const r = runCounter('bash', { COMPACT_THRESHOLD: `a[$(touch ${marker})]` });
+    expect(r.code).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(r.stderr).toContain('Reached 50 tool calls');
   });
 });
 

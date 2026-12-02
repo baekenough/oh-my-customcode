@@ -45,6 +45,8 @@ steps:
            pipeline artifact `.claude/outputs/sessions/{YYYY-MM-DD}/pipeline-auto-dev-{HHmmss}.md`
            (same path as fsd SKILL.md "Pipeline artifacts"); the verify-build `git add -N` step reads
            the baseline from that file, not from conversation memory.
+           이 아티팩트를 위임으로 쓰게 한 뒤에는 다음 Phase로 가기 전에 오케스트레이터가
+           `command ls -la <artifact>`로 파일 존재를 확인하십시오(#2010 #7).
 
       5. Cross-reference checks (advisory, do NOT halt):
          a. Memory vs git consistency (G7):
@@ -62,6 +64,13 @@ steps:
             - Flag any issue referencing a version not present in git tags:
               "[pre-triage] WARNING: Issue #N references vX.Y.Z (not in git tags) — body may be stale"
             - Output all warnings as advisory log; do NOT halt
+
+         c. Recent required-workflow state on develop (#1984 #8; read-only):
+            - gh run list --workflow security-audit.yml --branch develop --limit 3 --json conclusion,createdAt,headSha
+            - gh run list --workflow ci.yml --branch develop --limit 3 --json conclusion,createdAt,headSha
+            - Ignore runs whose conclusion is empty (still in progress); take the newest completed run
+            - If the newest completed run's conclusion is not "success": stderr warning "[pre-triage] WARNING: develop <workflow> latest conclusion=<value> — a required check may already fail before this release"
+            - Do NOT halt (advisory only)
 
       Phase 0.5 — Measure the EFFECTIVE permission mode (advisory, do NOT halt).
 
@@ -251,6 +260,7 @@ steps:
       - EXCLUDE (author trust, additional; label semantics above unchanged): trusted == false (pre-triage Phase 1 step 2), unless the user explicitly confirmed that issue in THIS session. The confirmation exception applies ONLY to this trust exclusion, never to the exclusions on the line above.
       - INCLUDE (preferred): labels ∩ {verify-ready, claude-code-release, documentation} ≠ ∅
       - INCLUDE (standard): P1/P2/P3 issues not in excluded set
+      - INCLUDE (standard, as P3): `upstream-release` issues — automated upstream release notices opened by `app/github-actions` (the upstream release monitor; the body holds only tag, date and URL), not in the excluded set (#1989)
       - Tie-break: P1 > P2 > P3 > unclassified
 
       ## Step 2 — Selection rules
@@ -429,13 +439,15 @@ steps:
         - triage step: skip professor-triage skill; perform direct manifest summary instead
         - plan step: skip release-plan skill; single-response plan instead
         - deep-plan step: skip deep-plan skill; single-response implementation notes instead
-          (except when scope contains a security/availability issue — see the Cross-tier
+          (except when scope contains a security/availability issue or an issue that
+          preserves/merges/replaces/migrates user-owned files (#2001 #12) — see the Cross-tier
           「Lightweight Skill-Mode Substitution」 restriction below, which forbids this
           substitution for such issues)
         - deep-verify step: skip deep-verify skill; perform self-review checklist instead
           — 단, 구조 표면(`.claude/rules/**`, agents/skills frontmatter 등)의 유무와 무관하게 self-review로
           대체하지 않고 mgr-sauron:watch를 **단일 목표 위임으로 필수 1회 실행**합니다(재실행 금지 목록 동봉;
-          커밋 전, 따라서 첫 push 전에 실행하며, 구조 표면이 없다는 것은 생략 사유가 아닙니다).
+          커밋 전에 실행하는 commit gate이며, 구조 표면이 없다는 것은 생략 사유가 아닙니다. push는 release
+          step 1.h의 push gate watch가 따로 막습니다, #1993).
           모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이
           deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(Origin: v1.1.58 세션 — docs-only 티어였으나
           sauron이 R002/R010 모순 advisory 1건을 포착; #1799 제안 1).
@@ -461,14 +473,15 @@ steps:
         - triage step: MAY replace professor-triage skill spawn with orchestrator integrated analysis
         - plan step: MAY replace release-plan skill spawn with orchestrator integrated analysis
         - deep-plan step: MAY replace deep-plan skill spawn with orchestrator integrated analysis
-          (except when scope contains a security/availability issue — see the Cross-tier
+          (except when scope contains a security/availability issue or an issue that
+          preserves/merges/replaces/migrates user-owned files (#2001 #12) — see the Cross-tier
           「Lightweight Skill-Mode Substitution」 restriction below, which forbids this
           substitution for such issues)
         - deep-verify step: perform via mgr-sauron R017 structural verification + core self-check (split standard: see the deep-verify step description — R017 spawn + change-type adversarial review, one single-goal delegation each)
           (instead of full deep-verify skill spawn). If the change set has NO structural surface
           (no agent/skill/guide/rule frontmatter changed — e.g. a workflow-yaml-only or docs-only change),
           the mgr-sauron:watch spawn is still NOT skippable: run exactly one single-goal delegation before
-          the commit (hence before the first push), with a do-not-rerun list for the items already measured
+          the commit (the commit gate; every push is gated separately by the release step 1.h push-gate watch, #1993), with a do-not-rerun list for the items already measured
           (template-sync + md5 multi-copy + counts + bun test); "no structural surface" is not a reason to skip.
           Log: "[compression-mode] lite deep-verify — mgr-sauron:watch single-goal delegation run once (no structural surface does not waive it)".
           (#1311, extends #1309 substitution principle; #1799 proposal 1.)
@@ -583,6 +596,10 @@ steps:
       "executions per request (amplification)" check — how many downstream operations a single
       request can trigger (e.g. GraphQL alias batching, N+1 fan-out) — not only a per-call
       timeout/rate-limit check. (GraphQL document fuzz testing is OUT of scope here.)
+      The same full-spawn requirement applies to an issue whose change preserves, merges, replaces
+      or migrates user-owned files (e.g. init/update handling of a user's existing files): neither
+      this lightweight substitution nor the Tier 2 lite integrated analysis may replace deep-plan
+      for it (#2001 #12).
 
       This substitution is NEVER available for implement, verify-build, release, ci-check, or
       deep-verify.
@@ -610,12 +627,16 @@ steps:
 
   - name: deep-plan
     skill: deep-plan
-    description: "Research-validated implementation plan (research → plan → verify) — skipped if docs-only, integrated-analysis allowed if lite; independent of tier, MAY run in lightweight mode when compression-mode-eval's 'Cross-tier — Lightweight Skill-Mode Substitution' conditions are met. MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). 리서치·계측 위임의 완료 조건에는 결론 수치를 산출물 표에서 jq/awk로 재계산해 병기하도록 명시하십시오(#1707 #4). 속도 개선을 주장하는 계획의 계측 요구에는 총 벽시계 하나로 개선 여부를 판정하지 않고 파일별 벽시계 시간을 무변경 파일 대조군과 함께 비교해 실행 순서로 귀속하도록 명시합니다(러너 편차 ±20% 이상 관측 [이슈 서술], #1803 제안 3). 테스트 격리·모듈 모킹 수정을 다루는 리서치·계획 위임에도 대상 src 파일과 All files의 수정 전후 커버리지를 동일 하네스로 비교하도록 완료 조건에 명시합니다(#1778 찐빠 #5, implement 스텝 Rules와 동일 요구) 경로 로직을 다루는 계획의 프로브는 심볼릭 링크를 거치는 위치(예: 플랫폼이 임시 디렉터리를 심볼릭 링크 아래에 두는 기본 경로)와 realpath로 해석한 위치 두 곳에서 실행하고, 위임서의 기대값을 형태별로 적습니다(#1811 Q1). 적용 경계 표에는 각 행마다 이 위치를 읽는 위임 유형/단계 열을 두고 결함이 발생한 단계와 일치하는지 표에서 대조합니다(#1781 찐빠 #2). 기본값·출력 리터럴을 바꾸는 계획은 그 리터럴을 단언하는 기존 테스트를 git grep으로 전수 열거해 웨이브 표의 파일 소유권에 포함합니다(git grep은 untracked 파일을 보지 못하므로 git status --porcelain도 확인합니다, #1786 찐빠 #5). 결함 수정 계획(경량 모드 포함)은 그 결함을 우회하려고 실제 환경에 기대는 기존 시험을 결함 API 이름과 우회 패턴(예: 시험 안의 homedir())으로 git grep해 전수 열거하고, 그 결과를 웨이브 표의 파일 소유권에 포함합니다(#1799 찐빠 #2). deep-plan 단계에서 같은 티어 결함을 범위에 편입할 때는 scope-selection Step 2의 rule 7 「Plan-stage admission (same tier only)」을 따릅니다(#1811 Q5). deep-plan 발주자는 Standard delegation-prompt block의 가설 선측정·측정 변수별 대조 조건을 전달하고 그 결과 표를 읽어 계획 근거로 삼으십시오(#1830 P4, #1833 P5). 웨이브 표에는 공유 타입/인터페이스 계약(또는 package.json 필드 같은 다른 공유 계약)을 소유하는 lane을 적는 열을 두고, 비소유 lane의 위임서에는 계획 단계에서 확정한 계약 형태를 싣고, 그 계약을 바꾸지 않으며 계약이 부족하면 계약 편집만 멈추고 보고하라고 명시하십시오(#1966 #4). 웨이브가 3개 이상이면 deep-plan이 만든 웨이브 표와 함께 위임 수·리뷰 라운드 수와 소요 시간의 대략적 범위를 계획 시점에 비차단 `[Progress]` 상태 줄(R003)로 항상 출력하고(소요 시간은 측정 근거 없는 추정 [가설]), 응답은 `unattended_mode`(pre-triage Phase 0.6)가 true든 false든 기다리지 않으십시오. 측정 근거가 없는 금액은 적지 않습니다(#1966 #8)."
+    description: "Research-validated implementation plan (research → plan → verify) — skipped if docs-only, integrated-analysis allowed if lite; independent of tier, MAY run in lightweight mode when compression-mode-eval's 'Cross-tier — Lightweight Skill-Mode Substitution' conditions are met. MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). 리서치·계측 위임의 완료 조건에는 결론 수치를 산출물 표에서 jq/awk로 재계산해 병기하도록 명시하십시오(#1707 #4). 속도 개선을 주장하는 계획의 계측 요구에는 총 벽시계 하나로 개선 여부를 판정하지 않고 파일별 벽시계 시간을 무변경 파일 대조군과 함께 비교해 실행 순서로 귀속하도록 명시합니다(러너 편차 ±20% 이상 관측 [이슈 서술], #1803 제안 3). 테스트 격리·모듈 모킹 수정을 다루는 리서치·계획 위임에도 대상 src 파일과 All files의 수정 전후 커버리지를 동일 하네스로 비교하도록 완료 조건에 명시합니다(#1778 찐빠 #5, implement 스텝 Rules와 동일 요구) 경로 로직을 다루는 계획의 프로브는 심볼릭 링크를 거치는 위치(예: 플랫폼이 임시 디렉터리를 심볼릭 링크 아래에 두는 기본 경로)와 realpath로 해석한 위치 두 곳에서 실행하고, 위임서의 기대값을 형태별로 적습니다(#1811 Q1). 적용 경계 표에는 각 행마다 이 위치를 읽는 위임 유형/단계 열을 두고 결함이 발생한 단계와 일치하는지 표에서 대조합니다(#1781 찐빠 #2). 기본값·출력 리터럴을 바꾸는 계획은 그 리터럴을 단언하는 기존 테스트를 git grep으로 전수 열거해 웨이브 표의 파일 소유권에 포함합니다(git grep은 untracked 파일을 보지 못하므로 git status --porcelain도 확인합니다, #1786 찐빠 #5). 결함 수정 계획(경량 모드 포함)은 그 결함을 우회하려고 실제 환경에 기대는 기존 시험을 결함 API 이름과 우회 패턴(예: 시험 안의 homedir())으로 git grep해 전수 열거하고, 그 결과를 웨이브 표의 파일 소유권에 포함합니다(#1799 찐빠 #2). deep-plan 단계에서 같은 티어 결함을 범위에 편입할 때는 scope-selection Step 2의 rule 7 「Plan-stage admission (same tier only)」을 따릅니다(#1811 Q5). deep-plan 발주자는 Standard delegation-prompt block의 가설 선측정·측정 변수별 대조 조건을 전달하고 그 결과 표를 읽어 계획 근거로 삼으십시오(#1830 P4, #1833 P5). 웨이브 표에는 공유 타입/인터페이스 계약(또는 package.json 필드 같은 다른 공유 계약)을 소유하는 lane을 적는 열을 두고, 비소유 lane의 위임서에는 계획 단계에서 확정한 계약 형태를 싣고, 그 계약을 바꾸지 않으며 계약이 부족하면 계약 편집만 멈추고 보고하라고 명시하십시오(#1966 #4). 웨이브가 3개 이상이면 deep-plan이 만든 웨이브 표와 함께 위임 수·리뷰 라운드 수와 소요 시간의 대략적 범위를 계획 시점에 비차단 `[Progress]` 상태 줄(R003)로 항상 출력하고(소요 시간은 측정 근거 없는 추정 [가설]), 응답은 `unattended_mode`(pre-triage Phase 0.6)가 true든 false든 기다리지 않으십시오. 측정 근거가 없는 금액은 적지 않습니다(#1966 #8). 게이트·보안 경계 문안(예: push 게이트)을 다루는 계획은 첫 리뷰 전에 입력 공간(예: push 형태 목록)과 입력별 기대 결과를 표로 열거합니다(#2010 #1). deep-plan이 forked 실행 등으로 research·verify 팀을 띄우지 못하고 in-agent 실행을 보고하면, 오케스트레이터는 implement 전에 그 계획에 참여하지 않은 fresh reviewer 1명에게 독립 계획 리뷰를 발주하십시오(#2017 #7)."
     depends_on: plan
 
   - name: implement
     prompt: |
       Execute the deep-plan output for the scoped release manifest.
+
+      첫 implement 위임 전에, 범위에 든 후속·회고 이슈마다 본문의 항목과 하네스 제안을 계획
+      체크리스트와 대조하십시오. 처분(채택·미채택 사유·해소 근거)이 없는 항목이 하나라도 있으면
+      implement를 시작하지 마십시오(#1997 #2).
 
       Per-issue lifecycle:
       1. Start: gh issue edit <N> --add-label in-progress --add-assignee @me
@@ -931,6 +952,10 @@ steps:
         delegations are excluded (biome 설정 범위 안의 TS/JS 파일을 만들거나 고치는 위임의 완료
         조건에 대상 파일의 `bunx biome check`를 포함합니다. 범위 밖 파일은 실패로 보고하지 않고
         "biome 범위 밖"으로 보고합니다, #1778 찐빠 #3).
+      - 코드를 고치는 writer 위임의 기본 완료 조건에는 전체 `bun run typecheck`를 넣고, logger·i18n 키나
+        export를 추가하는 위임에는 저장소 스캔 시험(예: `tests/unit/utils/logger-keys.test.ts`)도 넣으십시오
+        (#2001 #6). 새 오류·백업·복원 분기를 만드는 writer 위임(정정 위임 포함)은 분기마다 실패 경로(쓰기
+        실패·부분 쓰기) 시험을 완료 조건에 넣으십시오(#2001 #11).
       - A delegation that writes test code MUST instruct the agent that temp paths created at
         runtime by that test code come from `mkdtempSync(join(tmpdir(), …))` (or the language's
         equivalent), and that a session scratchpad path MUST NOT be hardcoded in the code. This
@@ -1044,6 +1069,15 @@ steps:
         `command rm`·`\rm`·`/bin/rm`으로 우회하지 마십시오(#1947 2).
         브라우저·서버·터널을 띄우는 위임의 완료 조건에 정리 뒤 잔여 프로세스 0
         (`pgrep -f <패턴> | wc -l` = 0)을 넣고 hand-back에 그 출력을 적게 하십시오(#1947 4a).
+        서버를 띄우는 위임은 루프백 주소 바인드(`127.0.0.1`, 예: `HOST=127.0.0.1`)를 명시하고 기본
+        `0.0.0.0` 바인드를 금지하십시오(#1984 #7).
+        위임서의 첫 줄들에 최상위 `cd` 금지(`git -C <절대 경로>`·`( cd <dir> && … )` 형태 예시 포함)와
+        임시 파일 규칙(고유 scratchpad 또는 `mktemp -d` 경로만, `$HOME`·`/tmp` 직하 금지)을 다시 적으십시오.
+        블록 본문이 위임서 끝에 있으면 첫 Bash 호출 전에 적용되지 않는 사례가 반복됐습니다(#1997 #6·#10).
+        검증 명령은 각각 단독으로 실행하고(파이프로 출력을 자르거나 `;` 뒤 `echo`로 끝내지 않음) 명령마다 직접 읽은
+        종료 코드를 보고하게 하십시오(#2017 #9).
+        IDE 진단을 보고하기 전에 저장소 `bun run typecheck` 결과와 대조하고, typecheck가 통과하면 그 진단을
+        편집기 전용으로 표시하십시오(#2017 #12).
         게이트 밖 즉석 마일스톤 조회도 번호 직접 조회(`gh api repos/{owner}/{repo}/milestones/{n}`)나
         `--paginate`로만 하십시오. 오케스트레이터가 직접 하는 조회에도 같습니다. `per_page=100`의
         첫 페이지만 읽으면 마일스톤이 100개를 넘는 저장소에서 최신 항목이 빠져 빈 출력이 나옵니다
@@ -1116,6 +1150,8 @@ steps:
         (줄 수를 바꾸는 위임의 완료 조건에 그 파일을 가리키는 `file:line` 앵커 — basename 전용·
         연속 `:N` 형태 포함 — 의 전수 grep과 재도출 또는 내용 앵커 전환을 넣어야 하며, 생성 파일
         앵커는 줄 번호가 아닌 내용 앵커여야 합니다) (#1884 item 8).
+        앵커를 바꾸는 위임은 바뀐 앵커가 가리키는 대상과 같은 단락의 문장들을 대조한 결과(모순 없음 또는
+        고친 내용)를 완료 보고에 넣으십시오(#1997 #7).
       - Verify a runnable block that a skill, workflow, or document adds or edits exactly as
         that document instructs: copy it out and run it with every preparation step the document
         requires (e.g. removing common indentation), and give each such step a negative control
@@ -1287,6 +1323,9 @@ steps:
         defaulting to allow. A target under `.claude/hooks/**` stays subject to the unattended
         split in scope-selection Step 3; this item does not authorize editing it (#1789 찐빠 #1,
         제안 1).
+      - CI·훅 게이트의 분기를 고치는 위임은 그 분기가 실제로 발화한 CI run 1건 이상(run ID와 로그 줄)과
+        판정할 수 없을 때 실패로 끝나는 기본값(fail-closed)을 완료 조건에 넣으십시오. 사용자 선택지에
+        "(권장)"을 붙이기 전에는 그 선택이 게이트를 보존하는지 소규모 프로브로 측정하십시오(#1984 #14·#15).
       - A delegation that adds an item to an existing list or loop (e.g. a sync-file list) MUST
         require, as a completion item, citing with file:line how that list handles preserveFiles,
         protection and backup contracts, and judging whether the new item is consistent with the
@@ -1316,6 +1355,10 @@ steps:
         `git stash` is otherwise allowed EXCEPT when parallel delegations share the working tree
         (R009 「File-Disjoint ≠ Independent (Local Git State)」), where it MUST NOT be used
         (#1733 코멘트 찐빠 #8).
+      - 저장소 복사본 실험이나 훅 재현을 위임할 때는 실행 전에 복사본에서
+        `git -C <copy> config --local --get core.worktree`를 확인하게 하십시오. 값이 있으면 복사본
+        경로로 바꾸거나 제거한 뒤 실행하고, 실제 훅(`.husky/pre-commit` 등) 실행은 위임서가 명시적으로
+        지시할 때만 하게 하십시오(#1984 #13).
       - For `claude-code-release` issues, CC release knowledge goes to
         `guides/claude-code/15-version-compatibility.md` (+ templates mirror) per rule; a rule
         file gets at most ONE line of behavioral norm only when agent behavior must change.
@@ -1390,6 +1433,14 @@ steps:
         the per-row mismatch table in that file is the
         ground truth for the draft, and on a mismatch the release body (the primary source) wins.
         Do not let the drafting agent redo the comparison itself.
+        The same first drafting delegation also carries two more items (#1984 #1·#3): (d) a
+        privacy grep over the added lines of the guide and its templates mirror —
+        `git diff -U0 -- <guide> <templates mirror> | grep '^+' | grep -cE '/Users/|/var/folders|/private/tmp'`
+        must print 0 (read the printed count; `grep -c` exits 1 on 0 hits) — so no personal absolute
+        path reaches a shipped file; (e) when this release covers two or more CC versions (one note
+        or per-version notes), a table pairing every revert / removed / "regression in 2.1.x" item
+        in the whole range with the earlier item it undoes, built once by the orchestrator before the
+        first drafting delegation and passed to every drafting delegation; it is not the (c) comparison.
       - The comparison of a `claude-code-release` issue's items against the release's items is a
         separate single-goal delegation from drafting (#1911 찐빠 #3) and is dispatched first. It
         compares the issue body against the release body
@@ -1426,6 +1477,9 @@ steps:
         (not only the subset touching that agent's file) as a self-check list, so a fix in one
         file does not reintroduce a defect the review flagged in a sibling file (#1730 찐빠
         #2).
+      - 한 lane이 한 파일을 2개 이상 이슈 때문에 고치면, 그 위임의 완료 보고에 이슈별로 바꾸거나 넣은
+        앵커 문자열 목록(이슈 → 앵커)을 넣게 하십시오. 한 이슈만 나중에 분리할 때 행 단위 복원 없이
+        그 hunk를 찾을 수 있어야 합니다(#2010 #4).
       - Delegations adding visible text to `CLAUDE.md`/`.claude/rules/*.md` MUST keep the
         comment-stripped total ≤140,000 chars (hard limit 150,000, validate-docs
         `--programmatic-only`) — retire/DETAIL-wrap something else in-change if needed (R016
@@ -1454,6 +1508,11 @@ steps:
       1. bash .github/scripts/verify-template-sync.sh
       2. bash .github/scripts/verify-wiki-sync.sh
       3. bun .github/scripts/validate-docs.ts --programmatic-only
+      4. bash .github/scripts/security-audit.sh
+         CI Dependency Security Audit 잡과 같은 스크립트입니다(#2016). 취약점이 보고되면 같은 release에서
+         dependency를 고치고, registry 요청 실패(스크립트가 3회 시도한 뒤)나 "audit did not complete"
+         (재시도 없이 exit 1)로 끝나면 아래 분류 표의 runtime/tool/dependency/…/infra 실패 또는 미분류 오류
+         행대로 HALT하며, 어느 경우도 PASS로 기록하지 마십시오.
 
       ## Early wiki result classification and handoff
 
@@ -1529,6 +1588,8 @@ steps:
          바이트 크기)를 완료 조건에 명시하고, 직전 정상 빌드의 값과 대조한 원시 출력을 보고하게 하십시오.
          exit 0이어도 산출물이 0으로 줄 수 있습니다(#1968 찐빠 #6: lean.js 81→0을 exit code가 아니라
          R1이 포착했습니다).
+         build가 lockfile 등 tracked 산출물을 다시 쓸 수 있으므로 build 게이트 뒤에 입력 fingerprint를 한 번 더
+         기록하고, 이후 위임서는 그 build 뒤 fingerprint를 기준으로 쓰십시오(#1997 #3).
       6. Coverage threshold check (equivalent to `.husky/pre-commit`'s coverage gate — this
          step exists so that a deferred implement-stage commit, per the implement step 5
          REQUIRED ordering, is still coverage-gated before release even though the hook has not run yet):
@@ -1557,6 +1618,8 @@ steps:
       목록 밖 확장자(예: `.mjs`), 워크플로 YAML의 `run:` 줄, 이미 커밋한 변경(`git diff HEAD`는
       커밋하지 않은 변경만 비교합니다)은 0으로 셉니다(macOS 픽스처에서 관측). 그런 변경이 있으면
       0을 생략 사유로 쓰지 마십시오.
+      pre-triage Phase 0 item 4 baseline에 있던 untracked 경로는 이번 릴리즈가 만든 파일이 아니므로
+      `git ls-files -o` 절반의 계수에서 그 경로를 뺀 값으로 생략 여부를 판정하십시오(#1984 #10).
 
         { git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ HEAD -U0 -- '*.sh' '*.ts' '*.js' '*.py' '.husky/*' | command grep '^+' | command grep -vE '^\+\+\+ (b/|/dev/null)'
           git ls-files -o --exclude-standard -z -- '*.sh' '*.ts' '*.js' '*.py' '.husky/*' | xargs -0 cat
@@ -1572,7 +1635,10 @@ steps:
       조사·caller/env 표를 읽는 일입니다.
 
       verify-build dispatcher는 QA 한 소유자에게 직렬 실행을 위임하십시오. QA는 real HOME을
-      바꾸지 않고 자식 env에 고유 fake HOME/TMPDIR를 전달하십시오. 실제 소스 상태와 시험 입력의
+      바꾸지 않고 자식 env에 고유 fake HOME/TMPDIR를 전달하십시오. fake HOME과 fake TMPDIR는 기본 위치
+      `mktemp -d` 부모 하나 아래의 형제 디렉터리로 만들고(서로 중첩하지 않음) session scratchpad 아래에는
+      만들지 마십시오. scratchpad 아래 fake TMPDIR에서 시험이 실패한 기제(디렉터리 gid 0)는 [가설]입니다
+      (#2010 #14, #1984 #6). 실제 소스 상태와 시험 입력의
       fingerprint·Git/Bun 조건·원본 log를 기록하고 결과를 dispatcher가 item 4/6에서 읽게 하십시오.
       fingerprint는 source/test/config/dependency 입력의 path·hash manifest로 기록하며 tracked
       파일뿐 아니라 이번 생성 untracked 대상도 포함하십시오. 제외 입력은 이유를 적으십시오.
@@ -1616,6 +1682,8 @@ steps:
       HEAD·exit·실행 조건 및 아래 각 `(fail)`과 앞 40줄을 읽어 dispatcher에 보고하십시오.
       훅 밖 재실행 green을 intermittency 근거로 쓰지 마십시오. 자동 수정·restage 델타는
       검토하고 이전 evidence를 무효화할지 판정하십시오. no-verify로 우회하지 마십시오.
+      log 파일은 기본 위치 `mktemp -d` 아래에 두고 훅 출력 전체를 파이프 없이 리다이렉트하십시오. staged
+      상태가 섞여 있으면 `git commit --only`를 쓰지 말고 커밋 순서를 바꿔 일반 커밋으로 나누십시오(#1984 #18).
       아래는 이미 저장한 로그의 읽기 전용 진단이며 commit을 수행하는 코드가 아닙니다.
 
       # BEGIN commit-hook-diagnostics
@@ -1651,7 +1719,7 @@ steps:
   - name: deep-verify
     skill: deep-verify
     description: |
-      Multi-angle release quality verification — self-review checklist if docs-only; mgr-sauron:watch single-goal delegation in every tier (docs-only, lite, standard) + core self-check if lite. mgr-sauron:watch 단일 목표 위임은 모든 티어에서 커밋 전, 따라서 첫 push 전에 1회 실행하며 재실행 금지 목록(이미 실측한 bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)을 동봉합니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이 deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(#1799 제안 1). MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). lite 분할 표준(#1652 #3-4): (1) mgr-sauron R017 구조 검증 단일 목표 위임 1건 + (2) 변경 성격별 적대적 리뷰 단일 목표 위임 1건 — 스크립트 변경이면 실행 재현 기반 adversarial-review, 룰/스킬/yaml 텍스트 변경이면 문구 정합·배선 리뷰. 훅·advisor 옵션 변경이면 합성 픽스처 외에 이 프로젝트 실 트랜스크립트 1건 계수 실측을 완료 조건에 포함(#1703 권장 2). 근거: v1.1.59/60 두 반복 연속 적대적 리뷰가 신규 회귀(M-3/M-4, heredoc 위조)를 실행 재현으로 포착. 검증 위임 표준 문안: 오케스트레이터가 이미 실측한 항목(bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)은 위임서에 재실행 금지 목록으로 열거하고 재실측 대상만 지정하십시오 — v1.1.61 세션에서 금지 목록 없는 sauron 위임이 bun test를 재실행하다 25턴 절단됐고, 금지 목록을 명시한 재위임은 16 tool_uses로 완주했습니다(R020 maxTurns 절단 누적 7건째) (v2.0.26 이전 maxTurns 기준). 리뷰어의 수정 제안과 「변이 X가 생존/포착된다」는 주장은 (a) 시험 런타임에서 도달할 수 있는지(예: Bun은 os.homedir()을 프로세스 시작 시 고정합니다)와 플랫폼 축으로 CI 러너 macos-latest와 Linux 사용자 환경에서도 도달할 수 있는지(측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다. 플랫폼 차단으로 측정하지 못해 [가설]로 둔 항목은 차단 사유를 기록하고 그 플랫폼에서 확인한 뒤에만 채택합니다), (b) 그 변이가 시험 환경에서 동치인지를 확인한 뒤에만 채택하며, 리뷰어 위임서에는 이 근거를 함께 적게 합니다. 문서·텍스트 제안은 도달성 검사 예외입니다. 가설 접수 원칙은 R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」(MUST-completion-verification.md)을 따릅니다(#1807 제안 2, #1811 찐빠 #3). 리뷰어 위임서도 implement 단계 Rules의 Standard delegation-prompt block을 지니며, 그 항목 중 「$HOME 아래 프로브·임시 파일 금지」가 리뷰어에게 적용됩니다(#1811 제안 4). 읽기 전용 리뷰 위임서는 coverage 표준 문구도 지닙니다. bunfig.toml의 `coverage = true`와 `coverageDir = "coverage"`는 targeted `bun test`에도 적용되어 gitignored `coverage/lcov.info`를 갱신하므로, 리뷰어는 coverage 출력이 저장소 `coverage/`로 가지 않게 하십시오. bun 1.3.14에서 scratch 프로젝트로 측정한 결과, `--coverage-dir=<경로>`·`--no-coverage`·`--coverage-reporter=text`는 프로젝트 `coverage/`의 쓰기를 막지 못했고(bunfig 설정이 우선했고 lcov.info도 계속 만들어졌습니다) `--coverage=false`는 exit 1이었으며, `coverage = false`만 담은 scratch bunfig를 `bun test --config=<scratch 경로>`로 지정했을 때만 `coverage/`가 만들어지지 않았습니다. 이 저장소의 실제 bunfig와 targeted 실행은 측정하지 않았으므로 리뷰어는 실행 전후 `coverage/lcov.info`의 mtime을 보고하십시오(#1968 찐빠 #9).CC-note 초안을 검토하는 리뷰 위임서(첫 리뷰 포함)는 implement 단계 Rules의 「개수 문장 스윕」도 반드시 지닙니다(#1901 찐빠 #1). Ordering: any wiki resync/manifest reseed for the changed rules/skills is dispatched after this step's findings are applied, not alongside it (#1688).
+      Multi-angle release quality verification — self-review checklist if docs-only; mgr-sauron:watch single-goal delegation in every tier (docs-only, lite, standard) + core self-check if lite. mgr-sauron:watch 단일 목표 위임은 모든 티어에서 커밋 전에 1회 실행하는 commit gate이며(push는 release step 1.h의 push gate watch가 따로 막습니다, #1993) 재실행 금지 목록(이미 실측한 bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)을 동봉합니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이 deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(#1799 제안 1). MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). lite 분할 표준(#1652 #3-4): (1) mgr-sauron R017 구조 검증 단일 목표 위임 1건 + (2) 변경 성격별 적대적 리뷰 단일 목표 위임 1건 — 스크립트 변경이면 실행 재현 기반 adversarial-review, 룰/스킬/yaml 텍스트 변경이면 문구 정합·배선 리뷰. 훅·advisor 옵션 변경이면 합성 픽스처 외에 이 프로젝트 실 트랜스크립트 1건 계수 실측을 완료 조건에 포함(#1703 권장 2). 근거: v1.1.59/60 두 반복 연속 적대적 리뷰가 신규 회귀(M-3/M-4, heredoc 위조)를 실행 재현으로 포착. 검증 위임 표준 문안: 오케스트레이터가 이미 실측한 항목(bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)은 위임서에 재실행 금지 목록으로 열거하고 재실측 대상만 지정하십시오 — v1.1.61 세션에서 금지 목록 없는 sauron 위임이 bun test를 재실행하다 25턴 절단됐고, 금지 목록을 명시한 재위임은 16 tool_uses로 완주했습니다(R020 maxTurns 절단 누적 7건째) (v2.0.26 이전 maxTurns 기준). 리뷰어의 수정 제안과 「변이 X가 생존/포착된다」는 주장은 (a) 시험 런타임에서 도달할 수 있는지(예: Bun은 os.homedir()을 프로세스 시작 시 고정합니다)와 플랫폼 축으로 CI 러너 macos-latest와 Linux 사용자 환경에서도 도달할 수 있는지(측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다. 플랫폼 차단으로 측정하지 못해 [가설]로 둔 항목은 차단 사유를 기록하고 그 플랫폼에서 확인한 뒤에만 채택합니다), (b) 그 변이가 시험 환경에서 동치인지를 확인한 뒤에만 채택하며, 리뷰어 위임서에는 이 근거를 함께 적게 합니다. 문서·텍스트 제안은 도달성 검사 예외입니다. 가설 접수 원칙은 R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」(MUST-completion-verification.md)을 따릅니다(#1807 제안 2, #1811 찐빠 #3). 리뷰어 위임서도 implement 단계 Rules의 Standard delegation-prompt block을 지니며, 그 항목 중 「$HOME 아래 프로브·임시 파일 금지」가 리뷰어에게 적용됩니다(#1811 제안 4). 읽기 전용 리뷰 위임서는 coverage 표준 문구도 지닙니다. bunfig.toml의 `coverage = true`와 `coverageDir = "coverage"`는 targeted `bun test`에도 적용되어 gitignored `coverage/lcov.info`를 갱신하므로, 리뷰어는 coverage 출력이 저장소 `coverage/`로 가지 않게 하십시오. bun 1.3.14에서 scratch 프로젝트로 측정한 결과, `--coverage-dir=<경로>`·`--no-coverage`·`--coverage-reporter=text`는 프로젝트 `coverage/`의 쓰기를 막지 못했고(bunfig 설정이 우선했고 lcov.info도 계속 만들어졌습니다) `--coverage=false`는 exit 1이었으며, `coverage = false`만 담은 scratch bunfig를 `bun test --config=<scratch 경로>`로 지정했을 때만 `coverage/`가 만들어지지 않았습니다. 이 저장소의 실제 bunfig와 targeted 실행은 측정하지 않았으므로 리뷰어는 실행 전후 `coverage/lcov.info`의 mtime을 보고하십시오(#1968 찐빠 #9).CC-note 초안을 검토하는 리뷰 위임서(첫 리뷰 포함)는 implement 단계 Rules의 「개수 문장 스윕」도 반드시 지닙니다(#1901 찐빠 #1). Ordering: any wiki resync/manifest reseed for the changed rules/skills is dispatched after this step's findings are applied, not alongside it (#1688).
 
       ## Correction dispatcher
 
@@ -1672,13 +1740,24 @@ steps:
       한계는 implement coverage clause대로 보고하십시오. 바뀐 상태에 옛 green을 쓰지 마십시오.
       정정 writer 위임서는 1차부터 "삭제·축소 우선, 새 주장 문장마다 측정 명령/관측 범위/[가설]
       중 하나, 추가 문장 수 보고"와 "요청된 한정어·치환만 반영하고 문장·수치·대조값을 덧붙이지 말 것"을 포함하십시오(정정에서 새로 덧붙인 주장 문장이 새 결함의
-      주된 출처였습니다, #1897 찐빠 #3). 같은 조항이 연속 2라운드 Medium 이상으로 지적되면 다음
-      정정 위임 전에 dispatcher가 "사실 주장 축소(원시 출력 보고)"로의 전환을 사용자 결정 선택지로
-      제시하십시오. 축소안은 그 조항의 판정 문장을 지우고 원시 출력만 보고하게 하며 판정은
+      주된 출처였습니다, #1897 찐빠 #3). 같은 조항, 또는 조항은 달라도 같은 파일·메커니즘이 연속
+      2라운드 Medium 이상으로 지적되면 다음 정정 위임 전에 dispatcher가 재설계 / 분리 / "사실 주장
+      축소(원시 출력 보고)" / 계속 중 하나를 고르는 사용자 결정 선택지를 제시하십시오. 정정에 새
+      메커니즘이 필요하면 그 라운드에서 분리를 먼저 제시하십시오(#2017 #1, #2001 #4).
+      unattended_mode=true(pre-triage Phase 0.6)이면 이 선택지를 묻지 않고 근거를 pipeline artifact에
+      기록한 뒤 다음 라운드로 계속하며, 3차 상한에서는 아래 U2 분리를 따릅니다(#1997 #1). 축소안은 그 조항의 판정 문장을 지우고 원시 출력만 보고하게 하며 판정은
       오케스트레이터가 합니다. 이 선택지는 게이트 재실행을 생략하는 것이 아닙니다 — R017
       「Post-Gate Scope-Expansion Re-Run」 경계(#1760)의 문장 중
       "FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다"와
-      충돌하지 않습니다(#1968 찐빠 #1). 정정 writer는 기준선 사본을 해당 라운드의 fresh 리뷰가
+      충돌하지 않습니다(#1968 찐빠 #1). 그 경계의 #1760 재실행 생략은 commit gate에만 적용되며 release
+      step 1.h push gate의 sauron 증거를 대신하지 않습니다(#1993).
+      훅·파서·보안 경계 코드의 첫 적대적 리뷰 위임서에는 계약(커버 범위·신뢰 모델·실패 비용)을 먼저
+      선언하고, 계약 안의 미탐·오탐은 "contract-conformant (no action)"으로 분류하게 하십시오. 같은
+      영역에서 연속 2라운드 새 Low 이상이 나오면 수렴 방식을 사용자에게 묻습니다. unattended_mode=true이면
+      묻지 않고 근거를 pipeline artifact에 기록한 뒤 다음 라운드로 계속하며, 3차 상한에서는 아래 U2 분리를
+      따릅니다(#1997 #1). 이 계약은 R020
+      「Verification-Delegation Non-Termination」(판정은 오케스트레이터의 직접 실측)과 R017 「Post-Gate
+      Scope-Expansion Re-Run」(정정 뒤 게이트 재실행)을 대체하지 않습니다(#1972 P1). 정정 writer는 기준선 사본을 해당 라운드의 fresh 리뷰가
       끝날 때까지 보존하고 그 경로를 보고하십시오. 사본과 임시 디렉토리의 정리는 writer가 아니라
       이후 단계(Correction dispatcher)가 합니다(writer가 기준선을 지워 라운드 델타를 재구성하지
       못했고 임시 디렉토리가 남았습니다, #1907 찐빠 #4·#5). 델타 계수는 `diff <before> <after> | grep -c '^[<>]'`를
@@ -1689,9 +1768,23 @@ steps:
       implement Rules의 「개수 문장 스윕」을 반드시 싣습니다, #1901 찐빠 #1) 새 Medium+ 건수,
       기존 미해결 지적, writer/reviewer identity와 델타를 기록하십시오. 마지막 델타의 새
       Medium+ 0건과 현재 소스의 미해결 Medium+ 0건을 모두 확인해야 종료할 수 있습니다.
-      3차에도 기존 또는 신규 Medium+가 남으면 release를 HALT하십시오. 비차단 이월 항목은
+      3차에도 기존 또는 신규 Medium+가 남으면 release를 HALT하십시오. 단 unattended_mode=true(pre-triage
+      Phase 0.6)이면 HALT 대신 미수렴 항목을 아래 분리 절차로 이번 release에서 빼고 후속 이슈로 등록한 뒤
+      나머지로 계속하며, 유인 실행에서는 HALT한 채 사용자에게 묻습니다. "묻지 말고 추천안대로" 같은
+      지시는 이 상한을 면제하지 않습니다(U2, #1997 #1).
+      분리 절차(명령 형태는 예시입니다): 그 이슈의 hunk만(공유 파일에서는 #2010 #4 이슈→앵커 목록으로 식별)
+      패치 파일로 보존(예: `git diff --binary -- <paths> > <mktemp -d 경로>/issue-<N>-wip.patch` 뒤 다른 이슈의 hunk 제거)
+      → 그 패치만 역적용(예: `git apply -R <patch>`) → 건드린 파일에서 그 이슈의 앵커는 0건이고 다른 이슈의
+      앵커는 모두 남았는지 grep으로 확인하고(예: `git grep -c -F '<anchor>' -- <file>`), 어느 하나라도 어긋나면,
+      특히 두 이슈가 한 hunk나 한 줄에 섞여 있으면 unattended 실행에서도 줄을 자동으로 나누지 말고 HALT한 뒤
+      보고 → `bun run build` → `bun run scripts/sync-source-lockfile.ts --check`
+      exit 0 확인 → 이슈 코멘트·마일스톤·라벨 갱신 순서로 진행하십시오(역적용 뒤 lockfile에 되돌린 파일의 옛
+      해시가 남은 사례, #2010 #3). 비차단 이월 항목은
       한 후속 이슈로 통합하되 상한 도달을 현재 source 결함 waiver나 부분 해결 이슈의 전체
-      close 근거로 사용하지 마십시오(#1830 P1/P2, #1833 P4/P6).
+      close 근거로 사용하지 마십시오(#1830 P1/P2, #1833 P4/P6). /fsd 아래에서 리뷰·검증의 후속 후보는
+      기본적으로 이번 release에서 고치고, U2 상한 분리 또는 기록한 사유가 있을 때만 후속 이슈로
+      보내십시오(#1972 #7). 중단이나 Low 이월을 결정·발표하기 전에 사용자 지시(R015, 메모리)를 다시 읽고
+      근거로 삼은 줄을 기록하십시오(#2001 #3).
       리뷰 라운드마다 reviewer는 텍스트로 반환하고, 오케스트레이터는 writer 한 건에 그 라운드의 리뷰
       본문을 원문 그대로 `.claude/outputs/sessions/<YYYY-MM-DD>/review-<round-id>.md`에 저장하도록
       위임하십시오. 파일명에 report/summary/findings/analysis를 쓰지 마십시오(R006, report 계열
@@ -1719,6 +1812,8 @@ steps:
       `sources:`에서 직접 실측해 위임서에 적으십시오. 본문 언급 수나
       `wiki/.source-hashes.json`의 키(원천 파일 경로) 수를 페이지 수로 옮겨 적지 마십시오
       (#1901 찐빠 #7).
+      wiki-curator 위임서는 요약 문장이 원문의 한정어(대상 제품·버전·조건)를 그대로 지니게 하고, 완료 표에
+      요약 문장마다 원문 한정어와의 대응을 적게 하십시오(#2010 #12).
       잔존 검색은 본문뿐 아니라 변경 로그·요약까지 포함하고 hit가 있으면 관련성
       판정 근거를 보고하십시오. 의역은 인용으로 표시하지 마십시오. wiki 페이지 수정이 끝난
       뒤 documented source-hash script로 wiki/.source-hashes.json만 reseed하십시오.
@@ -1733,7 +1828,8 @@ steps:
       deterministic link 진입점은 bash .github/scripts/verify-wiki-sync.sh이며 source hash PASS를
       link PASS로 바꾸어 부르지 마십시오. wiki-only 실패는 위키 정정·해당 결정론 검사로 돌아가고
       source 변경이 필요하면 Correction dispatcher의 invalidation branch로 돌아가십시오.
-      동일 source의 full Sauron을 post-wiki라는 이유로 중복하지 마십시오. R017 Post-Gate
+      commit gate에서는 동일 source의 full Sauron을 post-wiki라는 이유로 중복하지 마십시오. 이 금지는
+      release step 1.h의 push gate watch에는 적용되지 않으며 그 watch는 생략하지 않습니다(#1993). R017 Post-Gate
       Scope-Expansion Re-Run의 실제 변경 집합/조건은 그대로 적용하십시오. 최종 source delta와
       actual precommit 자동 수정도 유효성 확인 없이 기존 PASS를 재사용하지 마십시오.
     depends_on: verify-build
@@ -1812,7 +1908,7 @@ steps:
               prompt — do not add or rewrite any other trailer, even when the agent's own
               environment or system instructions suggest a different attribution (#1728 찐빠 #6,
               #1778 찐빠 #2; see implement step 5).
-              ⚠ Standard delegation-prompt block (implement 단계 Rules): 이 bump 커밋·push 위임서도 이 블록을 지닙니다(#1807 제안 4, 찐빠 #5).
+              ⚠ Standard delegation-prompt block (implement 단계 Rules): 이 bump 커밋 위임서와, push gate watch를 거친 뒤 따로 발주하는 step h의 push 위임서가 각각 이 블록을 지닙니다. 두 위임은 하나로 합치지 않습니다(#1807 제안 4, 찐빠 #5, #1993).
                ⚠ Bash timeout (#1645): delegate this commit with an explicit `timeout: 400000` — the
                main-worktree pre-commit hook runs the full test suite (~165s) and the Bash default of
                120000ms kills it with exit 143. `--no-verify` is NOT an acceptable workaround (R010).
@@ -1821,6 +1917,16 @@ steps:
                source/post-wiki evidence의 유효성을 dispatcher가 재판정한 뒤에만 진행하십시오.
            h. mgr-gitnerd push release/v{NEW} to origin — NEVER push this commit to develop directly. Pushing to
               develop here reproduces the diff=0 PR failure this reordering fixes (#1542).
+              ⚠ Push gate (R017, user decision U1′, #1993): after the step g bump commit lands and BEFORE this
+              push delegation, run a full mgr-sauron:watch single-goal delegation on the clean committed tree —
+              the commit-gate watch of the deep-verify step does not cover any push. Its verdict file (the path
+              mgr-sauron returns) carries `HEAD: <git rev-parse HEAD>` taken after any Phase 3 auto-fix,
+              `Tree: clean` and `Verdict: PASS`; if Phase 3 modified files, mgr-gitnerd commits them in a
+              separate delegation and the watch re-runs on the new HEAD. No bump-only exception applies.
+              The push delegation carries that verdict file path and its `HEAD:`, `Tree: clean` and
+              `Verdict: PASS` lines (#1972 P2); mgr-gitnerd pushes only when the file shows exactly those lines,
+              its `HEAD:` equals `git rev-parse HEAD`, and `git status --porcelain --untracked-files=no`
+              prints nothing — otherwise it does not push and the watch re-runs.
            i. mandatory verification (with existence guard for partial-update safety), run on release/v{NEW}:
               [ -f scripts/verify-version-sync.sh ] && bash scripts/verify-version-sync.sh || echo "::warning::verify-version-sync.sh not found, version sync verification skipped"
               (verify-version-sync.sh 가 exit 1 시 release 단계 halt)
@@ -1902,6 +2008,9 @@ steps:
            Milestone close and issue close are handled downstream by auto-tag.yml — do NOT close them manually.
            After merge, verify each targeted issue is actually CLOSED (gh issue view); close manually if still open. Workflow conclusion=success is not evidence of close (#1531 — v1.1.34 Closes-keyword omission left 5 issues open, manual close required).
          - Non-npm / no auto-tag.yml:
+           Before the tag push below, pass the push gate of step 1.h on the commit being tagged (a full
+           mgr-sauron:watch verdict file with `HEAD:` equal to `git rev-parse HEAD`, `Tree: clean`,
+           `Verdict: PASS`; #1993).
            mgr-gitnerd: git tag v{NEW} && git push origin v{NEW}
            mgr-gitnerd: gh release create v{NEW} --notes-file <release-notes-file>
            The notes file follows the omcustom-release-notes convention: mgr-gitnerd writes it with its Write tool to a git-ignored notes file (for example `.claude/outputs/sessions/{date}/release-notes-{VERSION}.md`), never inlined in the command line. The tracked root `release_notes.md` is not used as the `--notes-file` input.
@@ -1932,6 +2041,9 @@ steps:
            (loop_count × sleep_interval + command time ≤ timeout, with margin), or prefer a
            single bounded call `gh run watch <run-id> --exit-status` (optionally
            run_in_background) over an unbounded manual poll loop (#1711 찐빠 #6).
+           A background watch wrapper propagates the exit code — e.g.
+           `gh run watch <run-id> --exit-status; rc=$?; echo watch_rc=$rc; exit $rc` — because a
+           wrapper that ends with `echo` reports a failed watch as exit 0 (#1997 #8).
          - Any wait/poll loop in this step, including a release-publish package-availability
            wait, MUST print one progress line per iteration (attempt count, current observed
            value) so a long-but-normal wait is not mistaken for a stall — a single bounded
@@ -1946,6 +2058,9 @@ steps:
            it too). Example form — `gh run view <run-id> --log | command grep -F '##[notice]tree'`
            (#1807 찐빠 #7, 하네스 제안 P5).
          - If failures: diagnose, fix, re-verify
+           A fix commit is pushed only after the push gate of release step 1.h passes on the new HEAD
+           (a full mgr-sauron:watch verdict with `HEAD:` equal to that HEAD, `Tree: clean`,
+           `Verdict: PASS`; #1993).
       3. For npm projects with auto-tag.yml: MANDATORY additional check:
          gh run list --workflow auto-tag.yml --limit 1 --json conclusion,displayTitle
          ⚠ auto-tag.yml run의 `headSha`는 **release 브랜치 head(PR head SHA)**이지 머지 커밋이 아니다 — 폴링 종료

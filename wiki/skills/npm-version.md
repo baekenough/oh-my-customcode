@@ -1,7 +1,7 @@
 ---
 title: NPM Version
 type: skill
-updated: 2026-04-12
+updated: 2026-12-02
 sources:
   - .claude/skills/npm-version/SKILL.md
 related:
@@ -27,7 +27,7 @@ Manages semantic versioning for npm packages: bumps patch/minor/major versions i
 
 ## Relationships
 
-- **Used by agents**: [[tool-npm-expert]]
+- **Used by agents**: none declared — `.claude/agents/tool-npm-expert.md` has no `skills:` frontmatter and the skill source names no agent; [[tool-npm-expert]] covers the same Publish/Version/Audit modes separately
 - **Related skills**: [[npm-publish]], [[omcustom-release-notes]]
 - **See also**: [[mgr-gitnerd]], [[R017]]
 

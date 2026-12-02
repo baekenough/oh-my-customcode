@@ -496,4 +496,4 @@ Cross-reference: 위 CI Publish-Step Error vs Published-Artifact Ground Truth, R
 
 ## Integration
 
-R003 [Done] 형식에 검증 증거 포함, R010 서브에이전트 완료 주장 검증, R017 구조 변경 시 sauron 검증.
+R003 [Done] 형식에 검증 증거 포함, R010 서브에이전트 완료 주장 검증, R017 구조 변경 커밋 전·모든 push 직전 sauron 검증.

@@ -1,7 +1,7 @@
 ---
 title: NPM Publish
 type: skill
-updated: 2026-04-12
+updated: 2026-12-02
 sources:
   - .claude/skills/npm-publish/SKILL.md
 related:
@@ -16,7 +16,7 @@ Deploy packages to the npm registry with pre-publish checks.
 
 ## Overview
 
-Automates npm package publishing: pre-publish checks (audit, tests, build), version bump confirmation, registry authentication, `npm publish` execution, and post-publish verification. Supports dry-run mode. Enforces that audit passes before publish. Delegates all file modifications (package.json version update) to `tool-npm-expert`.
+Automates npm package publishing: pre-publish checks (audit, tests, build), version bump confirmation, registry authentication, `npm publish` execution, and post-publish verification. Supports dry-run mode. Enforces that audit passes before publish.
 
 ## Key Details
 
@@ -27,7 +27,7 @@ Automates npm package publishing: pre-publish checks (audit, tests, build), vers
 
 ## Relationships
 
-- **Used by agents**: [[tool-npm-expert]]
+- **Used by agents**: none declared — `.claude/agents/tool-npm-expert.md` has no `skills:` frontmatter and the skill source names no agent; [[tool-npm-expert]] covers the same Publish/Version/Audit modes separately
 - **Related skills**: [[npm-version]], [[npm-audit]]
 - **See also**: [[R001]]
 

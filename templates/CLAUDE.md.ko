@@ -69,7 +69,7 @@ oh-my-customcode로 구동됩니다.
 | R010 | 오케스트레이터 조율 | **강제** - 오케스트레이터 조율, 세션 연속성, 직접 실행 금지 |
 | R015 | 의도 투명성 | **강제** - 투명한 에이전트 라우팅 |
 | R016 | 지속적 개선 | **강제** - 위반 발생 시 규칙 업데이트 |
-| R017 | 동기화 검증 | **강제** - 구조 변경 전 검증 |
+| R017 | 동기화 검증 | **강제** - 구조 변경 커밋 전 검증·모든 push 직전 전체 검증 |
 | R018 | Agent Teams | **강제(조건부)** - Agent Teams 활성화 시 적합한 작업에 필수 사용 |
 | R020 | 완료 검증 | **강제** - 작업 완료 선언 전 검증 필수 |
 | R021 | Enforcement Policy | **강제** - Advisory-first enforcement model |
@@ -100,7 +100,7 @@ oh-my-customcode로 구동됩니다.
 | R006 | 에이전트·스킬·훅·output-style 생성·수정 시 설계 규칙(frontmatter, 관심사 분리)을 적용합니다. | agents·skills·hooks·output-styles 하위 파일 |
 | R012 | 상태줄·설정·훅 배선 편집 시 적용합니다. | statusline.sh, settings*.json, hooks.json |
 | R016 | 위반 지적 시 규칙 갱신 → 커밋 → 원작업을 계속합니다. 지적받으면 `MUST-continuous-improvement.md`를 Read합니다. | rules/**, CLAUDE.md (대화 트리거라 파일 접근만으로는 불충분) |
-| R017 | agents·skills·guides·rules 변경 후 커밋·푸시 전 `mgr-sauron:watch` 통과가 필수입니다. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
+| R017 | 모든 push는 변경 경로와 무관하게, push할 깨끗한 커밋 HEAD에서 실행한 전체 `mgr-sauron:watch` PASS 뒤에만 합니다. agents·skills·guides·rules 변경은 커밋 전에도 통과가 필수입니다. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
 | R018 | `TeamCreate`가 도구 목록에 있으면 `MUST-agent-teams.md`를 Read해 적용합니다. | 그 파일 자신을 읽을 때만 |
 | R019 | 라우팅 확신도가 90% 미만일 때 `wiki/index.yaml`을 조회합니다(advisory). Skill 호출이 로드하는지는 미실측이라 필요하면 Read합니다. | 라우팅 스킬 4종, intent-detection, wiki/index.yaml |
 | R022 | 에이전트·스킬·룰·가이드 변경 시 wiki 페이지 갱신과 매니페스트 재시딩을 합니다. | wiki, agents, skills, rules, guides |
@@ -155,7 +155,7 @@ project/
 +-- CLAUDE.md                    # 진입점
 +-- .claude/
 |   +-- agents/                  # 서브에이전트 정의 (50 파일)
-|   +-- skills/                  # 스킬 (114 디렉토리)
+|   +-- skills/                  # 스킬 (115 디렉토리)
 |   +-- rules/                   # 전역 규칙 (프로젝트 규칙 포함)
 |   +-- hooks/                   # 훅 스크립트 (보안, 검증, HUD)
 |   +-- contexts/                # 컨텍스트 파일 (ecomode, 위임·커밋 팩)

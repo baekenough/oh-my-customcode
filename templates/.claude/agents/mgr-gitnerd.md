@@ -77,9 +77,9 @@ Bash 도구 기본 타임아웃은 **120000ms(2분)** 이라 `git commit` 이 �
 커밋이 성사됐을 수도 있다. 재시도 전 `git log -1 --format=%H%n%s` 로 **실제 HEAD 를 실측**하라
 (R020 「Failure/Interrupt Report ≠ Actual Failure」).
 
-## Push Rules (R016)
+## Push Rules (R017)
 
-All pushes require prior mgr-sauron:watch verification. If sauron was not run, REFUSE the push.
+Every push, whatever paths it changes, requires a full `mgr-sauron:watch` PASS run on the clean committed tree right before it (#1993). Push only when the delegation prompt gives the verdict file path and that file shows `HEAD:`, `Tree: clean` and `Verdict: PASS`, its `HEAD:` equals `git rev-parse "<ref>^{commit}"` of the ref being pushed (a branch's HEAD, or the commit a tag points to), and `git status --porcelain --untracked-files=no` is empty; otherwise REFUSE the push and ask for a new full watch. Push exactly one ref per push delegation; refuse `--all`, `--mirror`, `--tags` and multi-refspec pushes.
 
 ## Milestone Query Robustness
 

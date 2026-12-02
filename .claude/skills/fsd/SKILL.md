@@ -146,6 +146,7 @@ printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "/tmp/.claude-fsd-$PPID"
 
 ```
 [FSD Entry] write marker /tmp/.claude-fsd-$PPID
+[FSD Entry] R020 autonomous-mode inventory before the first action (workflows, recent runs, publish target, manual points, workflows this work will trigger)
 [FSD Iteration N]
 ├── /pipeline auto-dev        → one release (PR create → merge → npm publish → milestone close)
 ├── /homework                 → extract 찐빠, confirm gate (or --dry-run if requested)
@@ -164,6 +165,7 @@ FSD의 루프 드라이버는 **메인 대화(오케스트레이터) 자신**입
 
 | 반복마다 지켜야 할 최소 계약 | 근거 |
 |------------------------------|------|
+| FSD 진입 시 1회(반복마다가 아님), 첫 동작 전에 자율 모드 인벤토리(워크플로우, 최근 run, publish 대상, 수동 개입 지점, 이번 작업이 트리거할 워크플로우)를 실측합니다 | R020 「Self-Check (Before Declaring Done)」, #1984 |
 | 반복 시작 시 무인 마커 갱신(`/tmp/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
 | `/pipeline auto-dev` 1회 → homework 아티팩트 1개 기록 → 열린 PR 처리 | 「Iteration Flow」 |
 | 반복 끝에 수렴 판정(적격 이슈 0 AND 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복 수 == homework 아티팩트 수**를 `ls .claude/outputs/sessions/{YYYY-MM-DD}/homework-*.md`로 대조 — 세션이 UTC 자정을 넘길 수 있으므로 세션이 걸친 **모든 날짜 디렉토리**를 포함합니다(예: `ls .claude/outputs/sessions/2026-09-1[78]/homework-*.md`) | R020, #1688 |
@@ -182,7 +184,7 @@ Each iteration operates under full project rules — no relaxation because FSD i
 | R009 (parallel) | Independent subtasks within each pipeline iteration run in parallel. |
 | R010 (orchestration) | All file modifications delegated to specialist subagents. mgr-gitnerd for git ops including PR merges. |
 | R015 (intent persistence) | If user explicitly defers a specific PR this session, honor that deferral — do not retry it. |
-| R017 (sync verification) | mgr-sauron passes required before any commit. |
+| R017 (sync verification) | mgr-sauron passes required before structural commits and right before every push (#1993). |
 | R020 (completion verification) | Each release verified via `npm view`, `gh release view`, closed issues before `[Done]`. PR merges verified via `gh pr view` ground-truth before declaring iteration complete. |
 | cost-cap advisory (`cost-cap-advisor.sh`, Conversation Block) | FSD는 사용자가 명시 호출한 다중 릴리즈 루프라 세션 비용이 상한(기본 USD 5)을 필연적으로 넘는다. advisory 발화는 루프를 멈추는 신호가 아니며, 오케스트레이터는 발화 사실과 누적 비용을 반복 경계(homework 게이트)에서 사용자에게 고지한다. 상한을 올리려면 `CLAUDE_COST_CAP`(v1.1.61 세션 실측: 착수 직후 USD 5.38에서 발화). |
 
@@ -250,7 +252,7 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 | R009 (parallel execution) | Parallel subtasks within each pipeline iteration |
 | R010 (orchestrator coordination) | All file writes delegated; mgr-gitnerd for git including PR merges |
 | R015 (intent persistence) | User PR deferral decisions honored for the session |
-| R017 (sync verification) | mgr-sauron required before commit/push |
+| R017 (sync verification) | mgr-sauron required before structural commits and right before every push (#1993) |
 | R020 (completion verification) | Actual outcome verified before declaring each release or PR merge done |
 
 ## Design Notes

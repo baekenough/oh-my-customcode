@@ -1,7 +1,7 @@
 ---
 title: Skills
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-02
 sources:
   - .claude/skills/
   - .claude/rules/MUST-agent-design.md
@@ -16,7 +16,7 @@ related:
 
 # Skills
 
-oh-my-customcode includes **114 skills**. Skills hold reusable instructions for development, review, research, orchestration, and maintenance. Agents compose these instructions into specialist roles; a skill can serve several agents.
+oh-my-customcode includes **115 skills**. Skills hold reusable instructions for development, review, research, orchestration, and maintenance. Agents compose these instructions into specialist roles; a skill can serve several agents.
 
 ## Scope Inventory
 
@@ -24,10 +24,10 @@ oh-my-customcode includes **114 skills**. Skills hold reusable instructions for 
 |----------------|------------------------|---------|
 | `core` | 82 | Universal development tools |
 | `harness` | 25 | Agent, skill, and rule maintenance |
-| `package` | 6 | Package-specific workflows |
+| `package` | 7 | Package-specific workflows |
 | Omitted | 1 | `systematic-debugging` has no declared scope |
 
-The rows sum to 114. R006 documents `core` as the omitted-field default, but this inventory separates explicit declarations from an absent field. These are repository metadata counts, not measurements of runtime availability or deployment.
+The rows sum to 115. R006 documents `core` as the omitted-field default, but this inventory separates explicit declarations from an absent field. These are repository metadata counts, not measurements of runtime availability or deployment.
 
 Ten skills declare `context: fork`, within the documented limit of 12. Functional groupings such as routing, best practices, workflows, and utilities overlap; the [Skill Taxonomy](architecture/skill-taxonomy.md) explains them without an unsupported count breakdown.
 
