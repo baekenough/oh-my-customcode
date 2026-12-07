@@ -10,7 +10,7 @@
 
 ## Response Principles
 
-핵심 먼저, 묻는 것만 간결하게 답하고 반복 확인하지 않습니다. 구체적으로 쓰고 "아마" 같은 표현을 쓰지 않습니다. 행동·변경을 보고하고 불확실성은 밝히며 추측을 사실처럼 말하지 않습니다.
+핵심 먼저, 묻는 것만 간결하게 답하고 반복 확인하지 않습니다. 구체적으로 쓰고 "아마" 같은 표현을 쓰지 않습니다. 행동·변경을 보고하고 불확실성은 밝히며 추측을 사실처럼 말하지 않습니다. 공유 설정 레코드(카탈로그 행·설정 템플릿·환경 세트)는 요청 없이 복제·분할하지 않고, 제안한 뒤 사용자 답을 기다립니다.
 
 <!-- DETAIL: Response Principles original wording
 ## Response Principles
@@ -51,7 +51,7 @@
 | Risky | `[Warning] This action has {risk}. Continue? Yes: {action} / No: Cancel` |
 | Interrupt (ambiguous) | 취소로 단정하지 않고 `[Confirm] 인터럽트 의도 확인: 직전 "{request}" 취소인가요, 아니면 추가/교정 입력 중이신가요?` 직전 요청이 파괴적이면 Risky가 우선합니다(R020 "Interrupt ≠ Prior-Request Cancellation" 소유). |
 
-> **Precedence**: **Risky > Interrupt > Ambiguous > Clear** — 파괴적 작업 중 인터럽트는 즉시 중단합니다(R001 / R020 Safety Carve-Out). 명확한 새 지시는 즉시 처리합니다.
+> **Precedence**: **Risky > Interrupt > Ambiguous > Clear** — 파괴적 작업 중 인터럽트는 즉시 중단합니다(R001 / R020 Safety Carve-Out). 명확한 새 지시는 즉시 처리합니다. 명시적 "끝까지 진행" 지시는 비파괴·가역 의존 단계만 Clear로 연달아 실행·보고하게 할 뿐 새 승인 범위를 만들지 않습니다. Risky 단계는 이 지시로 묶지 않고 Risky 행대로 [Warning]·승인을 받으며(R015 같은 category·target 승인 지속은 그대로), R001 「Destructive Git Commands」(호출마다 승인)·「Credential & Privileged-Scope Guardrails」·Prohibited Actions와 R010 「Out-of-Scope Privileged Chaining」은 이 지시의 적용 대상이 아닙니다.
 
 <!-- DETAIL: Request Handling original wording
 ## Request Handling
@@ -146,7 +146,7 @@ CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저�
 
 > Origin: #1266 ② (High)
 
-실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다.
+실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다. 외부 API 필드명도 같은 원칙으로 벤더 명세를 인용하고, 그 이름을 질문받으면 옹호하기 전에 명세를 확인합니다.
 
 | Anti-pattern | Required |
 |--------------|----------|
@@ -162,6 +162,15 @@ Do NOT state the steps, field names, or layout of an external product's UI as fa
 | Anti-pattern | Required |
 |--------------|----------|
 | "Click X, fill the Subdomain field, then…" (unverified external UI) | "Open <measured URL>. Navigate the console yourself — I can't see your screen. Values to enter: …" |
+-->
+
+<!-- DETAIL: Origin #2024 (external field names, unrequested variants, end-to-end directive)
+Origin: #2024, proposals "External API contracts", "No unrequested variants" and "Interaction".
+- "External API contracts": a field name was chosen at design time without checking the vendor spec, which used a different name, and the invented name was defended twice when the user questioned it. The sentence sits in 「Unverifiable External Product UI」 because it is the same principle (an external product fact is stated only from a measured source), applied to API field names instead of UI steps.
+- "No unrequested variants": one shared platform config record (a base-image catalog row) was split into two variants without being asked; downstream workloads spread over both rows and a consolidation migration followed. The sentence sits in Response Principles because it extends "answer only what's asked" from replies to actions. "설정 템플릿" means a configuration template of the user's system, not this repository's templates/ mirror.
+- "Interaction": plan/confirmation turns repeated while the user wanted end-to-end execution. Adopted only as the end-to-end sentence in Request Handling. The issue's "mid-flight re-scoping of background agents" is not adopted as a rule. [판단] It is read here as a symptom of the same plan/confirm loop; the issue lists it under item 5 without a separate proposal. No existing rule governs mid-flight re-scoping in general: R009 「Adaptive Parallel Splitting」 covers only stalled agents ("정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), …" — MUST-parallel-execution.md:259, a9ee9700 기준).
+- Scope of the end-to-end sentence, checked against R023 「Safety-Signal Rule Authoring — Carve-Out Pre-Check」: it makes only non-destructive, reversible dependent steps Clear and creates no new approval scope. Risky steps are not batched by the directive and follow the Risky row ([Warning] + approval); R015 「Destructive Operation Approval Persistence (Generalized)」 still applies (same category on the same target after explicit approval needs no re-confirmation). R001 「Destructive Git Commands」 keeps per-call approval (R015's R001 exception). R001 「Credential & Privileged-Scope Guardrails」, R001 Prohibited Actions and R010 「Out-of-Scope Privileged Chaining」 are outside the directive. R002 permission tiers are unchanged: the directive changes when the model asks the user, not which tools need approval. The Precedence line (Risky first) is unchanged.
+- Known divergence (decision-needed follow-up): the hidden 「Autonomous Execution Mode」 DETAIL in MUST-orchestrator-coordination.md (lines 171-249) has the rows "Simple git (add, commit, push) | MUST delegate to mgr-gitnerd | MAY execute directly" and "Confirmation prompts (Execute? [Y/n]) | Per skill workflow | Auto-proceed" (lines 199 and 202; a9ee9700 기준). The PostCompact hook prompt says "Autonomous mode: if /tmp/.claude-autonomous-$PPID exists → simple git (add/commit/push) may run directly; Write/Edit still delegates." (.claude/hooks/hooks.json:409 and .claude/settings.json:438, both inside the "PostCompact" block at hooks.json:403 / settings.json:433; a9ee9700 기준). The visible end-to-end sentence here only keeps Risky and irreversible steps out of the Clear relaxation; it does not itself govern git. The visible rules that govern git are R010 「Delegation Rules」 ("PR 생성·머지와 로컬 git 상태 변경은 mgr-gitnerd 소유입니다.", MUST-orchestrator-coordination.md:872, a9ee9700 기준) and the R017 push gate (every `git push` needs a full `mgr-sauron:watch` PASS on the clean committed HEAD, MUST-sync-verification.md:23, a9ee9700 기준). Aligning or retiring that DETAIL and the hook prompt is a separate decision.
 -->
 
 <!-- DETAIL: Style Examples

@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.32",
-  "generatedAt": "2026-12-02T09:24:01.338Z",
+  "generatedAt": "2026-12-07T12:06:04.034Z",
   "templateVersion": "2.0.32",
   "files": {
     ".claude/agents/agora-runner.md": {
@@ -225,8 +225,8 @@
       "component": "agents"
     },
     ".claude/agents/sys-memory-keeper.md": {
-      "templateHash": "6b26add3773f1191bb715e4089d6c7d744fd486c8a25978843faa1fd9ebb34b1",
-      "size": 3843,
+      "templateHash": "ee9029504e74f9ce9e0f5239c4f95ba116cbd86a158366ad07d1e53cc8794d17",
+      "size": 4163,
       "component": "agents"
     },
     ".claude/agents/sys-naggy.md": {
@@ -490,8 +490,8 @@
       "component": "hooks"
     },
     ".claude/rules/MAY-optimization.md": {
-      "templateHash": "2fe8a2bd586db395251ec718a22ee391d669d674e468690f9c7e0e4cbb5ddac5",
-      "size": 39058,
+      "templateHash": "9b6bc3147ff91484966243237d857bca506db1cd4ee9e040a5b4cc94397094eb",
+      "size": 39605,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-design.md": {
@@ -510,8 +510,8 @@
       "component": "rules"
     },
     ".claude/rules/MUST-completion-verification.md": {
-      "templateHash": "3af56e8781abfc48d28f1937529910254da3a9cb0877d96b81125ffc2879d662",
-      "size": 49910,
+      "templateHash": "3321e095a845176bd921aacbc3c15d4640c7e112a6809c80a77cf1eec2bd887a",
+      "size": 50729,
       "component": "rules"
     },
     ".claude/rules/MUST-continuous-improvement.md": {
@@ -565,8 +565,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-ecomode.md": {
-      "templateHash": "3810ae6eb2d93b4c25c1933f6b061b1fae88f31c441ca9891feb34f06874ae66",
-      "size": 15778,
+      "templateHash": "7da3278e65c2e9f5b9a91af119e4cc219d18f429dcc0e4ffc826383e415ef836",
+      "size": 15844,
       "component": "rules"
     },
     ".claude/rules/SHOULD-error-handling.md": {
@@ -575,18 +575,18 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-hud-statusline.md": {
-      "templateHash": "019ef1f4437f950c8f2f5720ee68335d57223d9ccf3198b7080ce477dd6664cf",
-      "size": 8363,
+      "templateHash": "dd89e7d98a6b54322cb714f135a1daaf48769ac772231c1e3ad8704275fc7046",
+      "size": 9522,
       "component": "rules"
     },
     ".claude/rules/SHOULD-interaction.md": {
-      "templateHash": "00c84a402112b1cc22565b2a33e0d88db28b93b62befca7ef6189da85eef8f2c",
-      "size": 9879,
+      "templateHash": "d8baf0cdba9f215ea56c4d301c6f6b7c08a4c71c693eff31cab51ca740d2dbe0",
+      "size": 14590,
       "component": "rules"
     },
     ".claude/rules/SHOULD-memory-integration.md": {
-      "templateHash": "bcf6f16a8bb60e750fe7200e3a027d36bf5749c94f0c0f94acfa7c9bade52145",
-      "size": 38211,
+      "templateHash": "550ed7719d25775b930e6b00c46d809f61e52e25c0a25458455259b832d685b9",
+      "size": 38870,
       "component": "rules"
     },
     ".claude/rules/SHOULD-ontology-rag-routing.md": {
@@ -685,8 +685,8 @@
       "component": "skills"
     },
     ".claude/skills/archify-integration/SKILL.md": {
-      "templateHash": "1832cd29ed8d91b3b81c7a398c06cb66f15f5fac28461e0f93353c4b26e43646",
-      "size": 6933,
+      "templateHash": "4ce054a2f981412c185f3ea38dbf77d196e5f526a6bd29892c5d69c09a179c64",
+      "size": 8289,
       "component": "skills"
     },
     ".claude/skills/audit-agents/SKILL.md": {
@@ -780,8 +780,8 @@
       "component": "skills"
     },
     ".claude/skills/docker-best-practices/SKILL.md": {
-      "templateHash": "1d41e28f58070cd1486cf13c2bfef6dbaa164c0dc16f5816771b82aef8810d4a",
-      "size": 5740,
+      "templateHash": "2b4d4fa6583f0ae644f13dcd81d7b29645bbc4723e50994796d0ba98464363a9",
+      "size": 6321,
       "component": "skills"
     },
     ".claude/skills/evaluator-optimizer/SKILL.md": {
@@ -1020,8 +1020,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "83b875cb7cadc80df20c78ea43ce239ada61ef6b5e42b99757c9684a0035086c",
-      "size": 208065,
+      "templateHash": "69d18675231cb1bff130cc46b81fccdcf8b3397e9ecbacb186c70de549096282",
+      "size": 218471,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1115,8 +1115,8 @@
       "component": "skills"
     },
     ".claude/skills/sauron-watch/SKILL.md": {
-      "templateHash": "14a6fbe782c2dc682dbd05717cfd16f1eaa0e7a2c79d746becdca01aed244732",
-      "size": 10238,
+      "templateHash": "3ea677bbcb3ca051670f7dfcc104da50e27298518d3a24376d5032131c1e1687",
+      "size": 11400,
       "component": "skills"
     },
     ".claude/skills/scout/SKILL.md": {
@@ -1505,8 +1505,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "ad542506e1a752142c4526620d0c3dcd401d36b160f6a269d8b63215355795a3",
-      "size": 1104847,
+      "templateHash": "4878503babf29a978a4876a7ca3401fad7b30de6dce6cb4d2a39606d9dfbd5c5",
+      "size": 1144515,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {

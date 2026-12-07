@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-12-02
+updated: 2026-12-07
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -136,6 +136,8 @@ Origin: #1593 (2026-08-15 — undocumented mechanism + observed version-mismatch
 
 Origin: #1591 (2026-08-15 — re-measurement found the carried-forward protection description did not match actual config; `--admin` proved unnecessary).
 
+**Merge only on a required-checks PASS (#2023 #5):** before the merge, auto-dev runs the ci-check 「required-checks-verdict」 block on the PR and merges only when it exits 0 (PASS: every required check `pass`; SKIPPED-REQUIRED, FAIL, pending and HALT are not green). "green" is never read from a watch exit code: a `gh pr checks --watch` wrapper printed `watch_rc=0` while 3 checks were `fail`. The block reads the required-check names at run time from branch protection (`.contexts`; 5 names on 2026-12-07) instead of hard-coding them, so the 6-check list above is the 2026-08-15 measurement, not the current set. A release run with no PR (tag-triggered `release.yml`) is judged with `gh run view <run-id> --json attempt,conclusion,jobs`. When a job was not acquired by a hosted runner (empty `runner_name`, 0 steps, `cancelled`), the procedure is `gh run rerun <run-id> --failed` with no fix commit, then a check that the attempt incremented before trusting any verdict.
+
 ## Relationships
 
 - **Depends on**: mgr-sauron verification (prerequisite for push)
@@ -196,3 +198,4 @@ commit dispatcher는 source 정정·영향 재검증 뒤 mandatory source Sauron
 - Sync check 2026-11-06 (v2.0.16, #1910, #1911): `auto-dev.yaml` (a source here) gained a persistent-`cd` substitute-forms bullet, a decision-comment clause, `verify-text-edit.sh` pointers, a separate CC-note comparison delegation, a verify-build omission condition with `/tmp/` counting, Standard block item (5) and a deep-verify platform axis; this page does not state these, so no body change. The dated `:1012` anchor above is commit-pinned and unchanged.
 - Sync check 2026-11-09 (v2.0.18, #1917): `auto-dev.yaml` (a source here) reworded its decision-comment bullet, the `--comments` clause, the `verify-text-edit.sh` input-difference note, the cc-note-compare file location, Standard block item (5), the marker-count block and the `docker run` measurement wording; this page does not state these, so no body change. The dated `:1012` anchor above is commit-pinned and unchanged.
 - Sync check 2026-11-10 (v2.0.22, #1930, #1933): `auto-dev.yaml` (a source here) now states that a "[Merge Without Review]" safety-classifier denial at the spawn delegating the release PR merge to this agent is the expected path: the orchestrator stops, does not retry or reroute the delegation, and shows the user `! gh pr merge <N> --merge` (no `--admin`, no `--delete-branch`, because auto-tag.yml deletes the merged release branch). It also requires delegation prompts to report the count of top-level `cd` used (#1922 P3).
+- Content-drift resync 2026-12-07 (v2.0.33, #2023 #5/#6): `auto-dev.yaml` now gates the release-PR merge on the required-checks-verdict block (exit 0 only), reads required-check names from branch protection at run time, and adds the runner-not-acquired rerun procedure.

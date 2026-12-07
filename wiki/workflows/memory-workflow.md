@@ -1,7 +1,7 @@
 ---
 title: Memory Workflow
 type: workflow
-updated: 2026-11-14
+updated: 2026-12-07
 sources:
   - .claude/rules/SHOULD-memory-integration.md
   - CLAUDE.md
@@ -60,7 +60,7 @@ User signals session end
 
 ## Mid-Session Immediate Save
 
-Save memory IMMEDIATELY upon a surprising discovery — do not defer to session end. Triggers: a pattern observed a second time, unexpected tool behavior or a workaround, a subagent false-positive, or a user correction. Immediate saves preserve the exact trigger context that makes the memory actionable.
+Save memory IMMEDIATELY upon a surprising discovery — do not defer to session end. Triggers: a pattern observed a second time, unexpected tool behavior or a workaround, a subagent false-positive, or a user correction. Immediate saves preserve the exact trigger context that makes the memory actionable. Even right after a correction the orchestrator does not write the memory file itself; it delegates the write to `sys-memory-keeper` per R010 (#2018).
 
 ## Session-End Self-Check
 

@@ -118,7 +118,10 @@ A command started in the background (e.g. `gh run watch`) is read later from its
 > **파이프 뒤 `$?`는 마지막 명령의 exit code (#1492, zsh 변형 #1540)**: `script.sh | tail -N; echo $?`처럼 검증 스크립트를 파이프에 연결한 뒤 `$?`로 읽으면 파이프라인 **마지막 명령**(`tail`)의 종료코드를 얻는다 — 스크립트 자체가 실패(exit 1)해도 `tail`이 성공(exit 0)하면 `$?=0`으로 "통과"를 오판한다. **1차 지침**: 검증 스크립트는 파이프 없이 단독 실행한다. 부득이 파이프를 써야 한다면, 원본 exit code를 읽는 문법은 **셸마다 다르다** — bash는 `${PIPESTATUS[0]}`(대문자, 0-indexed), zsh는 `$pipestatus[1]`(소문자, 1-indexed)이며 서로 호환되지 않는다. **이 저장소의 기본 셸이자 Claude Code Bash 도구 실행 셸은 zsh**이므로, bash 문법 `${PIPESTATUS[0]}`을 그대로 쓰면 zsh에서는 미정의 변수로 취급되어 **오류 없이 빈 값**을 반환한다 — 조건문에서 빈 값은 거짓으로 평가돼 "검증 통과"처럼 보이는 조용한 오판을 재생산한다. 셸을 사전 확인(`echo $SHELL` / `$BASH_VERSION` 존재 여부)한 뒤 해당 셸의 문법을 쓴다. **주의**: `${PIPESTATUS[0]}` 자체는 R023 Workflow JS 템플릿 리터럴 이스케이프 이슈(#1438, `${...}`를 JS가 평가해 ReferenceError)와 별개 문제 — 본 항목은 셸에서 파이프 뒤 exit code를 읽는 각도다. Origin: #1492 (Session 132 회고 찐빠 #3); zsh 변형은 #1540 (Session 138 회고 찐빠 #6) — `gh run watch ... | tail` 뒤 `${PIPESTATUS[0]}`가 zsh에서 빈 값을 반환해 CI 결론을 재실측해야 했음. Cross-ref: R020 ("command executed" ≠ "succeeded").
 -->
 
-계수/매칭 방법 확인(#1521): 카운트 대조 전 비교 대상의 계수 방법(glob/`find`, 부분매칭, 확장자 필터, 머지커밋 diff)을 확인합니다.
+계수/매칭 방법 확인(#1521): 카운트 대조 전 비교 대상의 계수 방법(glob/`find`, 부분매칭, 확장자 필터, 머지커밋 diff, 줄바꿈으로 나뉜 구절)을 확인합니다.
+<!-- DETAIL: phrase wrapped across lines (Origin: #2023 찐빠 #13)
+Line-based `grep -c -F` cannot find a phrase that a YAML or Markdown file wraps across two lines, so it returns 0 even when the phrase is present (#2023 #13 [recall]: grep counted 0, a whitespace-normalized python count found 1; the issue marks this evidence as recalled, not re-measured). Before reading a 0 as absence, count after whitespace normalization, e.g. `python3 -c` that joins lines and collapses runs of whitespace before counting.
+-->
 <!-- DETAIL: counting method (line 79) original wording
 계수/매칭 방법 확인(#1521): 카운트 대조 전 비교 대상의 계수 방법(glob vs `find`, 부분매칭, 확장자 필터, 머지커밋 diff 생략 등)을 먼저 확인합니다.
 -->

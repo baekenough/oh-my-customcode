@@ -16,6 +16,8 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 
 ## Workflow
 
+**Read-only check forms (all phases)**: verification steps run only the read-only check form of a sync command, for example `bun run sync:hooks -- --check` (exit 1 on drift or error; it writes no settings file, only a scratch copy under the OS temp directory that it removes), never the write-capable form (`bun run sync:hooks`). A write-capable sync is a fix, so it belongs only to the fix items (the Round 1-4 "Fix" items and Phase 3 auto-fix) and only when the delegation allows edits. When the delegation forbids edits, no phase fixes in place (Round 1-4 fix items and Phase 3 auto-fix): report drift instead. When edits are allowed and a fix changes files, mgr-sauron neither commits nor re-dispatches itself ("Subagents MUST NOT spawn other subagents", R010 Core Rule): it reports the changed files and returns to the orchestrator, which delegates the commit to mgr-gitnerd (R010) and re-dispatches the watch. On a push-gate run, the watch re-runs on the new HEAD after that commit (R017 push gate); on a commit-gate run, the watch re-runs on the final tree before the commit (R017 Post-Gate Scope-Expansion Re-Run).
+
 ### Phase 1: Manager Agent Verification (5 rounds)
 
 #### Round 1-2: Basic Checks
@@ -182,7 +184,7 @@ This check is **advisory only** — it does not block commits.
 ```
 □ Auto-fix: count mismatches, missing fields, outdated refs
 □ Report: missing files, invalid scopes, philosophy violations
-□ Re-run verification if major fixes made
+□ Re-run verification whenever a fix changed files (see the Workflow paragraph)
 ```
 
 ### Phase 4: Commit Ready

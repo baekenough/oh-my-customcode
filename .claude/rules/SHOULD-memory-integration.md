@@ -398,7 +398,7 @@ Temporal Decay(시간 경과 기반)와 Attention-Weight Tiering(접근 빈도 �
 
 ## Mid-Session Immediate Save
 
-놀라운 발견은 즉시 `feedback_*.md`로 저장합니다(트리거: 같은 패턴 2회째, 예상 밖 도구 동작, 서브에이전트 오탐, 사용자 교정). 원인 진단은 첫 줄 `[hypothesis: <미검증 근거 요약>]` 태그로만 저장하고, 코드 경로 대조·판정 로직 1:1 재현 뒤에만 태그를 제거하며, 검증 전에는 결론이 아니라 트리거로만 사용합니다(#1652 #1, R020).
+놀라운 발견은 즉시 `feedback_*.md`로 저장합니다(트리거: 같은 패턴 2회째, 예상 밖 도구 동작, 서브에이전트 오탐, 사용자 교정). 원인 진단은 첫 줄 `[hypothesis: <미검증 근거 요약>]` 태그로만 저장하고, 코드 경로 대조·판정 로직 1:1 재현 뒤에만 태그를 제거하며, 검증 전에는 결론이 아니라 트리거로만 사용합니다(#1652 #1, R020). 오케스트레이터는 교정 직후에도 메모리 파일을 직접 쓰지 않고 R010에 따라 sys-memory-keeper에 위임합니다.
 
 <!-- DETAIL: hypothesis tag full rationale with 실증 examples
 **`[hypothesis: …]` 태그 규약 (Origin: #1652 #1)**: 원인 진단을 메모리에 즉시 저장할 때는 본문 첫 줄에 `[hypothesis: <미검증 근거 요약>]`를 붙인다. 검증(코드 경로 대조·판정 로직 1:1 재현) 완료 시 태그를 제거하거나 파일을 정정한다. 태그가 남아 있는 항목은 후속 세션에서 전제로 쓰지 않고 **검증 트리거로만** 사용한다 — 위 「Safety-Related Feedback Memory Framing」과 같은 원리(결론형이 아니라 검증 의무형)다. 실증: v1.1.59 세션에서 #1643 원인을 트랜스크립트 통계(첫 레코드 thinking 13/21)만으로 "advisor가 thinking 전용 첫 레코드를 병합하지 못함"이라 확정 저장했다가 jq 1:1 재현으로 반박됐고(실제 원인은 레이블 문구 모호성), 같은 세션에서 `gh pr merge --delete-branch` 로컬 부수효과도 reflog 3건으로 "확정" 저장한 뒤 4번째 머지에서 재현되지 않아 "원인 미확정"으로 정정했다. 리터럴은 `[hypothesis:` 접두 하나로 통일하며, 검증 여부 조회는 `grep -l '^\[hypothesis:' <memory dir>`로 결정론적으로 수행한다. 최초 적용 대상: `feedback_gh_merge_delete_branch_local_side_effect.md`(v1.1.60 세션에서 "원인 미확정"으로 정정된 항목) — v1.1.61 세션 종료 시 sys-memory-keeper가 태그를 부착한다.
@@ -414,6 +414,10 @@ Session-end saves lose context: by the time the session ends, multiple discoveri
 ### Cross-reference
 
 Related records from session v0.87.2~v0.88.0 (issue #869). The originating memory files were later consolidated/removed; no live equivalents remain as of this writing.
+-->
+
+<!-- DETAIL: Origin #2018 immediate save is still delegated
+Origin: #2018 — in a long session the orchestrator, right after a user correction, wrote one feedback memory file with the Write tool itself (an R010 violation). The immediate-save trigger above named only the timing, not the writer. The write is delegated to sys-memory-keeper (R010 「Delegation Rules」 lists memory under sys-memory-keeper); "immediate" means in the same session, not by the orchestrator. No R010 carve-out exists for memory files.
 -->
 
 <!-- DETAIL: ## Mid-Session Immediate Save original wording
