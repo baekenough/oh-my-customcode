@@ -1,7 +1,7 @@
 ---
 title: Ecomode and Context Management
 type: concept
-updated: 2026-12-02
+updated: 2026-12-07
 sources:
   - .claude/rules/SHOULD-ecomode.md
   - .claude/rules/MAY-optimization.md
@@ -68,6 +68,8 @@ Task type determines when ecomode activates, not a single global threshold:
 | Review (code review, audit) | 60% | Moderate context for diff analysis |
 | Management (git, deploy, CI) | 70% | Lower context needs |
 | General (default) | 80% | Standard threshold |
+
+The thresholds are percentages of the window, so absolute token amounts depend on the window-size setting. When they are read from the statusline CTX%, from Claude Code v2.1.336 they are relative to the auto-compact window, because CTX% is `used_percentage` and v2.1.336 counts it against the auto-compact window like `/context` ([[r012]], #2026).
 
 The `context-budget-advisor.sh` hook monitors usage and emits warnings as thresholds approach:
 ```

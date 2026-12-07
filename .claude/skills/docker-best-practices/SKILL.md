@@ -85,6 +85,8 @@ patterns: |
   # credentials.json
 ```
 
+Registry references: store a reference as repository + tag exactly as the registry's tag listing shows it (for example `node:26-slim`). The standard `name:tag@sha256:<digest>` pin above stays recommended. Where a record has separate repository and tag fields, keep the tag as the registry lists it and carry a digest only in the standard `name:tag@sha256:<digest>` reference or in a dedicated digest field, never in the tag or repository field. Do not use or propagate the ad-hoc encoding where the repository field carries an `@sha256` suffix and the tag field holds the digest.
+
 ### 4. Image Size Reduction
 
 ```yaml

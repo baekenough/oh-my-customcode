@@ -33,6 +33,10 @@ Format: `─── [Spawn] {subagent_type}:{model} | {description} ───` �
 
 Format: `{Cost} | {project} | {branch} | RL:{rate_limit}% {countdown} | WL:{weekly_limit}% {countdown} | CTX:{usage}%`
 
+CTX%는 `used_percentage`(없으면 0)이며, Claude Code v2.1.336부터 이 값은 `/context`와 같은 auto-compact 창 기준이므로 60/80% 색상은 auto-compact 창 대비 사용률입니다.<!-- DETAIL: CTX% basis (Origin: #2026)
+CHANGELOG line quoted in #2026: "Fixed the status line's `used_percentage` and `remaining_percentage` to count against the auto-compact window, like `/context`; for the full window, use `total_input_tokens / context_window_size`". The release number 2.1.336 comes from the #2026 issue, not from that line. CTX% = `used_percentage` holds on every CC version since this release's script change: `.claude/statusline.sh` reads `(.context_window.used_percentage // 0)` (line 100, 이번 릴리즈 변경 후), and its documented payload example (lines 9-20, 이번 릴리즈 변경 후) lists only `used_percentage` and `context_window_size` under `context_window`. [가설] The removed `used/total` branch was dead because no documented payload field fed it; this is inferred from that example and from the CHANGELOG naming the full-window fields `total_input_tokens / context_window_size`, not from a captured payload.
+-->
+
 Config in `.claude/settings.local.json`: `statusLine.type: "command"`, `statusLine.command: "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/statusline.sh\""` (anchored form; old bare default migrated on update/init). RL/WL segments require CC v2.1.80+; `statusLine.refreshInterval` needs v2.1.97+.<!-- DETAIL: Statusline configuration JSON and color coding
 ```json
 { "statusLine": { "type": "command", "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/statusline.sh\"", "padding": 0 } }

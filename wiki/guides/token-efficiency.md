@@ -1,7 +1,7 @@
 ---
 title: "Token Efficiency — Three-Layer Defense Stack"
 type: guide
-updated: 2026-11-14
+updated: 2026-12-07
 sources:
   - guides/claude-code/14-token-efficiency.md
   - guides/cc-token-saver/README.md
@@ -64,6 +64,6 @@ Setting output limits too low forces repeated re-call loops that cost more than 
 - [cc-token-saver guide](cc-token-saver.md) — Layer 1 detailed integration
 - [13-cli-flags guide](/guides/claude-code/13-cli-flags.md) — CLI flags for CI/non-interactive invocation
 - [[R013]] — Layer 2 Ecomode specification
-- [[R012]] — HUD statusline (CTX% measures combined Layer 2+3 impact)
+- [[R012]] — HUD statusline (CTX% measures combined Layer 2+3 impact; CTX% is `used_percentage`, counted against the auto-compact window from Claude Code v2.1.336)
 - [[R010]] — `CLAUDE_CODE_DISABLE_CLAUDE_MDS` disables R010 enforcement (CI-only)
 - [[R001]] — apply-ci mode is Risk Level High, requires user confirmation

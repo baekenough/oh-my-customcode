@@ -1016,7 +1016,16 @@ steps:
         never `command rm`, `\rm` or `/bin/rm` (#1947 2); (2) never create probes or temp files
         under `$HOME` — use a unique scratchpad or `mktemp -d` path; (3) one line recording the
         orchestrator's lookup of the target agent in R010 「Known Limitations (Active Cache)」 and
-        its result (e.g. an agent without Bash means Bash verification runs in the orchestrator);
+        its result (e.g. an agent without Bash means Bash verification runs in the orchestrator),
+        backed by one read-only command run from the repository root that prints the target
+        agent's `tools:`, `disallowedTools:` and `limitations:` frontmatter (#2023 #3):
+        `command awk 'NR==1&&/^---$/{f=1;next} f&&/^---$/{exit} f&&/^(tools|disallowedTools|limitations):/{p=1;print;next} f&&p&&/^[[:space:]]+-/{print;next} {p=0}' .claude/agents/<agent>.md`
+        (`<agent>` is the `subagent_type`). It prints a key with an inline value (`[Bash]`) or
+        with indented `- item` lines; other YAML list forms are not printed (a zero-indented list
+        prints only the bare key line), and a key the file
+        lacks prints nothing. A built-in agent type with no file under `.claude/agents/` (e.g.
+        `general-purpose`, `Explore`, `Plan`) makes awk exit 2 ("can't open file"): record
+        "built-in, no frontmatter file" and take its tools from the Agent tool's description;
         (4) pointer to the R005 clause on ad hoc loop scripts (arrays, `xargs`, or `bash -c`
         instead of an unquoted variable) and on counting leftover processes right after cleanup
         with `pgrep -f` (#1803 찐빠 #1); (5) `/tmp` 계수·정리 규약: `/tmp` 아래를 `find`로 계수하거나
@@ -1044,7 +1053,26 @@ steps:
         #1807 찐빠 #5, #1807 찐빠 #8, #1811 찐빠 #4).
         추가 표준 항목은 다음과 같습니다. 발주자는 현재 형제 작업뿐 아니라 곧 발주할
         정정·재리뷰를 고지하고 실제 writer 상태가 바뀌면 고지를 갱신하십시오. 변이는 원본
-        제자리 대신 자기 scratch 사본에서만 실행하십시오. 공개 예시의 도구 출력은 에이전트
+        제자리 대신 자기 scratch 사본에서만 실행하십시오. 사본을 만든 뒤에는 `find <copy> -type l`로
+        사본 안의 심볼릭 링크를 나열해 사본 밖으로 해석되는 링크가 없음을 확인하십시오(`man cp`:
+        "-P No symbolic links are followed. This is the default if the -R option is specified.").
+        리뷰어를 포함한 위임받은 에이전트는 자기 scratch 밖의 어떤 파일(저장소 파일 포함)에도 스스로
+        하드 링크나 심볼릭 링크를 만들지 마십시오(`ln`, `cp -l`·`cp -s`, `rsync --link-dest`,
+        `--no-hardlinks` 없는 로컬 경로 `git clone`, 심볼릭 링크로 만든 디렉터리 포함, #2023 #2).
+        저장소의 시험·훅이 자기 임시 sandbox나 기본 경로에 만드는 링크는 에이전트가 만든 링크가
+        아닙니다. 또 에이전트가 스스로 하는 복사·쓰기는
+        저장소 작업 트리와 자기 `mktemp -d`·scratch 디렉터리 안에서만 하십시오. 예외는 저장소의
+        시험·훅을 실행해 그 기본 경로에 생기는 파일(#2021 격리 전까지), 위 (5)의 PPID 상태 파일과
+        프로브 파일, 에이전트 자신의 메모리 디렉터리, 저장소 명령이 쓰는 도구 캐시(예: Bun 캐시)입니다.
+        변이 실험에서는 override 없이 기본 `/tmp` 경로(`/tmp/.claude-task-outcomes-<pid>`,
+        `/tmp/.claude-tool-history-<pid>`)에 쓰는 시험(`tests/unit/core/hooks-scripts.test.ts`,
+        `tests/unit/core/hooks-scripts-shape.test.ts`, `tests/unit/core/start-epoch-validation.test.ts`,
+        `tests/unit/core/stuck-detector.test.ts`, #2021)을 실행하지 마십시오. 위임서에 사실로 적는 파일·스크립트 경로는 작성 직전에
+        `git ls-files <path>`(untracked 경로는 `command ls <path>`, 새로 만들 경로는 부모 디렉터리를
+        `command ls -d <parent>`)로 확인한 것만 확정형으로 쓰고, 확인하지 않은 경로는 예시라고
+        표시하십시오(#2023 #4). 공유 설정 레코드는 R003 「Response Principles」대로 요청 없이
+        복제·분할하지 마십시오(#2024 제안 3). 이 저장소의 `templates/` 미러 동기화는 R003의
+        복제·분할에 해당하지 않습니다. 공개 예시의 도구 출력은 에이전트
         식별자·세션 접미사·대괄호 단축 ID를 placeholder로 마스킹하고 sanitized example으로
         표시하십시오. 원문 인용 검증과 마스킹 예시를 같은 결과로 보고하지 마십시오(#1833 P8).
         한 번의 조회/프로브로 판정할 수 있는 가설은 문안보다 먼저 측정하십시오. 회고·후속
@@ -1740,7 +1768,12 @@ steps:
       한계는 implement coverage clause대로 보고하십시오. 바뀐 상태에 옛 green을 쓰지 마십시오.
       정정 writer 위임서는 1차부터 "삭제·축소 우선, 새 주장 문장마다 측정 명령/관측 범위/[가설]
       중 하나, 추가 문장 수 보고"와 "요청된 한정어·치환만 반영하고 문장·수치·대조값을 덧붙이지 말 것"을 포함하십시오(정정에서 새로 덧붙인 주장 문장이 새 결함의
-      주된 출처였습니다, #1897 찐빠 #3). 같은 조항, 또는 조항은 달라도 같은 파일·메커니즘이 연속
+      주된 출처였습니다, #1897 찐빠 #3). 보안·검증기 지적을 고치는 정정 위임서는 지적된 사례가 속한
+      부류(예: 심볼릭 링크 지적이면 링크 종류 전체)를 먼저 열거하고, 그 부류 가운데 선언된 리뷰 계약이
+      막겠다고 한 구성원 전체(계약을 선언하지 않았으면 부류 전체)를 방어·변이 증명하게 하십시오. 계약이 받아들인 미탐·오탐은 아래 계약
+      문장대로 분류합니다(#2023 #7). 같은 라운드의 지적 둘 이상이 같은 줄을 건드리면 writer는 구현을
+      고르기 전에 지적 사이의 상호작용을 보고한 뒤 진행하고, unattended_mode가 false이고 결정이
+      필요할 때만 기다리십시오(#2023 #8). 같은 조항, 또는 조항은 달라도 같은 파일·메커니즘이 연속
       2라운드 Medium 이상으로 지적되면 다음 정정 위임 전에 dispatcher가 재설계 / 분리 / "사실 주장
       축소(원시 출력 보고)" / 계속 중 하나를 고르는 사용자 결정 선택지를 제시하십시오. 정정에 새
       메커니즘이 필요하면 그 라운드에서 분리를 먼저 제시하십시오(#2017 #1, #2001 #4).
@@ -1994,7 +2027,10 @@ steps:
               set is the other 5 — Dependency Security Audit, Lint, Template Sync, Test, Version Sync
               (strict=true). Re-measure with
               `gh api repos/{owner}/{repo}/branches/develop/protection/required_status_checks`.
-              A plain merge succeeds once all required checks report green. If the merge is rejected, do NOT reflexively add --admin —
+              A plain merge succeeds once all required checks report green. Before the merge, run
+              the ci-check 「required-checks-verdict」 block on PR {n} and merge only when it exits 0
+              (PASS: every required check `pass`; SKIPPED-REQUIRED, FAIL, pending and HALT are not
+              green); never read "green" from a watch exit code (#2023 #5). If the merge is rejected, do NOT reflexively add --admin —
               re-run the protection query above to re-measure current requirements and report the actual
               blocker (R010 bypass-flag pre-check: name what is bypassed and why before ever using --admin).
               A "[Merge Without Review]" safety-classifier denial at the Agent spawn that delegates this merge is the
@@ -2044,6 +2080,53 @@ steps:
            A background watch wrapper propagates the exit code — e.g.
            `gh run watch <run-id> --exit-status; rc=$?; echo watch_rc=$rc; exit $rc` — because a
            wrapper that ends with `echo` reports a failed watch as exit 0 (#1997 #8).
+           That exit code is a progress signal only, never the verdict: a `gh pr checks --watch`
+           wrapper printed `watch_rc=0` while 3 checks were `fail`, and `gh run watch --exit-status`
+           run about 20 seconds after a rerun returned the previous attempt's conclusion while Test
+           was still pending (#2023 #5).
+         - PR verdict: run the block below from the repository root as ONE Bash call, substituting
+           `<N>` (the PR number) and `<polls>` once each. Each poll sleeps 30 s, so keep
+           `<polls>` × 30 s plus command time inside the Bash timeout (e.g. 18 polls at 600000 ms)
+           or run it with run_in_background. The block reads the required-check names at run time
+           from branch protection (`.contexts`; 5 names on 2026-12-07; never hard-code them) and
+           polls `gh pr checks <N> --required --json bucket,name` until no `pending` remains. It
+           counts as PENDING a returned name list (sorted, duplicates kept) that differs from the
+           required names (empty, missing, extra or duplicated names), any `pending` entry, and
+           output that is not exactly one JSON array (e.g. the "no checks reported" error or two
+           JSON values; the first line of
+           that output is printed). PASS needs the names to match AND every entry to be `pass`.
+           FAIL = any `fail` or `cancel` (any bucket other than pass, skipping or pending counts
+           there). SKIPPED-REQUIRED = a required check is `skipping`, so that gate never ran (R020
+           「CI Job Conclusion vs Actual Execution」): never merge on it; investigate the upstream
+           job (e.g. a `needs:` dependency that failed or was cancelled, as in #2023 #5/#6 where
+           Test and Lint read as skipping). HALT = the required names cannot be read or are not a
+           non-empty list of strings (stderr says which). Exit 0 = PASS, 1 = FAIL, 2 = still
+           pending after `<polls>` polls, 3 = SKIPPED-REQUIRED, 4 = HALT; only 0 is a pass.
+           Measured `gh pr checks <N> --required --json bucket,name` exit codes (gh 2.86.0,
+           2026-12-07): all required checks pass → 0 (PR 2030); no checks reported → 1 and the
+           text `no checks reported on the '<branch>' branch` instead of JSON (PR 1); pending, fail
+           and cancel → not observed (`gh pr checks --help` lists exit code 8 for pending checks
+           without saying whether it applies with `--json`). The block does not use that exit
+           code for the verdict.
+           # BEGIN required-checks-verdict (ONE Bash call)
+           ( pr=<N>; polls=<polls>
+             names=$(gh api repos/{owner}/{repo}/branches/develop/protection/required_status_checks --jq '.contexts | unique' 2>&1) || { echo "[ci-check] HALT: required-check names unreadable: $(printf '%s\n' "$names" | head -n 1)" >&2; exit 4; }
+             printf '%s' "$names" | jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' >/dev/null 2>&1 || { echo "[ci-check] HALT: required-check names are not a non-empty string list: $(printf '%s\n' "$names" | head -n 1)" >&2; exit 4; }
+             i=0
+             while [ "$i" -lt "$polls" ]; do
+               i=$((i + 1))
+               out=$(gh pr checks "$pr" --required --json bucket,name 2>&1); rc=$?
+               line=$(printf '%s' "$out" | jq -rs --argjson want "$names" 'if length != 1 or (.[0] | type) != "array" then "PENDING not-a-json-array" else .[0] | ([.[] | select(.bucket == "pending")] | length) as $p | ([.[] | select(.bucket != "pass" and .bucket != "skipping" and .bucket != "pending")] | length) as $f | ([.[].name] | sort) as $got | "\(if $got != $want or $p > 0 then "PENDING" elif $f > 0 then "FAIL" elif any(.[]; .bucket == "skipping") then "SKIPPED-REQUIRED" elif all(.[]; .bucket == "pass") then "PASS" else "FAIL" end) n=\(length)/\($want | length) names_match=\($got == $want) pass=\([.[] | select(.bucket == "pass")] | length) fail_or_cancel=\($f) pending=\($p) skipping=\([.[] | select(.bucket == "skipping") | .name] | join(","))" end' 2>/dev/null) || line="PENDING not-a-json-array"
+               case "$line" in "PENDING not-a-json-array") line="$line: $(printf '%s\n' "$out" | head -n 1 | cut -c1-200)" ;; esac
+               printf 'poll %s/%s gh_rc=%s %s\n' "$i" "$polls" "$rc" "$line"
+               case "$line" in PASS*) exit 0 ;; FAIL*) exit 1 ;; SKIPPED-REQUIRED*) exit 3 ;; esac
+               [ "$i" -lt "$polls" ] && sleep 30
+             done
+             echo "[ci-check] UNRESOLVED: still pending after $polls polls" >&2; exit 2 )
+           # END required-checks-verdict
+         - A tag-triggered run (release.yml) has no PR: judge it with
+           `gh run view <run-id> --json attempt,conclusion,jobs` (every job's conclusion), not with a
+           watch exit code.
          - Any wait/poll loop in this step, including a release-publish package-availability
            wait, MUST print one progress line per iteration (attempt count, current observed
            value) so a long-but-normal wait is not mistaken for a stall — a single bounded
@@ -2058,6 +2141,20 @@ steps:
            it too). Example form — `gh run view <run-id> --log | command grep -F '##[notice]tree'`
            (#1807 찐빠 #7, 하네스 제안 P5).
          - If failures: diagnose, fix, re-verify
+           Runner not acquired (runner capacity, not a code defect, #2023 #6): take `<run-id>` from
+           `gh run list --workflow <file> --branch <branch> --limit 5 --json databaseId,attempt,conclusion,workflowName`
+           and each cancelled `<job-id>` from
+           `gh run view <run-id> --attempt <n> --json jobs --jq '.jobs[] | select(.conclusion=="cancelled") | {name, databaseId}'`
+           (run 46852657840 attempt 1 gave Lockfile Sync 143361214481 and Template Sync
+           143361214528). For such a job, `gh api repos/{owner}/{repo}/actions/jobs/<job-id> --jq '{runner_name, steps: (.steps | length), conclusion}'`
+           shows an empty `runner_name`, `steps` 0 and conclusion `cancelled`, and
+           `gh api repos/{owner}/{repo}/check-runs/<job-id>/annotations --jq '.[].message'` prints
+           "The job was not acquired by Runner of type hosted even after multiple attempts"
+           (observed on job 143361214481 in run 46852657840 attempt 1 and job 143379392321 in run
+           46857950124 attempt 1; jobs that depend on it through `needs:` were `skipped`). Then run
+           `gh run rerun <run-id> --failed` (no code change, no fix commit) and confirm that
+           `gh run view <run-id> --json attempt` shows the attempt incremented before trusting any
+           watch or verdict output; then re-run the required-checks verdict block.
            A fix commit is pushed only after the push gate of release step 1.h passes on the new HEAD
            (a full mgr-sauron:watch verdict with `HEAD:` equal to that HEAD, `Tree: clean`,
            `Verdict: PASS`; #1993).

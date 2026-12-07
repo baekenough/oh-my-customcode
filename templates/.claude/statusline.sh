@@ -10,7 +10,7 @@
 #   {
 #     "model": { "display_name": "claude-opus-4-6" },
 #     "workspace": { "current_dir": "/path/to/project" },
-#     "context_window": { "used_percentage": 42, "context_window_size": 200000 },
+#     "context_window": { "used_percentage": 42, "context_window_size": 200000 },  (CTX% = used_percentage; from v2.1.336 it counts against the auto-compact window, same basis as /context)
 #     "cost": { "total_cost_usd": 0.05 },
 #     "rate_limits": {                          (v2.1.80+, optional)
 #       "five_hour": { "used_percentage": 10, "resets_at": 1773979200 },
@@ -97,7 +97,7 @@ IFS=$'\t' read -r model_name project_dir ctx_pct ctx_size cost_usd rl_5h_pct rl_
     printf '%s' "$json" | jq -r '[
         (.model.display_name // "unknown"),
         ((.workspace.current_dir // "") | if . == "" then "_" else . end),
-        (if .context_window.used != null and .context_window.total != null and .context_window.total > 0 then (.context_window.used / .context_window.total * 100) elif .context_window.used_percentage != null then .context_window.used_percentage else 0 end),
+        (.context_window.used_percentage // 0),
         (.context_window.context_window_size // 0),
         (.cost.total_cost_usd // 0),
         (.rate_limits.five_hour.used_percentage // -1),

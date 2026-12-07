@@ -117,7 +117,7 @@ Active removal of irrelevant retrieved content from agent context. Complements o
 
 ## Context Budget Management
 
-작업 유형별 임계값은 research 40%, implementation 50%, review 60%, management 70%, general 80%입니다. 임계값은 창 대비 백분율이므로 절대 토큰량은 창 크기 설정에 따라 달라집니다 — 창 크기를 먼저 확인하십시오. auto-compact 창 수치는 `guides/claude-code/15-version-compatibility.md`의 「R013 — SHOULD-ecomode.md」에 CHANGELOG 근거로 기록되어 있으므로 의존하기 전에 실측합니다. `bashOutputMaxChars`는 pass/fail 라인이 잘리는 검증에서만 올립니다(R005 #1492). 전체 명세는 Read 도구로 확인하십시오.
+작업 유형별 임계값은 research 40%, implementation 50%, review 60%, management 70%, general 80%입니다. 임계값은 창 대비 백분율이므로(상태줄 CTX%로 읽으면 v2.1.336+는 auto-compact 창 대비) 절대 토큰량은 창 크기 설정에 따라 달라집니다 — 창 크기를 먼저 확인하십시오. auto-compact 창 수치는 `guides/claude-code/15-version-compatibility.md`의 「R013 — SHOULD-ecomode.md」에 CHANGELOG 근거로 기록되어 있으므로 의존하기 전에 실측합니다. `bashOutputMaxChars`는 pass/fail 라인이 잘리는 검증에서만 올립니다(R005 #1492). 전체 명세는 Read 도구로 확인하십시오.
 
 <!-- DETAIL: v2.1.269/273/274+ compaction/meter fix notes (version narration)
 > **v2.1.269/273+**: (269) auto-compaction이 요약할 완전한 이전 대화 교환이 없을 때(주로 매우 큰 프롬프트를 쓰는 SDK 세션) "Prompt is too long"으로 세션이 영구적으로 멈추던 결함이 수정되었습니다. (273) context meter와 auto-compact가 advisor-tool 턴을 실제 컨텍스트 크기의 약 **2배**로 계산해 auto-compact가 실제 창의 약 **절반** 지점에서 발동하던 결함이 수정되었습니다 — 이 규칙의 백분율 임계값에 대한 함의: 273 이전 2.1.2xx에서 advisor tool을 쓴 세션은 CTX% 수치와 auto-compact 시점이 최대 2배 부풀려져, 그 수치에 근거한 예산 판단이 의도치 않게 보수적이었습니다; 273+에서는 미터를 다시 신뢰할 수 있습니다(cross-ref R012 statusline CTX 세그먼트).

@@ -393,7 +393,7 @@ export interface AnchorHit {
   carve: Carve | null;
 }
 
-interface Span {
+export interface Span {
   start: number;
   end: number;
   text: string;
@@ -512,11 +512,129 @@ export function findUnqualified(guideText: string): AnchorHit[] {
 }
 
 function format(
-  items: { line: number; cited?: string; refs?: string[]; token?: string }[]
+  items: { line: number; cited?: string; refs?: string[]; token?: string; span?: string }[]
 ): string[] {
   return items.map(
-    (c) => `L${c.line} ${c.refs ? `${c.refs.join(',')} ` : ''}${c.cited ?? c.token ?? ''}`
+    (c) => `L${c.line} ${c.refs ? `${c.refs.join(',')} ` : ''}${c.cited ?? c.token ?? c.span ?? ''}`
   );
+}
+
+// ---------------------------------------------------------------------------
+// Assertion C: no HEAD-based measurement span
+// ---------------------------------------------------------------------------
+
+/**
+ * CommonMark inline code spans on one line. A backtick run opens a span that closes only at the
+ * next run of the SAME length; a run with no partner is literal text and does not swallow later
+ * spans. `start`/`end` include the backticks; `text` has one padding space stripped from each
+ * side when both are present (and the content is not all spaces).
+ */
+export function codeSpans(line: string): Span[] {
+  const runs = [...line.matchAll(/`+/g)].map((m) => ({ start: m.index ?? 0, size: m[0].length }));
+  const spans: Span[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i];
+    if (!open) continue;
+    const closeAt = runs.findIndex((r, j) => j > i && r.size === open.size);
+    const close = runs[closeAt];
+    if (!close) continue; // no partner: this run is literal text
+    const inner = line.slice(open.start + open.size, close.start);
+    const padded = inner.startsWith(' ') && inner.endsWith(' ') && /[^ ]/.test(inner);
+    spans.push({
+      start: open.start,
+      end: close.start + close.size,
+      text: padded ? inner.slice(1, -1) : inner,
+    });
+    i = closeAt;
+  }
+  return spans;
+}
+
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+export interface GuideSpan {
+  /** 1-based guide line number. */
+  line: number;
+  text: string;
+}
+
+/**
+ * Every code span of the guide: inline spans, plus each line inside a fenced block as one span
+ * (a fence left open only widens what is scanned, never narrows it).
+ */
+export function guideCodeSpans(guideText: string): GuideSpan[] {
+  const out: GuideSpan[] = [];
+  let fence: { char: string; size: number } | null = null;
+  for (const [i, line] of guideText.split('\n').entries()) {
+    const marker = FENCE_RE.exec(line);
+    const ticks = marker?.[1] ?? '';
+    const rest = marker?.[2] ?? '';
+    if (fence) {
+      if (ticks.startsWith(fence.char) && ticks.length >= fence.size && rest.trim() === '') {
+        fence = null;
+      } else {
+        out.push({ line: i + 1, text: line });
+      }
+      continue;
+    }
+    // A backtick fence's info string cannot contain a backtick, so such a line is prose.
+    if (marker && !(ticks.startsWith('`') && rest.includes('`'))) {
+      fence = { char: ticks.charAt(0), size: ticks.length };
+      continue;
+    }
+    for (const s of codeSpans(line)) out.push({ line: i + 1, text: s.text });
+  }
+  return out;
+}
+
+/**
+ * `HEAD` as a revision: not part of a word (`ORIG_HEAD`, `HEADER`), not a path or ref segment
+ * (`.git/HEAD`, `origin/HEAD`). `main..HEAD`, `HEAD:path`, `HEAD~1` and `"HEAD:$f"` all match.
+ */
+const HEAD_REVISION_RE = /(?<![\w/-])HEAD(?![\w-])/g;
+/** `HEAD <sha>` — a mention of the commit a prose note was measured at, not a revision. */
+const HEAD_SHA_MENTION_RE = /^\s+(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/;
+/**
+ * `@` alone is `HEAD` in git: `@`, `@~1`, `@^`, `@{u}`, `@:path`. Only read inside a span that
+ * runs git, and only at a token start (so `foo@latest`, `@scope/pkg` and `git@host:` are not
+ * revisions). `name@{1}` / `name@{u}` are kept unflagged: they read another named ref's reflog or
+ * upstream, not the checked-out HEAD (trade-off: a form that is HEAD-relative only through the
+ * current branch name goes unflagged). A quoted search pattern such as `'@{u}'` would match; the
+ * guide has none.
+ * Lowercase `head` is deliberately not flagged: the guide uses it as a pipe command
+ * (`| head -c3`) and inside regex patterns.
+ */
+const HEAD_ALIAS_RE = /(?<![^\s"'=(])@(?=[:~^{]|[\s"')]|$)/;
+
+/**
+ * Spans that may name `HEAD` without recording a HEAD-dependent measurement. Each entry is a
+ * substring of a code span; it is blanked out before the span is tested.
+ */
+export const HEAD_ALLOWLIST: { text: string; reason: string }[] = [
+  {
+    text: 'git rev-parse --abbrev-ref HEAD',
+    reason: 'branch re-measure procedure; it records no measured result',
+  },
+];
+
+/** True when the span text uses `HEAD` as a revision outside the allowlist. */
+export function hasHeadRevision(spanText: string): boolean {
+  const text = HEAD_ALLOWLIST.reduce((acc, a) => acc.split(a.text).join(' '), spanText);
+  const isGit = /\bgit\b/.test(text);
+  if (isGit && HEAD_ALIAS_RE.test(text)) return true;
+  for (const m of text.matchAll(HEAD_REVISION_RE)) {
+    const after = text.slice((m.index ?? 0) + m[0].length);
+    // `HEAD <sha>` is a mention only outside a git command; `git diff HEAD <sha>` still reads HEAD.
+    if (!isGit && HEAD_SHA_MENTION_RE.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Every code span (whole guide, historical section included) that uses `HEAD` as a revision. */
+export function scanHeadSpans(guideText: string): { hits: GuideSpan[]; spans: number } {
+  const spans = guideCodeSpans(guideText);
+  return { hits: spans.filter((s) => hasHeadRevision(s.text)), spans: spans.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -650,6 +768,152 @@ describe('guide 15 rule anchors', () => {
     }
     expect(hits.length).toBeGreaterThan(10);
     expect(format(hits.filter((h) => h.carve === null))).toEqual([]);
+  });
+
+  it('assertion C: no code span uses HEAD as a revision (measurements are pinned to a SHA)', () => {
+    const { hits, spans } = scanHeadSpans(GUIDE);
+    if (REPORT) {
+      const lines = new Set(hits.map((h) => h.line)).size;
+      console.log(`[guide15] C spans=${spans} head-spans=${hits.length} head-lines=${lines}`);
+    }
+    expect(spans).toBeGreaterThan(1000);
+    expect(format(hits.map((h) => ({ line: h.line, span: h.text })))).toEqual([]);
+  });
+
+  it('assertion C: every HEAD allowlist entry still occurs in a guide code span', () => {
+    const texts = guideCodeSpans(GUIDE).map((s) => s.text);
+    for (const entry of HEAD_ALLOWLIST) {
+      expect(entry.reason).not.toBe('');
+      expect(texts.some((t) => t.includes(entry.text))).toBe(true);
+    }
+  });
+
+  it('matchers: code span tokenizer controls', () => {
+    const texts = (line: string) => codeSpans(line).map((s) => s.text);
+    expect(texts('a `b` c `d`')).toEqual(['b', 'd']);
+    // A double-backtick span may contain single backticks; one padding space per side is stripped.
+    expect(texts('`` a`b ``')).toEqual(['a`b']);
+    expect(texts('`` `x` ``')).toEqual(['`x`']);
+    expect(texts('`  x  `')).toEqual([' x ']);
+    expect(texts('` `')).toEqual([' ']);
+    // A run closes only at the next run of the same length.
+    expect(texts('`a`` b ``c`')).toEqual(['a`` b ``c']);
+    expect(texts('``a`b`c``')).toEqual(['a`b`c']);
+    // An unmatched run is literal text and does not swallow later spans.
+    expect(texts('``` 펜스 안의 줄 `x` 와 `y`')).toEqual(['x', 'y']);
+    expect(texts('`` 짝 없음 `x`')).toEqual(['x']);
+    expect(texts('`x` 뒤의 ``` 짝 없음')).toEqual(['x']);
+    expect(texts('짝 없는 ` 하나')).toEqual([]);
+    const line = '(a) `x` ``` 펜스 `git grep y HEAD -- .` 끝';
+    const [first, second] = codeSpans(line);
+    expect([first?.text, second?.text]).toEqual(['x', 'git grep y HEAD -- .']);
+    expect(line.slice(second?.start, second?.end)).toBe('`git grep y HEAD -- .`');
+    // Fenced blocks: each inner line is one span; an info string with a backtick is prose.
+    const fenced = ['```bash', 'git grep x HEAD -- .', '```', '`a`', '``` p `b`'].join('\n');
+    expect(guideCodeSpans(fenced)).toEqual([
+      { line: 2, text: 'git grep x HEAD -- .' },
+      { line: 4, text: 'a' },
+      { line: 5, text: 'b' },
+    ]);
+  });
+
+  it('matchers: assertion C positive and negative controls', () => {
+    const flagged = (guideText: string) => scanHeadSpans(guideText).hits.map((h) => h.text);
+    // Positive: each form is flagged exactly once.
+    const positives = [
+      'git grep x HEAD -- .',
+      'git show HEAD:a',
+      '"HEAD:$f"',
+      'git cat-file -s HEAD:x',
+      'git ls-tree -r HEAD x',
+      'git diff --quiet HEAD -- x',
+      'HEAD:x',
+      'git log main..HEAD',
+      'git show HEAD~1:a',
+      'git diff HEAD 1810805d -- x',
+      'git rev-parse --abbrev-ref HEAD && git show HEAD:x',
+      // `@` is an alias of HEAD inside a git command.
+      'git show @:a',
+      'git log @~1',
+      'git rev-parse @{u}',
+      'git diff @ -- x',
+      'git grep x @ -- .',
+      'git show "@:$f"',
+      'git rev-parse --abbrev-ref HEAD && git show @:x',
+    ];
+    for (const span of positives) {
+      expect(flagged(`앞 \`${span}\` 뒤`)).toEqual([span]);
+    }
+    // A double-backtick span with inner backticks that contains `git grep … HEAD`.
+    expect(flagged("`` git grep -n '`x`' HEAD -- . ``")).toEqual(["git grep -n '`x`' HEAD -- ."]);
+    // The same shape after a literal unmatched run still finds the span.
+    expect(flagged('``` 문장 `git grep x HEAD -- .` 끝')).toEqual(['git grep x HEAD -- .']);
+    expect(flagged('  (1) 머리말은 ``` 펜스 밖이고 `git grep x HEAD -- .` 입니다')).toEqual([
+      'git grep x HEAD -- .',
+    ]);
+    // Two spans on one line are reported separately; reported as `L<line> <span>`.
+    const two = scanHeadSpans('첫 줄\n`git show HEAD:a` 와 `HEAD:b`').hits;
+    expect(format(two.map((h) => ({ line: h.line, span: h.text })))).toEqual([
+      'L2 git show HEAD:a',
+      'L2 HEAD:b',
+    ]);
+    // A fenced block line is scanned as one span.
+    expect(flagged('```bash\ngit grep x HEAD -- .\n```')).toEqual(['git grep x HEAD -- .']);
+
+    // Negative: not flagged.
+    const negatives = [
+      '`git grep x 1810805d -- .`',
+      '`git show 1810805d:a`',
+      '`git rev-parse --abbrev-ref HEAD`',
+      '`.git/HEAD`',
+      '`ORIG_HEAD`',
+      '`FETCH_HEAD`',
+      '`git diff ORIG_HEAD -- x`',
+      '`origin/HEAD`',
+      '`HEADER`',
+      '`MY_HEAD_VAR`',
+      // A hyphen on either side makes it part of a longer name (kills dropping `-` from the
+      // lookahead or the lookbehind of the HEAD pattern), also inside a git command.
+      '`git branch X-HEAD-Y`',
+      '`git branch -HEAD`',
+      '`git branch HEAD-`',
+      '`git grep -e HEAD-x -- .`',
+      '`git grep -e x-HEAD -- .`',
+      '`git log --HEAD`',
+      '`git branch HEAD-backup`',
+      '`X-HEAD-Y`',
+      '`-HEAD`',
+      '`HEAD-`',
+      // `@` that is not a revision, and lowercase `head` (pipe command, regex fragment).
+      '`npm view foo@latest`',
+      '`git grep -n @anthropic-ai/claude-code -- package.json`',
+      '`git log -1 --format=%ae user@example.com`',
+      '`git show 1810805d:a | head -c3`',
+      "`git grep -l -i -P 'head[_ -]?limit' 1810805d -- .`",
+      '`npm view @scope/pkg version`',
+      '`jq -r ".[] | @tsv"`',
+      // `@` outside a git command is never a revision (pins the `isGit` gate): `@{…}` at a token
+      // start and a bare `@`, as the guide writes the agent-override syntax.
+      '`@{agent-name} {command}`',
+      '`@`',
+      '`@~1`',
+      '`@:path`',
+      // `name@{…}` is a reflog or upstream form of another ref, not HEAD (pins the token-start
+      // lookbehind of the `@` rule), and `git@host:` is an SSH remote.
+      '`git rev-parse develop@{1}`',
+      '`git rev-parse develop@{u}`',
+      '`git log main@{yesterday}`',
+      '`git clone git@github.com:owner/repo.git`',
+      '`HEAD 7960acbd`',
+      '`git grep x 1810805d -- .` 와 `.git/HEAD`',
+      '(HEAD 7960acbd 작업 트리)',
+      '(HEAD 7960acbd 작업 트리) 와 `git grep x 1810805d -- .`',
+      'HEAD:x 는 코드 스팬 밖의 서술',
+      '``` 짝 없는 펜스 뒤 서술 (HEAD 7960acbd 작업 트리) 와 `git grep x 1810805d -- .`',
+      '  (1) 머리말은 ``` 펜스 안의 줄을 열지 않고 `git grep x 1810805d -- .` 입니다. HEAD 는 스팬 밖',
+      "펜스 형식 `` git grep -c -P '^\\s*```!' 286cf590 -- x `` rc=1",
+    ];
+    for (const line of negatives) expect(flagged(line)).toEqual([]);
   });
 
   it('matchers: negative and positive controls', () => {
@@ -813,6 +1077,7 @@ async function expectChildFailsOnlyA(file: string, pattern: RegExp, citedText: s
     expect(mutated.output).toMatch(/\(fail\).*assertion A: every/);
     expect(mutated.output).toContain(citedText);
     expect(mutated.output).not.toMatch(/\(fail\).*assertion B/);
+    expect(mutated.output).not.toMatch(/\(fail\).*assertion C/);
   });
 }
 
@@ -867,6 +1132,42 @@ describe.skipIf(IS_NESTED_RUN)(
         expect(result.output).toMatch(/\(fail\).*assertion B/);
         expect(result.output).toContain('MUST-safety.md:12');
         expect(result.output).not.toMatch(/\(fail\).*assertion A/);
+        expect(result.output).not.toMatch(/\(fail\).*assertion C/);
+      });
+    }, 180_000);
+
+    it('reverting one SHA-pinned span to HEAD fails assertion C only', async () => {
+      await withScratch(async ({ scratch, guide, rulesDir }) => {
+        const lines = GUIDE.split('\n');
+        // The first git-command span that pins a SHA; its SHA becomes `HEAD`.
+        const revert = (text: string) => text.replace(SHA_RE, 'HEAD');
+        let at = -1;
+        let reverted = '';
+        for (const [i, line] of lines.entries()) {
+          const span = codeSpans(line).find(
+            (s) => /^git /.test(s.text) && SHA_RE.test(s.text) && hasHeadRevision(revert(s.text))
+          );
+          if (!span) continue;
+          at = i;
+          reverted =
+            line.slice(0, span.start) +
+            revert(line.slice(span.start, span.end)) +
+            line.slice(span.end);
+          break;
+        }
+        expect(at).toBeGreaterThanOrEqual(0);
+        const mutated = [...lines];
+        mutated[at] = reverted;
+        // Reverting exactly one span adds exactly one flagged span.
+        const before = scanHeadSpans(GUIDE).hits.length;
+        expect(scanHeadSpans(mutated.join('\n')).hits.length).toBe(before + 1);
+        writeFileSync(guide, mutated.join('\n'));
+        const result = await runChild(scratch, guide, rulesDir);
+        expect(result.exitCode).not.toBe(0);
+        expect(result.output).toMatch(/\(fail\).*assertion C: no code span uses HEAD/);
+        expect(result.output).toContain(`"L${at + 1} `);
+        expect(result.output).not.toMatch(/\(fail\).*assertion A/);
+        expect(result.output).not.toMatch(/\(fail\).*assertion B/);
       });
     }, 180_000);
   }

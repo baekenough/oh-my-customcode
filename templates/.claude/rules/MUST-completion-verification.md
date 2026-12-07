@@ -399,10 +399,14 @@ Origin: #1290 (session 109 retrospective).
 
 ### Config-Schema-Before-Edit
 
-override 체인에 걸린 설정은 전체 스키마와 우선순위를 읽고 변경이 닿는 모든 필드(base_url 포함)를 열거한 뒤 계획합니다.
+override 체인에 걸린 설정은 전체 스키마와 우선순위를 읽고 변경이 닿는 모든 필드(base_url 포함)를 열거한 뒤 계획합니다. 재빌드·재배포 전에는 편집 범위와 무관하게 파이프라인 파라미터(베이스 이미지·태그·env)를 채우는 코드 경로를 추적해 계산값을 읽기 전용 조회로 확인하고, 방금 편집한 설정을 입력으로 가정하지 않습니다.
 
 <!-- DETAIL: Origin #1327
 > Origin: #1327 찐빠 #2 — a provider switch (to DeepSeek) planned a 3-command edit (auth + provider + default) but omitted `base_url`, which stayed pointed at the previous provider (openrouter.ai) — traffic would have mis-routed. The config's base_url override-precedence was never read before planning the edits.
+-->
+
+<!-- DETAIL: Origin #2024 build-input provenance
+> Origin: #2024, proposal "R020/R010 pre-trigger check" — before a forced rebuild the base-image parameter was assumed to come from the catalog row just edited; it actually came from a per-deployment saved spec field, so three rebuilds ran on the old base and had to be cancelled and re-triggered. The check applies regardless of edit size: the single-field exemption in the DETAIL "Config-Schema scope 예외 설명" covers only the full-schema read, not the rebuild-input trace.
 -->
 
 <!-- DETAIL: Config-Schema scope 예외 설명
