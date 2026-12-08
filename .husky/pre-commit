@@ -80,6 +80,11 @@ if [ $TEST_EXIT_CODE -ne 0 ]; then
 fi
 
 # Extract coverage percentages from "All files" line
+# What that row measures (#2050; bun 1.3.14, measured at 36678954): bun reports only the source files that the test run loads (directly or via imports), and the "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total.
+# A source file that no test loads has no row, so it neither raises nor lowers this
+# gate: at 36678954 that was 44 of the 45 packages/serve/src .ts/.svelte files, and
+# src/cli/index.ts, which e2e tests only spawn. The CI Test job reads the "All files" row of
+# its own `bun test --coverage` run (without this hook's `env -u FORCE_COLOR NO_COLOR=1`).
 COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep -E "All files.*\|")
 
 if [ -n "$COVERAGE_LINE" ]; then
@@ -94,9 +99,11 @@ if [ -n "$COVERAGE_LINE" ]; then
     # Pre-commit threshold (dynamic: relaxed for commits with new source files)
     # Detect newly added source files for dynamic threshold
     # Scope is the root src/ tree only (#2043): a new file under packages/*/src does not
-    # relax the threshold. The relaxation is defined only here (auto-dev verify-build reads and
-    # applies it); the CI Test job (.github/workflows/ci.yml) keeps THRESHOLD=98 for every run
-    # of its coverage step, so coverage between 95% and 98% passes here and still fails CI.
+    # relax the threshold. The relaxation is defined only here and applies only to this local
+    # commit check: the CI Test job (.github/workflows/ci.yml) keeps THRESHOLD=98 for every run
+    # of its coverage step, and the auto-dev verify-build coverage step reads that single
+    # all-digit THRESHOLD= value at run time and judges at it without the relaxation (#2049),
+    # so coverage between 95% and 98% passes here and still fails both.
     NEW_SOURCE_FILES=$(git diff --cached --name-only --diff-filter=A | grep -E '^src/.*\.(ts|tsx)$' || true)
     THRESHOLD=98
     if [ -n "$NEW_SOURCE_FILES" ]; then

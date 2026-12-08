@@ -285,16 +285,20 @@ describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2
     it(`reads 08 as decimal 8 and writes 9 under ${sh}`, () => {
       writeFileSync(counter, '08\n');
       const r = runCounter(sh);
-      expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: '' });
+      expect({ code: r.code, stdout: r.stdout, stderr: r.stderr }).toEqual({
+        code: 0,
+        stdout: '',
+        stderr: '',
+      });
       expect(readFileSync(counter, 'utf-8')).toBe('9\n');
     });
   }
 
-  it('passes stdin through and counts sequential calls', () => {
+  it('prints nothing below the threshold (no stdin passthrough, #2053) and counts sequential calls', () => {
     for (let i = 1; i <= 3; i++) {
       const r = runCounter('bash');
       expect(r.code).toBe(0);
-      expect(JSON.parse(r.stdout)).toEqual(edit);
+      expect({ stdout: r.stdout, stderr: r.stderr }).toEqual({ stdout: '', stderr: '' });
       expect(readFileSync(counter, 'utf-8')).toBe(`${i}\n`);
     }
     expect(readdirSync(dir)).toEqual(['count']);
@@ -308,10 +312,33 @@ describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2
     }
   });
 
-  it('announces the threshold once it is reached', () => {
+  it('announces the threshold once as one PreToolUse additionalContext line on stdout (#2053)', () => {
     writeFileSync(counter, '49\n');
-    expect(runCounter('bash').stderr).toContain('[StrategicCompact] Reached 50 tool calls');
-    expect(runCounter('bash').stderr).toBe('');
+    const r = runCounter('bash');
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(r.stdout.split('\n')).toHaveLength(2);
+    expect(JSON.parse(r.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext:
+          '[StrategicCompact] Reached 50 tool calls. Consider /compact if at a logical breakpoint',
+      },
+    });
+    const next = runCounter('bash');
+    expect({ stdout: next.stdout, stderr: next.stderr }).toEqual({ stdout: '', stderr: '' });
+  });
+
+  it('repeats the reminder every 25 calls after the threshold (#2053)', () => {
+    writeFileSync(counter, '74\n');
+    const r = runCounter('bash');
+    expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(JSON.parse(r.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: '[StrategicCompact] 75 tool calls - /compact reminder',
+      },
+    });
+    expect(runCounter('bash').stdout).toBe('');
   });
 
   it('falls back to threshold 50 for an invalid COMPACT_THRESHOLD', () => {
@@ -320,7 +347,33 @@ describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2
     const r = runCounter('bash', { COMPACT_THRESHOLD: `a[$(touch ${marker})]` });
     expect(r.code).toBe(0);
     expect(existsSync(marker)).toBe(false);
-    expect(r.stderr).toContain('Reached 50 tool calls');
+    expect(r.stderr).toBe('');
+    expect(JSON.parse(r.stdout).hookSpecificOutput.additionalContext).toContain(
+      'Reached 50 tool calls'
+    );
+  });
+
+  it('exits 0 when the stdout reader closes early (#2053, SIGPIPE ignored)', () => {
+    writeFileSync(counter, '49\n');
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.COMPACT_THRESHOLD;
+    const p = Bun.spawnSync(['bash', '-c', `${cmd} | true; printf '%s' "\${PIPESTATUS[0]}"`], {
+      stdin: new TextEncoder().encode(JSON.stringify(edit)),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...env, CLAUDE_PROJECT_DIR: REPO_ROOT, OMCUSTOM_COMPACT_COUNTER_FILE: counter },
+      timeout: 10000,
+    });
+    expect({
+      code: p.exitCode,
+      hookExit: p.stdout.toString(),
+      stderr: p.stderr.toString(),
+    }).toEqual({
+      code: 0,
+      hookExit: '0',
+      stderr: '',
+    });
+    expect(readFileSync(counter, 'utf-8')).toBe('50\n');
   });
 });
 

@@ -7,7 +7,7 @@
 - 저장소 상태를 적는 위임서는 작성 직전에 `git rev-parse --abbrev-ref HEAD` / `git rev-parse --short HEAD` / `git branch --list` 3줄을 실행하고 출력 원문을 붙입니다. 이전 턴의 SHA·브랜치 이름은 쓰지 않습니다(브랜치 이름도 턴 단위 수명). `gh pr merge --delete-branch` 같은 부수효과 명령 뒤에는 재실행합니다. 상태변경 위임 직전마다 재실측·대조합니다. (R010 「저장소 상태 기재도 같은 규율」, R017 「게이트는 분기 시점 1회가 아니라 상태변경 위임마다」)
 - 메모리 TODO·스냅샷은 위임 전 실측 재확인하거나 "스냅샷 — 직접 확인"을 명시합니다(스냅샷으로 semver·baseline을 판정하지 않음, #1601). target 버전은 `git tag`+`npm view`의 max+patch로 확정합니다. 수치 옆에는 측정 명령을 병기합니다. CC 버전 노트 반영 전에는 `npm view`+`claude --version`으로 상한 이후 릴리즈와 CHANGELOG를 확인합니다. (R017 「릴리즈 착수 전 실측 게이트」 외)
 - 미확인 플래그는 확정형으로 쓰지 않습니다 — 실행 전 `--help`로 실측하거나 "예시 — 실제 플래그는 확인 후 사용"을 명시합니다. (R010 「Delegation Prompt Command Examples」)
-- 카운트 동기화 위임에는 "실측값 기준으로 동기화하라"를 명시하고, 파일 목록 열거 대신 전수 grep으로 이전 값 히트를 모두 수집한 뒤 카운트 의미만 정정하게 합니다(무관한 숫자는 정정 대상 아님, `--include='*.md'`는 이중 확장자를 놓침). 기존 디렉토리 내 신규 문서는 카운트 불변. (R017 「Count Sync」)
+- 카운트 동기화 위임에는 "실측값 기준으로 동기화하라"를 명시하고, 파일 목록 열거 대신 전수 grep으로 이전 값 히트를 모두 수집한 뒤 카운트 의미만 정정하게 합니다(무관한 숫자는 정정 대상 아님, `--include='*.md'`는 이중 확장자를 놓침). 기존 디렉토리 내 신규 문서는 카운트 불변. 이전 값 N은 `git grep -n -P '(?<![0-9.#])N(?![0-9])'`로 조사합니다(#2055 P2). (R017 「Count Sync」)
 - 버전 범프 위임은 3파일(package.json, templates/manifest.json, `.omcustom.lock.json`)을 전부 열거합니다. package.json과 manifest를 동시 범프 → `bun run build` → lockfile 스테이징 순서입니다. (R017 「버전 범프 원자 순서」)
 
 ## 2. 출처 인용과 문안

@@ -1085,7 +1085,10 @@ steps:
         일반화 문장에 측정 조건을 함께 적으십시오. dispatcher는 대조가 없는 함의를 가설로
         제한하며 표 없는 runtime 일반화를 완료로 받지 마십시오(#1833 P5).
         위임서가 개수 산식·계수 명령을 인용할 때는 대상 문서에 적힌 정본을 축약 없이 그대로
-        복사하십시오(#1904 P2). 실행 가능한 블록을 추가·수정하는 위임은 리뷰 위임까지 implement
+        복사하십시오(#1904 P2). 개수를 바꾸는 릴리즈의 이전 값 잔존 조사(R017 「Count Sync」 절차 (b))는
+        영어 단위어에 묶은 패턴 대신 숫자 경계 패턴 `git grep -n -P '(?<![0-9.#])<이전 값>(?![0-9])'`로 하여
+        한글 수량 표기(`<이전 값>개`, `(<이전 값>)`)도 잡고, 늘어난 히트는 절차 (c)의 의미 판별로
+        거르십시오(#2055 P2). 실행 가능한 블록을 추가·수정하는 위임은 리뷰 위임까지 implement
         Rules의 「Verify a runnable block that a skill, workflow, or document adds or edits」
         항목을 위임서에 실으십시오(#1904 P1).
         위임서가 요구하는 정본 sweep 블록은 참조로 가리키지 말고 본문에 그대로 붙여 넣으십시오.
@@ -1131,7 +1134,10 @@ steps:
       - Line-anchor drift sweep: a delegation that adds or removes lines in any file MUST, as a
         completion condition, run `git grep -n -E '<escaped basename>:[0-9]'` across the
         repository (the BASENAME, not the path — basename-only anchors such as
-        `task-outcome-recorder.sh:218` carry no directory) and also check every sentence that
+        `task-outcome-recorder.sh:218` carry no directory), then run
+        `git grep -n -i -P '(?=.*<escaped basename>)(?=.*(\blines?\s+\d|\d\s*(?:[-–~]\s*\d+\s*)?행))'`
+        for prose anchors (`line N`, `lines N-M`, `N행`) on a line that also names the file (#2051;
+        `-P` measured with git 2.52.0 on macOS), and also check every sentence that
         mentions the file for bare continuation anchors (`:[0-9]+` after a path mention, e.g.
         `stall-detection-advisor.sh:44/:124` or `:451-:453`), then either re-derive each anchor
         whose target text moved or replace it with a content anchor (function name / unique
@@ -1150,7 +1156,8 @@ steps:
         new = open(path, encoding="utf-8").read().split("\n")
         files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")
         pat = re.compile(r"(?:" + re.escape(base) + r"|(?<![\w.])):(\d+(?:[-~,]:?\d+)*)")
-        pin = re.compile(r"\d{4}-\d{2}-\d{2}|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}:")
+        prose = re.compile(r"(?i:\blines?\s+)(\d+(?:\s*[-–~]\s*\d+)?)|(\d+(?:\s*[-–~]\s*\d+)?)\s*행")
+        pin = re.compile(r"\d{4}-\d{2}-\d{2}|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?::|\s*기준)")
         nold = len(old) - (old[-1] == "")
         print("source\tN\told-line\tnew-lines")
         for f in filter(None, files):
@@ -1159,9 +1166,11 @@ steps:
             for i, l in enumerate(lines, 1):
                 if base not in l: continue
                 off = l.index(base)
-                for m in pat.finditer(l[off:]):
-                    tag = "\tPINNED?" if pin.search(l[:off + m.start()]) else ""
-                    for g in re.findall(r"\d+", m.group(1)):
+                found = [(off + m.start(), m.group(1), "") for m in pat.finditer(l[off:])]
+                found += [(m.start(), m.group(1) or m.group(2), "\tPROSE") for m in prose.finditer(l)]
+                for at, grp, kind in found:
+                    tag = kind + ("\tPINNED?" if pin.search(l[:at]) else "")
+                    for g in re.findall(r"\d+", grp):
                         n = int(g)
                         if not 1 <= n <= nold: continue
                         if not old[n - 1].strip():
@@ -1170,9 +1179,11 @@ steps:
                         print(f"{f}:{i}\t{n}\t{old[n-1][:60]!r}\t{','.join(hits) or 'NO EXACT MATCH'}{tag}")
         PY
         # END continuation-anchor-sweep
-        (Limit: only numbers after the first mention of the basename on a line are read, so a
+        (Limit: only `:N` numbers after the first mention of the basename on a line are read, so a
         bare `:N` after that mention (even one meant for another file) is also listed, and
-        anchors before the mention are missed; there is no path check, so rows also include
+        `:N` anchors before the mention are missed; prose anchors (`line N`, `lines N-M`, `N행`) are
+        read anywhere on a line that names the basename, end with `PROSE`, and may belong to
+        another file named on the same line (#2051); there is no path check, so rows also include
         anchors naming any other path whose basename equals or ends with `<base>` - open each
         source line to confirm the anchor's path before re-deriving; only tracked files are
         read, one physical line at a time, and an N outside 1..the old file's line count (a
@@ -1184,11 +1195,11 @@ steps:
         a wiki "Sync check 2026-10-25 … `:1012`") or pinned to a commit
         (`10a6ff48:<path>:1012`) is commit-pinned, not renumbered, so its row is a false drift
         candidate and the anchor MUST stay unchanged; rows whose text before the anchor holds
-        a `YYYY-MM-DD` date or a `<hex>:` commit prefix end with `PINNED?` (a heuristic - read
+        a `YYYY-MM-DD` date, a `<hex>:` commit prefix or a `<hex> 기준` pin end with `PINNED?` (a heuristic - read
         the sentence; a date or commit written after the anchor is not flagged).)
         (줄 수를 바꾸는 위임의 완료 조건에 그 파일을 가리키는 `file:line` 앵커 — basename 전용·
-        연속 `:N` 형태 포함 — 의 전수 grep과 재도출 또는 내용 앵커 전환을 넣어야 하며, 생성 파일
-        앵커는 줄 번호가 아닌 내용 앵커여야 합니다) (#1884 item 8).
+        연속 `:N`·산문형(`line N`·`lines N-M`·`N행`) 형태 포함 — 의 전수 grep과 재도출 또는 내용 앵커 전환을 넣어야 하며, 생성 파일
+        앵커는 줄 번호가 아닌 내용 앵커여야 합니다) (#1884 item 8, #2051).
         앵커를 바꾸는 위임은 바뀐 앵커가 가리키는 대상과 같은 단락의 문장들을 대조한 결과(모순 없음 또는
         고친 내용)를 완료 보고에 넣으십시오(#1997 #7).
       - Verify a runnable block that a skill, workflow, or document adds or edits exactly as
@@ -1629,19 +1640,34 @@ steps:
          R1이 포착했습니다).
          build가 lockfile 등 tracked 산출물을 다시 쓸 수 있으므로 build 게이트 뒤에 입력 fingerprint를 한 번 더
          기록하고, 이후 위임서는 그 build 뒤 fingerprint를 기준으로 쓰십시오(#1997 #3).
-      6. Coverage threshold check (equivalent to `.husky/pre-commit`'s coverage gate — this
-         step exists so that a deferred implement-stage commit, per the implement step 5
-         REQUIRED ordering, is still coverage-gated before release even though the hook has not run yet):
+      6. Coverage threshold check (the coverage gate of the CI Test job in
+         `.github/workflows/ci.yml` — this step exists so that a deferred implement-stage commit,
+         per the implement step 5 REQUIRED ordering, is coverage-gated at the CI floor before
+         release even though neither the hook nor CI has run on it yet; #2049):
          - item 4의 동일 상태 coverage raw log와 직접 읽은 exit를 재사용하십시오. build/item 5 등으로
            시험 입력이 바뀌면 stale 결과를 사용하지 말고 영향 항목을 재검증하십시오. NO pipe로
            읽은 exit·pass/fail·All files coverage와 입력 fingerprint를 같은 보고에 기록하십시오.
          - Extract Function/Line coverage from the "All files" summary line
-         - Read the CURRENT threshold value and the new-source-file relaxation rule directly
-           from `.husky/pre-commit` at run time — do NOT hardcode a threshold number in this
-           workflow; the hook's threshold can change independently of this file
-         - If either Function or Line coverage falls below the threshold `.husky/pre-commit`
-           currently applies (accounting for its dynamic relaxation for commits containing
-           newly added `src/**/*.ts`/`.tsx` files): halt + report the shortfall
+         - Read the CURRENT floor at run time from `.github/workflows/ci.yml` with the block
+           below, run from the repository root as written (no substitution, no de-indent): it
+           counts every line that starts with `THRESHOLD=` after its indentation (whatever the
+           value) in the `Run tests with coverage and check threshold` step of the `test` job,
+           prints the value when there is exactly one such line and its value is all digits,
+           and otherwise exits 3 with a HALT line (halt and report). Do NOT hardcode a
+           threshold number in this workflow, and do NOT apply `.husky/pre-commit`'s
+           new-source-file relaxation: it applies only to the local commit hook, and the CI Test
+           job has no relaxation branch (#2049)
+           # BEGIN ci-coverage-floor (ONE Bash call)
+           command awk '
+             /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); step = 0; next }
+             job == "test" && /^      - / { step = ($0 ~ /^      - name: Run tests with coverage and check threshold[[:space:]]*$/); next }
+             job == "test" && step && /^[[:space:]]*THRESHOLD=/ { v = $0; sub(/^[[:space:]]*THRESHOLD=/, "", v); sub(/[[:space:]]*$/, "", v); n++ }
+             END { if (n != 1 || v !~ /^[0-9]+$/) { printf("[verify-build] HALT: %d THRESHOLD= assignments in the ci.yml Test coverage step (exactly 1 with an all-digit value is required)\n", n) > "/dev/stderr"; exit 3 }; print v }
+           ' .github/workflows/ci.yml
+           # END ci-coverage-floor
+         - If either Function or Line coverage is below that floor (the CI job's comparison:
+           each value `>=` the floor passes, so a value equal to the floor passes): halt + report
+           the shortfall
 
       ## Owned hook-like coverage verification
 
@@ -1740,7 +1766,7 @@ steps:
       - Lint errors (exit != 0)
       - Typecheck errors
       - NEW test failures (regression from baseline)
-      - Coverage below the threshold `.husky/pre-commit` currently applies
+      - Coverage below the CI Test job floor (the `THRESHOLD=` value in `.github/workflows/ci.yml`, #2049)
       - Build failure
       - Lockfile drift
       - owned hook-like 환경·index hash 불변·corpus floor 또는 isolation 귀속 증거의 실패/누락

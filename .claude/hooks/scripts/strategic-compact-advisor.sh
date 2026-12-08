@@ -4,9 +4,14 @@ set -euo pipefail
 # StrategicCompact counter (#2040; replaces the former inline command in hooks.json)
 # Trigger: PreToolUse, matcher `tool == "Edit" || tool == "Write"`
 #          (group description "Suggest manual compaction at logical intervals")
-# Purpose: count Edit/Write calls and print a /compact reminder on stderr when the count reaches
-#          COMPACT_THRESHOLD (default 50) and every 25 calls after it
-# Protocol: stdin -> stdout unchanged; the only explicit exit is exit 0 (R021); no jq
+# Purpose: count Edit/Write calls and, when the count reaches COMPACT_THRESHOLD (default 50)
+#          and every 25 calls after it, give the model a /compact reminder
+# Protocol: stdout is one JSON line {"hookSpecificOutput":{"hookEventName":"PreToolUse",
+#           "additionalContext":...}} at those counts and nothing otherwise; stdin is read and
+#           discarded (no passthrough); the reminder is not written to stderr, which the model
+#           does not see for a PreToolUse hook that exits 0 (#1775 probe B, CC 2.1.310; #2053);
+#           SIGPIPE is ignored so a reader that closes early still ends in exit 0; the only
+#           explicit exit is exit 0 (R021); no jq
 # State: the counter is read and written only through the omcustom-state-io block below; a path
 #        that state_ok refuses reads as 0. Reader: task-state-precompact.sh (same path expression).
 
@@ -124,8 +129,17 @@ case "$COUNT" in ''|*[!0-9]*|??????????*) COUNT=0 ;; esac
 COUNT=$((10#$COUNT + 1))
 state_write "$COUNTER_FILE" "$COUNT"
 
-if [ "$COUNT" -eq "$THRESHOLD" ]; then echo '[StrategicCompact] Reached '$THRESHOLD' tool calls' >&2; echo '[StrategicCompact] Consider /compact if at a logical breakpoint' >&2; fi
-if [ "$COUNT" -gt "$THRESHOLD" ] && [ $(((COUNT - THRESHOLD) % 25)) -eq 0 ]; then echo "[StrategicCompact] $COUNT tool calls - /compact reminder" >&2; fi
+# A reader that closes stdout early must not turn the exit into 141 (SIGPIPE).
+trap '' PIPE
+# COUNT and THRESHOLD hold decimal digits only (validated above), so the JSON needs no escaping
+# and no jq; a failed write still ends in exit 0.
+emit() { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$1" 2>/dev/null || true; }
+if [ "$COUNT" -eq "$THRESHOLD" ]; then
+  emit "[StrategicCompact] Reached $THRESHOLD tool calls. Consider /compact if at a logical breakpoint"
+elif [ "$COUNT" -gt "$THRESHOLD" ] && [ $(((COUNT - THRESHOLD) % 25)) -eq 0 ]; then
+  emit "[StrategicCompact] $COUNT tool calls - /compact reminder"
+fi
 
-cat
+# Read and discard stdin instead of passing it through (#2053).
+command cat > /dev/null 2>&1 || true
 exit 0
