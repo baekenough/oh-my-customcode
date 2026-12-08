@@ -375,6 +375,16 @@ const SCENARIOS: Scenario[] = [
     calls: 0,
   },
   {
+    id: '10d contexts with a backslash escape (not a string list)',
+    polls: 3,
+    protection: '{"contexts":[1,"a\\nb"]}',
+    checks: [],
+    code: 4,
+    stdout: '',
+    stderrPrefix: `${HALT_NOT_LIST}: [1,"a\\nb"]`,
+    calls: 0,
+  },
+  {
     id: '11 two JSON values',
     polls: 1,
     protection: DEFAULT_PROTECTION,
@@ -665,6 +675,34 @@ describe('required-checks-verdict mutation proof B (FAIL and SKIPPED-REQUIRED br
         const mutant = runScenario(sh, mutantB, sc);
         expect(mutant.code).toBe(3);
         expect(mutant.stdout).toContain(' SKIPPED-REQUIRED n=3/3');
+      });
+    });
+  }
+});
+
+describe('required-checks-verdict mutation proof C (HALT lines reverted from printf to echo, #2041)', () => {
+  const FIXED = String.raw`{ printf '%s\n' "[ci-check] HALT:`;
+  const REVERTED = '{ echo "[ci-check] HALT:';
+  const mutantC = BLOCK.split(FIXED).join(REVERTED);
+
+  test('the fixed fragment occurs twice in the block, the reverted one never, and the mutant flips both', () => {
+    expect(countOf(BLOCK, FIXED)).toBe(2);
+    expect(countOf(BLOCK, REVERTED)).toBe(0);
+    expect(mutantC).not.toBe(BLOCK);
+    expect(countOf(mutantC, FIXED)).toBe(0);
+    expect(countOf(mutantC, REVERTED)).toBe(2);
+  });
+
+  for (const sh of SHELLS) {
+    describe.skipIf(!commandExists(sh.bin))(sh.name, () => {
+      test('scenario 10d: original keeps one stderr line, mutant C splits it under zsh only', () => {
+        const sc = scenarioById('10d');
+        const original = runScenario(sh, BLOCK, sc);
+        expect(original.code).toBe(4);
+        expect(original.stderr).toBe(`${sc.stderrPrefix}\n`);
+        const mutant = runScenario(sh, mutantC, sc);
+        expect(mutant.code).toBe(4);
+        expect(mutant.stderr.trimEnd().split('\n')).toHaveLength(sh.bin === 'zsh' ? 2 : 1);
       });
     });
   }

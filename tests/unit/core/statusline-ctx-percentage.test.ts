@@ -75,7 +75,9 @@ beforeEach(() => {
   expect(projectName).toStartWith('omcustom-statusline-ctx-');
   costFile = `/tmp/.claude-cost-${process.pid}`;
   prCacheFile = `/tmp/statusline-pr-${projectName}`;
-  // statusline.sh:84-85 appends here only when STATUSLINE_DEBUG is set (unset in childEnv).
+  // statusline.sh appends here (the `STATUSLINE_DEBUG` state_append right after
+  // `# END omcustom-state-io`, #2040) only when STATUSLINE_DEBUG is set (unset in childEnv) and
+  // OMCUSTOM_STATE_DIR is unset (otherwise the file would be under that dir).
   debugFile = `/tmp/.claude-statusline-debug-${process.pid}.jsonl`;
 });
 

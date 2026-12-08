@@ -93,6 +93,10 @@ if [ -n "$COVERAGE_LINE" ]; then
 
     # Pre-commit threshold (dynamic: relaxed for commits with new source files)
     # Detect newly added source files for dynamic threshold
+    # Scope is the root src/ tree only (#2043): a new file under packages/*/src does not
+    # relax the threshold. The relaxation is defined only here (auto-dev verify-build reads and
+    # applies it); the CI Test job (.github/workflows/ci.yml) keeps THRESHOLD=98 for every run
+    # of its coverage step, so coverage between 95% and 98% passes here and still fails CI.
     NEW_SOURCE_FILES=$(git diff --cached --name-only --diff-filter=A | grep -E '^src/.*\.(ts|tsx)$' || true)
     THRESHOLD=98
     if [ -n "$NEW_SOURCE_FILES" ]; then

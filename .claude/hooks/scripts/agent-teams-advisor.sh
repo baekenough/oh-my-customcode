@@ -9,7 +9,9 @@ command -v jq >/dev/null 2>&1 || exit 0
 # Purpose: Track Agent/Task tool usage count per session and warn when Agent Teams may be more appropriate
 # Protocol: stdin JSON -> process -> exit 0 always (advisory only)
 # Once per session (#1885): each distinct advisory key is shown at most once, claimed atomically via a
-# per-key marker dir under /tmp/.claude-teams-advisory-shown-${PPID}.d/ (parallel-hook safe).
+# per-key marker dir under ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-teams-advisory-shown-${PPID}.d/
+# (parallel-hook safe). That marker dir is used only when state_dir_ok accepts it (#2040); otherwise
+# the advisory is emitted (fail open).
 # Channel (#1885): #1775 probe B (CC 2.1.310, `claude -p`, haiku, one PreToolUse Bash hook run) measured that
 #   exit-0 stderr did not reach the model; other events, modes and versions were not measured (#1775 comment 6405197553);
 #   the advisory is delivered as stdout JSON hookSpecificOutput.additionalContext. No stdin passthrough.
@@ -175,18 +177,21 @@ else
 fi
 state_write "$COUNTER_FILE" "$COUNT"
 
-SHOWN_DIR="/tmp/.claude-teams-advisory-shown-${PPID}.d"
+SHOWN_DIR="${OMCUSTOM_STATE_DIR:-/tmp}/.claude-teams-advisory-shown-${PPID}.d"
 # fresh KEY: atomic claim via mkdir of a per-key marker dir (hash of KEY; no shared file, so no
-# check-then-append race and no newline pollution). Success => emit. State failures are silent;
-# if the marker dir itself is unusable we fail open (emit) rather than lose the advisory.
+# check-then-append race and no newline pollution). Success => emit. State failures are silent.
+# The marker dir is created mode 0700 (no -p) and used only when state_dir_ok accepts it (#2040):
+# a link, FIFO, file, another uid's dir or a world-writable dir at that name fails open (emit)
+# rather than lose the advisory. A failed key claim stays silent only when the key dir exists.
 fresh() {
-  { mkdir -p "$SHOWN_DIR"; } 2>/dev/null || true
-  [ -d "$SHOWN_DIR" ] || return 0
+  { mkdir -m 700 "$SHOWN_DIR"; } 2>/dev/null || true
+  state_dir_ok "$SHOWN_DIR" || return 0
   local h
   h=$(printf '%s' "$1" | cksum | cut -d' ' -f1) || h=""
   [ -n "$h" ] || return 0
   if { mkdir "$SHOWN_DIR/$h"; } 2>/dev/null; then return 0; fi
-  return 1
+  if [ -d "$SHOWN_DIR/$h" ]; then return 1; fi
+  return 0
 }
 
 # Warn when batch context detected (even on first call) or from 2nd call onward

@@ -123,8 +123,8 @@ collect_state() {
   # Dev stage (structured-dev-cycle)
   dev_stage=$(state_read "${OMCUSTOM_STATE_DIR:-/tmp}/.claude-dev-stage-$PPID") || dev_stage=''
 
-  # Tool call counter (writer: the StrategicCompact counter in hooks.json)
-  tool_count=$(state_read "${OMCUSTOM_COMPACT_COUNTER_FILE:-/tmp/claude-tool-count-$PPID}") || tool_count=''
+  # Tool call counter (writer: strategic-compact-advisor.sh, same path expression)
+  tool_count=$(state_read "${OMCUSTOM_COMPACT_COUNTER_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/claude-tool-count-$PPID}") || tool_count=''
 
   # Auto-continue loop count (writer: auto-continue-guard.sh)
   loop_count=$(state_read "${OMCUSTOM_LOOP_COUNT_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/.claude-loop-count-${PPID}}") || loop_count=''

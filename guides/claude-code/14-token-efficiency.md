@@ -108,9 +108,9 @@ Each layer is independently deployable and non-overlapping. Together they form a
 
 | Lever | What it disables | Token impact | oh-my-customcode impact |
 |-------|-----------------|-------------|------------------------|
-| `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` | All `.claude/*.md` files including CLAUDE.md | High | ALL global rules and routing offline |
-| `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1` | Built-in agent definitions | High | All 48 agents unavailable |
-| `ENABLE_CLAUDEAI_MCP_SERVERS=false` | MCP server connections | Medium | MCP-dependent skills unavailable |
+| `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` | All CLAUDE.md memory files (user, project, auto memory) | High | CLAUDE.md-delivered rules and routing offline (whether `.claude/rules/*.md` are also skipped is not documented) |
+| `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1` | Built-in subagent types (e.g. Explore, Plan, `general-purpose`); non-interactive `-p` mode only | High | Agent calls without `subagent_type` fail; project agents in `.claude/agents/` are not documented as affected |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` | Fetching of claude.ai MCP servers (connectors); settings-file equivalent is `disableClaudeAiConnectors` | Medium | Skills that depend on claude.ai connectors unavailable; locally configured MCP servers are not documented as affected |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | Agent auto-memory | Low | No persistent memory across sessions |
 
 ### Codex CLI Levers
@@ -153,7 +153,7 @@ Disabling `includeGitInstructions` removes git workflow guidance from the contex
 |-----------------|-------------|
 | R013 Ecomode | Layer 2 runtime compression. These layers are complementary — apply both. |
 | cc-token-saver | Layer 1 cache defense. `Token Guardian` + `BASH_MAX_OUTPUT_LENGTH` together eliminate the two largest waste sources. |
-| R010 Orchestrator | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` disables R010 enforcement — CI-only. |
+| R010 Orchestrator | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` may disable R010 enforcement (undocumented whether rule files are skipped) — CI-only. |
 | R001 Safety | `apply-ci` mode is Risk Level High — requires user confirmation before applying. |
 | R012 HUD Statusline | Statusline shows CTX% — effective measure of Layer 2+3 combined impact. |
 | playwright-compress | Layer 4 hook — complements Layer 3 MAX_MCP_OUTPUT_TOKENS with intelligent lossless compression. |

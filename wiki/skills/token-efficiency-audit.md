@@ -1,7 +1,7 @@
 ---
 title: Token Efficiency Audit
 type: skill
-updated: 2026-04-19
+updated: 2026-12-08
 sources:
   - .claude/skills/token-efficiency-audit/SKILL.md
 related:
@@ -32,8 +32,19 @@ Operates at config time to prevent token overhead before it enters the context w
 |------|---------|
 | `audit` (default) | Report current vs recommended for 7 levers across `settings.json` and `settings.local.json` |
 | `apply-interactive` | Apply safe interactive levers (git instructions, IDE connect, attribution, output caps) |
-| `apply-ci` | Apply CI/worker-only levers — **HIGH risk**, requires explicit confirmation, disables rules/agents/MCP/memory |
+| `apply-ci` | Apply CI/worker-only levers — **HIGH risk**, requires explicit confirmation; see "apply-ci levers" below for what each one turns off |
 | `status` | Show all three stack layers: cc-token-saver installed?, Ecomode configured?, N/7 levers at recommended |
+
+## apply-ci levers
+
+The `apply-ci` warning block lists what each CI/worker lever turns off. In v2.0.35 the wording was narrowed to the documented effects; where the effect on oh-my-customcode is not documented, the lines say so:
+
+- `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`: "CLAUDE.md memory files not loaded (rules and routing delivered via CLAUDE.md offline; whether .claude/rules/*.md are also skipped is not documented)".
+- `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`: "Built-in subagent types (e.g. Explore, Plan, general-purpose) removed in non-interactive mode; Agent calls without subagent_type fail".
+- `ENABLE_CLAUDEAI_MCP_SERVERS=false`: "claude.ai MCP servers (connectors) not fetched".
+- `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`: no persistent memory across sessions (unchanged).
+
+The earlier wording claimed all rules and routing went offline, all 50 agents became unavailable and MCP-dependent skills became unavailable.
 
 ## Guardrails
 
@@ -48,3 +59,4 @@ Output caps have a minimum floor to avoid the re-call trap (setting limits too l
 ## Sources
 
 - `.claude/skills/token-efficiency-audit/SKILL.md` — skill definition
+- Content-drift resync 2026-12-08 (v2.0.35): the `apply-ci` warning lines for `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS` and `ENABLE_CLAUDEAI_MCP_SERVERS` were narrowed to the documented effects, marking undocumented effects as such (added "apply-ci levers"). The Modes row's "disables rules/agents/MCP/memory" was replaced.
