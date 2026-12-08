@@ -6,6 +6,7 @@ sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
   - .claude/skills/pipeline/scripts/trusted-issue-filter.jq
+  - .husky/pre-commit
 related:
   - [[dag-orchestration]]
   - [[pipeline-guards]]
@@ -136,9 +137,16 @@ Cross-reference: [[fsd]] "Issue Trust Boundary and PR Merge Boundary".
    - If current FAIL count **>** baseline → new regression detected → halt + report failure list
    - If current FAIL count **≤** baseline → continue with advisory `"X failures (baseline {n}, delta {d})"`
 5. Build script (if exists)
-6. **Coverage threshold check (v1.1.81)** — equivalent to `.husky/pre-commit`'s coverage gate, added so a deferred implement-stage commit (see the `implement` step's required combined-commit ordering below) is still coverage-gated before release even though the hook has not run yet: reuse item 4’s same-state standalone `bun test --coverage` result (direct exit code; changed inputs invalidate it), extract Function/Line coverage from the "All files" summary line, and read the CURRENT threshold value and the new-source-file relaxation rule directly from `.husky/pre-commit` at run time rather than hardcoding a number — the hook's threshold can change independently of this workflow file. If either Function or Line coverage falls below the threshold `.husky/pre-commit` currently applies (accounting for its dynamic relaxation for commits containing newly added `src/**/*.ts`/`.tsx` files), the step halts and reports the shortfall.
+6. **Coverage threshold check (v1.1.81; floor source changed in v2.0.36, #2049)** — the item is now described as the coverage gate of the CI Test job in `.github/workflows/ci.yml`. It exists so that a deferred implement-stage commit (see the `implement` step's required combined-commit ordering below) is coverage-gated at the CI floor before release, even though neither the hook nor CI has run on it yet.
+   - It reuses item 4's same-state standalone `bun test --coverage` result (direct exit code; changed inputs invalidate it) and extracts Function/Line coverage from the "All files" summary line.
+   - It reads the CURRENT floor at run time from `.github/workflows/ci.yml` with the `ci-coverage-floor` block, run as written. The block counts every `THRESHOLD=` line in the `Run tests with coverage and check threshold` step of the `test` job. It prints the value only when there is exactly one such line with an all-digit value; otherwise it exits 3 with a HALT line.
+   - No threshold number is hardcoded in the workflow, and `.husky/pre-commit`'s new-source-file relaxation is NOT applied, because that relaxation applies only to the local commit hook and the CI Test job has no relaxation branch.
+   - If either value is below the floor, the step halts and reports the shortfall. As in the CI comparison, a value equal to the floor passes.
+   - Up to v2.0.35 this item read the threshold and the relaxation from `.husky/pre-commit` instead.
 
-**Halt conditions**: lint errors, typecheck errors, NEW test failures (regression from baseline), coverage below the threshold `.husky/pre-commit` currently applies, build failure, lockfile drift.
+**Halt conditions**: lint errors, typecheck errors, NEW test failures (regression from baseline), coverage below the CI Test job floor (the `THRESHOLD=` value in `.github/workflows/ci.yml`, #2049), build failure, lockfile drift.
+
+**What the "All files" row measures (#2050)**: the `.husky/pre-commit` comment states the following for bun 1.3.14, measured at 36678954. Bun reports only the source files the test run loads (directly or via imports). The "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total. A source file no test loads has no row, so it neither raises nor lowers the gate: at 36678954 that was 44 of the 45 `packages/serve/src` `.ts`/`.svelte` files, plus `src/cli/index.ts`, which e2e tests only spawn. The CI Test job reads the "All files" row of its own `bun test --coverage` run. The same comment says the pre-commit relaxation applies only to the local commit check, so coverage between 95% and 98% passes the hook (when its new-source relaxation applies) but still fails both CI and verify-build.
 
 **Purpose**: Catches unit test regressions that static checks miss. Addresses the v0.133.0 pattern where hook script exit code changes introduced test regressions not detected by lint/typecheck alone.
 
@@ -417,6 +425,12 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - **Re-read after a document edit (#2046 #5)**: a delegation that edits a document (decision logs and plan documents included) re-reads the edited span with the Read tool after the last edit. It reports whether the original string it was told to replace or remove is gone.
 - **Test-name filter first (#2046 #6)**: when a delegation gives a test-name filter (`bun test <file> -t '<pattern>'` etc.), the agent runs that filter once as its first test step. If pass plus fail is 0, it does not treat the result as green; it stops and reports.
 
+### v2.0.36: coverage floor from CI, prose anchors in the anchor sweep, Count Sync pattern (#2049, #2051, #2055)
+
+- **verify-build coverage floor (#2049)**: item 6 now reads the single all-digit `THRESHOLD=` of the `ci.yml` Test coverage step with the `ci-coverage-floor` block and never applies the pre-commit relaxation (see the verify-build section above, together with the #2050 note on what "All files" measures).
+- **Prose anchors in the Line-anchor drift sweep (#2051)**: besides `git grep -n -E '<escaped basename>:[0-9]'`, the sweep runs a `git grep -n -i -P` lookahead pattern for prose anchors (`line N`, `lines N-M`, `N행`) on a line that also names the file. `-P` was measured with git 2.52.0 on macOS. The `continuation-anchor-sweep` python block reports these rows with a `PROSE` tag, and the source warns that a prose anchor may belong to another file named on the same line. Rows whose text before the anchor holds a `<hex> 기준` pin now also end with `PINNED?`, alongside a `YYYY-MM-DD` date or a `<hex>:` commit prefix; this is still a heuristic. The Korean completion-condition sentence now lists the prose forms too.
+- **Count Sync previous-value search (#2055 P2)**: the Standard delegation-prompt block now says that the previous-value search of a count-changing release (R017 「Count Sync」 step (b)) uses the digit-boundary pattern `git grep -n -P '(?<![0-9.#])<이전 값>(?![0-9])'` instead of an English-unit-bound pattern. This also catches Korean count forms (`<이전 값>개`, `(<이전 값>)`), and the extra hits are filtered by step (c)'s meaning check. See [[r017]].
+
 ## Relationships
 
 - **Used by agents**: orchestrator
@@ -483,3 +497,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-07 (v2.0.33, #2023 #2-#8, #2024, #2021): `auto-dev.yaml` changes summarized in "v2.0.33: agent-frontmatter lookup, link and copy limits, required-checks verdict" (frontmatter-printing lookup command, scratch-copy symlink listing and no self-made links, copy/write locations, path confirmation, shared-config-record ban, defect-class enumeration for corrections, merge gated on the required-checks-verdict block, runner-not-acquired rerun).
 - Content-drift resync 2026-12-08 (v2.0.34, #2034, #2038 #6-#8): `auto-dev.yaml` changes summarized in "v2.0.34: copy-link stop, push logs, standing-rules acknowledgement, poll sizing". These cover the stop-and-report rule for a link that resolves outside a mutation copy, the copy-scope sentence, the push log and pre-push hook check for every push delegation, the standing-rules acknowledgement in the first lines, and the `<polls>` sizing and re-run limits.
 - Content-drift resync 2026-12-08 (v2.0.35, #2041, #2045, #2046): `auto-dev.yaml` changes summarized in "v2.0.35: HALT lines, poll sizing, reader/writer inventory, delegation reporting". These cover the `printf '%s\n'` HALT lines, `<polls>` sizing from the largest of the 5 newest attempt-1 runs with background runs above 18 polls, the deep-plan reader/writer inventory, the first-sentence quote as reading proof, numeric exit codes in the subshell form, the re-read after document edits, and the `-t` filter run first. The v2.0.34 bullets on the acknowledgement and on sizing were updated so they no longer state the replaced wording.
+- Content-drift resync 2026-12-08 (v2.0.36, #2049, #2050, #2051, #2055): `.husky/pre-commit` was added to this page's `sources:`. verify-build item 6 and the halt conditions now use the CI floor (the single all-digit `THRESHOLD=` in `ci.yml`, `ci-coverage-floor` block, HALT rc 3) without the pre-commit relaxation. The earlier "threshold `.husky/pre-commit` currently applies" and relaxation statements were replaced. Added the #2050 "All files" note, the prose-anchor sweep and `<hex> 기준` pin recognition (#2051), and the Count Sync digit-boundary pattern (#2055 P2).

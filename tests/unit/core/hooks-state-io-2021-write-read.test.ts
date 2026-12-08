@@ -613,12 +613,12 @@ const WRITERS: WriterPoint[] = [
     id: 'W18 strategic-compact-advisor tool counter',
     script: () => hook('strategic-compact-advisor.sh'),
     target: () => join(box.state, `claude-tool-count-${PID}`),
-    // A followed link reading 49 would make this call announce the threshold.
+    // A followed link reading 49 would make this call announce the threshold on stdout (#2053).
     victimText: () => '49\n',
     input: () => editInput(join(box.work, 'a.ts')),
     written: (text) => expect(text).toBe('1\n'),
     output: (r) => {
-      expect(r.stdout).toBe(editInput(join(box.work, 'a.ts')));
+      expect(r.stdout).toBe('');
       expect(r.stderr).toBe('');
     },
   },
@@ -1391,7 +1391,10 @@ describe('#2040 W18 strategic-compact-advisor counter semantics', () => {
       writeFileSync(counterPath(), '49\n');
       const r = runCounter();
       expectExit(r, 0);
-      expect(r.stderr).toContain('[StrategicCompact] Reached 50 tool calls');
+      expect(r.stderr).toBe('');
+      expect(JSON.parse(r.stdout).hookSpecificOutput.additionalContext).toContain(
+        '[StrategicCompact] Reached 50 tool calls'
+      );
       expect(readFileSync(counterPath(), 'utf8')).toBe('50\n');
     },
     CASE_TIMEOUT_MS
@@ -1418,6 +1421,7 @@ describe('#2040 W18 strategic-compact-advisor counter semantics', () => {
       const r = runCounter();
       expectExit(r, 0);
       expect(r.stderr).toBe('');
+      expect(r.stdout).toBe('');
       // Read as 0; the parent is still this process's own dir, so the new count is published.
       expect(readFileSync(counterPath(), 'utf8')).toBe('1\n');
     },
@@ -1550,6 +1554,57 @@ for (const adv of MARKER_ADVISORS) {
         CASE_TIMEOUT_MS
       );
     }
+
+    // Plant-only cases that each catch a marker-dir regression without the static check (#2054):
+    // N1 fails when the marker dir ignores OMCUSTOM_STATE_DIR (M6); N2 and N3 fail when the dir
+    // is made with `mkdir -p` and checked with `[ -d ]` instead of state_dir_ok (M5). Unlike the
+    // positive control's 0700 mode check, they do not depend on the umask.
+    test(
+      'own 0700 dir with the key already recorded (#2054 N1): silent, key kept',
+      () => {
+        adv.setup();
+        mkdirSync(adv.dir(), { mode: 0o700 });
+        mkdirSync(join(adv.dir(), cksumOf(adv.key)));
+        const r = runHook(hook(adv.script), adv.input());
+        expectExit(r, 0);
+        expect(r.stdout).toBe('');
+        expect(nodeKind(adv.dir())).toBe('directory');
+        expect(readdirSync(adv.dir())).toEqual([cksumOf(adv.key)]);
+      },
+      CASE_TIMEOUT_MS
+    );
+
+    test(
+      'symlink to a dir that already holds the key (#2054 N2): advisory emitted, victim unchanged',
+      () => {
+        adv.setup();
+        const victimDir = join(box.root, 'victim-dir');
+        mkdirSync(victimDir);
+        mkdirSync(join(victimDir, cksumOf(adv.key)));
+        symlinkSync(victimDir, adv.dir());
+        const r = runHook(hook(adv.script), adv.input());
+        expectExit(r, 0);
+        expect(r.stdout).toContain(adv.emitted);
+        expect(readdirSync(victimDir)).toEqual([cksumOf(adv.key)]);
+        expect(nodeKind(adv.dir())).toBe('symlink');
+      },
+      CASE_TIMEOUT_MS
+    );
+
+    test(
+      'empty world-writable dir (#2054 N3): advisory emitted, no key written into it',
+      () => {
+        adv.setup();
+        mkdirSync(adv.dir());
+        chmodSync(adv.dir(), 0o777);
+        const r = runHook(hook(adv.script), adv.input());
+        expectExit(r, 0);
+        expect(r.stdout).toContain(adv.emitted);
+        expect(nodeKind(adv.dir())).toBe('directory');
+        expect(readdirSync(adv.dir())).toEqual([]);
+      },
+      CASE_TIMEOUT_MS
+    );
   });
 }
 

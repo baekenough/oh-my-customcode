@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.35",
-  "generatedAt": "2026-12-08T05:09:04.350Z",
-  "templateVersion": "2.0.35",
+  "generatorVersion": "2.0.36",
+  "generatedAt": "2026-12-08T08:37:21.972Z",
+  "templateVersion": "2.0.36",
   "files": {
     ".claude/agents/agora-runner.md": {
       "templateHash": "61b0e8efc09329701cfdf51bcf4641adc8cd32782b8e96f72ec58a6a1b796364",
@@ -460,8 +460,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/strategic-compact-advisor.sh": {
-      "templateHash": "773332ce8a269924155860a1fab2158a235969986cb54fe6f3501319dcffb4e1",
-      "size": 5872,
+      "templateHash": "d151e86318e51ff79159e4a9cd3c9e22ef136e1b02fb8590f904a866fc3915f7",
+      "size": 6727,
       "component": "hooks"
     },
     ".claude/hooks/scripts/stuck-detector.sh": {
@@ -560,8 +560,8 @@
       "component": "rules"
     },
     ".claude/rules/MUST-sync-verification.md": {
-      "templateHash": "f81acea84e643cb6ed46c509701e9c6130168418dfd853f08c2a09983a268955",
-      "size": 48014,
+      "templateHash": "6eaee925dfef59a0cbe86a2eb6cfebd4ed538755c2e62d6c279f2890c36e9180",
+      "size": 48887,
       "component": "rules"
     },
     ".claude/rules/MUST-tool-identification.md": {
@@ -580,8 +580,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-hud-statusline.md": {
-      "templateHash": "dd89e7d98a6b54322cb714f135a1daaf48769ac772231c1e3ad8704275fc7046",
-      "size": 9522,
+      "templateHash": "b8ca11e83d0e5efa6ed4d4c58398ff6be6a8f164fce4ebb31f1c8548e3280115",
+      "size": 9523,
       "component": "rules"
     },
     ".claude/rules/SHOULD-interaction.md": {
@@ -1025,8 +1025,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "e73d8a3a1429796a43302d82f290682f46ecda277e1216188eec25b0eb02d3d1",
-      "size": 223490,
+      "templateHash": "45017e049c81f36336968c5a207d6a7d29c7523a9f1e90456ba0483ac20a807a",
+      "size": 226054,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1510,8 +1510,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "579549f5eaab0f802cf93d5259912d6b8c842e94be7f1378bd6aaf5232a59543",
-      "size": 1145507,
+      "templateHash": "86a211349f26d092ec5f3403cf5f17f6d13d1c770c0e3817246eff222257ccf3",
+      "size": 1146514,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1690,8 +1690,8 @@
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
-      "templateHash": "4be8315689cf7a949dc2b7e269348ca06b496f2210a35da5ea79f2a6f7d9cdf1",
-      "size": 21316,
+      "templateHash": "bde456e1c5495c7ad28a97749f70f072cd18c185ab86114fb41828f11021a038",
+      "size": 21873,
       "component": "guides"
     },
     "guides/iceberg/README.md": {

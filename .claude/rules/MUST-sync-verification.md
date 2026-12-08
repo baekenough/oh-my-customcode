@@ -126,6 +126,8 @@ Origin: #1619 #4 (v1.1.50 세션 실측) — 범프 위임이 3파일 중 templa
 카운트(스킬/에이전트/룰/가이드 수) 동기화는 **파일 목록 열거가 아니라 저장소 전수 grep + 의미 판별**로 수행한다. 같은 카운트가 15곳 이상에 흩어져 있어 열거식 위임은 목록에서 빠진 곳을 구조적으로 놓친다.
 --><!-- DETAIL: Count Sync 절차, original wording
 절차: (a) 실제 개수 실측(`ls -1d .claude/skills/*/ | wc -l` 등) → (b) 이전 값을 저장소 전역 `git grep -n`으로 조사 → (c) 각 히트가 **카운트를 의미하는지 판별** → (d) 카운트 의미인 것만 정정.
+--><!-- DETAIL: Count Sync 절차 (b)의 조사 패턴 (Origin: #2055 P2)
+(b)의 이전 값 조사는 영어 단위어에 묶은 패턴(예: `\bN\b.{0,30}(hook|훅)`)으로 하지 않습니다. 한글 수량 표기(`N개`, `(N)`, `개수: N`)까지 잡도록 숫자 경계 패턴 `git grep -n -P '(?<![0-9.#])N(?![0-9])'`(`N`은 이전 값)로 조사하고, 늘어난 히트는 (c)에서 판별합니다. `\bN\b`도 쓰지 않습니다. macOS git 2.52.0 픽스처에서 `\bN\b`는 `N개`를 놓쳤고 숫자 경계 패턴은 픽스처 다섯 줄(영어 1줄, 한글 4줄)을 모두 잡았으며 픽스처의 버전 문자열과 이슈 번호는 잡지 않았습니다(숫자와 한글 사이에서 `\b`가 생기지 않는 기제는 [가설]입니다). auto-dev.yaml implement 단계 Rules의 Standard delegation-prompt block이 같은 패턴을 위임서에 싣습니다.
 --><!-- DETAIL: Count Sync 무관 숫자·grep 필터 note, original wording
 무관한 숫자는 건드리지 않는다 — 버전번호(`v0.118.x`, CC `v2.1.118`), 이슈 번호, 과거 이력 서술("skill-count correction 114→118"), 스크립트 예시 주석은 정정 대상이 아니며 판단 근거와 함께 보고한다. grep 필터 주의: `--include='*.md'`는 `CLAUDE.md.en`/`CLAUDE.md.ko` 같은 **이중 확장자 파일을 매칭하지 못하므로**, 확장자 필터 없이 훑거나 별도 패턴을 병행한다.
 --><!-- DETAIL: Count Sync anti-pattern table, additional rows
