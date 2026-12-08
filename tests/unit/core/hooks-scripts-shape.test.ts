@@ -1336,3 +1336,118 @@ describe('#2009 r3: a node planted inside the creation window', () => {
     expect((await lstat(target)).isSymbolicLink()).toBe(true);
   });
 });
+
+// #2021: every JSONL appender now creates its file through the shared omcustom-state-io block
+// (`state_create`, `command mktemp` + `ln -n`). The same PATH-first mktemp shim plants a node at
+// the target inside the creation window; the shim plants only for the target under test.
+describe('#2021: a node planted inside the creation window (other JSONL appenders)', () => {
+  const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
+  let windowDir: string;
+
+  beforeEach(async () => {
+    windowDir = await mkdtemp(join(tmpdir(), 'omcc-create-window-2021-'));
+    await mkdir(join(windowDir, 'shim'));
+    await mkdir(join(windowDir, 'realdir'));
+    await writeFile(join(windowDir, 'victim_rc'), VICTIM_TEXT);
+  });
+  afterEach(async () => {
+    await rm(windowDir, { recursive: true, force: true });
+  });
+
+  interface WindowCase {
+    script: string;
+    /** File env pointing at the target, plus whatever else the hook needs. */
+    env: (target: string) => Record<string, string>;
+    input: string;
+    prepare?: () => Promise<void>;
+  }
+
+  const startsFile = () => join(windowDir, 'own-starts');
+  const cases: WindowCase[] = [
+    {
+      script: 'stall-detection-advisor.sh',
+      env: (target) => ({
+        OMCUSTOM_AGENT_STARTS_FILE: startsFile(),
+        OMCUSTOM_AGENT_DURATIONS_FILE: target,
+      }),
+      input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'x' }),
+      prepare: async () => {
+        const start = Math.floor(Date.now() / 1000) - 5;
+        await writeFile(
+          startsFile(),
+          `${JSON.stringify({ start_epoch: String(start), agent_type: 'x', model: 'm' })}\n`
+        );
+      },
+    },
+    {
+      script: 'stuck-detector.sh',
+      env: (target) => ({ OMCUSTOM_STUCK_HISTORY_FILE: target }),
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'make build' } }),
+    },
+    {
+      script: 'task-outcome-recorder.sh',
+      env: (target) => ({ OMCUSTOM_TASK_OUTCOMES_FILE: target }),
+      input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'x', agent_id: 'a1' }),
+    },
+  ];
+
+  /** The shim plants (`plant`, $1 = template) only when the template names PLANT_TARGET. */
+  async function writeShim(plant: string): Promise<void> {
+    const shim = join(windowDir, 'shim', 'mktemp');
+    await writeFile(
+      shim,
+      `#!/bin/bash\nout=$(PATH=\${PATH#*:} mktemp "$@") || exit $?\nif [ "\${1%.XXXXXX}" = "$PLANT_TARGET" ]; then ${plant}; fi\nprintf '%s\\n' "$out"\n`
+    );
+    await chmod(shim, 0o755);
+  }
+
+  function runWithShim(c: WindowCase, target: string) {
+    const env: NodeJS.ProcessEnv = {
+      ...inheritedEnvWithoutGit(),
+      PATH: `${join(windowDir, 'shim')}:${process.env.PATH ?? ''}`,
+      PLANT_TARGET: target,
+      OMCUSTOM_STATE_DIR: windowDir,
+      ...c.env(target),
+    };
+    const p = Bun.spawnSync(['bash', join(SCRIPTS_DIR, c.script)], {
+      stdin: new TextEncoder().encode(c.input),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env,
+      timeout: 5_000,
+    });
+    return {
+      code: p.exitCode,
+      stderr: p.stderr.toString(),
+      timedOut: p.exitedDueToTimeout === true,
+    };
+  }
+
+  for (const c of cases) {
+    it(`${c.script}: exits 0 and leaves a FIFO planted in the window unopened`, async () => {
+      await c.prepare?.();
+      const target = join(windowDir, 'state');
+      await writeShim(`mkfifo "\${1%.XXXXXX}"`);
+      expect(runWithShim(c, target)).toEqual({ code: 0, stderr: '', timedOut: false });
+      expect((await lstat(target)).isFIFO()).toBe(true);
+    });
+
+    it(`${c.script}: exits 0 and does not write through a hard link planted in the window`, async () => {
+      await c.prepare?.();
+      const target = join(windowDir, 'state');
+      const victim = join(windowDir, 'victim_rc');
+      await writeShim(`ln "${victim}" "\${1%.XXXXXX}"`);
+      expect(runWithShim(c, target)).toEqual({ code: 0, stderr: '', timedOut: false });
+      expect(await readFile(victim, 'utf-8')).toBe(VICTIM_TEXT);
+    });
+
+    it(`${c.script}: exits 0 and does not follow a symlink to a directory planted in the window`, async () => {
+      await c.prepare?.();
+      const target = join(windowDir, 'state');
+      await writeShim(`ln -s "${join(windowDir, 'realdir')}" "\${1%.XXXXXX}"`);
+      expect(runWithShim(c, target)).toEqual({ code: 0, stderr: '', timedOut: false });
+      expect(readdirSync(join(windowDir, 'realdir'))).toEqual([]);
+      expect((await lstat(target)).isSymbolicLink()).toBe(true);
+    });
+  }
+});

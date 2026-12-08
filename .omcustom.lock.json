@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.33",
-  "generatedAt": "2026-12-07T12:32:02.553Z",
+  "generatedAt": "2026-12-08T01:37:46.114Z",
   "templateVersion": "2.0.33",
   "files": {
     ".claude/agents/agora-runner.md": {
@@ -275,33 +275,33 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-start-recorder.sh": {
-      "templateHash": "886f18cc1ae5aea75fd4ffea8e062e62e079a688f07c4dc6df77d72f510309d1",
-      "size": 3174,
+      "templateHash": "ecbe528d459746af2787f695539602687c62c219fe50a587498527692bc25509",
+      "size": 6070,
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-teams-advisor.sh": {
-      "templateHash": "5e8905e219e4e68ff7275483fc6b53584b3e40911a58e95701b4c3371432eb5c",
-      "size": 5038,
+      "templateHash": "d6745cb4aaf4b5b1292d107a2f7dc14cf87fc364716e56f5eb3c05fcbccf2b98",
+      "size": 9533,
       "component": "hooks"
     },
     ".claude/hooks/scripts/audit-log.sh": {
-      "templateHash": "d7ee41ff4918306b39bbbfe9222ee23cdfb19967e009ad3099dc6f7b7bd2df84",
-      "size": 4128,
+      "templateHash": "775939f02749398e45e6a68a49d78ca41f466df0a29f454e43923f7f95f4a6ee",
+      "size": 8145,
       "component": "hooks"
     },
     ".claude/hooks/scripts/auto-continue-guard.sh": {
-      "templateHash": "be0d2916c211b571e5e8ad1b3e988cbb231e6d97fc77ec9d2cda4d4e0bb50095",
-      "size": 2365,
+      "templateHash": "5e61e7551d10eab40b04adc07b9a1e8656f33ee1f5bf48e053f2788d501cacf8",
+      "size": 6448,
       "component": "hooks"
     },
     ".claude/hooks/scripts/auto-dev-token-summary.sh": {
-      "templateHash": "d3631c1d4f641c9c4a5137697cab96512c9ecd60903e60b512bff6b49e48de15",
-      "size": 2353,
+      "templateHash": "f9df8c1d70b10a4b13b88ec34de35dad52fe265802b65f67207bf8f013ca08b1",
+      "size": 6353,
       "component": "hooks"
     },
     ".claude/hooks/scripts/auto-dev-token-tracker.sh": {
-      "templateHash": "54fd64d9bb83f97a28bfa60a5db6a0569267a3ed6dfaab08c551b0900bb54025",
-      "size": 3045,
+      "templateHash": "902ba1efcd9cfebbd1b1624e181927c937cebcfc5dc4af67f2a4f343e359c9d6",
+      "size": 7148,
       "component": "hooks"
     },
     ".claude/hooks/scripts/bash-cd-advisor.sh": {
@@ -315,13 +315,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/content-hash-validator.sh": {
-      "templateHash": "020e9d49f59dd3230fb9e90f5bd9f34f999bd6bf26769d4a4a7b993fd20cda12",
-      "size": 4258,
+      "templateHash": "de1353bf59ceb793e895acd671902abfb93b32cb4c670b17b5f89a7ce706b0dd",
+      "size": 8574,
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-budget-advisor.sh": {
-      "templateHash": "9643bb4e6e5ba8a1e841010da85266c2319125020dc8cfcdb443be04ef7efc9e",
-      "size": 5906,
+      "templateHash": "23891d0329af62bf70228b5a6c53b6d010dd6300b090a33c182c3791554ae86a",
+      "size": 9975,
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-pack-injector.sh": {
@@ -330,8 +330,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/cost-cap-advisor.sh": {
-      "templateHash": "838775501383652eb7d0bd1bf0ec9737db564d71eb57b1990e359797a3e30034",
-      "size": 4854,
+      "templateHash": "9982d5954b03a82ccfb0566af16533ea2581c2314c6249164d3ab75ed7e01896",
+      "size": 9467,
       "component": "hooks"
     },
     ".claude/hooks/scripts/cwd-change-detector.sh": {
@@ -340,18 +340,18 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/destructive-git-guard.sh": {
-      "templateHash": "e06c71704d1da0c3b7e5ea2dca88056cc5763b42c98ec5b49a4cd90cb068eb1d",
-      "size": 7707,
+      "templateHash": "34dc3955fcd19a59746a9b9fab18d6257cc34e944dafd380de7f2d2803fdb2bc",
+      "size": 11766,
       "component": "hooks"
     },
     ".claude/hooks/scripts/eval-core-batch-save.sh": {
-      "templateHash": "1c31d21724d863ba87c0b2ea0505c497625aee7ca18dcdc9659654bc182436d0",
-      "size": 1365,
+      "templateHash": "7e77c3dd2414dcd305a8c75a81767a57be231ab43d38b6bedfa77053b1dbce11",
+      "size": 5502,
       "component": "hooks"
     },
     ".claude/hooks/scripts/fail-axis-cause-advisor.sh": {
-      "templateHash": "19747da5212ed37a51280c69a1eca9dbff0ed3ffb5bc6a0f58cb920fe417eea4",
-      "size": 7745,
+      "templateHash": "dc7fe616c4166a515f64568aaec8562acd5fd6d260360d1c32db750b32f43c2f",
+      "size": 11723,
       "component": "hooks"
     },
     ".claude/hooks/scripts/failure-ledger.sh": {
@@ -360,8 +360,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/feedback-collector.sh": {
-      "templateHash": "5e94654f97132d62593f05b3675802d1969db961cfe1c7dd948bb573b55883c5",
-      "size": 3656,
+      "templateHash": "215be61de6b604b0b83973d019b78f6d83eb05ff2c795f934568fff3f717bdac",
+      "size": 8128,
       "component": "hooks"
     },
     ".claude/hooks/scripts/file-change-validator.sh": {
@@ -370,13 +370,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/git-delegation-guard.sh": {
-      "templateHash": "22ceb3493ce84b1c15f33e1ddb88560a6aaa3f120d8219f015b4c2b1d44b5e74",
-      "size": 12324,
+      "templateHash": "236bbf991270701f8632e4f3b8eb0f4af6962e558fef81091f57cfafa93b482f",
+      "size": 16329,
       "component": "hooks"
     },
     ".claude/hooks/scripts/model-escalation-advisor.sh": {
-      "templateHash": "388f378d313df2a13e2efa8d71acecd6205852ee5daaa667e356eb824b113dfb",
-      "size": 6037,
+      "templateHash": "674ddfea8236d116beb349d547b43b3695a041ef7f2210f1e7aa19f1eba47d99",
+      "size": 10193,
       "component": "hooks"
     },
     ".claude/hooks/scripts/omcustom-auto-update.sh": {
@@ -395,8 +395,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/r007-r008-drift-advisor.sh": {
-      "templateHash": "473ba2e34d3638153259d6130009db8a81586725b19eea9bbe577bbf7a5e1cbc",
-      "size": 34717,
+      "templateHash": "eaab109938d90dd7b245360e872927213e5117b18411f4427b04e581a50e9361",
+      "size": 38695,
       "component": "hooks"
     },
     ".claude/hooks/scripts/rule-deletion-guard.sh": {
@@ -415,33 +415,33 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-autofix-prompt.sh": {
-      "templateHash": "4cfd985c06f5bf3730d2b806d3aa71cd08807da9b72cc1dc19a2f8bd0ec4c92b",
-      "size": 1076,
+      "templateHash": "f80eb931738409a20adfe9208bf59f938c4219d022770151ba8aa5577ba37335",
+      "size": 5039,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-autofix.sh": {
-      "templateHash": "ca62e35faa4b4688562ef4e13ed4bf0351935996765e38fe282c4e69e83a07e0",
-      "size": 7084,
+      "templateHash": "291807451fa5a29f456596734ed8ea21e969509daaf4e7c62d1a78c6e0c6805a",
+      "size": 11126,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-env-check.sh": {
-      "templateHash": "150cc325980c8614776462f230e095d99f62ecb332e433fdbadeeacb28d6b8c9",
-      "size": 13032,
+      "templateHash": "251664b36104f518d61e640eb268825e9a4846ecbe0fa6f30859d0082316ec53",
+      "size": 17157,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-reflection.sh": {
-      "templateHash": "04ae0dc5b7f65891e49de35afc9521e1d9fe3bb1c542375288282968ec15fef0",
-      "size": 13947,
+      "templateHash": "48884167b1e8f038eca9a780ebaab38d13df021966c65ce95722a7738570570a",
+      "size": 18082,
       "component": "hooks"
     },
     ".claude/hooks/scripts/skill-extractor-analyzer.sh": {
-      "templateHash": "c14d286826244019a3ec8b4576e863465edadcd49a5135a147821462f7639a58",
-      "size": 1598,
+      "templateHash": "c5de1d4bd32f7e0440a5b95ac1635633c971ec33564a7ae9f652b3a04a1e53f9",
+      "size": 5751,
       "component": "hooks"
     },
     ".claude/hooks/scripts/stage-blocker.sh": {
-      "templateHash": "fa62ce040018d3b920c8289bdce1b7a6b35bad77c098c12689dd9d6dfd2862b5",
-      "size": 824,
+      "templateHash": "c8c5daee6af3289424a8c64555992d9753d74175ec887e06353b7c3b515495ce",
+      "size": 4964,
       "component": "hooks"
     },
     ".claude/hooks/scripts/stale-todo-scanner.sh": {
@@ -450,8 +450,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/stall-detection-advisor.sh": {
-      "templateHash": "005133aadc0cf1917b9c35fb47914f85feb053c2e336fe09c4b13b72047a6d0b",
-      "size": 8032,
+      "templateHash": "35ccb2f4d8fb007701e191e300d006131d2078605bbadde2169de73b79d0074a",
+      "size": 10986,
       "component": "hooks"
     },
     ".claude/hooks/scripts/stop-console-audit.sh": {
@@ -460,8 +460,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/stuck-detector.sh": {
-      "templateHash": "01c9ffbe0e85c895212ab43a3440f8696d2f306802cb0f2a9f71c5957a85a088",
-      "size": 43399,
+      "templateHash": "22e5697ac5be847fb59a3969851ea9ab2f01fccd9d12fee4816980a3fc1482bf",
+      "size": 46453,
       "component": "hooks"
     },
     ".claude/hooks/scripts/subagent-failure-advisor.sh": {
@@ -470,13 +470,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/task-outcome-recorder.sh": {
-      "templateHash": "56d710db2bd99fa23d0ef70f603db9a37f32dbbcbd97c037aa26a259a6ca9dc8",
-      "size": 13010,
+      "templateHash": "f678a5fb28bf9f5e8631c83cff134cb6ca12ce316c1887839fa8b2ff454096dc",
+      "size": 16105,
       "component": "hooks"
     },
     ".claude/hooks/scripts/task-state-precompact.sh": {
-      "templateHash": "205bd83c7beadecfcd55f8a4009436a8b7ca12b3541d6d34e999eb1012e99fcb",
-      "size": 1937,
+      "templateHash": "860b50997bf086e2da888d64341eefed74745b9eb113368f9e6e6f70be99d90c",
+      "size": 6270,
       "component": "hooks"
     },
     ".claude/hooks/scripts/user-prompt-preprocessor.sh": {
@@ -960,8 +960,8 @@
       "component": "skills"
     },
     ".claude/skills/omcustom-loop/SKILL.md": {
-      "templateHash": "d1f51901ef48ff9060c0618f105a726ac0aa60d034c8d050ad4ada881034055d",
-      "size": 5990,
+      "templateHash": "d3e1bc5604b95657cf3a83bd89efe54562c40eb3f46dd37fc867eff48529d2e8",
+      "size": 6390,
       "component": "skills"
     },
     ".claude/skills/omcustom-release-notes/SKILL.md": {
@@ -1020,8 +1020,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "69d18675231cb1bff130cc46b81fccdcf8b3397e9ecbacb186c70de549096282",
-      "size": 218471,
+      "templateHash": "3c5768c2be6e49c45a227757b3845f45fdac60d1f1aa1560cf5be323b35dbac8",
+      "size": 221325,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1115,8 +1115,8 @@
       "component": "skills"
     },
     ".claude/skills/sauron-watch/SKILL.md": {
-      "templateHash": "3ea677bbcb3ca051670f7dfcc104da50e27298518d3a24376d5032131c1e1687",
-      "size": 11400,
+      "templateHash": "71a2313a47e1e02ea3657eb7ed7c1d1791e88c7e6a0dcd24a2aeaa425bef8564",
+      "size": 11941,
       "component": "skills"
     },
     ".claude/skills/scout/SKILL.md": {
@@ -1505,8 +1505,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "4878503babf29a978a4876a7ca3401fad7b30de6dce6cb4d2a39606d9dfbd5c5",
-      "size": 1144515,
+      "templateHash": "ec144cc6bbbd73c73e487b1c07a3663084080fa32b8e749fcee20ce14aa31fb1",
+      "size": 1145095,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1685,8 +1685,8 @@
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
-      "templateHash": "a63f0c6e4a966325573f584e5534e5c95c32f96a21c82bfc3444d2e2a5d44619",
-      "size": 8971,
+      "templateHash": "92618d1062784ebb7b579ed2d973ab5e8d703ce5f529390ca90a06ad505e1b51",
+      "size": 17016,
       "component": "guides"
     },
     "guides/iceberg/README.md": {

@@ -7,8 +7,8 @@
 input=$(command cat)
 
 # Cost bridge file written by statusline.sh; both files belong to the caller's PPID.
-COST_FILE="/tmp/.claude-cost-${PPID}"
-ADVISORY_FILE="/tmp/.claude-cost-advisory-${PPID}"
+COST_FILE="${OMCUSTOM_STATE_DIR:-/tmp}/.claude-cost-${PPID}"
+ADVISORY_FILE="${OMCUSTOM_STATE_DIR:-/tmp}/.claude-cost-advisory-${PPID}"
 COST_CAP="${CLAUDE_COST_CAP:-5.00}"
 
 pass_through() {
@@ -37,10 +37,107 @@ normalize_decimal() {
 cap_identity=$(normalize_decimal "$COST_CAP") || pass_through
 [ "$cap_identity" != "0" ] || pass_through
 
-# Missing/unreadable/non-regular bridge data cannot mutate the advisory state.
-[ -f "$COST_FILE" ] && [ -r "$COST_FILE" ] || pass_through
+# BEGIN omcustom-state-io (#2021)
+# Predictable state-file I/O, identical in every caller (pinned by
+# tests/unit/core/hooks-state-io-2021-append.test.ts). A path is usable only when its parent is
+# owned by this uid, or is sticky and owned by root, and one lstat (`find -P`, never following a
+# link) sees a regular file owned by this uid with link count 1; then only root or this uid can
+# rename or unlink that name before we use it. Nothing is created, written or read under any other
+# parent. The uid comes from `id -u`, never from the inherited UID/EUID. Refusals are silent and
+# return 0; only state_append returns non-zero (1, missing parent, #1800). Nothing here opens a
+# FIFO, device or directory, follows a final symlink, or exits the hook. Without `id` or `find` on
+# PATH every helper refuses.
+_omc_uid=$(command id -u 2>/dev/null) || _omc_uid=""
+case "$_omc_uid" in '' | *[!0-9]*) _omc_uid="" ;; esac
+_omc_parent() {
+  case "$1" in
+    */*) _omc_d=${1%/*}; [ -n "$_omc_d" ] || _omc_d=/ ;;
+    *) _omc_d=. ;;
+  esac
+}
+# _omc_parent_ok PATH -> rc 0 when the parent of PATH is owned by this uid, or is sticky and
+# owned by root (condition only).
+_omc_parent_ok() {
+  [ -n "$_omc_uid" ] || return 1
+  _omc_parent "$1"
+  [ -O "$_omc_d" ] && return 0
+  [ -k "$_omc_d" ] && [ -n "$(command find "$_omc_d/" -prune -user 0 2>/dev/null)" ]
+}
+# state_ok PATH -> rc 0 usable, rc 1 not usable (use only as a condition). No output.
+state_ok() {
+  _omc_parent_ok "$1" || return 1
+  [ -n "$(command find "$1" -prune -type f -user "$_omc_uid" -links 1 2>/dev/null)" ]
+}
+# state_dir_ok DIR (no trailing slash) -> rc 0 when DIR passes the parent test and one lstat sees a
+# directory owned by this uid that is not world-writable.
+state_dir_ok() {
+  _omc_parent_ok "$1" || return 1
+  [ -n "$(command find "$1" -prune -type d -user "$_omc_uid" ! -perm -0002 2>/dev/null)" ]
+}
+# state_create PATH -> creates a missing PATH by link(2) from our own mktemp name, which never opens
+# or follows a node planted meanwhile; nothing when the parent test fails; rc 0, no stderr.
+state_create() {
+  local t
+  _omc_parent_ok "$1" || return 0
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
+    command ln -n "$t" "$1" 2>/dev/null || true
+    command rm -f "$t" 2>/dev/null || true
+  fi
+  return 0
+}
+# state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
+# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing.
+state_append() {
+  state_create "$1"
+  if state_ok "$1"; then
+    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    return 0
+  fi
+  _omc_parent "$1"
+  if [ ! -d "$_omc_d" ]; then
+    printf '%s: No such file or directory\n' "$1" >&2
+    return 1
+  fi
+  return 0
+}
+# state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
+# via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
+# `mv -h`); rc 0, no stderr.
+state_write() {
+  local t
+  _omc_parent_ok "$1" || return 0
+  [ -d "$1" ] && return 0
+  t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
+  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+    command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
+      command rm -f "$t" 2>/dev/null || true
+  else
+    command rm -f "$t" 2>/dev/null || true
+  fi
+  return 0
+}
+# state_read PATH -> prints PATH when usable, else nothing; rc 0, no stderr.
+state_read() {
+  if state_ok "$1"; then command cat -- "$1" 2>/dev/null || true; fi
+  return 0
+}
+# state_count_lines PATH -> prints the line count when usable, else 0; rc 0, no stderr.
+state_count_lines() {
+  local n=0
+  if state_ok "$1"; then n=$({ command wc -l < "$1"; } 2>/dev/null) || n=0; fi
+  n=${n//[!0-9]/}
+  printf '%s\n' "${n:-0}"
+  return 0
+}
+# END omcustom-state-io
+
+# Missing/unreadable/non-regular bridge data cannot mutate the advisory state; a node that is not
+# this uid's own regular file (link, FIFO, another uid's file) counts as missing (#2021).
+state_ok "$COST_FILE" && [ -r "$COST_FILE" ] || pass_through
 # TSV: cost_usd, ctx_pct, timestamp, rl_5h_pct, rl_7d_pct, rl_5h_resets, rl_7d_resets
-IFS=$'\t' read -r cost_usd ctx_pct timestamp _rl_5h _rl_7d _rl_5h_resets _rl_7d_resets < "$COST_FILE" 2>/dev/null || pass_through
+cost_line=$(state_read "$COST_FILE") || cost_line=''
+IFS=$'\t' read -r cost_usd ctx_pct timestamp _rl_5h _rl_7d _rl_5h_resets _rl_7d_resets <<< "$cost_line" 2>/dev/null || pass_through
 cost_identity=$(normalize_decimal "$cost_usd") || pass_through
 
 # Validate timestamps outside shell arithmetic, including oversized numeric input.
@@ -77,9 +174,12 @@ last_level=0
 state_matches=false
 # State is one TSV line: normalized cap, high-water level (0/50/75/90/100).
 # A legacy level-only or corrupt state has unknown cap and starts a fresh comparison.
-if [ -e "$ADVISORY_FILE" ] || [ -L "$ADVISORY_FILE" ]; then
-  [ -f "$ADVISORY_FILE" ] && [ -r "$ADVISORY_FILE" ] && [ ! -L "$ADVISORY_FILE" ] || pass_through
-  state=$(command cat "$ADVISORY_FILE" 2>/dev/null) || pass_through
+# The state counts only when it is this uid's own regular file (state_ok/state_read, #2021).
+# Anything else (link, FIFO, directory, another uid's file) or an unreadable file reads as "no
+# advisory shown yet", so a planted advisory state cannot suppress a warning or the 100% gate; a
+# bridge file held by another uid still silences cost-cap (deferred to the 0700-directory follow-up).
+if state_ok "$ADVISORY_FILE"; then
+  state=$(state_read "$ADVISORY_FILE") || state=''
   IFS=$'\t' read -r state_cap state_level state_extra <<< "$state"
   if [ "$state" = "$state_cap"$'\t'"$state_level" ]; then
     case "$state_level" in
@@ -99,11 +199,14 @@ if [ "$state_matches" = true ] && [ "$level" -le "$last_level" ]; then
 fi
 
 # Persist cap changes even below 50%, so returning to an earlier cap resets correctly.
-# Publish a complete state before warning; failed state I/O stays benign (rc0).
-advisory_tmp=$(mktemp "${ADVISORY_FILE}.tmp.XXXXXX" 2>/dev/null) || pass_through
-if ! { printf '%s\t%s\n' "$cap_identity" "$level" > "$advisory_tmp" && mv -f "$advisory_tmp" "$ADVISORY_FILE"; } 2>/dev/null; then
-  command rm -f "$advisory_tmp" 2>/dev/null
-  pass_through
+# Publish a complete state before warning. A failed publication never suppresses the warning or
+# the 100% gate (#2021): it only leaves no state behind, so the warning shows again next call.
+# Residual: if another uid already holds the name (sticky /tmp, mv gets EPERM) the warning repeats on every later call.
+advisory_tmp=$(mktemp "${ADVISORY_FILE}.tmp.XXXXXX" 2>/dev/null) || advisory_tmp=""
+if [ -n "$advisory_tmp" ]; then
+  if [ -d "$ADVISORY_FILE" ] || ! { printf '%s\t%s\n' "$cap_identity" "$level" > "$advisory_tmp" && mv -f "$advisory_tmp" "$ADVISORY_FILE"; } 2>/dev/null; then
+    command rm -f "$advisory_tmp" 2>/dev/null
+  fi
 fi
 
 case "$level" in

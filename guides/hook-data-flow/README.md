@@ -88,6 +88,44 @@ The current agent's duration is recorded *after* stall detection so it does not 
 | `/tmp/.claude-task-outcomes-$PPID` | `task-outcome-recorder.sh` (append) | `model-escalation-advisor.sh` (PreToolUse Agent/Task), `feedback-collector.sh`, `eval-core-batch-save.sh`, `skill-extractor-analyzer.sh` (at Stop) | Session-scoped via PPID; ring buffer 50 entries; success rows only — SubagentStop carries no failure signal and no currently wired hook path writes a failure row (the recorder's failure branch needs `is_error`, which SubagentStop never carries), so the escalation advisory's failure count stays 0 |
 | `/tmp/.claude-agent-durations-$PPID` | `stall-detection-advisor.sh` (append) | `stall-detection-advisor.sh` (read for average calculation) | Session-scoped via PPID; ring buffer 50 entries |
 
+### Path overrides and refusal rules (#2021)
+
+A writer and its readers resolve a path with the same expression: the file-specific variable when it is set, otherwise `$OMCUSTOM_STATE_DIR` in place of `/tmp`, otherwise `/tmp`. Both variables are meant for tests and sandboxes; the directory must already exist.
+
+| Variable | Path it replaces | Writer | Readers |
+|----------|------------------|--------|---------|
+| `OMCUSTOM_AGENT_STARTS_FILE` | `.claude-agent-starts-$PPID` | `agent-start-recorder.sh` | `stall-detection-advisor.sh`, `task-outcome-recorder.sh` |
+| `OMCUSTOM_AGENT_DURATIONS_FILE` | `.claude-agent-durations-$PPID` | `stall-detection-advisor.sh` | `stall-detection-advisor.sh` |
+| `OMCUSTOM_TASK_OUTCOMES_FILE` | `.claude-task-outcomes-$PPID` | `task-outcome-recorder.sh` | `feedback-collector.sh`, `model-escalation-advisor.sh`, `eval-core-batch-save.sh` (the variables reach `eval-core collect` through its environment), `skill-extractor-analyzer.sh`, and the TypeScript readers `packages/eval-core/src/collect/outcome-parser.ts`, `packages/serve/src/lib/server/analytics.ts` and `packages/serve/src/lib/server/eval-reader.ts` (through each package's `state-file.ts`) |
+| `OMCUSTOM_TASK_COUNT_FILE` | `.claude-task-count-$PPID` | `agent-teams-advisor.sh` | `task-outcome-recorder.sh` |
+| `OMCUSTOM_STUCK_HISTORY_FILE` | `.claude-tool-history-$PPID` | `stuck-detector.sh` | `stuck-detector.sh` |
+| `OMCUSTOM_CONTEXT_BUDGET_FILE` | `.claude-context-budget-$PPID`; its block marker and perf log then sit next to it (`<file>.blocked`, `<file>.perf.log`) | `context-budget-advisor.sh` | `context-budget-advisor.sh` |
+| `OMCUSTOM_LOOP_COUNT_FILE` | `.claude-loop-count-$PPID` | `auto-continue-guard.sh` | `auto-continue-guard.sh`, `task-state-precompact.sh` |
+| `OMCUSTOM_COMPACT_COUNTER_FILE` | `/tmp/claude-tool-count-$PPID` (no `OMCUSTOM_STATE_DIR`) | the inline StrategicCompact command in `hooks.json` | that command; `task-state-precompact.sh` |
+| `OMCUSTOM_STATE_DIR` | `/tmp` in the default path of every row above except the last, and in the other per-session paths of the scripts that use it (for example `.claude-hook-perf-$PPID.log`, `.claude-r010-violations-$PPID`, `.claude-destructive-git-guard-$PPID`, `.claude-cost-$PPID`, `.claude-cost-advisory-$PPID`, `.claude-pipeline-auto-dev-$PPID.json`, `auto-dev-spend-$PPID.json`, `.claude-budget-blocked-$PPID` and the threshold marker directories of `git-delegation-guard.sh` and `destructive-git-guard.sh`) | 25 of the 27 files that carry the helper block below (26 hook scripts plus `statusline.sh`, counted with `git grep -l`) | the same files, and the TypeScript readers above |
+
+`OMCUSTOM_STATE_DIR` does not move `~/.claude/audit.jsonl` (`audit-log.sh`) or the eval-core database (`feedback-collector.sh`). The two block carriers that do not use it, `fail-axis-cause-advisor.sh` and `r007-r008-drift-advisor.sh`, keep their dedup markers under `${TMPDIR:-/tmp}` with their own overrides (`OMCUSTOM_FAIL_MARKER_DIR`, `OMCUSTOM_R007_MARKER_DIR`).
+
+These paths stay under `/tmp` whatever `OMCUSTOM_STATE_DIR` says:
+
+- `/tmp/claude-tool-count-$PPID` (StrategicCompact counter, unless `OMCUSTOM_COMPACT_COUNTER_FILE` is set);
+- the `mkdir` marker directories `/tmp/.claude-teams-advisory-shown-$PPID.d` (`agent-teams-advisor.sh`) and `/tmp/.claude-model-advisory-shown-$PPID.d` (`model-escalation-advisor.sh`);
+- the `session-reflection.sh` worker, created by `mktemp` with a random name `/tmp/.claude-reflection-worker-$PPID-$$.XXXXXX`;
+- the `statusline.sh` debug log `/tmp/.claude-statusline-debug-$PPID.jsonl`, written only when `STATUSLINE_DEBUG` is set.
+
+`task-state-precompact.sh` writes its state file `.claude-task-state-$PPID.json` and reads the autonomous marker `.claude-autonomous-$PPID` under `${OMCUSTOM_STATE_DIR:-/tmp}`, but the post-compact prompt in `hooks.json` that tells the agent to read them names `/tmp/.claude-task-state-$PPID.json` and `/tmp/.claude-autonomous-$PPID`. With `OMCUSTOM_STATE_DIR` set, the hook and the prompt therefore look in different places.
+
+Before these scripts open such a path, the `omcustom-state-io` helper block (`# BEGIN omcustom-state-io` … `# END omcustom-state-io`, byte-identical in every script that carries it) checks it. A path is used only when its parent directory is owned by the current user, or is sticky and owned by root (as `/tmp` is), and a single `find -P` lstat sees a regular file owned by the uid that `id -u` prints, with link count 1. Appends and line counts go through the block's helpers; other reads run only after that check. The ring-buffer trims and the context-budget counter keep their own mktemp-and-rename writers (#2009). A symlink, hard link, FIFO, directory or another user's file at the path is not opened: an append is skipped and the record is lost, a read treats the file as absent (empty, count 0), and the refusal itself never makes the hook fail. A missing parent directory, which only an override can produce, makes the JSONL appenders `agent-start-recorder.sh`, `stall-detection-advisor.sh`, `task-outcome-recorder.sh` and `stuck-detector.sh` exit 1 with `<path>: No such file or directory` (#1800).
+
+`cost-cap-advisor.sh` reads its advisory state (`.claude-cost-advisory-$PPID`) the same way, and a state it does not accept counts as "no advisory shown yet", so a planted advisory state cannot suppress a warning or the 100% gate (the cost bridge is a different matter; see the residuals below). Observed with the same uid in an owned directory: a symlink planted at the advisory path, pointing at a file that recorded the 100% warning as already shown, did not stop the gate (exit 2 with both `[Cost Cap]` lines); the hook replaced the link with its own `0600` state file and left the link's target unchanged. A failed write of the advisory state never suppresses the warning either; it only leaves no state behind, so the warning shows again on the next call.
+
+Residuals, tracked for the follow-up that moves these files into a per-user `0700` directory:
+
+- `state_write` checks `[ -d PATH ]`, then renames its temp file with `mv -fT`, falling back to `mv -fh`. On macOS, BSD `mv -h` moves the `0600` temp file into a real directory created at `PATH` after the check: measured with the same uid (exit 0; the temp file, for example `target.TtbRFI`, ended up inside the new directory). On macOS, whether another uid can use this window in sticky `/tmp` to collect our temp file is a hypothesis and was not measured. On Linux, GNU `mv -fT` onto a real directory fails with "cannot overwrite directory … with non-directory" (exit 1, nothing moved, with the same uid and with another uid); the block's `mv -fh` fallback then fails as an invalid option and the temp file is removed (measured on Linux, local container, review r2). The plain `mv -f` writers that keep their #2009 form (ring-buffer trims, counters) have the same window, because `mv` moves into an existing directory.
+- The StrategicCompact counter command in `hooks.json` (copied into `settings.json` by `bun run sync:hooks`) still reads its counter with `[ -f ] && [ ! -L ]` and `head -c 16`, so a hard link or another user's file at `/tmp/claude-tool-count-$PPID` is read, and a swap race can hang it: 13 of 60 runs hung when the #2021 review measured the equivalent script form. An inline command cannot carry the helper block, so this reader is deferred.
+- When another uid already holds `.claude-cost-advisory-$PPID` in sticky `/tmp`, the rename of the new advisory state fails, so the cost-cap warning repeats on every later call; at the 100% level the hook exits 2 again on every call (measured on Linux, local container, review r2).
+- Another uid that pre-creates the cost bridge `/tmp/.claude-cost-$PPID` makes the `state_write` in `statusline.sh` fail with EPERM; `cost-cap-advisor.sh` then reads no cost and stays silent (measured on Linux by the #2021 review). Before #2021 the attacker's bridge file was read, so the reported cost could be spoofed. Deferred to the `0700`-directory follow-up.
+
 ---
 
 ## Execution Order Requirements

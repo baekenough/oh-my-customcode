@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -29,14 +32,17 @@ const activeChildren = new Set<number>();
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'omcustom-cost-cap-')));
-  script = join(root, 'advisor.sh');
+  // The real hook runs with OMCUSTOM_STATE_DIR=root (#2021). Both state paths are defined once,
+  // with the default /tmp names, so pointing the env at root relocates every state file.
+  script = sourcePath;
   costFile = join(root, `.claude-cost-${process.pid}`);
   stateFile = join(root, `.claude-cost-advisory-${process.pid}`);
-  const roots = source.match(/\/tmp\/\.claude-cost(?:-advisory)?-\$\{PPID\}/g);
+  const names = source.match(/\.claude-cost(?:-advisory)?-\$\{PPID\}/g) ?? [];
+  expect(names.map((name) => name.includes('-advisory-'))).toEqual([false, true]);
+  const roots = source.match(
+    /"\$\{OMCUSTOM_STATE_DIR:-\/tmp\}\/\.claude-cost(?:-advisory)?-\$\{PPID\}"/g
+  );
   expect(roots).toHaveLength(2);
-  const relocated = source.replaceAll('/tmp/.claude-cost-', `${root}/.claude-cost-`);
-  expect(relocated).not.toContain('/tmp/.claude-cost-');
-  writeFileSync(script, relocated);
   mkdirSync(join(root, 'home'));
   mkdirSync(join(root, 'tmp'));
   mkdirSync(join(root, 'bin'));
@@ -49,6 +55,7 @@ beforeEach(() => {
   delete env.BASH_ENV;
   env.HOME = join(root, 'home');
   env.TMPDIR = join(root, 'tmp');
+  env.OMCUSTOM_STATE_DIR = root;
   env.PATH = `${join(root, 'bin')}:/usr/bin:/bin`;
   env.BASH_ENV = join(root, 'producer.sh');
   env.PRODUCER_TRACE = join(root, 'producer.tsv');
@@ -281,30 +288,61 @@ describe('cost cap advisor: isolated actual hook behavior', () => {
     await warning('5', 100);
   });
 
-  test('state read failure and symlink cannot warn or mutate their targets', async () => {
+  // #2021: an unreadable or unacceptable advisory state reads as "no advisory shown yet", so it
+  // can never suppress the 100% gate (previously both paths passed through with rc 0).
+  test('state read failure and symlink cannot suppress the gate or mutate their targets', async () => {
     bridge('5');
     await warning('5', 100);
-    stub('cat', 'if [[ "$1" == "$STATE_DENIED" ]]; then exit 1; fi\nexec /bin/cat "$@"');
+    await quiet('5');
+    // Deny reading the state file (the reader calls `cat -- <file>`, so match the last argument).
+    stub(
+      'cat',
+      'last=\nfor arg; do last=$arg; done\nif [ -n "$last" ] && [ "$last" = "$STATE_DENIED" ]; then exit 1; fi\nexec /bin/cat "$@"'
+    );
     env.STATE_DENIED = stateFile;
-    await quiet('50');
+    await warning('5', 100);
     expect(state()).toBe('5\t100\n');
+    delete env.STATE_DENIED;
     rmSync(stateFile);
     const neighbor = join(root, 'neighbor');
-    writeFileSync(neighbor, 'neighbor-owned-control\n');
+    writeFileSync(neighbor, '5\t100\n');
     symlinkSync(neighbor, stateFile);
+    await warning('5', 100);
+    expect(readFileSync(neighbor, 'utf8')).toBe('5\t100\n');
+    expect(lstatSync(stateFile).isSymbolicLink()).toBe(false);
+    expect(state()).toBe('5\t100\n');
     await quiet('5');
-    expect(readFileSync(neighbor, 'utf8')).toBe('neighbor-owned-control\n');
+  });
+
+  test.each([
+    'hardlink',
+    'fifo',
+    'directory',
+  ])('an advisory state planted as %s cannot suppress the 100% gate', async (kind) => {
+    const neighbor = join(root, 'neighbor');
+    // Followed, this state would match cap 5 at level 100 and dedupe the gate away.
+    writeFileSync(neighbor, '5.0\t100\n');
+    if (kind === 'hardlink') linkSync(neighbor, stateFile);
+    else if (kind === 'directory') mkdirSync(stateFile);
+    else expect(spawnSync('mkfifo', [stateFile]).status).toBe(0);
+    bridge('5');
+    await warning('5', 100);
+    expect(readFileSync(neighbor, 'utf8')).toBe('5.0\t100\n');
+    if (kind === 'directory') expect(lstatSync(stateFile).isDirectory()).toBe(true);
+    else expect(state()).toBe('5\t100\n');
   });
 
   test.each([
     'mktemp',
     'mv',
-  ])('state publication %s failure is benign with no temporary residue', async (command) => {
+  ])('state publication %s failure keeps the gate, keeps state, leaves no residue', async (command) => {
     bridge('2.5');
     await warning('5', 50);
     stub(command, 'exit 1');
     bridge('5');
-    await quiet('5');
+    // #2021: a failed publication never suppresses the warning; nothing is saved, so it repeats.
+    await warning('5', 100);
+    await warning('5', 100);
     expect(state()).toBe('5\t50\n');
     expect(
       readdirSync(root).filter(
@@ -323,7 +361,7 @@ describe('cost cap advisor: isolated actual hook behavior', () => {
     await quiet('0.0000000001');
   });
 
-  test('state content write failure suppresses warning and preserves prior state', async () => {
+  test('state content write failure keeps the warning and preserves prior state', async () => {
     bridge('2.5');
     await warning('5', 50);
     const unwritableOutput = join(root, 'output-directory');
@@ -332,7 +370,8 @@ describe('cost cap advisor: isolated actual hook behavior', () => {
     // Return an owned directory: redirecting the state bytes fails deterministically.
     stub('mktemp', 'printf "%s\\n" "$UNWRITABLE_OUTPUT"');
     bridge('5');
-    await quiet('5');
+    // #2021: the failed write is not a reason to hide the 100% gate.
+    await warning('5', 100);
     expect(state()).toBe('5\t50\n');
     expect(readdirSync(unwritableOutput)).toEqual([]);
   });
