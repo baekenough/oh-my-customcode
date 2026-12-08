@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'fs/promises';
 import { join } from 'path';
+import { findTaskOutcomeFiles, readOwnedStateFile } from './state-file.js';
 
 // ---------------------------------------------------------------------------
 // Public interfaces
@@ -53,18 +54,12 @@ interface AgentAccumulator {
 }
 
 // ---------------------------------------------------------------------------
-// JSONL file discovery — /tmp/.claude-task-outcomes-<PPID>
+// JSONL file discovery — ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-<PPID>, or only
+// OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
 // ---------------------------------------------------------------------------
 
-async function findOutcomeFiles(): Promise<string[]> {
-	try {
-		const entries = await readdir('/tmp');
-		return entries
-			.filter((e) => e.startsWith('.claude-task-outcomes-'))
-			.map((e) => join('/tmp', e));
-	} catch {
-		return [];
-	}
+function findOutcomeFiles(): string[] {
+	return findTaskOutcomeFiles();
 }
 
 // ---------------------------------------------------------------------------
@@ -93,16 +88,14 @@ function parseRecord(line: string): TaskOutcomeRecord | null {
 	}
 }
 
-async function readOutcomeFile(filePath: string): Promise<TaskOutcomeRecord[]> {
-	try {
-		const content = await readFile(filePath, 'utf-8');
-		return content
-			.split('\n')
-			.map(parseRecord)
-			.filter((r): r is TaskOutcomeRecord => r !== null);
-	} catch {
-		return [];
-	}
+function readOutcomeFile(filePath: string): TaskOutcomeRecord[] {
+	// null = refused (FIFO, symlink, hard link, foreign owner, oversized) or unreadable
+	const content = readOwnedStateFile(filePath);
+	if (content === null) return [];
+	return content
+		.split('\n')
+		.map(parseRecord)
+		.filter((r): r is TaskOutcomeRecord => r !== null);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +199,7 @@ interface JsonlAggregation {
 }
 
 async function aggregateFromJsonl(): Promise<JsonlAggregation> {
-	const files = await findOutcomeFiles();
+	const files = findOutcomeFiles();
 	const { todayStart, weekStart, monthStart } = getDateWindows();
 
 	const sessions: SessionStats = { today: 0, thisWeek: 0, thisMonth: 0 };
@@ -216,7 +209,7 @@ async function aggregateFromJsonl(): Promise<JsonlAggregation> {
 	let totalSuccess = 0;
 
 	for (const file of files) {
-		const records = await readOutcomeFile(file);
+		const records = readOutcomeFile(file);
 		if (records.length === 0) continue;
 
 		// Each file = one session; use earliest timestamp for date bucketing

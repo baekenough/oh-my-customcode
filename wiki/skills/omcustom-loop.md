@@ -1,7 +1,7 @@
 ---
 title: Omcustom Loop
 type: skill
-updated: 2026-12-02
+updated: 2026-12-08
 sources:
   - .claude/skills/omcustom-loop/SKILL.md
 related:
@@ -46,3 +46,4 @@ The skill is marked **PoC status**: the hooks only record and advise. Claude Cod
 - Content-drift resync 2026-10-25 (final corrections): narrowed idle-wake and guard-blocking statements to "these SubagentStop command hooks" (no `asyncRewake`; guard has no exit-2 path and no `decision` field; none continues the orchestrator's workflow).
 - Content-drift resync 2026-10-26 (v2.0.7): the no-`decision`/`continue` evidence note now cites the CC 2.1.310 binary SubagentStop payload builder (inspected during the v2.0.6/v2.0.7 reviews) instead of "(#1880)"; the source's grep-pattern list (now including `continue:`, 0 hits) and content anchors are not restated on this page.
 - Content-drift resync 2026-10-26 (v2.0.8): SubagentStop now runs four command hooks (`subagent-failure-advisor.sh` moved to PostToolUseFailure for Agent/Task); the consecutive-completion advisory wording follows the script ("4+ consecutive subagent completions, each within 60s of the previous", window chains); three of four hooks echo the payload; added the official hooks-doc `additionalContext` citations.
+- Sync check 2026-12-08 (v2.0.34): the source's evidence note replaced its line-number anchors with content anchors. It now counts only the standalone `printf '%s\n' "$input"` echo lines, not the `$(printf … | jq …)` extraction lines, and cites the drift advisor's jq `additionalContext` expression and its `>&2` stderr line. The facts this page states are unchanged: three of the four hooks echo the payload, only the drift advisor uses `additionalContext`, and none blocks. This page cites no line anchors, so no body change.

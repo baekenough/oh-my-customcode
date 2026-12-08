@@ -1056,6 +1056,7 @@ steps:
         제자리 대신 자기 scratch 사본에서만 실행하십시오. 사본을 만든 뒤에는 `find <copy> -type l`로
         사본 안의 심볼릭 링크를 나열해 사본 밖으로 해석되는 링크가 없음을 확인하십시오(`man cp`:
         "-P No symbolic links are followed. This is the default if the -R option is specified.").
+        목록의 링크가 사본 밖으로 해석되면 그 사본에서 변이를 실행하지 말고 링크 경로와 그 대상을 보고한 뒤 그 변이를 멈추십시오. 그 링크를 다른 곳을 가리키도록 바꾸거나 교체해서 고치지 마십시오. 변이용 사본은 작업트리 전체가 아니라 추적 파일이나 필요한 경로만 복사해 만드십시오(oh-my-customcode 저장소에서는 로컬에 만든 gitignore 대상 `.venv`가 있으면 작업트리 전체 사본에 그 외부 링크가 들어가 이 중단 조건에 걸립니다)(#2034).
         리뷰어를 포함한 위임받은 에이전트는 자기 scratch 밖의 어떤 파일(저장소 파일 포함)에도 스스로
         하드 링크나 심볼릭 링크를 만들지 마십시오(`ln`, `cp -l`·`cp -s`, `rsync --link-dest`,
         `--no-hardlinks` 없는 로컬 경로 `git clone`, 심볼릭 링크로 만든 디렉터리 포함, #2023 #2).
@@ -1102,6 +1103,7 @@ steps:
         위임서의 첫 줄들에 최상위 `cd` 금지(`git -C <절대 경로>`·`( cd <dir> && … )` 형태 예시 포함)와
         임시 파일 규칙(고유 scratchpad 또는 `mktemp -d` 경로만, `$HOME`·`/tmp` 직하 금지)을 다시 적으십시오.
         블록 본문이 위임서 끝에 있으면 첫 Bash 호출 전에 적용되지 않는 사례가 반복됐습니다(#1997 #6·#10).
+        첫 줄들에는 이 블록의 제목 구절과 이 블록이 들어 있는 단계(implement 단계 Rules)도 적고, 완료 조건에는 첫 Bash 호출 전에 이 bullet을 읽었는지를 보고에 밝히라는 요구를 넣으십시오(#2038 #7).
         검증 명령은 각각 단독으로 실행하고(파이프로 출력을 자르거나 `;` 뒤 `echo`로 끝내지 않음) 명령마다 직접 읽은
         종료 코드를 보고하게 하십시오(#2017 #9).
         IDE 진단을 보고하기 전에 저장소 `bun run typecheck` 결과와 대조하고, typecheck가 통과하면 그 진단을
@@ -1960,6 +1962,7 @@ steps:
               `Verdict: PASS` lines (#1972 P2); mgr-gitnerd pushes only when the file shows exactly those lines,
               its `HEAD:` equals `git rev-parse HEAD`, and `git status --porcelain --untracked-files=no`
               prints nothing — otherwise it does not push and the watch re-runs.
+              As for commits (「Commit hook diagnostics」), every push delegation in this workflow (this one, the tag push of the non-npm path and a fix-commit push in ci-check) redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory, reads the exit code directly, and reports the log path and that exit code. Before pushing, check for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`); if one exists, give the push the same 400000 ms budget as a commit. In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs (#2038 #6).
            i. mandatory verification (with existence guard for partial-update safety), run on release/v{NEW}:
               [ -f scripts/verify-version-sync.sh ] && bash scripts/verify-version-sync.sh || echo "::warning::verify-version-sync.sh not found, version sync verification skipped"
               (verify-version-sync.sh 가 exit 1 시 release 단계 halt)
@@ -2087,7 +2090,7 @@ steps:
          - PR verdict: run the block below from the repository root as ONE Bash call, substituting
            `<N>` (the PR number) and `<polls>` once each. Each poll sleeps 30 s, so keep
            `<polls>` × 30 s plus command time inside the Bash timeout (e.g. 18 polls at 600000 ms)
-           or run it with run_in_background. The block reads the required-check names at run time
+           or run it with run_in_background. Size `<polls>` from the slowest workflow that reports a required check (in the oh-my-customcode repository: ci.yml and security-audit.yml): for each, take the newest successful attempt-1 pull-request run (`gh run list --workflow <file> --event pull_request --status success --limit 5 --json attempt,createdAt,updatedAt`) and use `updatedAt − createdAt`, which is the end-to-end time including runner queue; per-job queue time is `started_at − created_at` and run time is `completed_at − started_at` from `gh api repos/{owner}/{repo}/actions/runs/<run-id>/jobs` (`gh run view --json jobs` has no job creation time). Add a margin. Exit 2 means still pending: it is a re-run signal, never a verdict. Re-run the same block at most twice (the re-run that follows a runner-not-acquired rerun below is counted separately); if a required check is still pending after that, list the unfinished jobs (`gh run view <run-id> --json jobs --jq '.jobs[] | select(.status != "completed") | {name, databaseId, status}'`) and check each with the runner-not-acquired commands below (`runner_name`, `steps`) instead of re-running again: while a job is still `queued` or `in_progress`, keep waiting and re-run the block once none is (this re-run is counted separately); once a job is cancelled, follow that paragraph (#2038 #8). The block reads the required-check names at run time
            from branch protection (`.contexts`; 5 names on 2026-12-07; never hard-code them) and
            polls `gh pr checks <N> --required --json bucket,name` until no `pending` remains. It
            counts as PENDING a returned name list (sorted, duplicates kept) that differs from the

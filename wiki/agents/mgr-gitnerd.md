@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-12-07
+updated: 2026-12-08
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -72,6 +72,8 @@ For full pre-flight checks and recovery procedures, see [[git-safety]].
 ## Push Rules (R017)
 
 Every push, whatever paths it changes, requires a full `mgr-sauron:watch` PASS run on the clean committed tree right before it (#1993). `mgr-gitnerd` pushes only when the delegation prompt gives the verdict file path and that file shows `HEAD:`, `Tree: clean` and `Verdict: PASS`, its `HEAD:` equals `git rev-parse "<ref>^{commit}"` of the ref being pushed (a branch's HEAD, or the commit a tag points to), and `git status --porcelain --untracked-files=no` is empty. Otherwise it refuses the push and asks for a new full watch. One ref per push delegation; `--all`, `--mirror`, `--tags` and multi-refspec pushes are refused. The section previously cited the wrong rule number (R016); the push gate belongs to [[r017]].
+
+**Push log and pre-push hook check (#2038 #6):** in auto-dev, every push delegation (the release step 1.h push, the tag push on the non-npm path and a fix-commit push in ci-check) follows the commit rule 「Commit hook diagnostics」. The delegated agent "redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory", reads the exit code directly, and reports the log path and that exit code. Before pushing, it looks for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`). If one exists, the push gets the commit's 400000 ms budget. The source notes: "In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs". The `git push` row of the timeout table below therefore applies only when no pre-push hook exists.
 
 ## Milestone Query Robustness (#1287)
 
@@ -199,3 +201,4 @@ commit dispatcher는 source 정정·영향 재검증 뒤 mandatory source Sauron
 - Sync check 2026-11-09 (v2.0.18, #1917): `auto-dev.yaml` (a source here) reworded its decision-comment bullet, the `--comments` clause, the `verify-text-edit.sh` input-difference note, the cc-note-compare file location, Standard block item (5), the marker-count block and the `docker run` measurement wording; this page does not state these, so no body change. The dated `:1012` anchor above is commit-pinned and unchanged.
 - Sync check 2026-11-10 (v2.0.22, #1930, #1933): `auto-dev.yaml` (a source here) now states that a "[Merge Without Review]" safety-classifier denial at the spawn delegating the release PR merge to this agent is the expected path: the orchestrator stops, does not retry or reroute the delegation, and shows the user `! gh pr merge <N> --merge` (no `--admin`, no `--delete-branch`, because auto-tag.yml deletes the merged release branch). It also requires delegation prompts to report the count of top-level `cd` used (#1922 P3).
 - Content-drift resync 2026-12-07 (v2.0.33, #2023 #5/#6): `auto-dev.yaml` now gates the release-PR merge on the required-checks-verdict block (exit 0 only), reads required-check names from branch protection at run time, and adds the runner-not-acquired rerun procedure.
+- Content-drift resync 2026-12-08 (v2.0.34, #2038 #6/#8, #2034): `auto-dev.yaml` now requires a push log file and a pre-push hook check for every push delegation (added under Push Rules). The verdict block's `<polls>` sizing, its re-run limit, the scratch-copy link stop rule (#2034) and the standing-rules acknowledgement (#2038 #7) are summarized on [[pipeline]]. This page states only the merge gate, so it does not restate them.

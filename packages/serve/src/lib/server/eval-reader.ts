@@ -1,7 +1,7 @@
 import { readFile, writeFile, readdir, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
-import { readFileSync, readdirSync } from 'fs';
+import { findTaskOutcomeFiles, readOwnedStateFile } from './state-file.js';
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -106,41 +106,25 @@ export async function saveEvaluation(
 }
 
 // ---------------------------------------------------------------------------
-// Session summaries — derived from /tmp/.claude-task-outcomes-* JSONL files
+// Session summaries — derived from ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-<PPID> JSONL
+// files, or only OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
 // ---------------------------------------------------------------------------
 
 function readTaskOutcomesSync(): TaskOutcome[] {
 	const outcomes: TaskOutcome[] = [];
-	try {
-		// Find all JSONL files matching the pattern
-		const tmpDir = '/tmp';
-		let tmpFiles: string[];
-		try {
-			tmpFiles = readdirSync(tmpDir);
-		} catch {
-			return outcomes;
-		}
-
-		const matchingFiles = tmpFiles.filter((f) => f.startsWith('.claude-task-outcomes-'));
-
-		for (const file of matchingFiles) {
+	for (const file of findTaskOutcomeFiles()) {
+		// null = refused (FIFO, symlink, hard link, foreign owner, oversized) or unreadable
+		const content = readOwnedStateFile(file);
+		if (content === null) continue;
+		for (const line of content.split('\n')) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
 			try {
-				const content = readFileSync(join(tmpDir, file), 'utf-8');
-				for (const line of content.split('\n')) {
-					const trimmed = line.trim();
-					if (!trimmed) continue;
-					try {
-						outcomes.push(JSON.parse(trimmed) as TaskOutcome);
-					} catch {
-						// Skip malformed lines
-					}
-				}
+				outcomes.push(JSON.parse(trimmed) as TaskOutcome);
 			} catch {
-				// Skip unreadable files
+				// Skip malformed lines
 			}
 		}
-	} catch {
-		// Return empty on any error
 	}
 	return outcomes;
 }

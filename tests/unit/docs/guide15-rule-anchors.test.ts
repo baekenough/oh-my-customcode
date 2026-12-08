@@ -599,12 +599,17 @@ const HEAD_SHA_MENTION_RE = /^\s+(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/;
  * runs git, and only at a token start (so `foo@latest`, `@scope/pkg` and `git@host:` are not
  * revisions). `name@{1}` / `name@{u}` are kept unflagged: they read another named ref's reflog or
  * upstream, not the checked-out HEAD (trade-off: a form that is HEAD-relative only through the
- * current branch name goes unflagged). A quoted search pattern such as `'@{u}'` would match; the
- * guide has none.
+ * current branch name goes unflagged). `.` is allowed before `@` so an open range that ends at
+ * HEAD (`<rev>..@`, `<rev>...@`, `<rev>..@{u}`) is flagged: a ref name cannot end with `.`
+ * (`git check-ref-format --help`, rule 7: "They cannot end with a dot ."), so `name.@{…}` is not a
+ * ref form and the `name@{…}` carve-out above is not widened by it. Trade-off: a valid ref name
+ * may end in `.@` (e.g. `foo.@`), so a span such as `git show foo.@:x` is flagged too; the guide
+ * has none, and the error direction is a false flag, never a miss. A quoted search pattern such
+ * as `'@{u}'` would match; the guide has none.
  * Lowercase `head` is deliberately not flagged: the guide uses it as a pipe command
  * (`| head -c3`) and inside regex patterns.
  */
-const HEAD_ALIAS_RE = /(?<![^\s"'=(])@(?=[:~^{]|[\s"')]|$)/;
+const HEAD_ALIAS_RE = /(?<![^\s"'=(.])@(?=[:~^{]|[\s"')]|$)/;
 
 /**
  * Spans that may name `HEAD` without recording a HEAD-dependent measurement. Each entry is a
@@ -840,6 +845,11 @@ describe('guide 15 rule anchors', () => {
       'git grep x @ -- .',
       'git show "@:$f"',
       'git rev-parse --abbrev-ref HEAD && git show @:x',
+      // An open range that ends at `@` reads HEAD (pins `.` in the token-start lookbehind).
+      'git log main..@',
+      'git diff 1810805d..@ -- x',
+      'git log develop...@',
+      'git log a..@{u}',
     ];
     for (const span of positives) {
       expect(flagged(`앞 \`${span}\` 뒤`)).toEqual([span]);
@@ -898,6 +908,8 @@ describe('guide 15 rule anchors', () => {
       '`@`',
       '`@~1`',
       '`@:path`',
+      // A range ending at `@` outside a git command is not a revision either (isGit gate).
+      '`main..@`',
       // `name@{…}` is a reflog or upstream form of another ref, not HEAD (pins the token-start
       // lookbehind of the `@` rule), and `git@host:` is an SSH remote.
       '`git rev-parse develop@{1}`',
