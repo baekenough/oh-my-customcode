@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -79,9 +82,21 @@ interface Sandbox {
   state: string;
   home: string;
   victim: string;
+  /** Every FIFO made by mkfifo(); afterEach releases each one before removing the sandbox. */
+  fifos: string[];
 }
 
 let sb: Sandbox;
+
+/** Opens a FIFO non-blocking for read+write and closes it, so a stuck opener can finish. */
+function releaseFifo(path: string): void {
+  try {
+    if (lstatSync(path).isFIFO())
+      closeSync(openSync(path, constants.O_RDWR | constants.O_NONBLOCK));
+  } catch {
+    // gone or replaced by a regular file
+  }
+}
 
 beforeEach(() => {
   const root = mkdtempSync(join(tmpdir(), 'omcc-state-io-2021-'));
@@ -90,6 +105,7 @@ beforeEach(() => {
     state: join(root, 'state'),
     home: join(root, 'home'),
     victim: join(root, 'victim', 'victim_rc'),
+    fifos: [],
   };
   for (const dir of [
     sb.state,
@@ -104,6 +120,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // A hook or helper still blocked opening a planted FIFO would outlive the test (#2040).
+  for (const fifo of sb.fifos) releaseFifo(fifo);
   rmSync(sb.root, { recursive: true, force: true });
 });
 
@@ -137,14 +155,26 @@ function hookEnv(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
-function spawnRun(argv: string[], input: string, env: Record<string, string>): Run {
+/**
+ * SIGKILL on timeout: a child that ignores SIGTERM is not left running past the timeout. Observed
+ * on Bun 1.3.14 (#2040 Wave 2, mutation without killSignal): the default signal left a
+ * SIGTERM-ignoring `sleep 10` running to completion (10012 ms for a 1000 ms timeout). The harness
+ * self-test below pins the bound.
+ */
+function spawnRun(
+  argv: string[],
+  input: string,
+  env: Record<string, string>,
+  timeoutMs: number = HANG_TIMEOUT_MS
+): Run {
   const p = Bun.spawnSync(argv, {
     stdin: new TextEncoder().encode(input),
     stdout: 'pipe',
     stderr: 'pipe',
     env,
     cwd: sb.root,
-    timeout: HANG_TIMEOUT_MS,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
   });
   return {
     exitCode: p.exitCode,
@@ -161,6 +191,7 @@ function runHook(script: string, input: string, extra: Record<string, string> = 
 function mkfifo(path: string): void {
   const p = Bun.spawnSync(['mkfifo', path]);
   expect(p.exitCode).toBe(0);
+  sb.fifos.push(path);
 }
 
 type NodeKind = 'missing' | 'symlink' | 'fifo' | 'directory' | 'file' | 'other';
@@ -548,6 +579,56 @@ describe('#2021 helper contract (sourced block, set -euo pipefail)', () => {
       'no',
       'no',
     ]);
+  });
+
+  it('state_dir_ok: an own dir is refused when `id -u` reports another uid (#2040)', () => {
+    const own = join(sb.state, 'own-dir');
+    mkdirSync(own, { mode: 0o700 });
+    const fakeUid = String((process.getuid?.() ?? 1000) + 1);
+    writeFileSync(join(sb.root, 'bin', 'id'), `#!/bin/sh\necho ${fakeUid}\n`, { mode: 0o755 });
+    const env = { PATH: `${join(sb.root, 'bin')}:${process.env.PATH ?? ''}` };
+    expectHelperOk(runHelper('state_dir_ok "$1" && echo yes || echo no', [own], env), 'no\n');
+    // Positive control: the same dir without the shim.
+    expectHelperOk(runHelper('state_dir_ok "$1" && echo yes || echo no', [own]), 'yes\n');
+  });
+});
+
+// -------------------------------------------------------------------
+// 2b. Harness self-tests (#2040): a SIGTERM-ignoring child is killed, a blocked FIFO opener
+//     is released by the same function afterEach uses
+// -------------------------------------------------------------------
+
+describe('#2040 harness self-tests', () => {
+  it('spawnRun kills a child that ignores SIGTERM within 1500 ms (timeout 1000 ms)', () => {
+    const started = Date.now();
+    const r = spawnRun(['bash', '-c', 'trap "" TERM; exec sleep 10'], '', cleanEnv(), 1000);
+    const elapsed = Date.now() - started;
+    expect(r.timedOut).toBe(true);
+    expect(elapsed).toBeLessThan(1500);
+  });
+
+  it('releaseFifo lets a writer blocked in open(2) exit; none is left after 2 s', async () => {
+    const fifo = join(sb.root, 'opener.fifo');
+    mkfifo(fifo);
+    const tag = `omcc-state-io-2021-fifo-opener-${PID}`;
+    const opener = Bun.spawn(['bash', '-c', 'printf x > "$1"', tag, fifo], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    const alive = (): boolean => Bun.spawnSync(['pgrep', '-f', tag]).exitCode === 0;
+    const waitFor = async (want: boolean): Promise<boolean> => {
+      const deadline = Date.now() + 2000;
+      while (alive() !== want && Date.now() < deadline) await Bun.sleep(20);
+      return alive() === want;
+    };
+    try {
+      // The writer blocks in open(2) until a reader appears.
+      expect(await waitFor(true)).toBe(true);
+      releaseFifo(fifo);
+      expect(await waitFor(false)).toBe(true);
+    } finally {
+      opener.kill('SIGKILL');
+    }
   });
 });
 

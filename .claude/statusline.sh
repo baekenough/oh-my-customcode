@@ -80,11 +80,6 @@ if [[ -z "$json" ]]; then
     exit 0
 fi
 
-# Debug logging for CTX investigation
-if [[ -n "${STATUSLINE_DEBUG}" ]]; then
-    printf '%s\n' "$json" >> "/tmp/.claude-statusline-debug-${PPID}.jsonl"
-fi
-
 # ---------------------------------------------------------------------------
 # 4. Single jq call — extract all fields as TSV
 #    Fields: model_name, project_dir, ctx_pct, ctx_size, cost_usd,
@@ -210,6 +205,12 @@ state_count_lines() {
   return 0
 }
 # END omcustom-state-io
+
+# Debug logging for CTX investigation (opt-in). The line goes through state_append, which refuses a
+# link, hard link, FIFO, directory or another uid's file at the path (#2040).
+if [[ -n "${STATUSLINE_DEBUG:-}" ]]; then
+    state_append "${OMCUSTOM_STATE_DIR:-/tmp}/.claude-statusline-debug-${PPID}.jsonl" "$json" 2>/dev/null || true
+fi
 
 # ---------------------------------------------------------------------------
 # 4b. Cost & context data bridge — write to temp file for hooks

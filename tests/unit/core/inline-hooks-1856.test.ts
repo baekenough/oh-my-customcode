@@ -13,12 +13,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// #1856 / #1775: behavior of three inline hooks in .claude/hooks/hooks.json.
+// #1856 / #1775: behavior of the inline hooks in .claude/hooks/hooks.json, plus the
+// StrategicCompact group, whose inline counter became strategic-compact-advisor.sh (#2040).
 // Payload shapes follow a CC 2.1.310 `claude -p` probe (PreToolUse Bash tool_input keys:
 // command, description; PostToolUse Bash tool_response keys: interrupted, isImage,
 // noOutputExpected, stderr, stdout). `run_in_background` in tool_input is [hypothesis].
 
-const HOOKS_JSON = join(import.meta.dir, '..', '..', '..', '.claude', 'hooks', 'hooks.json');
+const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
+const HOOKS_JSON = join(REPO_ROOT, '.claude', 'hooks', 'hooks.json');
 
 const DEV =
   'Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible';
@@ -193,8 +195,16 @@ describe('.md creation PreToolUse hook (#1856)', () => {
   }
 });
 
-describe('StrategicCompact PreToolUse counter (#2009)', () => {
+describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2040)', () => {
   const cmd = inlineCommand(COMPACT);
+
+  it('the group runs the anchored script, not an inline counter (#2040)', () => {
+    expect(cmd).toBe(
+      `bash "\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/strategic-compact-advisor.sh"`
+    );
+    expect(cmd).not.toContain('head -c');
+    expect(cmd).not.toContain('claude-tool-count');
+  });
   const edit = {
     hook_event_name: 'PreToolUse',
     tool_name: 'Edit',
@@ -218,7 +228,12 @@ describe('StrategicCompact PreToolUse counter (#2009)', () => {
       stdin: new TextEncoder().encode(JSON.stringify(edit)),
       stdout: 'pipe',
       stderr: 'pipe',
-      env: { ...env, OMCUSTOM_COMPACT_COUNTER_FILE: counter, ...extra },
+      env: {
+        ...env,
+        CLAUDE_PROJECT_DIR: REPO_ROOT,
+        OMCUSTOM_COMPACT_COUNTER_FILE: counter,
+        ...extra,
+      },
     });
     return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
   };

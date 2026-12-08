@@ -124,9 +124,9 @@ Applies CI/Worker-Only Levers. These disable core oh-my-customcode functionality
 ⚠ WARNING — CI/WORKER LEVERS
 
 These settings disable core oh-my-customcode functionality:
-  • CLAUDE_CODE_DISABLE_CLAUDE_MDS=1  → ALL rules and routing offline (R010 disabled)
-  • CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1 → All 50 agents unavailable
-  • ENABLE_CLAUDEAI_MCP_SERVERS=false → MCP-dependent skills unavailable
+  • CLAUDE_CODE_DISABLE_CLAUDE_MDS=1  → CLAUDE.md memory files not loaded (rules and routing delivered via CLAUDE.md offline; whether .claude/rules/*.md are also skipped is not documented)
+  • CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1 → Built-in subagent types (e.g. Explore, Plan, general-purpose) removed in non-interactive mode; Agent calls without subagent_type fail
+  • ENABLE_CLAUDEAI_MCP_SERVERS=false → claude.ai MCP servers (connectors) not fetched
   • CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 → No persistent memory across sessions
 
 Only use for CI/worker pipelines. Never apply to interactive development sessions.

@@ -1,7 +1,7 @@
 ---
 title: Homework
 type: skill
-updated: 2026-11-14
+updated: 2026-12-08
 sources:
   - .claude/skills/homework/SKILL.md
 related:
@@ -59,6 +59,8 @@ Runs **before** `sys-memory-keeper`'s MEMORY.md update at session end (R011 orde
 
 **Draft-time command check (#1781 찐빠 #1)**: when a 하네스 제안 item contains a runnable command, it is run once at draft time (positive and negative fixture where applicable) and the observed exit code/output is recorded next to that proposal, so a command that only reports failure is caught at drafting, not in review. Example: `bunx biome check` exits 0 inside biome's `files.includes` scope and 1 outside it, so a norm requiring it for all TS/JS would report failure for out-of-scope files regardless of formatting.
 
+**Scratch cleanup list (#2044)**: after the summary, homework prints the session's scratch cleanup list. The list has every exact path outside the project that the session's delegation prompts or hand-backs named as a scratch, probe or verdict location (e.g. a `mktemp -d` directory) and that still exists (`command ls -d <path>`). It ends with one command for the user to run with `!` that names each path explicitly, without wildcards (e.g. `! rm -r -- <path-1> <path-2>`). "The orchestrator and its subagents do not delete these paths" ([[R001]] Prohibited Actions: "delete outside project"). Delegated deletion is only a user-chosen alternative, as in fsd 「Safety and Discipline」 (#1919 P3), and it then follows R001 「Pre-Delegation Blast-Radius Enumeration」 (#1947): the exact targets, the `!` command and a reversible alternative such as moving them to the Trash. A verdict directory is left out until the push delegation that cites it has read it (sauron-watch 「Output Format」). The list is printed even when no findings were made or `--dry-run` is active; when no such path was named, it says the list is empty.
+
 ## Severity Scale
 
 | Level | Criteria |
@@ -96,3 +98,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content resync 2026-10-03 (#1781): draft-time run-once norm for commands inside 하네스 제안 items, with observed result recorded beside the proposal.
 - Content-drift resync 2026-11-05 (v2.0.14, #1907 P1): Phase 2a records the `tool_use_after_tool_result_no_text` key of the `--json` output of `scripts/count-r007-r008.sh` as a separate adjacency count (not added to `r007_missing`/`r008_missing`, cause not recorded, "미측정" when absent); the issue template gained a counts line carrying it; a 하네스 제안 item that prescribes rule or workflow wording is compared before submission with the MUST rule sentence it touches, and that sentence is recorded beside the proposal.
 - Content-drift resync 2026-11-06 (v2.0.16): the `tool_use_after_tool_result_no_text` count treats a text block as text only when `.text` is a string with at least one non-whitespace character; an empty string counts as no text, and extending that to whitespace-only or absent `.text` is marked as an interpretation in the source.
+- Content-drift resync 2026-12-08 (v2.0.35, #2044): added the post-summary scratch cleanup list (existing outside-project scratch/probe/verdict paths, one explicit user-run `!` command, no agent deletion per R001, R001 #1947 conditions for user-chosen delegated deletion, verdict directories held until the push delegation reads them).

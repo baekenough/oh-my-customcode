@@ -61,6 +61,8 @@ const R010_VIOLATION_FILE = `/tmp/.claude-r010-violations-${process.pid}`;
 // Atomic per-key marker DIRECTORY: one entry per shown key (cksum of the key).
 // #1885: count-line marker dir of git-delegation-guard.sh (claimed once per session).
 const R010_THRESHOLD_DIR = `/tmp/.claude-r010-threshold-${process.pid}`;
+// Default path: since #2040 the marker dir sits under ${OMCUSTOM_STATE_DIR:-/tmp} (mode 0700, used
+// only when state_dir_ok accepts it), so this name assumes OMCUSTOM_STATE_DIR is unset.
 const MODEL_ADVISORY_SHOWN_DIR = `/tmp/.claude-model-advisory-shown-${process.pid}.d`;
 
 // runHookScript resolves on child close, after audit-log's final performance write.
@@ -695,7 +697,7 @@ describe('#1656 E: model-escalation-advisor.sh emits no integer-expression noise
   });
 
   it('fails open: still emits (rc 0, empty stderr) when the marker dir cannot be created', async () => {
-    // A regular file at the marker-dir path makes `mkdir -p` fail.
+    // A regular file at the marker-dir path makes `mkdir` fail and state_dir_ok refuse it (#2040).
     await writeFile(MODEL_ADVISORY_SHOWN_DIR, 'not a directory');
     await seedLedger(FAILURES_FOR_QA);
     const input = makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' });

@@ -61,26 +61,41 @@ const SCRIPT =
 
 // ── Helpers ──
 
-/** PIDs of every hook process spawned by the current test (reset in beforeEach). */
-let spawnedPids: number[] = [];
+/** One hook process spawned by the current test and the state dir its worker is created in. */
+interface Spawned {
+  pid: number;
+  stateDir: string;
+}
+
+/** Every hook process spawned by the current test (reset in beforeEach). */
+let spawned: Spawned[] = [];
 
 /**
- * The hook backgrounds a worker as `/tmp/.claude-reflection-worker-${PPID}-$$.XXXXXX` (mktemp, so
- * the random suffix is unpredictable, #2021) and removes it as its last action. From this process,
- * the hook's PPID is process.pid and `$$` is the spawned child's pid. The suffix cannot be derived,
- * so the live worker scripts of one hook process are found by a prefix scan of /tmp/. The static
- * contract test below pins this naming against the script.
+ * The hook backgrounds a worker as
+ * `${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-worker-${PPID}-$$.XXXXXX` (mktemp, so the random
+ * suffix is unpredictable, #2021; under the state dir since #2040) and removes it as its last
+ * action. From this process, the hook's PPID is process.pid and `$$` is the spawned child's pid. The
+ * suffix cannot be derived, so the live worker scripts of one hook process are found by a prefix
+ * scan of the state dir that spawn ran with (recorded per spawn, so an exported
+ * OMCUSTOM_STATE_DIR is followed too). The static contract test below pins this naming against
+ * the script.
  */
-function workerScripts(pid: number): string[] {
-  const prefix = `.claude-reflection-worker-${process.pid}-${pid}.`;
-  return readdirSync('/tmp/').filter((name) => name.startsWith(prefix));
+function workerScripts(s: Spawned): string[] {
+  const prefix = `.claude-reflection-worker-${process.pid}-${s.pid}.`;
+  let names: string[];
+  try {
+    names = readdirSync(s.stateDir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => name.startsWith(prefix));
 }
 
 /** Poll until no tracked worker script exists (worker finished) or the deadline passes. */
 async function waitForWorkers(timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!spawnedPids.some((pid) => workerScripts(pid).length > 0)) return;
+    if (!spawned.some((s) => workerScripts(s).length > 0)) return;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error('Owned reflection worker did not finish before teardown deadline');
@@ -103,11 +118,14 @@ function runScript(
   cwd?: string
 ): Promise<ScriptResult> {
   return new Promise((done) => {
+    const childEnv: Record<string, string | undefined> = { ...process.env, ...env };
     const child = spawn('bash', [SCRIPT], {
-      env: { ...process.env, ...env },
+      env: childEnv,
       cwd: cwd ?? tmpdir(),
     });
-    if (child.pid !== undefined) spawnedPids.push(child.pid);
+    // Same default as the hook's ${OMCUSTOM_STATE_DIR:-/tmp} (an empty value counts as unset).
+    const stateDir = childEnv.OMCUSTOM_STATE_DIR || '/tmp';
+    if (child.pid !== undefined) spawned.push({ pid: child.pid, stateDir });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c: Buffer) => {
@@ -214,7 +232,7 @@ async function waitForLog(
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const workersDone = !spawnedPids.some((pid) => workerScripts(pid).length > 0);
+    const workersDone = !spawned.some((s) => workerScripts(s).length > 0);
     if (workersDone && existsSync(logPath)) {
       const text = await readFile(logPath, 'utf-8');
       if (text.includes(expectedText)) return text;
@@ -231,7 +249,7 @@ let transcriptDir: string;
 let reflectionsDir: string;
 
 beforeEach(async () => {
-  spawnedPids = [];
+  spawned = [];
   tmpRoot = join(tmpdir(), `sr-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   transcriptDir = join(tmpRoot, 'transcripts');
   reflectionsDir = join(tmpRoot, '.claude', 'outputs', 'reflections');
@@ -296,15 +314,19 @@ describe('session-reflection.sh — file existence', () => {
   });
 
   it('keeps the worker-script naming contract that waitForWorkers() relies on', async () => {
-    // waitForWorkers() scans /tmp/ for `.claude-reflection-worker-${process.pid}-${childPid}.`.
-    // If the hook renames or stops removing that file, the wait silently becomes a no-op. The
-    // name must come from mktemp (O_EXCL, 0600), never a predictable fixed name (#2021).
+    // waitForWorkers() scans each spawn's state dir (${OMCUSTOM_STATE_DIR:-/tmp}) for
+    // `.claude-reflection-worker-${process.pid}-${childPid}.`. If the hook renames, moves or stops
+    // removing that file, the wait silently becomes a no-op. The name must come from mktemp
+    // (O_EXCL, 0600), never a predictable fixed name (#2021), and the file is used only after
+    // state_ok accepts it (#2040).
     const src = await Bun.file(SCRIPT).text();
     expect(src).toContain(
-      `WORKER_SCRIPT=$(mktemp "/tmp/.claude-reflection-worker-\${PPID}-$$.XXXXXX")`
+      `WORKER_SCRIPT=$(mktemp "\${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-worker-\${PPID}-$$.XXXXXX" 2>/dev/null)`
     );
+    expect(src).toContain('if ! state_ok "$WORKER_SCRIPT"; then rm -f "$WORKER_SCRIPT"');
     expect(src).toContain('rm -f "$WORKER_SCRIPT"');
     expect(src).not.toContain('-$$.sh"');
+    expect(src).not.toContain('mktemp "/tmp/');
   });
 
   it('positive control: a spawned bash sees PPID === process.pid and $$ === child.pid', async () => {
@@ -412,7 +434,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe(`${input}\n`);
       expect(result.stderr).toBe('');
-      expect(spawnedPids.some((pid) => workerScripts(pid).length > 0)).toBe(true);
+      expect(spawned.some((s) => workerScripts(s).length > 0)).toBe(true);
       expect(existsSync(logPath)).toBe(false);
       // The worker is still held here, so the worker-aware waitForLog would never return.
       expect(await waitForText(env.OMCC_WORKER_ENTERED as string, 'entered')).toContain('entered');
@@ -421,7 +443,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       expect(log).toContain('**R007 violations**: 0');
       expect(log).toContain('**R008 violations**: 0');
       await waitForWorkers();
-      expect(spawnedPids.every((pid) => workerScripts(pid).length === 0)).toBe(true);
+      expect(spawned.every((s) => workerScripts(s).length === 0)).toBe(true);
       const diagnostic = await readFile(`/tmp/.claude-reflection-err-${process.pid}.log`, 'utf-8');
       expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
       expect(diagnostic).toContain('[session-reflection] Analysis complete:');
@@ -449,7 +471,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     expect(log).toContain('**R007 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
     await waitForWorkers();
-    expect(spawnedPids.every((pid) => workerScripts(pid).length === 0)).toBe(true);
+    expect(spawned.every((s) => workerScripts(s).length === 0)).toBe(true);
     const diagnostic = await readFile(`/tmp/.claude-reflection-err-${process.pid}.log`, 'utf-8');
     expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
     expect(diagnostic).toContain('[session-reflection] Analysis complete:');
@@ -490,20 +512,21 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
       expect(result.exitCode).toBe(0);
       expect(await waitForText(env.OMCC_WORKER_ENTERED as string, 'entered')).toContain('entered');
       // The worker is held, so its script exists right now.
-      const names = spawnedPids.flatMap((pid) => workerScripts(pid).map((name) => ({ pid, name })));
+      const names = spawned.flatMap((s) => workerScripts(s).map((name) => ({ s, name })));
       expect(names.length).toBe(1);
-      const { pid, name } = names[0] as { pid: number; name: string };
+      const { s, name } = names[0] as { s: Spawned; name: string };
       expect(name).toMatch(
-        new RegExp(`^\\.claude-reflection-worker-${process.pid}-${pid}\\.[A-Za-z0-9]{6}$`)
+        new RegExp(`^\\.claude-reflection-worker-${process.pid}-${s.pid}\\.[A-Za-z0-9]{6}$`)
       );
-      expect(existsSync(`/tmp/.claude-reflection-worker-${process.pid}-${pid}.sh`)).toBe(false);
-      expect(statSync(`/tmp/${name}`).mode & 0o777).toBe(0o600);
+      const fixedName = join(s.stateDir, `.claude-reflection-worker-${process.pid}-${s.pid}.sh`);
+      expect(existsSync(fixedName)).toBe(false);
+      expect(statSync(join(s.stateDir, name)).mode & 0o777).toBe(0o600);
       // The worker still runs and the script is removed afterwards.
       await writeFile(releasePath, 'release');
       const log = await waitForLog(logPath, 'Total assistant turns analyzed: 1');
       expect(log).toContain('**R007 violations**: 0');
       await waitForWorkers();
-      expect(workerScripts(pid)).toEqual([]);
+      expect(workerScripts(s)).toEqual([]);
     } finally {
       clearTimeout(failsafe);
       await writeFile(releasePath, 'release');
@@ -554,6 +577,72 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const diagnostic = await waitForText(errLog, '[session-reflection] Analysis complete:');
     expect(diagnostic).toContain('[session-reflection] Analysis complete:');
     expect(statSync(errLog).isFile()).toBe(true);
+  }, 15000);
+
+  it('creates the worker under OMCUSTOM_STATE_DIR, not under /tmp (#2040)', async () => {
+    const sid = 'state-dir-worker';
+    const logPath = await transcriptFor(sid);
+    const { dir } = await stateDirEnv();
+    const env: Record<string, string> = { ...(await workerJqEnv('hold')), OMCUSTOM_STATE_DIR: dir };
+    const releasePath = env.OMCC_WORKER_RELEASE as string;
+    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), 8000);
+    try {
+      const result = await runScript(stopInput(sid), env);
+      expect(result.exitCode).toBe(0);
+      expect(await waitForText(env.OMCC_WORKER_ENTERED as string, 'entered')).toContain('entered');
+      // The worker is held, so its script exists right now, under the state dir only.
+      expect(spawned.map((s) => s.stateDir)).toEqual([dir]);
+      const s = spawned[0] as Spawned;
+      const names = workerScripts(s);
+      expect(names.length).toBe(1);
+      expect(statSync(join(dir, names[0] as string)).mode & 0o777).toBe(0o600);
+      expect(workerScripts({ pid: s.pid, stateDir: '/tmp' })).toEqual([]);
+      await writeFile(releasePath, 'release');
+      const log = await waitForLog(logPath, 'Total assistant turns analyzed: 1');
+      expect(log).toContain('**R007 violations**: 0');
+      await waitForWorkers();
+      expect(workerScripts(s)).toEqual([]);
+    } finally {
+      clearTimeout(failsafe);
+      await writeFile(releasePath, 'release');
+      await waitForWorkers();
+    }
+  }, 15000);
+
+  it('skips reflection when state_ok refuses the worker file: nothing runs (#2040)', async () => {
+    // An `id` shim that reports another uid makes state_ok refuse the hook's own mktemp file, the
+    // verdict it gives a file another uid owns. The held jq wrapper keeps a worker that did start
+    // (and so its script file) alive, so a missing state_ok check fails the readdir check below.
+    const sid = 'refused-worker';
+    const logPath = await transcriptFor(sid);
+    const { dir, errLog } = await stateDirEnv();
+    const base = await workerJqEnv('hold');
+    const shimDir = join(tmpRoot, 'id-shim');
+    await mkdir(shimDir);
+    const otherUid = (process.getuid?.() ?? 0) + 1;
+    await writeFile(join(shimDir, 'id'), `#!/bin/bash\nprintf '%s\\n' ${otherUid}\n`);
+    await chmod(join(shimDir, 'id'), 0o700);
+    const env: Record<string, string> = {
+      ...base,
+      OMCUSTOM_STATE_DIR: dir,
+      PATH: `${shimDir}:${base.PATH}`,
+    };
+    const releasePath = env.OMCC_WORKER_RELEASE as string;
+    try {
+      const input = stopInput(sid);
+      const result = await runScript(input, env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(`${input}\n`);
+      expect(result.stderr).toBe('');
+      const workers = readdirSync(dir).filter((n) => n.startsWith('.claude-reflection-worker-'));
+      expect(workers).toEqual([]);
+      expect(existsSync(errLog)).toBe(false);
+      expect(existsSync(env.OMCC_WORKER_ENTERED as string)).toBe(false);
+      expect(existsSync(logPath)).toBe(false);
+    } finally {
+      await writeFile(releasePath, 'release');
+      await waitForWorkers();
+    }
   }, 15000);
 });
 

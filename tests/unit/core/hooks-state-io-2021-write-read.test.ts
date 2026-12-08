@@ -30,9 +30,11 @@ import { basename, dirname, join, resolve } from 'node:path';
  * envs (OMCUSTOM_TASK_COUNT_FILE, OMCUSTOM_TASK_OUTCOMES_FILE, OMCUSTOM_FAIL_MARKER_DIR,
  * OMCUSTOM_R007_MARKER_DIR, OMCUSTOM_COMPACT_COUNTER_FILE, OMCUSTOM_LOOP_COUNT_FILE) put every
  * state path there, so planted nodes never touch /tmp. A hook spawned directly by this process
- * sees process.pid as $PPID. Some positive controls still reach out-of-scope /tmp paths keyed by
- * $PPID (the mkdir advisory marker dirs of agent-teams-advisor and model-escalation-advisor);
- * those exact names are removed before and after each test.
+ * sees process.pid as $PPID. Since #2040 the advisory marker dirs of agent-teams-advisor and
+ * model-escalation-advisor, the StrategicCompact counter and the statusline debug log also sit
+ * under OMCUSTOM_STATE_DIR. A mutated script that ignores the state dir would create their
+ * default /tmp names for this $PPID instead; those exact names are removed before and after
+ * each test (TMP_SIDE_EFFECTS).
  *
  * Each W/R point is driven with five planted nodes: a symlink to a victim file, a hard link to
  * it (link count 2), a FIFO, a directory and an own mode-000 file. The hook must exit 0 without
@@ -80,10 +82,15 @@ const PLANT_KIND: Record<Plant, string> = {
   mode000: 'file',
 };
 
-/** Out-of-scope /tmp names some positive controls create for this $PPID (exact names). */
+/**
+ * Default /tmp names (exact, this $PPID only) that a hook ignoring OMCUSTOM_STATE_DIR would
+ * create, e.g. a mutated copy in a mutation run (#2040). The unmutated hooks create none of them.
+ */
 const TMP_SIDE_EFFECTS = [
   `/tmp/.claude-teams-advisory-shown-${PID}.d`,
   `/tmp/.claude-model-advisory-shown-${PID}.d`,
+  `/tmp/claude-tool-count-${PID}`,
+  `/tmp/.claude-statusline-debug-${PID}.jsonl`,
 ];
 
 interface Box {
@@ -330,8 +337,14 @@ const FAILURE3 = () =>
 // Static: the frozen block, its mirrors, and no raw state redirects outside it
 // ---------------------------------------------------------------------------
 
+/** #2040: the StrategicCompact counter script and the reflection hook (block moved). */
+const HOOKS_2040 = ['strategic-compact-advisor.sh', 'session-reflection.sh'] as const;
+
 const FILE_PAIRS: Array<[string, string]> = [
-  ...A1B_HOOKS.map((name): [string, string] => [hook(name), join(TEMPLATE_HOOK_DIR, name)]),
+  ...[...A1B_HOOKS, ...HOOKS_2040].map((name): [string, string] => [
+    hook(name),
+    join(TEMPLATE_HOOK_DIR, name),
+  ]),
   [STATUSLINE, TEMPLATE_STATUSLINE],
 ];
 
@@ -349,7 +362,19 @@ const STATE_VARS: Record<string, string[]> = {
   'eval-core-batch-save.sh': ['PPID_FILE'],
   'cost-cap-advisor.sh': ['COST_FILE', 'ADVISORY_FILE'],
   'statusline.sh': ['COST_BRIDGE_FILE', 'cache_file'],
+  'strategic-compact-advisor.sh': ['COUNTER_FILE'],
 };
+
+/** #2040: files whose code (outside the block) must not redirect into a literal /tmp path. */
+const NO_LITERAL_TMP_REDIRECT = [
+  STATUSLINE,
+  hook('strategic-compact-advisor.sh'),
+  hook('agent-teams-advisor.sh'),
+  hook('model-escalation-advisor.sh'),
+  hook('task-state-precompact.sh'),
+  hook('session-reflection.sh'),
+];
+const LITERAL_TMP_REDIRECT = /(^|[^0-9&>])>>?\s*"?\/tmp\//;
 
 function outsideBlock(source: string): string[] {
   const lines = source.split('\n');
@@ -400,6 +425,32 @@ describe('#2021 A1b static: frozen block, mirrors, no raw state I/O outside the 
     expect(rawStateIo('if [ -f "$STAGE_FILE" ]; then', 'STAGE_FILE')).toBe(true);
     expect(rawStateIo('state_write "$COUNTER_FILE" "$COUNT"', 'COUNTER_FILE')).toBe(false);
   });
+
+  for (const path of NO_LITERAL_TMP_REDIRECT) {
+    test(`${basename(path)}: no > or >> into a literal /tmp path outside the block (#2040)`, () => {
+      const offenders = outsideBlock(readFileSync(path, 'utf8')).filter((line) =>
+        LITERAL_TMP_REDIRECT.test(line)
+      );
+      expect(offenders).toEqual([]);
+    });
+  }
+
+  test('the literal-/tmp redirect pattern matches the pre-#2040 debug-log line (positive control)', () => {
+    const old = '    printf \'%s\\n\' "$json" >> "/tmp/.claude-statusline-debug-123.jsonl"';
+    expect(LITERAL_TMP_REDIRECT.test(old)).toBe(true);
+    expect(LITERAL_TMP_REDIRECT.test('cmd 2>/dev/null')).toBe(false);
+  });
+
+  for (const name of ['agent-teams-advisor.sh', 'model-escalation-advisor.sh']) {
+    test(`${name}: the marker dir is a 0700 dir under the state dir, checked by state_dir_ok (#2040)`, () => {
+      const code = outsideBlock(readFileSync(hook(name), 'utf8')).join('\n');
+      expect(code).toMatch(/^SHOWN_DIR="\$\{OMCUSTOM_STATE_DIR:-\/tmp\}\/\.claude-/m);
+      expect(code).toContain('{ mkdir -m 700 "$SHOWN_DIR"; } 2>/dev/null || true');
+      expect(code).toContain('state_dir_ok "$SHOWN_DIR" || return 0');
+      expect(code).not.toContain('mkdir -p "$SHOWN_DIR"');
+      expect(code).not.toContain('_omc_parent_ok');
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -554,6 +605,21 @@ const WRITERS: WriterPoint[] = [
     output: (r) => {
       expect(r.stdout).toContain('PR #77');
       expect(r.stdout).not.toContain('PR #13');
+    },
+  },
+  {
+    // #2040: the former inline counter in hooks.json, now strategic-compact-advisor.sh. The
+    // default path (no OMCUSTOM_COMPACT_COUNTER_FILE) is <state dir>/claude-tool-count-<ppid>.
+    id: 'W18 strategic-compact-advisor tool counter',
+    script: () => hook('strategic-compact-advisor.sh'),
+    target: () => join(box.state, `claude-tool-count-${PID}`),
+    // A followed link reading 49 would make this call announce the threshold.
+    victimText: () => '49\n',
+    input: () => editInput(join(box.work, 'a.ts')),
+    written: (text) => expect(text).toBe('1\n'),
+    output: (r) => {
+      expect(r.stdout).toBe(editInput(join(box.work, 'a.ts')));
+      expect(r.stderr).toBe('');
     },
   },
 ];
@@ -1295,6 +1361,262 @@ describe('#2021 R15 content-hash-validator store directory', () => {
       const r = runHook(hook('content-hash-validator.sh'), editInput(file));
       expectExit(r, 0);
       expect(r.stdout).toBe('');
+    },
+    CASE_TIMEOUT_MS
+  );
+});
+
+// ---------------------------------------------------------------------------
+// #2040 StrategicCompact counter (strategic-compact-advisor.sh) and its precompact reader
+// ---------------------------------------------------------------------------
+
+/** An `id` first on PATH (box.bin) that reports another uid, so this uid's files look foreign. */
+function installOtherUidShim(): void {
+  const other = (process.getuid?.() ?? 0) + 1;
+  writeFileSync(join(box.bin, 'id'), `#!/bin/bash\nprintf '%s\\n' ${other}\n`, { mode: 0o755 });
+}
+
+function counterPath(): string {
+  return join(box.state, `claude-tool-count-${PID}`);
+}
+
+function runCounter(extra: Record<string, string> = {}): Run {
+  return runHook(hook('strategic-compact-advisor.sh'), editInput(join(box.work, 'a.ts')), extra);
+}
+
+describe('#2040 W18 strategic-compact-advisor counter semantics', () => {
+  test(
+    'an own counter at 49 is read: this call reaches 50 and announces it',
+    () => {
+      writeFileSync(counterPath(), '49\n');
+      const r = runCounter();
+      expectExit(r, 0);
+      expect(r.stderr).toContain('[StrategicCompact] Reached 50 tool calls');
+      expect(readFileSync(counterPath(), 'utf8')).toBe('50\n');
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  test(
+    'OMCUSTOM_COMPACT_COUNTER_FILE wins over OMCUSTOM_STATE_DIR',
+    () => {
+      const custom = join(box.work, 'count');
+      writeFileSync(custom, '2\n');
+      const r = runCounter({ OMCUSTOM_COMPACT_COUNTER_FILE: custom });
+      expectExit(r, 0);
+      expect(readFileSync(custom, 'utf8')).toBe('3\n');
+      expect(existsSync(counterPath())).toBe(false);
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  test(
+    'a counter not owned by this uid (id shim) is not honoured: no spoofed threshold',
+    () => {
+      writeFileSync(counterPath(), '49\n');
+      installOtherUidShim();
+      const r = runCounter();
+      expectExit(r, 0);
+      expect(r.stderr).toBe('');
+      // Read as 0; the parent is still this process's own dir, so the new count is published.
+      expect(readFileSync(counterPath(), 'utf8')).toBe('1\n');
+    },
+    CASE_TIMEOUT_MS
+  );
+});
+
+describe('#2040 R16 precompact reads the counter path the script writes', () => {
+  test(
+    'three counter runs, then tool_calls is 3; a symlink at that path reads as absent',
+    () => {
+      for (let i = 0; i < 3; i++) expectExit(runCounter(), 0);
+      expect(readFileSync(counterPath(), 'utf8')).toBe('3\n');
+      // No OMCUSTOM_COMPACT_COUNTER_FILE: both sides use their default expression.
+      const precompact = (): Run => runHook(hook('task-state-precompact.sh'), '{"trigger":"auto"}');
+      expectExit(precompact(), 0);
+      expect(precompactState().tool_calls).toBe(3);
+      rmSync(counterPath());
+      symlinkSync(writeVictim('tools', '3\n'), counterPath());
+      expectExit(precompact(), 0);
+      expect(precompactState().tool_calls).toBeUndefined();
+    },
+    CASE_TIMEOUT_MS
+  );
+});
+
+// ---------------------------------------------------------------------------
+// #2040 advisory marker dirs: fail open (emit) unless state_dir_ok accepts the dir
+// ---------------------------------------------------------------------------
+
+interface MarkerAdvisor {
+  id: string;
+  script: string;
+  dir: () => string;
+  /** The advisory key this input claims (its cksum names the key dir). */
+  key: string;
+  setup: () => void;
+  input: () => string;
+  emitted: string;
+}
+
+const MARKER_ADVISORS: MarkerAdvisor[] = [
+  {
+    id: 'agent-teams-advisor',
+    script: 'agent-teams-advisor.sh',
+    dir: () => join(box.state, `.claude-teams-advisory-shown-${PID}.d`),
+    key: 'repeat',
+    // The next call is #2, which raises the "repeat" advisory.
+    setup: () => writeFileSync(join(box.state, `.claude-task-count-${PID}`), '1\n'),
+    input: () => agentInput(),
+    emitted: 'Agent/Task tool call #2',
+  },
+  {
+    id: 'model-escalation-advisor',
+    script: 'model-escalation-advisor.sh',
+    dir: () => join(box.state, `.claude-model-advisory-shown-${PID}.d`),
+    key: 'esc:qa-engineer:sonnet->opus',
+    setup: () => writeFileSync(join(box.state, `.claude-task-outcomes-${PID}`), FAILURE3()),
+    input: () => agentInput('qa-engineer', 'sonnet'),
+    emitted: 'Model Escalation Advisory',
+  },
+];
+
+const MARKER_PLANTS = [
+  'symlink-to-dir',
+  'fifo',
+  'file',
+  'world-writable-preclaimed',
+  'mode000-dir',
+] as const;
+type MarkerPlant = (typeof MARKER_PLANTS)[number];
+const MARKER_KIND: Record<MarkerPlant, string> = {
+  'symlink-to-dir': 'symlink',
+  fifo: 'fifo',
+  file: 'file',
+  'world-writable-preclaimed': 'directory',
+  'mode000-dir': 'directory',
+};
+
+function plantMarkerDir(kind: MarkerPlant, dir: string, key: string, victimDir: string): void {
+  if (kind === 'symlink-to-dir') symlinkSync(victimDir, dir);
+  else if (kind === 'fifo') plant('fifo', dir, '');
+  else if (kind === 'file') writeFileSync(dir, '');
+  else if (kind === 'world-writable-preclaimed') {
+    // Anyone could pre-claim the key in a world-writable dir and so suppress the advisory.
+    mkdirSync(dir);
+    chmodSync(dir, 0o777);
+    mkdirSync(join(dir, cksumOf(key)));
+  } else {
+    mkdirSync(dir);
+    chmodSync(dir, 0o000);
+    box.lockedDirs.push(dir);
+  }
+}
+
+for (const adv of MARKER_ADVISORS) {
+  describe(`#2040 ${adv.id} marker dir`, () => {
+    test(
+      'positive control: emits once, then silent; a 0700 dir under the state dir, no /tmp name',
+      () => {
+        adv.setup();
+        const first = runHook(hook(adv.script), adv.input());
+        expectExit(first, 0);
+        expect(first.stdout).toContain(adv.emitted);
+        expect(nodeKind(adv.dir())).toBe('directory');
+        expect(lstatSync(adv.dir()).mode & 0o777).toBe(0o700);
+        expect(readdirSync(adv.dir())).toEqual([cksumOf(adv.key)]);
+        const second = runHook(hook(adv.script), adv.input());
+        expectExit(second, 0);
+        expect(second.stdout).toBe('');
+        expect(existsSync(join('/tmp', basename(adv.dir())))).toBe(false);
+      },
+      CASE_TIMEOUT_MS
+    );
+
+    for (const kind of MARKER_PLANTS) {
+      test(
+        `planted ${kind}: exit 0, no hang, advisory emitted, victim untouched`,
+        () => {
+          adv.setup();
+          const victimDir = join(box.root, 'victim-dir');
+          mkdirSync(victimDir);
+          plantMarkerDir(kind, adv.dir(), adv.key, victimDir);
+          const r = runHook(hook(adv.script), adv.input());
+          expectExit(r, 0);
+          expect(r.stdout).toContain(adv.emitted);
+          expect(readdirSync(victimDir)).toEqual([]);
+          expect(nodeKind(adv.dir())).toBe(MARKER_KIND[kind]);
+        },
+        CASE_TIMEOUT_MS
+      );
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// #2040 statusline debug log (opt-in STATUSLINE_DEBUG) goes through state_append
+// ---------------------------------------------------------------------------
+
+describe('#2040 statusline debug log', () => {
+  const debugLog = (): string => join(box.state, `.claude-statusline-debug-${PID}.jsonl`);
+  const runDebug = (extra: Record<string, string> = { STATUSLINE_DEBUG: '1' }): Run =>
+    runHook(STATUSLINE, statuslineInput(box.work), extra);
+
+  test(
+    'positive control: one line per run under the state dir, nothing under /tmp',
+    () => {
+      expectExit(runDebug(), 0);
+      expect(readFileSync(debugLog(), 'utf8')).toBe(`${statuslineInput(box.work)}\n`);
+      expectExit(runDebug(), 0);
+      const lines = readFileSync(debugLog(), 'utf8').split('\n');
+      expect(lines.filter((line) => line !== '')).toHaveLength(2);
+      expect(existsSync(`/tmp/.claude-statusline-debug-${PID}.jsonl`)).toBe(false);
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  test(
+    'STATUSLINE_DEBUG unset: no debug file',
+    () => {
+      const r = runDebug({});
+      expectExit(r, 0);
+      expect(r.stdout).toContain('CTX:33%');
+      expect(existsSync(debugLog())).toBe(false);
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  for (const kind of PLANTS) {
+    test(
+      `planted ${kind}: exit 0, no hang, nothing appended, victim unchanged`,
+      () => {
+        const victimText = '{"victim":true}\n';
+        const victim = writeVictim('debug', victimText);
+        plant(kind, debugLog(), victim);
+        const r = runDebug();
+        expectExit(r, 0);
+        expect(r.stdout).toContain('CTX:33%');
+        expect(readFileSync(victim, 'utf8')).toBe(victimText);
+        expect(nodeKind(debugLog())).toBe(PLANT_KIND[kind]);
+        if (kind === 'directory') expect(readdirSync(debugLog())).toEqual([]);
+        if (kind === 'mode000') {
+          // An own mode-000 file passes state_ok, but the append fails silently.
+          chmodSync(debugLog(), 0o600);
+          expect(readFileSync(debugLog(), 'utf8')).toBe('');
+        }
+      },
+      CASE_TIMEOUT_MS
+    );
+  }
+
+  test(
+    'a debug log not owned by this uid (id shim) gets no line',
+    () => {
+      writeFileSync(debugLog(), '');
+      installOtherUidShim();
+      const r = runDebug();
+      expectExit(r, 0);
+      expect(readFileSync(debugLog(), 'utf8')).toBe('');
     },
     CASE_TIMEOUT_MS
   );

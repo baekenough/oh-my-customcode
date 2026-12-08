@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.34",
-  "generatedAt": "2026-12-08T02:06:25.209Z",
+  "generatedAt": "2026-12-08T04:41:51.429Z",
   "templateVersion": "2.0.34",
   "files": {
     ".claude/agents/agora-runner.md": {
@@ -265,8 +265,8 @@
       "component": "hooks"
     },
     ".claude/hooks/hooks.json": {
-      "templateHash": "8e8f9a218451b6e6c0080c100b707afac24988f3ed814adbd2fe66b76ec227c9",
-      "size": 34502,
+      "templateHash": "51d490a1f2e3b96062b0165b8e667f77fd53b47e9e19b013d5ba8e955a14b6f6",
+      "size": 33473,
       "component": "hooks"
     },
     ".claude/hooks/scripts/adaptive-harness-scan.sh": {
@@ -280,8 +280,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-teams-advisor.sh": {
-      "templateHash": "d6745cb4aaf4b5b1292d107a2f7dc14cf87fc364716e56f5eb3c05fcbccf2b98",
-      "size": 9533,
+      "templateHash": "37fa8b60fa84907aaed0219320ea95173c349bea76c6fc42aa814da42c7dbcf9",
+      "size": 9952,
       "component": "hooks"
     },
     ".claude/hooks/scripts/audit-log.sh": {
@@ -375,8 +375,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/model-escalation-advisor.sh": {
-      "templateHash": "674ddfea8236d116beb349d547b43b3695a041ef7f2210f1e7aa19f1eba47d99",
-      "size": 10193,
+      "templateHash": "91b3b0fb632f773f57d200d185e2260aba7e40b1e75287f47e3446721a49a709",
+      "size": 10612,
       "component": "hooks"
     },
     ".claude/hooks/scripts/omcustom-auto-update.sh": {
@@ -430,8 +430,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-reflection.sh": {
-      "templateHash": "48884167b1e8f038eca9a780ebaab38d13df021966c65ce95722a7738570570a",
-      "size": 18082,
+      "templateHash": "812b71769610fffe33003a8a8ecc5495919b96cdec5b2e6015425c690d8307cb",
+      "size": 18588,
       "component": "hooks"
     },
     ".claude/hooks/scripts/skill-extractor-analyzer.sh": {
@@ -459,6 +459,11 @@
       "size": 1775,
       "component": "hooks"
     },
+    ".claude/hooks/scripts/strategic-compact-advisor.sh": {
+      "templateHash": "773332ce8a269924155860a1fab2158a235969986cb54fe6f3501319dcffb4e1",
+      "size": 5872,
+      "component": "hooks"
+    },
     ".claude/hooks/scripts/stuck-detector.sh": {
       "templateHash": "22e5697ac5be847fb59a3969851ea9ab2f01fccd9d12fee4816980a3fc1482bf",
       "size": 46453,
@@ -475,8 +480,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/task-state-precompact.sh": {
-      "templateHash": "860b50997bf086e2da888d64341eefed74745b9eb113368f9e6e6f70be99d90c",
-      "size": 6270,
+      "templateHash": "36f8003e23d68035d0281e2d8c0851893f15aebe0ef34484fcfc7e427483973f",
+      "size": 6301,
       "component": "hooks"
     },
     ".claude/hooks/scripts/user-prompt-preprocessor.sh": {
@@ -865,8 +870,8 @@
       "component": "skills"
     },
     ".claude/skills/homework/SKILL.md": {
-      "templateHash": "f2cbd49d50a7d223555bf1ad0a75929ee27e8a968e2c0d3fa1d4d22128fea2a8",
-      "size": 16302,
+      "templateHash": "bdab0e6953948df8822e98e7dd5ba0ff637a70a4fcdaaa735f65414c629b0906",
+      "size": 17357,
       "component": "skills"
     },
     ".claude/skills/idea/SKILL.md": {
@@ -1020,8 +1025,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "3c5768c2be6e49c45a227757b3845f45fdac60d1f1aa1560cf5be323b35dbac8",
-      "size": 221325,
+      "templateHash": "e73d8a3a1429796a43302d82f290682f46ecda277e1216188eec25b0eb02d3d1",
+      "size": 223490,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1305,8 +1310,8 @@
       "component": "skills"
     },
     ".claude/skills/token-efficiency-audit/SKILL.md": {
-      "templateHash": "c797582f47406e6bde56b62756addca6490db1ffec08872edb2e131c4f14cb65",
-      "size": 9351,
+      "templateHash": "7f06b19845bd6915ea1019a463eee5536f6a8ab0cad8cc4373bf8138df61921e",
+      "size": 9576,
       "component": "skills"
     },
     ".claude/skills/typescript-best-practices/SKILL.md": {
@@ -1500,13 +1505,13 @@
       "component": "guides"
     },
     "guides/claude-code/14-token-efficiency.md": {
-      "templateHash": "388a8d488b793dc9214cde26ed6345eca147b2b90d08d938295deb126dc96574",
-      "size": 13072,
+      "templateHash": "c1113930c63f2b2f2884054de15c7703de384d1e9db55f658838917589c6e368",
+      "size": 13525,
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "ec144cc6bbbd73c73e487b1c07a3663084080fa32b8e749fcee20ce14aa31fb1",
-      "size": 1145095,
+      "templateHash": "579549f5eaab0f802cf93d5259912d6b8c842e94be7f1378bd6aaf5232a59543",
+      "size": 1145507,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1685,8 +1690,8 @@
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
-      "templateHash": "92618d1062784ebb7b579ed2d973ab5e8d703ce5f529390ca90a06ad505e1b51",
-      "size": 17016,
+      "templateHash": "4be8315689cf7a949dc2b7e269348ca06b496f2210a35da5ea79f2a6f7d9cdf1",
+      "size": 21316,
       "component": "guides"
     },
     "guides/iceberg/README.md": {

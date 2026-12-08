@@ -49,6 +49,8 @@ const HOOK_HOME = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-home-'));
 const TASK_COUNT_FILE = `/tmp/.claude-task-count-${process.pid}`;
 const ENV_STATUS_FILE = `/tmp/.claude-env-status-${process.pid}`;
 
+// Default marker-dir paths: since #2040 they sit under ${OMCUSTOM_STATE_DIR:-/tmp}, so these
+// names assume OMCUSTOM_STATE_DIR is unset in the test environment.
 const MODEL_SHOWN_DIR = `/tmp/.claude-model-advisory-shown-${process.pid}.d`;
 const TEAMS_SHOWN_DIR = `/tmp/.claude-teams-advisory-shown-${process.pid}.d`;
 const HASH_STORE_DIR = `/tmp/.claude-content-hashes-${process.pid}.d`;
@@ -1875,7 +1877,7 @@ describe('agent-teams-advisor.sh', () => {
   });
 
   it('should fail open (still emit, rc 0, empty stderr) when the marker dir cannot be created', async () => {
-    // A regular file at the marker-dir path makes `mkdir -p` fail.
+    // A regular file at the marker-dir path makes `mkdir` fail and state_dir_ok refuse it (#2040).
     await writeFile(TEAMS_SHOWN_DIR, 'not a directory');
     const input = makeAdvisorInput('lang-typescript-expert', 'Fail open');
     await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
@@ -3679,6 +3681,7 @@ describe('Script file validation', () => {
     'fail-axis-cause-advisor.sh',
     'subagent-failure-advisor.sh',
     'bash-cd-advisor.sh',
+    'strategic-compact-advisor.sh',
   ] as const;
 
   it('all expected scripts should exist in the templates directory', async () => {
