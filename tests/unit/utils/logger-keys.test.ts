@@ -40,6 +40,7 @@ import {
   type LoggerOptions,
   error as logError,
 } from '../../../src/utils/logger.js';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Lexical helpers (copied from child-process-mock-hygiene.test.ts; not imported across tests)
@@ -720,9 +721,7 @@ const LOGGER_PATH = 'src/utils/logger.ts';
 
 function listTrackedSourceFiles(): string[] {
   // A parent's absolute index can select a different corpus despite cwd.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-  );
+  const env = envWithoutGit();
   // Use Bun.spawnSync, not child_process, so module mocks cannot affect the scan
   const result = Bun.spawnSync(['git', 'ls-files', '--', 'src'], { cwd: REPO_ROOT, env });
   if (result.exitCode !== 0) {

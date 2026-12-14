@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 checks for the canonical continuation-anchor-sweep block in auto-dev.yaml (#2051).
@@ -163,20 +164,7 @@ function getFixture(): Fixture {
   writeFileSync(join(root, 'forms.md'), `${FORMS.join('\n')}\n`);
   writeFileSync(join(root, 'bin', 'git'), fakeGit(root));
   chmodSync(join(root, 'bin', 'git'), 0o755);
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      value === undefined ||
-      key.startsWith('GIT_') ||
-      key === 'BASH_ENV' ||
-      key === 'ENV' ||
-      key === 'SHELLOPTS' ||
-      key === 'BASHOPTS'
-    ) {
-      continue;
-    }
-    env[key] = value;
-  }
+  const env = defined(envWithoutGit({ alsoDrop: ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'] }));
   env.PATH = `${join(root, 'bin')}:${process.env.PATH ?? ''}`;
   env.HOME = join(root, 'home');
   env.TMPDIR = join(root, 'tmp');

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 결정론 검사 (#1757 제안 1): 실행 경로 텍스트(스킬, 워크플로 YAML, CI)에 적힌
@@ -239,10 +240,7 @@ interface CommandResult {
 
 function runCommand(cmd: string[], cwd?: string): CommandResult {
   // Only Git corpus commands need the parent's repository/config state removed.
-  const env =
-    cmd[0] === 'git'
-      ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
-      : process.env;
+  const env = cmd[0] === 'git' ? envWithoutGit() : process.env;
   try {
     const proc = Bun.spawnSync({ cmd, cwd, env, stdout: 'pipe', stderr: 'pipe' });
     return {

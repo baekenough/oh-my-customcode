@@ -15,6 +15,7 @@ import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isPathWithin } from '../../../src/utils/home.js';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const HOOKS_JSON_PATH = resolve(import.meta.dir, '../../../templates/.claude/hooks/hooks.json');
@@ -115,19 +116,11 @@ afterAll(() => {
  *   global (~/.gitconfig and $XDG_CONFIG_HOME/git/config) and system config files.
  *
  * Dropping the whole GIT_ prefix rather than a list of names also covers variables not named
- * here, such as GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR. Same policy as gitFixtureEnv() in
- * tests/unit/core/git-workflow.test.ts; keep the two in sync.
+ * here, such as GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR. The strip and the two pinned variables
+ * are the shared helper tests/helpers/git-env.ts (`envWithoutGit({ pinConfig: true })`).
  */
 function gitFixtureEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_')) {
-      env[key] = value;
-    }
-  }
-  env.GIT_CONFIG_GLOBAL = '/dev/null';
-  env.GIT_CONFIG_NOSYSTEM = '1';
-  return env;
+  return envWithoutGit({ pinConfig: true });
 }
 
 /**

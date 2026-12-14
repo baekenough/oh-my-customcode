@@ -31,6 +31,7 @@ import {
   resolveLockfileComponent,
   writeLockfile,
 } from '../../../src/core/lockfile.js';
+import { envWithoutGit, scrubProcessGitEnv } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1206,11 +1207,13 @@ describe('lockfile', () => {
      * `process.env`). Inherited GIT_* variables are removed; global/system config is off;
      * HOME and XDG_CONFIG_HOME point at an empty directory so the default per-user excludes
      * file ($XDG_CONFIG_HOME/git/ignore, else $HOME/.config/git/ignore) is not the
-     * developer's. GIT_CONFIG_GLOBAL=/dev/null alone does not cover that file. Same GIT_*
-     * policy as gitFixtureEnv() in tests/unit/core/git-workflow.test.ts.
+     * developer's. GIT_CONFIG_GLOBAL=/dev/null alone does not cover that file. The GIT_* policy
+     * is the shared helper tests/helpers/git-env.ts (scrubProcessGitEnv / envWithoutGit); HOME,
+     * XDG_CONFIG_HOME and the decoys a test plants are saved and restored here through setEnv.
      */
     let gitHome: string;
     let savedEnv: Map<string, string | undefined>;
+    let restoreGitEnv: () => void;
 
     function setEnv(key: string, value: string | undefined): void {
       if (!savedEnv.has(key)) {
@@ -1226,13 +1229,7 @@ describe('lockfile', () => {
     beforeEach(async () => {
       savedEnv = new Map();
       gitHome = await mkdtemp(join(tmpdir(), 'omcustom-lockfile-githome-'));
-      for (const key of Object.keys(process.env)) {
-        if (key.startsWith('GIT_')) {
-          setEnv(key, undefined);
-        }
-      }
-      setEnv('GIT_CONFIG_GLOBAL', '/dev/null');
-      setEnv('GIT_CONFIG_NOSYSTEM', '1');
+      restoreGitEnv = scrubProcessGitEnv({ pinConfig: true });
       setEnv('HOME', gitHome);
       setEnv('XDG_CONFIG_HOME', join(gitHome, 'xdg'));
     });
@@ -1245,20 +1242,15 @@ describe('lockfile', () => {
           process.env[key] = value;
         }
       }
+      // After the loop: it removes the decoys a test planted (their pre-plant value is the
+      // scrubbed one); the helper then puts the original GIT_* variables back.
+      restoreGitEnv();
       await rm(gitHome, { recursive: true, force: true });
     });
 
     /** Env for child processes: the hermetic process.env minus any GIT_* a test planted. */
     function fixtureEnv(): NodeJS.ProcessEnv {
-      const env: NodeJS.ProcessEnv = {};
-      for (const [key, value] of Object.entries(process.env)) {
-        if (!key.startsWith('GIT_')) {
-          env[key] = value;
-        }
-      }
-      env.GIT_CONFIG_GLOBAL = '/dev/null';
-      env.GIT_CONFIG_NOSYSTEM = '1';
-      return env;
+      return envWithoutGit({ pinConfig: true });
     }
 
     function git(cwd: string, ...args: string[]): string {

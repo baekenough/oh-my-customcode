@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 checks for the canonical ci-coverage-floor block in auto-dev.yaml (#2049).
@@ -69,21 +70,7 @@ afterAll(() => {
 });
 
 function childEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      value === undefined ||
-      key.startsWith('GIT_') ||
-      key === 'BASH_ENV' ||
-      key === 'ENV' ||
-      key === 'SHELLOPTS' ||
-      key === 'BASHOPTS'
-    ) {
-      continue;
-    }
-    env[key] = value;
-  }
-  return env;
+  return defined(envWithoutGit({ alsoDrop: ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'] }));
 }
 
 /** A scratch root whose .github/workflows/ci.yml holds `ciText` (null: no ci.yml at all). */

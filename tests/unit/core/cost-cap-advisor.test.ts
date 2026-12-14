@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const sourcePath = resolve(
   import.meta.dir,
@@ -45,11 +46,7 @@ beforeEach(() => {
   mkdirSync(join(root, 'home'));
   mkdirSync(join(root, 'tmp'));
   mkdirSync(join(root, 'bin'));
-  env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !entry[0].startsWith('GIT_')
-    )
-  );
+  env = defined(envWithoutGit());
   delete env.CLAUDE_COST_CAP;
   delete env.BASH_ENV;
   env.HOME = join(root, 'home');

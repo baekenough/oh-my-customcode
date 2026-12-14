@@ -15,6 +15,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const STUCK_DETECTOR_SCRIPT = resolve(SCRIPTS_DIR, 'stuck-detector.sh');
@@ -34,23 +35,18 @@ interface ScriptResult {
  * The default PPID path is exercised separately, never used by other fixtures.
  */
 function hookEnvironment(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const childEnv: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(childEnv)) {
-    if (
-      key.startsWith('GIT_') ||
-      key.startsWith('BASH_FUNC_') ||
-      [
-        'BASH_ENV',
-        'ENV',
-        'LD_PRELOAD',
-        'DYLD_INSERT_LIBRARIES',
-        'OMCUSTOM_STUCK_HISTORY_FILE',
-        'CLAUDE_STUCK_THRESHOLD',
-      ].includes(key)
-    ) {
-      delete childEnv[key];
-    }
-  }
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  const childEnv = envWithoutGit({
+    alsoDrop: [
+      'BASH_ENV',
+      'ENV',
+      'LD_PRELOAD',
+      'DYLD_INSERT_LIBRARIES',
+      'OMCUSTOM_STUCK_HISTORY_FILE',
+      'CLAUDE_STUCK_THRESHOLD',
+    ],
+    dropPrefixes: ['BASH_FUNC_'],
+  });
   return {
     ...childEnv,
     // #2048: the default history and the perf log live in this sandbox, never in the real

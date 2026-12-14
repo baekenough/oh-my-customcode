@@ -18,6 +18,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // #2021 (lane A1a): the predictable state paths of the append/count hooks go through the
 // `omcustom-state-io` helper block, pasted byte-identical into every caller. This file pins:
@@ -127,22 +128,19 @@ afterEach(() => {
 
 /** Inherited env without git, shell-startup, preload and every OMCUSTOM_* variable. */
 function cleanEnv(): Record<string, string> {
-  const dropped = [
-    'BASH_ENV',
-    'ENV',
-    'LD_PRELOAD',
-    'DYLD_INSERT_LIBRARIES',
-    'CLAUDE_STUCK_THRESHOLD',
-  ];
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || dropped.includes(key)) continue;
-    if (key.startsWith('GIT_') || key.startsWith('BASH_FUNC_') || key.startsWith('OMCUSTOM_')) {
-      continue;
-    }
-    env[key] = value;
-  }
-  return env;
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  return defined(
+    envWithoutGit({
+      alsoDrop: [
+        'BASH_ENV',
+        'ENV',
+        'LD_PRELOAD',
+        'DYLD_INSERT_LIBRARIES',
+        'CLAUDE_STUCK_THRESHOLD',
+      ],
+      dropPrefixes: ['BASH_FUNC_', 'OMCUSTOM_'],
+    })
+  );
 }
 
 function hookEnv(extra: Record<string, string> = {}): Record<string, string> {

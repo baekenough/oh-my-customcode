@@ -28,6 +28,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'verify-text-edit.sh');
@@ -54,12 +55,7 @@ function run(
   cwd: string = REPO_ROOT
 ): RunResult {
   // Strip every inherited GIT_* so child processes do not resolve from the parent's repo state.
-  const inherited: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_') && value !== undefined) {
-      inherited[key] = value;
-    }
-  }
+  const inherited = defined(envWithoutGit());
   const proc = Bun.spawnSync(cmd, {
     cwd,
     stdin: Buffer.from(stdin),

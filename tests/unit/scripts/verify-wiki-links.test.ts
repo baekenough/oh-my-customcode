@@ -14,6 +14,7 @@ import {
   runCli,
   sourcePosition,
 } from '../../../scripts/verify-wiki-links';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 let sandbox: string;
 let root: string;
@@ -52,9 +53,7 @@ function wikiLink(target: string): Link {
 }
 
 function cli(args: string[]): { exitCode: number; stdout: string; stderr: string } {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-  );
+  const env = envWithoutGit();
   const home = join(sandbox, 'home');
   const temp = join(sandbox, 'tmp');
   mkdirSync(home, { recursive: true });

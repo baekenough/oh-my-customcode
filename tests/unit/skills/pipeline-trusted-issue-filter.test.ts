@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 deterministic checks for the auto-dev author trust boundary (#1824).
@@ -63,12 +64,7 @@ function run(cmd: string[], stdin: string, env: Record<string, string> = {}, cwd
   // absolute index.lock path for `commit -a`), GIT_PREFIX, GIT_EXEC_PATH, GIT_EDITOR and
   // GIT_AUTHOR_*, but NOT GIT_DIR or GIT_WORK_TREE. The variable behind hook-only failures is
   // not yet attributed (#1833).
-  const inherited: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_') && value !== undefined) {
-      inherited[key] = value;
-    }
-  }
+  const inherited = defined(envWithoutGit());
   const proc = Bun.spawnSync(cmd, {
     cwd,
     stdin: Buffer.from(stdin),

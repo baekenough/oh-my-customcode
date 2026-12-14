@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // #2048 (lane A): the per-user state directory. Every hook that keeps state carries the frozen
 // `omcustom-state-dir` block, and `.claude/hooks/scripts/omcustom-state-dir.sh` (the model-side
@@ -102,17 +103,13 @@ afterEach(() => {
 
 /** Inherited env without git, shell-startup, preload and every OMCUSTOM_* variable. */
 function cleanEnv(): Record<string, string> {
-  const dropped = ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'OSTYPE'];
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || dropped.includes(key)) continue;
-    if (key.startsWith('GIT_') || key.startsWith('BASH_FUNC_') || key.startsWith('OMCUSTOM_')) {
-      continue;
-    }
-    if (key.startsWith('CLAUDE_') || key.startsWith('STATUSLINE_')) continue;
-    env[key] = value;
-  }
-  return env;
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  return defined(
+    envWithoutGit({
+      alsoDrop: ['BASH_ENV', 'ENV', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'OSTYPE'],
+      dropPrefixes: ['BASH_FUNC_', 'OMCUSTOM_', 'CLAUDE_', 'STATUSLINE_'],
+    })
+  );
 }
 
 /** Env for the darwin branch: the getconf shim answers `answer` (default: the sandbox base/). */

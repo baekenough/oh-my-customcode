@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 deterministic checks for the two path-precheck blocks in auto-dev.yaml
@@ -49,12 +50,7 @@ function extractBlock(name: string): string {
 
 function run(cmd: string[], stdin: string, env: Record<string, string> = {}, cwd = REPO_ROOT) {
   // Strip every inherited GIT_* so git resolves from cwd, not from a parent hook's repo state.
-  const inherited: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_') && value !== undefined) {
-      inherited[key] = value;
-    }
-  }
+  const inherited = defined(envWithoutGit());
   const proc = Bun.spawnSync(cmd, {
     cwd,
     stdin: Buffer.from(stdin),

@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 // #1775: PostToolUse carries `tool_response`, never `tool_output` (probe: CC 2.1.310,
 // `claude -p`, one run). Both hooks must read tool_response first and keep tool_output
@@ -15,11 +16,11 @@ let rt: string;
 let historyFile: string;
 
 function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const e: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (!k.startsWith('GIT_') && !k.startsWith('BASH_FUNC_') && k !== 'OMCUSTOM_STUCK_HISTORY_FILE')
-      e[k] = v;
-  }
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  const e = envWithoutGit({
+    alsoDrop: ['OMCUSTOM_STUCK_HISTORY_FILE'],
+    dropPrefixes: ['BASH_FUNC_'],
+  });
   return {
     ...e,
     HOME: join(rt, 'home'),
