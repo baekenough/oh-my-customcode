@@ -1,322 +1,74 @@
 # Skills Reference
 
-Skills encapsulate knowledge and best practices that agents can use. oh-my-customcode includes 17 pre-built skills.
+Skills encapsulate knowledge and workflows that agents can use. oh-my-customcode includes 115 pre-built skills, one directory each under `.claude/skills/`.
+
+To add your own skill and invoke it, see [Adding Custom Skills](/guide/customization#adding-custom-skills) in the customization guide.
 
 ## Overview
 
-| Category | Count | Purpose |
-|----------|-------|---------|
-| Development | 8 | Language-specific best practices |
-| Backend | 3 | Framework-specific patterns |
-| Infrastructure | 2 | DevOps and deployment |
-| System | 2 | Core system utilities |
-| Orchestration | 2 | Workflow coordination |
-
-## Development Skills
-
-### go-best-practices
-
-**Category**: development
-
-Best practices for Go development including:
-
-- Effective Go patterns
-- Error handling
-- Concurrency patterns
-- Testing strategies
-- Code organization
-
-**Used by**: lang-golang-expert, be-go-backend-expert
-
-### python-best-practices
-
-**Category**: development
-
-Best practices for Python development including:
-
-- PEP 8 style guide
-- Type hints
-- Testing with pytest
-- Virtual environments
-- Package management
-
-**Used by**: lang-python-expert, be-fastapi-expert
-
-### typescript-best-practices
-
-**Category**: development
-
-Best practices for TypeScript development including:
-
-- Type system usage
-- Strict mode
-- Module patterns
-- Testing strategies
-- Build configuration
-
-**Used by**: lang-typescript-expert, be-nestjs-expert, be-express-expert
-
-### kotlin-best-practices
-
-**Category**: development
-
-Best practices for Kotlin development including:
-
-- Kotlin idioms
-- Null safety
-- Coroutines
-- Testing with JUnit
-- Gradle configuration
-
-**Used by**: lang-kotlin-expert, be-springboot-expert
-
-### rust-best-practices
-
-**Category**: development
-
-Best practices for Rust development including:
-
-- Ownership patterns
-- Error handling
-- Testing
-- Cargo usage
-- Memory safety
-
-**Used by**: lang-rust-expert
-
-### react-best-practices
-
-**Category**: development
-
-Best practices for React development including:
-
-- Component patterns
-- Hooks usage
-- State management
-- Performance optimization
-- Testing with Jest/RTL
-
-**Used by**: fe-vercel-agent
-
-### web-design-guidelines
-
-**Category**: development
-
-Web design principles including:
-
-- Responsive design
-- Accessibility (a11y)
-- CSS patterns
-- UI/UX principles
-- Performance
-
-**Used by**: fe-vercel-agent, fe-vuejs-agent, fe-svelte-agent
-
-### vercel-deploy
-
-**Category**: development
-
-Vercel deployment practices including:
-
-- Vercel configuration
-- Environment variables
-- Edge functions
-- Build optimization
-- Preview deployments
-
-**Used by**: fe-vercel-agent
-
-## Backend Skills
-
-### fastapi-best-practices
-
-**Category**: backend
-
-FastAPI patterns and practices including:
-
-- Dependency injection
-- Pydantic models
-- Async patterns
-- OpenAPI documentation
-- Testing
-
-**Used by**: be-fastapi-expert
-
-### springboot-best-practices
-
-**Category**: backend
-
-Spring Boot patterns and practices including:
-
-- Spring annotations
-- Configuration
-- Security
-- Testing
-- JPA/Hibernate
-
-**Used by**: be-springboot-expert
-
-### go-backend-best-practices
-
-**Category**: backend
-
-Go backend patterns including:
-
-- HTTP server patterns
-- Database access
-- Middleware
-- Configuration
-- Testing
-
-**Used by**: be-go-backend-expert
-
-## Infrastructure Skills
-
-### docker-best-practices
-
-**Category**: infrastructure
-
-Docker best practices including:
-
-- Dockerfile optimization
-- Multi-stage builds
-- Security scanning
-- Compose patterns
-- Layer caching
-
-**Used by**: infra-docker-expert
-
-### aws-best-practices
-
-**Category**: infrastructure
-
-AWS best practices including:
-
-- IAM policies
-- VPC design
-- Cost optimization
-- Security groups
-- CloudFormation/CDK
-
-**Used by**: infra-aws-expert
-
-## System Skills
-
-### memory-management
-
-**Category**: system
-
-Memory and context management including:
-
-- Session persistence
-- Context retrieval
-- Memory indexing
-- Query patterns
-- Cleanup strategies
-
-**Used by**: sys-memory-keeper
-
-### result-aggregation
-
-**Category**: system
-
-Result aggregation patterns including:
-
-- Parallel result collection
-- Error aggregation
-- Status summarization
-- Report generation
-
-**Used by**: secretary, planner
-
-## Orchestration Skills
-
-### pipeline-execution
-
-**Category**: orchestration
-
-Pipeline execution patterns including:
-
-- Step sequencing
-- Variable passing
-- Error handling
-- Progress tracking
-- Conditional execution
-
-**Used by**: planner, secretary
-
-### intent-detection
-
-**Category**: orchestration
-
-Intent detection patterns including:
-
-- Keyword matching
-- File pattern recognition
-- Action verb detection
-- Confidence scoring
-- Agent routing
-
-**Used by**: secretary
+| Category | Count | Skills |
+|----------|-------|--------|
+| Best Practices | 24 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, kotlin, pipeline-architecture-patterns, postgres, python, react, redis, rust, snowflake, spark, springboot, supabase-postgres, typescript (each as `<name>-best-practices`, except pipeline-architecture-patterns) |
+| Routing | 4 | secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing |
+| Workflow | 16 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate |
+| Development | 8 | dev-review, dev-refactor, analysis, create-agent, intent-detection, web-design-guidelines, omcustom-takeover, skill-extractor |
+| Operations | 25 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, help, lists, status, omcustom-web, homework, omcustom-feedback, omcustom-auto-improve, omcustom-improve-report, omcustom-loop, post-release-followup, professor-triage, release-plan, adaptive-harness, profile, agent-eval-framework, harness-eval, claude-code-bible, claude-native, vercel-deploy |
+| Quality & Guardrails | 11 | action-validator, ambiguity-gate, deep-verify, harness-synthesizer, model-escalation, multi-model-verification, pr-auto-improve, pre-generation-arch-check, sec-agentshield-wrapper, stuck-recovery, systematic-debugging |
+| Knowledge & Discovery | 9 | wiki, wiki-rag, crg-integration, semble-integration, playwright-compress, skills-sh-search, hada-scout, scout, instinct-extractor |
+| Product & Design | 5 | idea, grill-with-docs, product-strategy, design-shotgun, impeccable-design |
+| Package | 7 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration |
+| Optimization | 3 | optimize-analyze, optimize-bundle, optimize-report |
+| Security | 2 | adversarial-review, cve-triage |
+| Consensus | 1 | agora |
+
+The categories are a documentation grouping; the skill files carry no category field.
+
+## Scope
+
+Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 7 Package skills above are the ones with `scope: package`; they are not installed into projects that do not already have them.
+
+## Diagram skills (user-installed tools)
+
+`archify-integration` and `stack-diagram-integration` are thin wrappers (routing, install pin, version check, output location, upgrade procedure). The external tools they route to are installed by the user, never by oh-my-customcode (see "Install (user runs — never automated)" in each SKILL.md).
+
+| Skill | Use |
+|-------|-----|
+| `archify-integration` | Default tool for rendered diagrams (architecture, workflow, sequence, data-flow, ERD, state, timeline) as standalone interactive HTML |
+| `stack-diagram-integration` | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG) |
+
+Mermaid and PlantUML diagrams are written by the `arch-documenter` agent.
 
 ## Skill Structure
 
-Each skill follows this structure:
+Each skill is a directory with one required file:
 
 ```
-skills/{category}/{skill-name}/
-├── SKILL.md       # Instructions and patterns
-└── index.yaml     # Metadata and configuration
+.claude/skills/{skill-name}/
+└── SKILL.md       # YAML frontmatter + instructions
 ```
 
 ### SKILL.md Example
 
 ```markdown
+---
+name: my-skill
+description: One-line summary of what the skill does
+scope: core
+user-invocable: true
+---
+
 # My Skill
 
-> Brief description
+## When NOT to Use
 
-## Overview
-
-What this skill provides.
-
-## Instructions
-
-Detailed instructions for using this skill.
-
-## Best Practices
-
-- Practice 1
-- Practice 2
-
-## Anti-patterns
-
-- What to avoid
+...
 ```
 
-### index.yaml Example
-
-```yaml
-metadata:
-  name: my-skill
-  category: development
-  version: 1.0.0
-  description: Skill description
-
-applicable_to:
-  - agent-1
-  - agent-2
-```
+`name` is the invocation name: a skill whose `name:` is `omcustom:npm-publish` is invoked as `/omcustom:npm-publish`. Other frontmatter fields seen in the repository include `argument-hint` and `context: fork`.
 
 ## Using Skills
 
-Skills are automatically loaded when an agent that uses them is activated. Agents reference skills in their `index.yaml`:
-
-```yaml
-skills:
-  - category: development
-    name: go-best-practices
-```
+Skills with `user-invocable: true` are run as slash commands inside the Claude Code conversation. The routing skills and the best-practices skills declare `user-invocable: false`.
 
 ## Creating Custom Skills
 

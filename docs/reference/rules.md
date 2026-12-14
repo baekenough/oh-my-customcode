@@ -1,14 +1,16 @@
 # Rules Reference
 
-Rules define coding standards, workflow patterns, and agent behavior. oh-my-customcode includes 18 pre-built rules.
+Rules define coding standards, workflow patterns, and agent behavior. oh-my-customcode includes 23 pre-built rules (R000-R023, with no R014).
 
 ## Overview
 
 | Priority | Count | Purpose |
 |----------|-------|---------|
-| MUST | 12 | Required - never violate |
-| SHOULD | 5 | Recommended - strongly encouraged |
+| MUST | 14 | Required - never violate |
+| SHOULD | 8 | Recommended - strongly encouraged |
 | MAY | 1 | Optional - guidelines |
+
+Some rules carry a `paths:` frontmatter and load only when files matching those paths are read or written (for example R006, R017, R019, R022, R023); the others are always loaded.
 
 ## MUST Rules
 
@@ -20,9 +22,8 @@ MUST rules are required and should never be violated.
 
 Language and delegation policy:
 
-- User input in Korean
-- Output in Korean for user communication
-- Code and file contents in English
+- Korean for user communication
+- Code, file contents, and commits in English
 - Delegation model for file operations
 
 ### MUST-safety
@@ -34,18 +35,21 @@ Safety rules for agent operations:
 - No exposure of secrets/API keys
 - No system file modifications
 - No dangerous command execution
+- Explicit approval for destructive git commands
 - Required checks before destructive operations
 
 ### MUST-permissions
 
 **ID**: R002
 
-Permission rules for tool usage:
+Permission rules for tool usage (tiers):
 
-- Tier 1: Always allowed (Read, Glob, Grep)
-- Tier 2: Default allowed (Write, Edit)
-- Tier 3: Requires approval (Bash, WebFetch)
-- Tier 4: Explicit request only (Task)
+- Tier 1: Always allowed, read-only (Read, Glob, Grep, ToolSearch)
+- Tier 2: Default (Write, Edit, NotebookEdit)
+- Tier 3: Context-dependent (Agent, Skill, plan mode, and similar)
+- Tier 4: Approval on first use (Bash, WebFetch, WebSearch)
+- Tier 5: Conditional (Agent Teams tools, SendMessage)
+- Tier 6: MCP and extension tools
 
 ### MUST-agent-design
 
@@ -53,10 +57,10 @@ Permission rules for tool usage:
 
 Agent structure requirements:
 
-- Required files (AGENT.md, index.yaml)
-- Separation of concerns
-- Linking patterns
-- Naming conventions
+- One file per agent: `.claude/agents/{name}.md` (kebab-case)
+- Required frontmatter: `name`, `description`, `model`, `tools`
+- Separation of concerns (skills are reusable knowledge, agents are compiled from them)
+- Model specification tiers
 
 ### MUST-agent-identification
 
@@ -74,8 +78,8 @@ Agent identification in responses:
 
 Tool usage identification:
 
-- Every tool call must be prefixed with agent
-- Format: `[agent-name] -> Tool: <tool-name>`
+- Every tool call must be prefixed with agent and model
+- Format: `[agent-name][model] → Tool: <tool-name>`
 - Clear tracking of operations
 
 ### MUST-parallel-execution
@@ -85,7 +89,7 @@ Tool usage identification:
 Parallel execution requirements:
 
 - Independent tasks must run in parallel
-- Maximum 4 parallel instances
+- Default 4 parallel instances, hard cap 5
 - Large tasks must be decomposed
 
 ### MUST-orchestrator-coordination
@@ -94,8 +98,9 @@ Parallel execution requirements:
 
 Orchestrator coordination:
 
-- Multi-agent tasks require orchestrator
-- Orchestrators must not execute work directly
+- The main conversation is the only orchestrator
+- The orchestrator must not write or edit files directly; it delegates to subagents
+- Subagents do not spawn other subagents
 - Clear delegation patterns
 
 ### MUST-intent-transparency
@@ -116,6 +121,7 @@ Continuous improvement:
 
 - Update rules when violations occur
 - Learn from feedback
+- Retire stale clauses into HTML comments
 - Document changes
 
 ### MUST-sync-verification
@@ -124,8 +130,8 @@ Continuous improvement:
 
 Synchronization verification:
 
-- Verify component consistency
-- Check documentation sync
+- Full `mgr-sauron:watch` verification before committing agent, skill, or guide changes
+- Every `git push` needs a full verification pass on the committed tree right before it
 - Report discrepancies
 
 ### MUST-agent-teams
@@ -139,6 +145,26 @@ Agent Teams integration (conditional - when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAM
 - Decision matrix for Task tool vs Agent Teams
 - Team composition patterns
 - Graceful fallback to Task tool when disabled
+
+### MUST-completion-verification
+
+**ID**: R020
+
+Completion verification:
+
+- Verify the actual outcome before declaring a task done
+- Completion criteria per task type (release, implementation, documentation, git operations, and more)
+- Subagent reports are verified, not assumed
+
+### MUST-enforcement-policy
+
+**ID**: R021
+
+Enforcement policy:
+
+- Advisory-first model: most rules are prompt-based, not hard-blocked
+- Enforcement tiers from hard block to prompt-based guidance
+- Promotion to a hard block needs measured violations, user approval, and a rollback plan
 
 ## SHOULD Rules
 
@@ -199,6 +225,33 @@ Ecomode for efficiency:
 - Result compression
 - Activation conditions
 
+### SHOULD-ontology-rag-routing
+
+**ID**: R019
+
+Routing enrichment (the file name is kept from an earlier version; ontology-rag itself was removed in v2.0.24):
+
+- Routing skills look up `wiki/index.yaml` when routing confidence is below 90%
+- Advisory only; R015 thresholds and display do not change
+
+### SHOULD-wiki-sync
+
+**ID**: R022
+
+Wiki sync:
+
+- Update the matching `wiki/` pages when agents, skills, rules, or guides change
+- Architecture changes update `wiki/architecture/`
+
+### SHOULD-verification-ladder
+
+**ID**: R023
+
+Verification ladder:
+
+- Verify in cost order: deterministic checks, then a cheap LLM, then an expensive LLM, then a human
+- Proceed to the next tier only after the cheaper tier passes
+
 ## MAY Rules
 
 MAY rules are optional guidelines.
@@ -221,26 +274,15 @@ Rules follow this structure:
 ```markdown
 # [PRIORITY] Rule Name
 
-> **Priority**: MUST/SHOULD/MAY
-> **ID**: R0XX
+> **Priority**: MUST/SHOULD/MAY | **ID**: R0XX
 
-## Purpose
+## Core Rule
 
-Why this rule exists.
+What the rule requires.
 
-## Requirements
+## Details
 
-### 1. First Requirement
-
-Details and examples.
-
-### 2. Second Requirement
-
-Details and examples.
-
-## Examples
-
-Good and bad patterns.
+Subsections, tables, and examples.
 ```
 
 ## Rule Locations
@@ -261,12 +303,18 @@ Rules are stored in `.claude/rules/`:
 ├── MUST-continuous-improvement.md
 ├── MUST-sync-verification.md
 ├── MUST-agent-teams.md
+├── MUST-completion-verification.md
+├── MUST-enforcement-policy.md
 ├── SHOULD-interaction.md
 ├── SHOULD-error-handling.md
 ├── SHOULD-memory-integration.md
 ├── SHOULD-hud-statusline.md
 ├── SHOULD-ecomode.md
-└── MAY-optimization.md
+├── SHOULD-ontology-rag-routing.md
+├── SHOULD-wiki-sync.md
+├── SHOULD-verification-ladder.md
+├── MAY-optimization.md
+└── index.yaml
 ```
 
 ## Modifying Rules
@@ -283,8 +331,6 @@ code .claude/rules/SHOULD-my-rule.md
 
 ## Rule Enforcement
 
-- MUST rules are enforced by agents
-- SHOULD rules trigger warnings if violated
-- MAY rules are suggestions only
+Enforcement is advisory-first (R021): most rules are applied through prompts, a few are backed by hooks, and only a small number of hooks block a tool call.
 
 See [Customization](/guide/customization) for creating your own rules.
