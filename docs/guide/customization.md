@@ -4,72 +4,47 @@ oh-my-customcode is designed for full customization. You can create, modify, and
 
 ## Creating Custom Agents
 
-### Using the Creator Agent
+### Using the Creator Skill
 
-The easiest way to create a new agent is using the built-in creator:
+The easiest way to create a new agent is the built-in skill, run inside the Claude Code conversation:
 
-```bash
-creator:agent my-custom-agent --type sw-engineer
+```
+/omcustom:create-agent my-custom-agent
 ```
 
 ### Manual Creation
 
-Create a new directory in `agents/{category}/{agent-name}/`:
-
-```
-agents/sw-engineer/my-custom-agent/
-├── AGENT.md       # Agent definition (required)
-├── index.yaml     # Metadata (required)
-└── refs/          # Symlinks to skills/guides (optional)
-```
-
-### AGENT.md Structure
+An agent is a single file, `.claude/agents/{agent-name}.md` (kebab-case), with YAML frontmatter followed by the agent's instructions:
 
 ```markdown
-# My Custom Agent
+---
+name: my-custom-agent
+description: Short description of when to use this agent
+model: sonnet
+skills:
+  - my-skill
+tools:
+  - Read
+  - Write
+  - Edit
+  - Grep
+  - Glob
+---
 
-> Expert in specific domain
-
-## Role
-
-Describe what this agent does and its expertise.
+You are an expert in a specific domain.
 
 ## Capabilities
 
 - Capability 1
 - Capability 2
-- Capability 3
-
-## Skills
-
-References skills this agent uses:
-
-- development/my-skill
 
 ## Workflow
 
 1. Step 1
 2. Step 2
-3. Step 3
 ```
 
-### index.yaml Structure
-
-```yaml
-metadata:
-  name: my-custom-agent
-  type: sw-engineer
-  version: 1.0.0
-  description: Short description
-
-skills:
-  - category: development
-    name: my-skill
-
-triggers:
-  keywords: [mytech, myconcept]
-  file_patterns: ["*.myext"]
-```
+`name`, `description`, `model`, and `tools` are the required frontmatter fields (R006). Other fields used by the bundled agents include `skills`, `memory`, `effort`, `limitations`, `disallowedTools`, and `permissionMode`. See `.claude/agents/arch-documenter.md` and `.claude/agents/lang-golang-expert.md` for complete examples.
 
 ## Modifying Rules
 
@@ -97,48 +72,28 @@ Create a new file with the appropriate prefix:
 ```markdown
 # [MUST] My Custom Rule
 
-> **Priority**: MUST - Never violate
-> **ID**: R100
+> **Priority**: MUST | **ID**: R100
 
-## Purpose
+## Core Rule
 
-Describe why this rule exists.
-
-## Requirements
-
-### 1. First Requirement
-
-```
-Details about the requirement
+State what the rule requires and why it exists.
 ```
 
-### 2. Second Requirement
-
-```
-Details about the requirement
-```
-```
+Use an ID that does not collide with the bundled rules (R000-R023).
 
 ## Adding Custom Skills
 
-Skills are stored in `skills/{category}/{skill-name}/`:
-
-```
-skills/development/my-skill/
-├── SKILL.md       # Skill instructions (required)
-└── index.yaml     # Metadata (required)
-```
-
-### SKILL.md Structure
+A skill is a directory with a `SKILL.md` file: `.claude/skills/{skill-name}/SKILL.md`.
 
 ```markdown
+---
+name: my-skill
+description: One-line summary of what the skill does
+scope: core
+user-invocable: true
+---
+
 # My Custom Skill
-
-> Skill for doing specific things
-
-## Overview
-
-What this skill provides.
 
 ## Instructions
 
@@ -149,89 +104,32 @@ Details and examples.
 ### Step 2: Do That
 
 More details and examples.
-
-## Best Practices
-
-- Practice 1
-- Practice 2
-- Practice 3
-
-## Anti-patterns
-
-- What NOT to do
-- Common mistakes
 ```
 
-### index.yaml Structure
-
-```yaml
-metadata:
-  name: my-skill
-  category: development
-  version: 1.0.0
-  description: Skill description
-
-applicable_to:
-  - my-custom-agent
-  - another-agent
-```
+`name` is the invocation name (a skill named `omcustom:npm-publish` is invoked as `/omcustom:npm-publish`). A skill with `user-invocable: true` can be run as a slash command. See [Skills Reference](/reference/skills).
 
 ## Customizing Workflows
 
-### Pipeline Definitions
+The `/pipeline` skill runs YAML-defined pipelines by name. Bundled pipeline definitions live in `.claude/skills/pipeline/workflows/`:
 
-Pipelines define sequential workflows. Create in `pipelines/`:
-
-```yaml
-# pipelines/my-workflow.yaml
-name: my-workflow
-description: Custom workflow for my project
-
-inputs:
-  - name: target_file
-    required: true
-
-steps:
-  - id: analyze
-    agent: golang-expert
-    action: analyze
-    input: { file: "${target_file}" }
-    output: analysis
-
-  - id: review
-    agent: qa-lead
-    action: review
-    input: { data: "${analysis}" }
-    output: report
+```
+/pipeline auto-dev          # Run the auto-dev pipeline
+/pipeline                   # List available pipelines
+/pipeline resume            # Resume a halted pipeline
 ```
 
-### Running Pipelines
-
-```bash
-pipeline:run my-workflow --input target_file=src/main.go
-```
+Use `.claude/skills/pipeline/workflows/auto-dev.yaml` as the reference for the file format.
 
 ## Linking Skills to Agents
 
-### Using Symlinks
-
-Create symlinks in the agent's `refs/` directory:
-
-```bash
-cd agents/sw-engineer/my-agent/refs
-ln -s ../../../../skills/development/my-skill my-skill
-```
-
-### Using index.yaml
-
-Reference skills in the agent's `index.yaml`:
+List the skills an agent uses in its frontmatter `skills:` field:
 
 ```yaml
 skills:
-  - category: development
-    name: my-skill
-    path: ../../../../skills/development/my-skill
+  - go-best-practices
 ```
+
+Agents reference skills and guides instead of embedding them (R006).
 
 ## Customizing CLAUDE.md
 
@@ -251,7 +149,7 @@ Be careful when editing CLAUDE.md. Breaking changes may affect agent behavior.
 ### Agent Design
 
 1. **Single Responsibility** - Each agent should have one clear purpose
-2. **Clear Triggers** - Define keywords and file patterns for intent detection
+2. **Clear Description** - Say when the agent should be used so routing can pick it
 3. **Skill References** - Link to skills instead of duplicating instructions
 
 ### Rule Design
@@ -264,20 +162,16 @@ Be careful when editing CLAUDE.md. Breaking changes may affect agent behavior.
 
 1. **Reusable** - Skills should apply to multiple agents
 2. **Complete** - Include all necessary instructions
-3. **Versioned** - Track changes with version numbers
+3. **Scoped** - Set `scope` in the frontmatter (`core`, `harness`, or `package`)
 
 ## Preserving Customizations
 
-When running `omcustom update`, your customizations are preserved by default:
+When running `omcustom update`, paths listed in `preserveFiles` in `.omcustomrc.json` and the customization manifest's preserve rules are kept. See [CLI Commands](/guide/commands) for the retired-file handling.
 
-- Custom agents in new directories are kept
-- Modified files are not overwritten
-- New templates are added alongside existing ones
-
-To force overwrite everything:
+To bypass the preservation logic and overwrite everything:
 
 ```bash
-omcustom update --force
+omcustom update --force-overwrite-all
 ```
 
 ::: tip

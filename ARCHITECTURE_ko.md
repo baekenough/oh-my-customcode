@@ -17,7 +17,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 3. **결정론적 재현**: 동일한 사양 입력은 동일한 에이전트 행동을 재현합니다 -- 프로젝트 간, 세션 간 일관성을 보장합니다.
 
 <p align="center">
-  <img src="assets/diagrams/05-compilation-metaphor.png" alt="Compilation Metaphor" width="800" />
+  <img src="assets/diagrams/05-compilation-metaphor.svg" alt="Compilation Metaphor" width="800" />
 </p>
 
 ---
@@ -25,10 +25,10 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 ## 2. 고수준 아키텍처
 
 <p align="center">
-  <img src="assets/diagrams/01-system-architecture.png" alt="System Architecture" width="800" />
+  <img src="assets/diagrams/01-system-architecture.svg" alt="System Architecture" width="800" />
 </p>
 
-다이어그램 01, 03, 04, 07의 SVG 원본은 `assets/diagrams/src/`에 있으며, 해당 PNG는 이 원본으로 렌더링됩니다.
+다이어그램 01과 05는 SVG(`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`)로 참조하며, 해당 PNG 버전은 저장소에 그대로 남아 있습니다. 다이어그램 01, 03, 04, 07의 SVG 원본은 `assets/diagrams/src/`에 있으며, 03, 04, 07의 PNG는 이 원본으로 렌더링됩니다.
 
 ---
 
@@ -49,7 +49,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | R008 | MUST | 도구 식별 | 모든 도구 호출에 에이전트+모델 접두사 포함 |
 | R009 | MUST | 병렬 실행 | 독립 작업 2개 이상은 반드시 병렬 실행 |
 | R010 | MUST | 오케스트레이터 조율 | 오케스트레이터는 절대 파일을 직접 작성하지 않음 |
-| R011 | SHOULD | 메모리 통합 | 네이티브 자동 메모리 + MCP 보조 |
+| R011 | SHOULD | 메모리 통합 | 네이티브 자동 메모리 전용(#1253), 세션 종료 저장, attention-weight 티어링 |
 | R012 | SHOULD | HUD 상태줄 | 실시간 세션 상태 표시 |
 | R013 | SHOULD | Ecomode | 작업 유형별 컨텍스트 예산 임계값 |
 | R015 | MUST | 의도 투명성 | 라우팅 실행 전 reasoning 표시 |
@@ -134,19 +134,23 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 | 커뮤니케이션 | slack-cli |
 | 토큰 최적화 | cc-token-saver |
 | 웹 스크래핑 | web-scraping |
+| 워크플로 / 하네스 | deep-plan, professor-triage, multi-agent-debate-patterns, multi-provider-exec, compound-ai-workflow, middleware-patterns, harness-engineering, agent-eval, git-safety |
+
+표는 카테고리별로 일부 가이드만 나열하며, `guides/`에는 디렉토리 56개가 있습니다(실측값입니다).
 
 ### 3.5 훅 시스템
 
 훅 시스템은 모든 에이전트 작업에 횡단 관심사(cross-cutting concerns)를 제공합니다. 훅은 설계상 어드바이저리 우선(R021)입니다: 대부분의 PostToolUse/PreToolUse 훅은 경고하거나 상태를 기록할 뿐 차단하지 않으며, 소수(stage-blocker, rule-deletion-guard)만 `exit 2`로 하드 블록합니다. dev 서버 tmux 훅은 어드바이저리 전용입니다(항상 exit 0).
 
-**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 42개, 훅 matcher 58개.
+**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 44개, 훅 matcher 60개.
 
-**앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)와 `omcustom init --backup`이 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
+**앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)가 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
 
 | 이벤트 | 스크립트 / 핸들러 | 목적 |
 |--------|------------------|------|
 | SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인 및 안내; codex CLI + Agent Teams 가용성 감지; 오래된 TODO 스캔; 프로젝트 프로파일 스탈 여부 확인; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); node_modules가 없는 공유 플러그인 캐시 감지; 압축 재진입 시 CLAUDE.md 재주입 |
 | PreToolUse (Write/Edit) | stage-blocker.sh | implement 단계 외 쓰기 차단 |
+| PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact 카운터: 어드바이저리(exit 0), 논리적 간격마다 수동 compaction 알림을 stdout JSON 한 줄(`hookSpecificOutput.additionalContext`)로 모델에 전달하며 stdin 패스스루와 stderr 알림은 없음(#2053) |
 | PreToolUse (Bash dev server) | 인라인 스크립트 | 어드바이저리(항상 exit 0): tmux/백그라운드 밖에서 포그라운드 dev 서버 시작 시 additionalContext 전달 |
 | PreToolUse (Bash) | bash-cd-advisor.sh | 어드바이저리(차단 없음): Bash 명령에 최상위 지속 `cd`가 있으면 additionalContext 전달 |
 | PreToolUse (Edit) | content-hash-validator.sh | 콘텐츠 해시 기반 스탈 편집 경고 (어드바이저리, additionalContext로 전달) |
@@ -222,7 +226,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 ### 4.5 Wiki-RAG Enrichment (R019)
 
-정적 라우팅 신뢰도가 90% 미만이면 라우팅 스킬이 `wiki/index.yaml`에서 관련 에이전트/스킬/가이드 페이지를 조회하고, 그 결과를 스폰되는 에이전트의 프롬프트에 보조 라우팅 컨텍스트로 주입합니다. Enrichment는 advisory 전용입니다: `wiki/index.yaml`이 없거나 조회가 실패하거나 결과가 비어 있으면 무음 스킵하고 라우팅은 그대로 진행됩니다.
+정적 라우팅 신뢰도가 90% 미만이면 라우팅 스킬이 `wiki/index.yaml`에서 관련 에이전트/스킬/가이드 페이지를 조회하고, 그 결과를 스폰되는 에이전트의 프롬프트에 보조 라우팅 컨텍스트로 주입합니다. Enrichment는 advisory 전용입니다: `wiki/index.yaml`이 없거나 조회가 실패하거나 결과가 비어 있으면 무음 스킵하고 라우팅은 그대로 진행됩니다. R019는 Wiki-RAG 전용이며, 이전의 ontology-rag 계층은 v2.0.24에서 제거되었습니다. 추적되는 위키는 278페이지입니다(`git ls-files 'wiki/*.md' 'wiki/**/*.md' | wc -l`로 실측했습니다).
 
 ---
 
@@ -230,7 +234,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 ### 5.1 병렬 실행 (R009)
 
-독립적인 작업이 2개 이상이면 반드시 병렬 실행합니다 (최대 4개 동시). 병렬 가능한 작업을 순차 실행하는 것은 규칙 위반입니다.
+독립적인 작업이 2개 이상이면 반드시 병렬 실행합니다 (기본 4개 동시, 상한 5개). 병렬 가능한 작업을 순차 실행하는 것은 규칙 위반입니다.
 
 ```
 Agent(task-1):sonnet   ┐
@@ -356,7 +360,7 @@ MEMORY.md는 선택적 `## Behaviors` 섹션을 지원하여 사용자 상호작
 
 ### 6.4 MCP 메모리 (보조) — Superseded
 
-> **현재 소스와 상충함 (R011, `.claude/rules/SHOULD-memory-integration.md`)**: #1253(v0.157.0) 기준으로 이 프로젝트는 **네이티브 자동 메모리만** 사용합니다. claude-mem과 agentmemory MCP 백엔드는 **영구 제거**되었습니다 — `memory-recall`, `memory-save`, `memory-management` 스킬이 삭제되었고, `.mcp.json`은 더 이상 두 서버 중 어느 것도 등록하지 않습니다. R011은 명시적으로 규정합니다: *"claude-mem and agentmemory MCP are NOT used in this project."* 아래의 `memory-mcp-server` 패키지 및 메모리 어댑터 서술은 그 제거 이전 시점의 서술이며, 역사적 기록으로만 유지됩니다 — 이 절을 현행 가이드로 취급하지 마십시오. 현행 유일한 메모리 메커니즘은 §6.1(네이티브 자동 메모리)을 참조하십시오.
+> **현재 소스와 상충함 (R011, `.claude/rules/SHOULD-memory-integration.md`)**: #1253(v0.157.0) 기준으로 이 프로젝트는 **네이티브 자동 메모리만** 사용합니다. claude-mem과 agentmemory MCP 백엔드는 **영구 제거**되었습니다 — `memory-recall`, `memory-save`, `memory-management` 스킬이 삭제되었고, 추적되는 `.mcp.json`은 서버 `eraser` 하나만 등록하며 두 서버는 등록하지 않습니다. R011은 명시적으로 규정합니다: *"claude-mem and agentmemory MCP are NOT used in this project."* 아래의 `memory-mcp-server` 패키지 및 메모리 어댑터 서술은 그 제거 이전 시점의 서술이며, 역사적 기록으로만 유지됩니다 — 이 절을 현행 가이드로 취급하지 마십시오. 현행 유일한 메모리 메커니즘은 §6.1(네이티브 자동 메모리)을 참조하십시오.
 
 MCP 도구는 오케스트레이터 스코프이며, 서브에이전트는 접근할 수 없습니다.
 
@@ -364,7 +368,7 @@ MCP 도구는 오케스트레이터 스코프이며, 서브에이전트는 접�
 |--------|------|-----------|
 | memory-mcp-server | `memory.query`, `memory.get`, `memory.list_sources`, `memory.stats` (4개 MCP 도구) | 어댑터 전반의 통합 메모리 액세스 (v0.123.0+; #1253 이전) |
 
-`packages/memory-mcp-server/`는 메모리 통합 계층(native, episodic-memory 등의 어댑터) 위에 통합 MCP 인터페이스를 제공**했습니다**. 오케스트레이터에서의 접근을 위해 `.mcp.json`으로 등록했습니다.
+`packages/memory-mcp-server/`는 현재도 저장소에 추적되며 메모리 통합 계층 위에 통합 MCP 인터페이스를 제공하지만, `.mcp.json`에는 등록되어 있지 않습니다(`eraser`만 등록되어 있습니다).
 
 ### 6.5 세션 종료 흐름
 
@@ -408,7 +412,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 
 ### 7.3 감사 로그
 
-`audit-log.sh` 훅이 모든 도구 호출을 세션별 감사 로그에 기록합니다. `secret-filter.sh`는 Write/Edit 작업에서 시크릿 패턴을 탐지하여 유출을 방지합니다.
+`audit-log.sh` 훅이 상태 변경 도구 호출(Edit, Write, Bash, Agent)을 추가 전용 감사 로그(`/tmp/.claude-audit-$PPID.jsonl`)에 기록합니다. `secret-filter.sh`는 Bash/Read 출력에서 시크릿 패턴을 탐지하며 어드바이저리 경고만 출력합니다(차단하지 않습니다).
 
 ---
 
@@ -473,9 +477,11 @@ npm 배포는 CI/CD 파이프라인의 `release/*` 브랜치에서만 트리거�
 
 ### 9.2 템플릿 시스템
 
-`templates/`는 `omcustom`이 모든 프로젝트에 에이전트 시스템을 스캐폴딩할 수 있도록 `.claude/`를 미러링합니다. `manifest.json`은 에이전트, 스킬, 훅, 컨텍스트, 가이드의 카운트를 선언하며, CI가 이 카운트가 파일시스템과 일치하는지 강제합니다.
+`templates/`는 `omcustom`이 모든 프로젝트에 에이전트 시스템을 스캐폴딩할 수 있도록 `.claude/`를 미러링합니다. `manifest.json`은 에이전트, 스킬, 훅, 컨텍스트, 가이드의 카운트를 선언하며, CI가 이 카운트가 파일시스템과 일치하는지 강제합니다. `templates/.claude/contexts/`에는 컨텍스트 `.md` 파일 6개가 포함됩니다.
 
 ### 9.3 패키지
+
+git에 추적되는 워크스페이스 패키지는 `eval-core`, `memory-mcp-server`, `serve` 3개입니다. (`packages/eval-web` 등의 디렉토리는 로컬 체크아웃에 있을 수 있으나 추적되는 파일이 없습니다.)
 
 `packages/eval-core/`는 v0.38.0에서 추가된 독립형 SQLite 기반 평가 패키지입니다. 메인 하네스 런타임 외부에서 에이전트 성능을 측정하기 위한 세션/턴/결과 수집 기능을 제공합니다.
 
@@ -486,18 +492,20 @@ packages/eval-core/
   src/query/    — 집계 및 리포팅 쿼리
 ```
 
-`packages/memory-mcp-server/`는 v0.123.0에서 추가된 내장 메모리 MCP 서버입니다. 4개의 MCP 도구(`memory.query`, `memory.get`, `memory.list_sources`, `memory.stats`)를 통해 여러 메모리 백엔드를 통합 인터페이스로 노출합니다.
+`packages/memory-mcp-server/`는 v0.123.0에서 추가된 독립형 MCP 서버로, eval-core의 `MemoryService`를 감쌉니다. 4개의 MCP 도구(`memory.query`, `memory.get`, `memory.list_sources`, `memory.stats`)를 노출합니다.
 
 ```
 packages/memory-mcp-server/
-  src/tools/    — 4개 MCP 도구 구현
-  src/adapters/ — 네이티브 메모리 어댑터
-  src/service/  — 집계 + 중복 제거 계층
+  src/index.ts   — 패키지 진입점
+  src/server.ts  — MCP 서버 (도구 스키마 + 요청 핸들러)
+  src/tools.ts   — 4개 도구 핸들러
 ```
 
 ### 9.3a Skill Profiles
 
-v0.123.0에서 추가된 스킬 프로필 시스템입니다. `/profile` 커맨드로 세션 시작 시 사전 정의된 스킬 세트를 로드합니다. 4개의 기본 프로필이 제공됩니다: `default`, `research`, `engineering`, `review`.
+`/profile` 스킬(`omcustom` CLI 하위 커맨드가 아닙니다)은 사전 정의된 플러그인 세트를 로드하여 스폰당 스킬 열거 오버헤드를 줄입니다. `.claude/profiles/`에 추적되는 프로필은 4개입니다: `web-app`(웹 애플리케이션 개발), `data-eng`(데이터 엔지니어링 세션), `harness-dev`(oh-my-customcode 하네스 개발), `minimal`(저오버헤드 세션용 최소 플러그인 세트).
+
+사용법: `/profile list`, `/profile current`, `/profile load <name>`, `/profile reset`. 프로필을 로드하면 `~/.claude/settings.json`의 `enabledPlugins`를 수정하고 마커 `.claude/profiles/.active`를 기록하며, 적용하려면 세션 재시작이 필요합니다.
 
 ### 9.4 Init 위자드
 
@@ -518,13 +526,13 @@ v0.123.0에서 추가된 스킬 프로필 시스템입니다. `/profile` 커맨�
 
 ## 10. 컨텍스트 예산
 
-| 항목 | 대략적 크기 |
-|------|------------|
-| CLAUDE.md | ~5K 토큰 |
-| 규칙 (23개 파일) | ~29K 토큰 |
-| 세션당 필수 로드 합계 | ~33K 토큰 |
+| 항목 | 수량 |
+|------|------|
+| 규칙 (23개 파일) | 총 23개 (MUST 14 / SHOULD 8 / MAY 1) |
+| 세션 시작 시 상시 로드 | 15개 (R000–R005, R007–R011, R013, R015, R020, R021) |
+| 조건부 (`paths:` frontmatter, 일치하는 파일을 읽거나 쓸 때 로드) | 8개 (R006, R012, R016, R017, R018, R019, R022, R023) |
 
-스킬과 가이드는 호출될 때만 온디맨드로 로드됩니다 -- 사전 로드하지 않습니다.
+이전의 파일별 토큰 추정치(CLAUDE.md 약 5K, 규칙 약 29K)는 다시 측정하지 않았으므로 삭제했습니다. 스킬과 가이드는 호출될 때만 온디맨드로 로드됩니다 -- 사전 로드하지 않습니다.
 
 **Ecomode (R013)** 는 작업 유형과 컨텍스트 사용량에 따라 자동으로 활성화됩니다:
 
@@ -615,7 +623,7 @@ v0.123.0에서 추가된 스킬 프로필 시스템입니다. `/profile` 커맨�
 
 Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버전-노트 커버리지는 이제 v2.1.276까지 확장됨 — `.claude/rules/*.md`의 인라인 `> **v2.1.NNN+**:` 노트 참조; 보존 기준선 미만의 구노트는 R016 Rule Clause Retirement에 따라 HTML 주석으로 은퇴됨).
 
-측정된 현행 기준선 사실 (v1.1.74 / CC v2.1.277 기준):
+현행 기준선 사실 (v1.1.74 / CC v2.1.277 기준으로 측정했으며, 설치된 Claude Code CLI는 현재 2.1.346이고 아래 행은 이 버전으로 다시 측정하지 않았습니다):
 
 | 사실 | 상세 |
 |------|------|
@@ -656,6 +664,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 
 | 버전 | 주요 변경 사항 |
 |------|--------------|
+| v2.0.24–36 | v2.0.24: ontology-rag 제거 (R019 = Wiki-RAG 전용); v2.0.26: 기본 에이전트에 `maxTurns` 미설정 (R006); v2.0.32: push 게이트를 경로 무관으로 변경 — 모든 push는 깨끗한 커밋 트리에서 실행한 전체 `mgr-sauron:watch` PASS가 필요 (R017); v2.0.36: StrategicCompact 어드바이저리를 PreToolUse `additionalContext`로 전달 (#2053) |
 | v1.1.64–74 | `/fsd` 8회 반복 자율 실행(세션 151): R010 "출처 인용 및 인접성 점검" 위임 규율, R017 묶음 버전-노트 (NNN) 문장 태그, R023 래퍼 스크립트 양성/음성 픽스처 짝, 훅 후속 수정(#1649 edit_hash 정규화, #1687 advisor 미접두 도구명), fsd 사전선언 아티팩트 카운트 수렴 게이트, CC v2.1.275/276 규칙 노트(#1693/#1694), R016/R020/R023 소비자-경로 열거 + 키/해시 설계 픽스처(#1691/#1696) |
 | v1.1.61–63 | R007/R008 "announce text-block 부재" 근본원인 확정 — 도구 호출 전 산문이 `narration` 블록(text와 상호 배타)으로 직렬화될 수 있어 헤더/접두사 마커가 어디에도 남지 않음; R008이 이제 헤더/접두사를 text 블록에 요구. 훅 40개 전수 감사에서 선재 결함 발견(`secret-filter.sh`가 존재하지 않는 `tool_output`을 읽음 — 시크릿 미스캔). R011 `[hypothesis:]` 메모리 태그; R020 "통계적 상관 ≠ 코드 인과" |
 | v1.1.58–60 | CC v2.1.257+부터 프로젝트 스코프 `permissions.defaultMode: bypassPermissions` 무시(user/managed 스코프 또는 `--permission-mode` 플래그 필요) 실측 — R010/R002 갱신; `stuck-detector.sh` 재수정 |
@@ -678,7 +687,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 | v0.130.0–v0.138.0 | CHANGELOG 역사적 백필(v0.36.0–v0.127.0); `/goal` 씬-래퍼 스킬; `/pipeline auto-dev` G3–G7 하드닝(closed-milestone 사전 점검, 라벨 표준화); `destructive-git-guard.sh` + `guides/git-safety/README.md`(#1146); R021 "Conversation Block" enforcement tier(`continueOnBlock`, CC v2.1.139+) |
 | v0.125.0–v0.129.0 | Memory MCP 서버 기반 작업; `permissions.defaultMode` 설계; R007/R008 multi-turn 자가점검 + hard-enforcement 후보 플래깅 |
 | v0.124.0 | R009/R018 단일 에이전트 거대 프롬프트 안티패턴 명문화; arch-documenter Input Constraints 3단계 임계치 (<5000 / 5000-8000 / >8000 토큰) |
-| v0.123.0 | memory MCP 서버 (4 MCP 도구: save/recall/list/delete) + skill profile loader (/profile, 4 기본 프로필) |
+| v0.123.0 | memory MCP 서버 (4 MCP 도구: memory.query/get/list_sources/stats) + skill profile loader (/profile) |
 | v0.122.0 | 메모리 영속성 서비스; MemoryRecord 영속화 계층 |
 | v0.121.0 | 메모리 집계 + 중복 제거 계층; 다중 어댑터 통합 |
 | v0.120.0 | 메모리 통합 어댑터 (네이티브 메모리 어댑터 계층); MemoryRecord TypeScript 인터페이스 |

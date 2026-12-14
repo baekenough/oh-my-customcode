@@ -69,13 +69,7 @@ omcustom init --lang ko
 
 ## Backup Existing Installation
 
-If you already have an agent system and want to preserve it:
-
-```bash
-omcustom init --backup
-```
-
-This creates a backup of your existing `.claude` directory before initializing.
+If a `.claude` installation already exists, `omcustom init` backs it up before installing. There is no separate `init` backup option; `--backup` belongs to `omcustom update`.
 
 ## Verify Installation
 

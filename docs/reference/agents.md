@@ -313,6 +313,8 @@ Each agent follows this structure:
 .claude/agents/{agent-name}.md   # single file: YAML frontmatter + role/workflow body
 ```
 
+Frontmatter declares `name`, `description`, `model`, and `tools` (R006), plus optional fields such as `skills`, `memory`, `effort`, and `limitations`.
+
 Skills live in `.claude/skills/{name}/SKILL.md` and guides in `guides/`; agents reference them rather than embedding them (R006).
 
 ## Using Agents

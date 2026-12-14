@@ -15,10 +15,10 @@ Distributed as `oh-my-customcode` on npm, CLI: `omcustom`. Current version: see 
 ## 2. High-Level Architecture
 
 <p align="center">
-  <img src="assets/diagrams/01-system-architecture.png" alt="System Architecture" width="800" />
+  <img src="assets/diagrams/01-system-architecture.svg" alt="System Architecture" width="800" />
 </p>
 
-The SVG sources of diagrams 01, 03, 04 and 07 are in `assets/diagrams/src/`, and those PNGs are rendered from them.
+Diagrams 01 and 05 are referenced as SVG (`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`); their PNG versions remain in the repository. The SVG sources of diagrams 01, 03, 04 and 07 are in `assets/diagrams/src/`, and the PNGs of 03, 04 and 07 are rendered from them.
 
 ### 2.1 Compilation Metaphor
 
@@ -37,7 +37,7 @@ oh-my-customcode treats agent harness authoring as a compilation problem. Skills
 The takeover pattern — reverse-compiling an existing codebase into structured specs that can then drive agent creation — is a core capability for onboarding new projects.
 
 <p align="center">
-  <img src="assets/diagrams/05-compilation-metaphor.png" alt="Compilation Metaphor" width="800" />
+  <img src="assets/diagrams/05-compilation-metaphor.svg" alt="Compilation Metaphor" width="800" />
 </p>
 
 ---
@@ -59,7 +59,7 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 | R008 | MUST | Tool Identification | Every tool call includes agent+model prefix |
 | R009 | MUST | Parallel Execution | 2+ independent tasks MUST run in parallel |
 | R010 | MUST | Orchestrator Coordination | Orchestrator never writes files directly |
-| R011 | SHOULD | Memory Integration | Native auto-memory + MCP supplementary, temporal decay |
+| R011 | SHOULD | Memory Integration | Native auto-memory only (#1253), session-end save, attention-weight tiering |
 | R012 | SHOULD | HUD Statusline | Real-time session status display |
 | R013 | SHOULD | Ecomode | Task-type-aware context budget thresholds |
 | R015 | MUST | Intent Transparency | Display routing reasoning before execution |
@@ -146,6 +146,9 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 | Communication | slack-cli |
 | Token Optimization | cc-token-saver |
 | Web Scraping | web-scraping |
+| Workflow / Harness | deep-plan, professor-triage, multi-agent-debate-patterns, multi-provider-exec, compound-ai-workflow, middleware-patterns, harness-engineering, agent-eval, git-safety |
+
+The table lists selected guides by category; `guides/` holds 56 directories (measured).
 
 ### 3.5 Hook System
 
@@ -153,7 +156,7 @@ The hook system provides cross-cutting concerns across all agent operations. Hoo
 
 **Source → build artifact**: `.claude/hooks/hooks.json` is a **source file** — Claude Code does not load it directly. The actual load path is the `hooks` block inside `.claude/settings.json` (+ `.claude/settings.local.json`, + `templates/` mirrors), compiled from `hooks.json` by `src/core/hooks-settings.ts` and merged in during `omcustom init` via `installer.ts`. Editing `hooks.json` alone does not change runtime behavior until the settings files are regenerated — this source/build split was discovered and fixed in v1.1.53 after `hooks.json` had silently gone unloaded for prior releases. Measured (verify-template-sync output): 44 hook scripts, 60 hook matchers.
 
-**Anchored command form and sync**: Hook commands use `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` because hooks run in the session cwd (measured with a `claude -p` probe on CC 2.1.288), so a cwd-relative path breaks when the cwd is not the project root. Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and `:-.` keeps the old behavior if it is unset. Flow: `.claude/hooks/hooks.json` (source of truth) → generated `.claude/settings.json` (+ `templates/`) via `bun run sync:hooks` (`scripts/sync-hooks-settings.ts`, logic in `src/core/hooks-settings-sync.ts`); `bun run build` ends with this step, and `tests/unit/core/hooks-wiring.test.ts` guards against drift. In installed projects, `omcustom update` (full update or hooks component) and `omcustom init --backup` rewrite old relative hook commands in `.claude/settings.local.json` (`src/core/hook-command-migration.ts`); the migration is rewrite-only and leaves custom hooks untouched. Accepted behavior change: subagents spawned with `isolation: worktree` run the main checkout's hook scripts (`CLAUDE_PROJECT_DIR` = main checkout, cwd = worktree).
+**Anchored command form and sync**: Hook commands use `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` because hooks run in the session cwd (measured with a `claude -p` probe on CC 2.1.288), so a cwd-relative path breaks when the cwd is not the project root. Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and `:-.` keeps the old behavior if it is unset. Flow: `.claude/hooks/hooks.json` (source of truth) → generated `.claude/settings.json` (+ `templates/`) via `bun run sync:hooks` (`scripts/sync-hooks-settings.ts`, logic in `src/core/hooks-settings-sync.ts`); `bun run build` ends with this step, and `tests/unit/core/hooks-wiring.test.ts` guards against drift. In installed projects, `omcustom update` (full update or hooks component) rewrites old relative hook commands in `.claude/settings.local.json` (`src/core/hook-command-migration.ts`); the migration is rewrite-only and leaves custom hooks untouched. Accepted behavior change: subagents spawned with `isolation: worktree` run the main checkout's hook scripts (`CLAUDE_PROJECT_DIR` = main checkout, cwd = worktree).
 
 | Event | Scripts / Handlers | Purpose |
 |-------|--------------------|---------|
@@ -210,7 +213,7 @@ The main conversation is the **sole orchestrator**. It coordinates via routing s
 
 ### 4.3 Wiki-RAG Enrichment (R019)
 
-When static routing confidence is below 90%, the routing skill looks up `wiki/index.yaml` for relevant agent/skill/guide pages and injects the findings into the spawned agent's prompt as supplementary routing context. Enrichment is advisory only: if `wiki/index.yaml` is missing or the lookup fails or returns nothing, it is skipped silently and routing proceeds unchanged.
+When static routing confidence is below 90%, the routing skill looks up `wiki/index.yaml` for relevant agent/skill/guide pages and injects the findings into the spawned agent's prompt as supplementary routing context. Enrichment is advisory only: if `wiki/index.yaml` is missing or the lookup fails or returns nothing, it is skipped silently and routing proceeds unchanged. R019 is Wiki-RAG only: the former ontology-rag layer was removed in v2.0.24. The tracked wiki holds 278 pages (measured with `git ls-files 'wiki/*.md' 'wiki/**/*.md' | wc -l`).
 
 ### 4.4 Dynamic Agent Creation
 
@@ -258,7 +261,7 @@ Complex tasks declare a **Completion Contract** upfront with specific, verifiabl
 
 ### 5.1 Parallel Execution (R009)
 
-Two or more independent tasks MUST run in parallel (max 4 concurrent). Sequential execution of parallelizable tasks is a rule violation.
+Two or more independent tasks MUST run in parallel (default 4 concurrent, hard cap 5). Sequential execution of parallelizable tasks is a rule violation.
 
 ```
 Agent(task-1):sonnet   ┐
@@ -434,7 +437,7 @@ This structured model enables agents to anticipate user preferences rather than 
 
 ### 6.6 MCP Memory (Supplementary) — Superseded
 
-> **Contradicted by current source (R011, `.claude/rules/SHOULD-memory-integration.md`)**: as of #1253 (v0.157.0), this project uses **native auto-memory ONLY**. claude-mem and agentmemory MCP backends were **permanently removed** — the `memory-recall`, `memory-save`, and `memory-management` skills were deleted, and `.mcp.json` no longer registers either server. R011 explicitly states: *"claude-mem and agentmemory MCP are NOT used in this project."* The `memory-mcp-server` package and its memory adapter description below predate that removal and are retained here as historical record — do not treat this section as current guidance. See §6.1 (Native Auto-Memory) for the current, sole memory mechanism.
+> **Contradicted by current source (R011, `.claude/rules/SHOULD-memory-integration.md`)**: as of #1253 (v0.157.0), this project uses **native auto-memory ONLY**. claude-mem and agentmemory MCP backends were **permanently removed** — the `memory-recall`, `memory-save`, and `memory-management` skills were deleted, and the tracked `.mcp.json` registers one server, `eraser`, and neither of them. R011 explicitly states: *"claude-mem and agentmemory MCP are NOT used in this project."* The `memory-mcp-server` package and its memory adapter description below predate that removal and are retained here as historical record — do not treat this section as current guidance. See §6.1 (Native Auto-Memory) for the current, sole memory mechanism.
 
 MCP tools are orchestrator-scoped — subagents cannot access them.
 
@@ -442,7 +445,7 @@ MCP tools are orchestrator-scoped — subagents cannot access them.
 |--------|------|----------|
 | memory-mcp-server | `memory.query`, `memory.get`, `memory.list_sources`, `memory.stats` (4 tools) | Unified memory access across adapters (v0.123.0+; pre-#1253) |
 
-`packages/memory-mcp-server/` provided a unified MCP interface over the memory unification layer (adapters such as native and episodic-memory). Register via `.mcp.json` for access from the orchestrator.
+`packages/memory-mcp-server/` is still tracked in the repository and exposes a unified MCP interface over the memory unification layer, but it is not registered in `.mcp.json` (which lists only `eraser`).
 
 ### 6.7 Session-End Flow
 
@@ -532,9 +535,11 @@ Version tagging is automated via `auto-tag.yml`: when a `release/*` PR is merged
 
 ### 8.2 Template System
 
-`templates/` mirrors `.claude/` so that `omcustom` can scaffold agent systems into any project. `manifest.json` declares counts of agents, skills, hooks, contexts, and guides; CI enforces these counts match the filesystem. The `templates/.claude/hooks/` directory contains `hooks.json` plus a `scripts/` subdirectory — validators must use `.endsWith('.json')` filtering to count hooks correctly.
+`templates/` mirrors `.claude/` so that `omcustom` can scaffold agent systems into any project. `manifest.json` declares counts of agents, skills, hooks, contexts, and guides; CI enforces these counts match the filesystem. `templates/.claude/contexts/` ships 6 context `.md` files. The `templates/.claude/hooks/` directory contains `hooks.json` plus a `scripts/` subdirectory — validators must use `.endsWith('.json')` filtering to count hooks correctly.
 
 ### 8.3 Packages
+
+Three workspace packages are tracked in git: `eval-core`, `memory-mcp-server` and `serve`. (Directories such as `packages/eval-web` may exist in a local checkout but have no tracked files.)
 
 `packages/eval-core/` is a standalone SQLite-backed evaluation package introduced in v0.38.0. It provides session/turn/outcome collection for measuring agent performance outside the main harness runtime.
 
@@ -545,27 +550,27 @@ packages/eval-core/
   src/query/    — aggregation and reporting queries
 ```
 
-`packages/memory-mcp-server/` (v0.123.0) is a standalone MCP server providing unified memory access across memory adapters (e.g. native, episodic-memory). Exposes 4 MCP tools: `memory.query`, `memory.get`, `memory.list_sources`, `memory.stats`.
+`packages/memory-mcp-server/` (v0.123.0) is a standalone MCP server wrapping `MemoryService` from eval-core. Exposes 4 MCP tools: `memory.query`, `memory.get`, `memory.list_sources`, `memory.stats`.
 
 ```
 packages/memory-mcp-server/
-  src/server.ts   — MCP server entry point (4 tool handlers)
-  src/adapters/   — adapter implementations (native memory)
-  src/aggregator/ — dedup + merge layer across adapters
+  src/index.ts   — package entry
+  src/server.ts  — MCP server (tool schemas + request handlers)
+  src/tools.ts   — handlers for the 4 tools
 ```
 
 ### 8.7 Skill Profiles
 
-`omcustom profile` loads a pre-defined skill subset to reduce context token overhead at session start. Four default profiles ship with the harness (v0.123.0):
+The `/profile` skill (not an `omcustom` CLI subcommand) loads a pre-defined plugin set to reduce per-spawn skill enumeration overhead. Four profiles are tracked in `.claude/profiles/`:
 
 | Profile | Purpose |
 |---------|---------|
-| `core` | Universal dev tools — language experts + best practices |
-| `data` | Data engineering focus — DE agents + pipeline skills |
-| `web` | Frontend/backend web — FE/BE agents + framework skills |
-| `minimal` | Minimal footprint — routing only, no best-practice skills |
+| `web-app` | Web application development (frontend + auth + deploy) |
+| `data-eng` | Data engineering sessions (Airflow, Spark, Kafka, Snowflake, dbt) |
+| `harness-dev` | oh-my-customcode harness development (agent/skill/rule authoring) |
+| `minimal` | Minimal plugin set for low-overhead sessions |
 
-Invoke via `/profile <name>` or set `defaultProfile` in `.claude/settings.local.json`. Profiles are advisory — they pre-scope the skill enumeration block and do not restrict agent spawning.
+Usage: `/profile list`, `/profile current`, `/profile load <name>`, `/profile reset`. Loading a profile edits `enabledPlugins` in `~/.claude/settings.json` and writes the marker `.claude/profiles/.active`; a session restart is required for the change to apply.
 
 ### 8.4 Init Wizard
 
@@ -663,7 +668,7 @@ The omcustom-takeover skill enables reverse compilation: analyzing an existing c
 
 Tested and compatible with Claude Code v2.1.72 through v2.1.114+ (rule-level version-note coverage now extends through v2.1.276 — see `.claude/rules/*.md` inline `> **v2.1.NNN+**:` notes; older notes below the retention baseline are retired to HTML comments per R016 Rule Clause Retirement).
 
-Key current-baseline facts (measured, v1.1.74 / CC v2.1.277):
+Key current-baseline facts (measured at v1.1.74 / CC v2.1.277; the installed Claude Code CLI is now 2.1.346 and these rows were not re-measured against it):
 
 | Fact | Detail |
 |------|--------|
@@ -677,13 +682,13 @@ Key current-baseline facts (measured, v1.1.74 / CC v2.1.277):
 
 ## 10. Context Budget
 
-| Item | Approximate Size |
-|------|-----------------|
-| CLAUDE.md | ~5K tokens |
-| Rules (23 files) | ~28K tokens |
-| Total mandatory load | ~33K tokens / session |
+| Item | Count |
+|------|-------|
+| Rules (23 files) | 23 total (MUST 14 / SHOULD 8 / MAY 1) |
+| Always loaded at session start | 15 (R000–R005, R007–R011, R013, R015, R020, R021) |
+| Conditional (`paths:` frontmatter, loaded when a matching file is read or written) | 8 (R006, R012, R016, R017, R018, R019, R022, R023) |
 
-Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (10 active, 12 cap) provides isolated context for routing and orchestration skills, preventing skill execution from consuming the main conversation's context.
+The earlier per-file token estimates (~5K for CLAUDE.md, ~28K for rules) were not re-measured and have been removed. Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (10 active, 12 cap) provides isolated context for routing and orchestration skills, preventing skill execution from consuming the main conversation's context.
 
 **Ecomode (R013)** auto-activates based on task type and context usage:
 
@@ -735,6 +740,7 @@ The `context-budget-advisor.sh` PostToolUse hook monitors usage and emits adviso
 
 | Version | Key Changes |
 |---------|-------------|
+| v2.0.24–36 | v2.0.24: ontology-rag removed (R019 = Wiki-RAG only); v2.0.26: default agents set no `maxTurns` (R006); v2.0.32: push gate made path-independent — every push needs a full `mgr-sauron:watch` PASS on the clean committed tree (R017); v2.0.36: StrategicCompact advisory delivered as PreToolUse `additionalContext` (#2053) |
 | v1.1.64–74 | `/fsd` 8-iteration autonomous run (session 151): R010 "Origin-quote & adjacency check" delegation discipline, R017 bundled-version-note (NNN) sentence tags, R023 wrapper-script positive/negative fixture pairs, hook carryover fixes (#1649 edit_hash normalization, #1687 advisor unprefixed tool name), fsd pre-declaration artifact-count convergence gate, CC v2.1.275/276 rule notes (#1693/#1694), R016/R020/R023 consumer-path enumeration + key/hash design fixtures (#1691/#1696) |
 | v1.1.61–63 | Root-caused R007/R008 "announce text-block absent" — assistant prose before tool calls can serialize to a `narration` block (mutually exclusive with `text`), so header/prefix markers land nowhere; R008 now requires headers/prefixes in `text` blocks. Full 40-hook audit uncovered pre-existing `secret-filter.sh` defect (reading nonexistent `tool_output` instead of `tool_response` — secrets were never scanned). R011 `[hypothesis:]` memory tag for unverified root causes; R020 "statistical correlation ≠ code causation" |
 | v1.1.58–60 | Measured CC v2.1.257+ ignores project-scope `permissions.defaultMode: bypassPermissions` (user/managed scope or `--permission-mode` flag required) — R010/R002 updated; `stuck-detector.sh` re-fix |
@@ -823,7 +829,7 @@ The `context-budget-advisor.sh` PostToolUse hook monitors usage and emits adviso
 | v0.39.0–v0.41.0 | Adversarial review; Rust CLI components |
 | v0.38.0 | PostCompact hook (R007/R008/R009/R010/R018 reinforcement after compaction); eval-core package (`packages/eval-core/` SQLite session/turn/outcome collection); init wizard (`src/cli/wizard.ts`); context:fork cap raised 10→12 (11 active); hook system cleanup; template full sync; Claude Code v2.1.72–v2.1.76 compatibility |
 | v0.37.0–v0.37.3 | Structure Optimization: rule compression, skill compression, agent-skill wiring, hook optimization, routing compression, domain gating |
-| v0.36.0–v0.36.1 | Harness Engineering (26 issues): R020, security hooks, tool reduction, frontmatter extensions, reasoning-sandwich, omcustom-takeover, sauron structural linting, memory temporal decay, agent metrics, skill effectiveness; /omcustom:release-notes |
+| v0.36.0–v0.36.1 | Harness Engineering (26 issues): R020, security hooks, tool reduction, frontmatter extensions, reasoning-sandwich, omcustom-takeover, sauron structural linting, memory temporal decay, agent metrics, skill effectiveness; /omcustom-release-notes |
 | v0.35.x | Cost monitoring, pre-flight guards, Agent Teams compatibility (R010 Teams exception), episodic-memory session-end fix |
 | v0.34.0 | Evaluator-optimizer, workflow-patterns, stuck-detector hard-block, pre-flight guards |
 | v0.30.0–v0.33.x | deep-plan skill, structured-dev-cycle, confidence-tracked memory, context budget, drift detection |
