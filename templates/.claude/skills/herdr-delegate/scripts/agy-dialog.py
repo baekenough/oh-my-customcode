@@ -1,130 +1,56 @@
 """Classify an Antigravity (agy) permission dialog read from `hc read --lines 0`.
 
 Part of the herdr-delegate OPT-IN agy auto-allow (OMCUSTOM_HERDR_AGY_AUTOALLOW=1).
-Usage: python3 -I agy-dialog.py [--persist] < screen
+Usage: python3 -I agy-dialog.py [--persist] [--cwd ROOT] < screen
        python3 -I agy-dialog.py --signature < screen   (prints `sig <sha256>`)
 
+Only TOOL dialogs are ever answered. Command dialogs ("Requesting permission
+for: <cmd>" ... "Run this command?") - read-only commands and this skill's own
+hc-report.sh call alike - are always refused, so a person decides. Measured on
+hc 0.1.23: `hc read` strips trailing spaces and does not pad lines to the
+screen width, so a command padded with spaces and cut at the edge looks exactly
+like a complete command; no screen check can tell them apart.
+
+  --persist   allow option 3 (persist `tool:<name>`) when option 3 names
+              exactly that tool (the caller passes it only with
+              OMCUSTOM_HERDR_AGY_PERSIST=1)
+  --cwd ROOT  the delegation cwd; ROOT equal to /, $HOME or an ancestor of
+              $HOME refuses every answer
+
 Prints exactly one line:
-  answer <option> tool <name>      tool dialog; the caller checks <name>
-                                   against its allowlist
-  answer <option> command <cmd>    command dialog whose full single-line
-                                   command is read-only (see read_only_reason)
-  reject <reason>                  anything else; the caller must not press keys
+  answer <option> tool <name>   the caller checks <name> against its allowlist
+  reject <reason>               anything else; the caller must not press keys
 
 Screen layout it accepts (fails closed on anything else). The dialog must be
 the LAST thing on the screen: after its option block only blank or pure border
 lines may follow, and its header must be within the last TAIL_LINES lines.
-Each marker occurs exactly once on the whole screen, so text printed above the
-dialog (by the agent, a file, a web page) cannot pose as the dialog:
-  tool dialog     "Grant requested permission?" (once), the very next line is
-                  exactly `tool:<name>` (the only such line on the screen),
-                  then the option block.
-  command dialog  "Requesting permission for: <cmd>" (once) and the next line
-                  "Run this command?" (once); or the header alone, <cmd> on the
-                  next line, then the question. The option block starts on the
-                  line right after the question.
-  option block    contiguous lines `[cursor] N. Yes...|No...`, numbered 1, 2,
-                  3, ... with no blank or other line in between.
-
-<option> is 1 (one-time "Yes", the default) or 3 (persist). Option 3 is chosen
-only with --persist (the caller passes it only when OMCUSTOM_HERDR_AGY_PERSIST=1)
-AND when what option 3 persists equals exactly what was classified: the tool
-`tool:<name>`, or a command prefix equal to the full command. A shorter prefix
-would also approve later commands that were never classified (e.g. `git` ->
-`git push`), so it falls back to option 1. This deviates from the issue #2065
-proposal (always option 3) for that security reason.
-
-Required for any answer: option 1 is a plain one-time "Yes" (no "always",
-"don't ask", "conversation", "session" or "persist") under a visible cursor
-marker, and no other option is marked. The dialog text follows the issue
-#2065 proposal (observed with agy 2026-12-14); re-measure after agy updates.
+The header "Grant requested permission?" occurs exactly once, the very next
+line is exactly `tool:<name>` (the only such line on the screen), then the
+option block: contiguous lines `[cursor] N. Yes...|No...`, numbered 1, 2, 3,
+... with no blank or other line in between. A screen that also carries command
+dialog markers is refused. Option 1 must be a plain one-time "Yes" (no
+"always", "don't ask", "conversation", "session" or "persist") under a visible
+cursor marker, and no other option may be marked. The dialog text follows the
+issue #2065 proposal (observed with agy 2026-12-14); re-measure after agy updates.
 """
 import hashlib
+import os
+import pwd
 import re
-import shlex
 import sys
 
-# First word of every pipeline segment must be one of these (exact name, no path).
-READ_ONLY = {"pgrep", "ps", "ls", "cat", "wc", "head", "tail", "grep", "find",
-             "stat", "file", "sha256sum", "shasum"}
-# Arguments that make an otherwise read-only command write or execute.
-UNSAFE_ARGS = {
-    "find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint",
-             "-fprint0", "-fprintf", "-fls"},
-    "file": {"-C", "--compile"},
-}
-# A read-only command can still read secrets. Any token containing one of
-# these (case-insensitive) is refused; so is any glob, brace, variable or
-# comment character, which could reach such a path without naming it.
-SECRET_PARTS = (".ssh", ".aws", ".gnupg", ".config/gh", "id_rsa", "id_dsa",
-                "id_ecdsa", "id_ed25519", ".netrc", ".pgpass", ".kube/config",
-                ".docker/config.json", ".git-credentials")
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
-# Plus every C0 control, DEL and C1 control (an ESC in a command could redraw the
-# screen or hide text), and line/paragraph separators, zero-width and bidi controls.
-FORBIDDEN_CHARS = (set("#$*?[]{}`\\") | {chr(c) for c in range(0, 32)} | {chr(127)}
-                   | {chr(c) for c in range(128, 160)}
-                   | set("\u2028\u2029\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff\u061c")
-                   | {chr(c) for c in range(0x202A, 0x202F)} | {chr(c) for c in range(0x2066, 0x206A)})
 BORDER = " \t│┃║|"
 BORDER_ONLY = set(" \t─━═│┃║|╭╮╰╯┌┐└┘╔╗╚╝+-")
 MARKS = "›❯>▶●*→"
 TAIL_LINES = 14
 ONE_TIME_EXCLUDES = ("always", "don't ask", "do not ask", "conversation", "session", "persist")
 OPTION_RE = re.compile(r"(\d)[.)]\s*((?:Yes|No).*)")
+COMMAND_MARKERS = ("Requesting permission for:", "Run this command?")
 
 
 def out(kind, value):
     print(f"{kind} {value}")
     sys.exit(0)
-
-
-def secret_reason(tok):
-    low = tok.lower()
-    base = low.rstrip("/").rsplit("/", 1)[-1]
-    if any(p in low for p in SECRET_PARTS) or base.endswith(SECRET_SUFFIXES):
-        return f"{tok!r} looks like a secret path"
-    if base.startswith(".env"):
-        return f"{tok!r} looks like an env file"
-    return None
-
-
-def read_only_reason(cmd):
-    """None if every pipeline segment is a read-only command, else a reason."""
-    if not cmd:
-        return "empty command"
-    bad = sorted(set(cmd) & FORBIDDEN_CHARS)
-    if bad:
-        return f"forbidden character {bad[0]!r} (comment, glob, brace, variable, escape or control)"
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        tokens = list(lex)
-    except ValueError as exc:
-        return f"unparsable command ({exc})"
-    segments = [[]]
-    for tok in tokens:
-        if tok == "|":
-            segments.append([])
-        elif tok and set(tok) <= set("();<>|&"):
-            return f"shell operator {tok!r}"
-        else:
-            segments[-1].append(tok)
-    for seg in segments:
-        if not seg:
-            return "empty pipeline segment"
-        name = seg[0]
-        if name not in READ_ONLY:
-            return f"{name!r} is not in the read-only list"
-        bad_args = UNSAFE_ARGS.get(name, set()) & set(seg[1:])
-        if bad_args:
-            return f"{name} with {sorted(bad_args)[0]}"
-        for tok in seg[1:]:
-            why = secret_reason(tok)
-            if why:
-                return why
-    return None
 
 
 def option_block(lines, start):
@@ -191,21 +117,34 @@ def classify_tool(text, lines, persist):
     return name, head, head + 2
 
 
-def classify_command(text, lines):
-    if text.count("Requesting permission for:") != 1 or text.count("Run this command?") != 1:
-        out("reject", "the command dialog markers are not on the screen exactly once")
-    head = only_index(lines, lambda ln: ln.startswith("Requesting permission for:"))
-    question = only_index(lines, lambda ln: ln == "Run this command?")
-    if head is None or question is None:
-        out("reject", "the command dialog markers are not lines of their own")
-    inline = lines[head][len("Requesting permission for:"):].strip()
-    if inline and question == head + 1:
-        cmd = inline
-    elif not inline and question == head + 2:
-        cmd = lines[head + 1]
-    else:
-        out("reject", "command is not on exactly one line right before 'Run this command?'")
-    return cmd, head, question + 1
+def home_dir():
+    home = os.environ.get("HOME") or ""
+    if not os.path.isabs(home):
+        try:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            home = "/"
+    return os.path.realpath(home)
+
+
+def parse_args(args):
+    persist, cwd = False, None
+    i = 0
+    while i < len(args):
+        if args[i] == "--persist":
+            persist = True
+            i += 1
+        elif args[i] == "--cwd" and i + 1 < len(args):
+            cwd = args[i + 1]
+            i += 2
+        else:
+            out("reject", "usage: agy-dialog.py [--persist] [--cwd D] | --signature")
+    if cwd and os.path.isabs(cwd) and os.path.isdir(cwd):
+        cwd = os.path.realpath(cwd)
+        home = home_dir()
+        if cwd == "/" or cwd == home or home.startswith(cwd.rstrip("/") + os.sep):
+            out("reject", f"the delegation cwd {cwd} is /, $HOME or an ancestor of $HOME; nothing is auto-approved")
+    return persist
 
 
 def main():
@@ -214,20 +153,15 @@ def main():
     if args == ["--signature"]:
         print("sig " + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest())
         return
-    if args not in ([], ["--persist"]):
-        out("reject", "usage: agy-dialog.py [--persist] | --signature")
-    persist = args == ["--persist"]
+    persist = parse_args(args)
+    if any(m in text for m in COMMAND_MARKERS):
+        out("reject", "command dialogs are never auto-answered (hc read cannot show whether the command was cut); a person decides")
+    if "Grant requested permission?" not in text:
+        out("reject", "not a recognized agy permission dialog")
     lines = [ln.strip(BORDER) for ln in text.splitlines()]
     while lines and (not lines[-1] or set(lines[-1]) <= BORDER_ONLY):
         lines.pop()
-    is_tool = "Grant requested permission?" in text
-    is_cmd = "Run this command?" in text or "Requesting permission for:" in text
-    if is_tool == is_cmd:
-        out("reject", "not a recognized agy permission dialog")
-    if is_tool:
-        name, head, first_opt = classify_tool(text, lines, persist)
-    else:
-        cmd, head, first_opt = classify_command(text, lines)
+    name, head, first_opt = classify_tool(text, lines, persist)
     if head < len(lines) - TAIL_LINES:
         out("reject", "the dialog is not at the bottom of the screen")
     opts, why = option_block(lines, first_opt)
@@ -236,18 +170,8 @@ def main():
     why = one_time_reason(opts)
     if why:
         out("reject", why)
-    if is_tool:
-        option = 3 if persist and persist_matches(opts, f"'tool:{name}'") else 1
-        out(f"answer {option} tool", name)
-    why = read_only_reason(cmd)
-    if why:
-        out("reject", why)
-    option = 1
-    if persist and len(opts) >= 3:
-        m = re.search(r"always allow for commands that start with '(.+?)' \(Persist to settings\.json\)", opts[2][2])
-        if m and m.group(1) == cmd and persist_matches(opts, f"'{cmd}'"):
-            option = 3
-    out(f"answer {option} command", cmd)
+    option = 3 if persist and persist_matches(opts, f"'tool:{name}'") else 1
+    out(f"answer {option} tool", name)
 
 
 if __name__ == "__main__":

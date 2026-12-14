@@ -13,11 +13,10 @@
 #                                  invoke_subagent = spawns agents are NOT
 #                                  defaults: pass them only on the user's
 #                                  explicit decision)
-#   command(<path of hc-report.sh>)  the physical absolute path of THIS skill's
-#                                  report wrapper, so agy can report back.
-#                                  The wrapper only sends one validated line to
-#                                  the target fixed at dispatch time. No herdr-core
-#                                  or hc grant and no other command prefix is added.
+# It never adds a command(...) grant, with or without
+# OMCUSTOM_HERDR_AGY_PERSIST=1: agy stores command grants as prefixes and how
+# it matches them is unmeasured. Command dialogs (agy's hc-report.sh call
+# included) are never auto-answered either: a person approves them.
 #
 # Modes:
 #   (default)     add the missing entries. Requires OMCUSTOM_HERDR_AGY_AUTOALLOW=1
@@ -28,9 +27,9 @@
 #                 (O_CREAT|O_EXCL|O_NOFOLLOW, mode 600) once; an existing name
 #                 (file or link) is never overwritten or followed. Atomic
 #                 replace, indent 2, mode 600. Prints only what it added.
-#   --check       read-only: prints missing entries (exit 1 if any) and a WARNING
-#                 for each broad grant left over from older setups
-#                 (command(<...>/herdr-core) or command(<...>/hc)). Also says which
+#   --check       read-only: prints missing entries (exit 1 if any) and (as
+#                 the add mode does too) a WARNING for every entry that
+#                 begins with command( - whoever added it. Also says which
 #                 tool grants the most recent agy start loaded (cli.log).
 #   --list-tools  prints the tool names (defaults + args), one per line; used
 #                 by agy-answer.sh so both use the same allowlist.
@@ -84,10 +83,6 @@ if [ "$MODE" = list ]; then
 fi
 
 hd_require_python || { echo "agy-allow: python3 not found" >&2; exit 2; }
-if ! REPORT="$(hd_report_script)"; then
-  echo "agy-allow: this skill's hc-report.sh is missing or its path has unsupported characters" >&2
-  exit 2
-fi
 
 if [ "$MODE" = add ]; then
   if ! hd_agy_autoallow_on; then
@@ -128,12 +123,12 @@ if [ "$MODE" = add ]; then
   fi
 fi
 
-python3 -I - "$MODE" "$SETTINGS" "$AGY_LOG_PATH" "$REPORT" "${TOOLS[@]}" <<'PY'
+python3 -I - "$MODE" "$SETTINGS" "$AGY_LOG_PATH" "${TOOLS[@]}" <<'PY'
 import json, os, re, stat, sys, tempfile
 
-mode, path, log_path, report = sys.argv[1:5]
-tools = list(dict.fromkeys(sys.argv[5:]))
-wanted = [f"custom(tool:{t})" for t in tools] + [f"command({report})"]
+mode, path, log_path = sys.argv[1:4]
+tools = list(dict.fromkeys(sys.argv[4:]))
+wanted = [f"custom(tool:{t})" for t in tools]
 
 try:
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -162,14 +157,17 @@ if not isinstance(allow, list):
 
 missing = [w for w in wanted if w not in allow]
 
+# Both modes: warn about EVERY command grant (this script never writes one;
+# agy stores command grants as prefixes and how it matches them is unmeasured).
+for e in allow:
+    if isinstance(e, str) and e.startswith("command("):
+        print(f"agy-allow: WARNING command grant {e} may let agy run commands that merely start with it without asking (prefix matching is unmeasured); remove it while agy is not running")
+
 if mode == "check":
     for w in missing:
         print(f"agy-allow: missing {w}")
     if not missing:
         print(f"agy-allow: all {len(wanted)} entries present")
-    for e in allow:
-        if isinstance(e, str) and re.fullmatch(r"command\((?:.*/)?(?:herdr-core|hc)\)", e):
-            print(f"agy-allow: WARNING broad grant {e} lets agy run any hc subcommand without asking; remove it while agy is not running")
     loaded = None
     try:
         with open(log_path, encoding="utf-8", errors="replace") as fh:

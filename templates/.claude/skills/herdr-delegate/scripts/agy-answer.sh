@@ -5,23 +5,20 @@
 # dialog. Runs only with OMCUSTOM_HERDR_AGY_AUTOALLOW=1 (off by default).
 # Called by hc-watch.sh; this is the only herdr-delegate script that presses keys.
 #
-# Default answer: option 1, the ONE-TIME "Yes" (key: enter). Option 3
-# "Yes, and always ... (Persist to settings.json)" (keys: down down enter) only
-# with the second opt-in OMCUSTOM_HERDR_AGY_PERSIST=1 AND when what it persists
-# equals exactly what was classified (the tool, or a prefix equal to the full
-# command); a shorter prefix would approve unclassified later commands, so it
-# falls back to option 1. (The issue #2065 proposal always chose option 3;
-# changed for that security reason.)
-#
-# It answers only when ALL hold:
-#   - the terminal is live, its status is `blocked`, its app is antigravity/agy;
-#   - agy-dialog.py classifies the visible screen (`hc read --lines 0`) as a
-#     tool dialog whose tool is in the allowlist (`agy-allow.sh --list-tools`
-#     plus --agy-tool names), or as a command dialog whose full command is
-#     read-only; option 1 is a plain one-time Yes and the cursor is visibly on it;
-#   - the screen differs from --skip-signature (never twice into an unchanged
-#     dialog).
-# It presses once, then waits (bounded, HERDR_DELEGATE_AGY_SETTLE_SECONDS,
+# What it answers (agy-dialog.py decides; anything else -> a person decides):
+#   - ONLY a tool dialog for an allow-listed tool (agy-allow.sh --list-tools
+#     plus --agy-tool names): option 1, or option 3 (persist tool:<name>) only
+#     with the second opt-in OMCUSTOM_HERDR_AGY_PERSIST=1 and an exact match.
+# Command dialogs - read-only commands and this skill's own hc-report.sh call
+# alike - are never answered: measured on hc 0.1.23, `hc read` strips trailing
+# spaces, so a command padded with spaces and cut at the screen edge looks like
+# a complete one. A --cwd of /, $HOME or an ancestor of $HOME refuses every
+# answer. The dialog must be the bottom of the screen, option 1 a plain
+# one-time Yes under the cursor, and the screen different from
+# --skip-signature (never twice into an unchanged dialog). Just before
+# pressing, the screen is read again and the key is pressed only if the dialog
+# signature is unchanged (narrows the read-to-keys window; it cannot close it).
+# After pressing once it waits (bounded, HERDR_DELEGATE_AGY_SETTLE_SECONDS,
 # default 5) until the status leaves `blocked`, the turn changes, or the
 # screen changes.
 #
@@ -37,7 +34,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-lib.sh"
 
 usage() {
-  echo "usage: agy-answer.sh <terminal> [--skip-signature SIG] [--agy-tool NAME]..." >&2
+  echo "usage: agy-answer.sh <terminal> [--cwd DIR] [--skip-signature SIG] [--agy-tool NAME]..." >&2
   exit "$HD_EXIT_USAGE"
 }
 
@@ -52,11 +49,13 @@ if hd_disabled; then
 fi
 
 TERMINAL=""
+CWD_ROOT=""
 SKIP_SIG="-"
 AGY_TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-signature) [ $# -ge 2 ] || usage; SKIP_SIG="$2"; shift 2 ;;
+    --cwd) [ $# -ge 2 ] || usage; CWD_ROOT="$2"; shift 2 ;;
     --agy-tool) [ $# -ge 2 ] || usage; AGY_TOOLS+=("$2"); shift 2 ;;
     -h|--help) usage ;;
     -*) echo "agy-answer: unknown option $1" >&2; usage ;;
@@ -72,11 +71,31 @@ hd_require_python || { echo "agy-answer: python3 not found" >&2; exit "$HD_EXIT_
 SETTLE="$(hd_seam "${HERDR_DELEGATE_AGY_SETTLE_SECONDS:-}" 5)"
 
 STATUS="-"; TURN="0"; LIVE="-"; APP="-"
+# probe: one `hc get --json`: status, turn, live state and app.
 probe() {
-  local out
-  out="$(hd_probe "$TERMINAL")" || return 1
-  # shellcheck disable=SC2034  # unused probe fields
-  read -r STATUS TURN LIVE P_EXIT APP P_SELF P_NODAEMON <<<"$out"
+  local out rc
+  out="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)"
+  rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  out="$(printf '%s' "$out" | python3 -I -c '
+import json, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+if not isinstance(d, dict):
+    sys.exit(1)
+st = d.get("status")
+fg = d.get("foreground") if isinstance(d.get("foreground"), dict) else {}
+state, app = (st.get("state"), st.get("app")) if isinstance(st, dict) else (st, None)
+app = app or d.get("agent") or fg.get("name")
+def f(v):
+    return "-" if v is None or v == "" else re.sub(r"\s+", "_", str(v))
+turn = d.get("turn")
+turn = str(turn) if isinstance(turn, int) and turn >= 0 else "0"
+print(f(state), turn, f(d.get("state")), f(app))
+')" || return 1
+  read -r STATUS TURN LIVE APP <<<"$out"
 }
 screen() {
   "$HC_BIN" read --lines 0 "$TERMINAL" 2>/dev/null
@@ -97,6 +116,9 @@ SIG="$(printf '%s' "$SCREEN" | signature)"
 
 DIALOG_ARGS=()
 if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
+if [ -n "$CWD_ROOT" ]; then
+  DIALOG_ARGS+=(--cwd "$CWD_ROOT")
+fi
 VERDICT="$(printf '%s' "$SCREEN" | python3 -I "$HERE/agy-dialog.py" ${DIALOG_ARGS[@]+"${DIALOG_ARGS[@]}"} 2>/dev/null)" || VERDICT="reject screen could not be classified"
 read -r V_KIND V_OPT V_TYPE V_WHAT <<<"$VERDICT"
 [ "$V_KIND" = answer ] || not_answered "not auto-answerable: ${VERDICT#reject }"
@@ -105,7 +127,6 @@ case "$V_TYPE" in
     ALLOWED="$("$HERE/agy-allow.sh" --list-tools ${AGY_TOOLS[@]+"${AGY_TOOLS[@]}"} 2>/dev/null)"
     printf '%s\n' "$ALLOWED" | grep -qxF -- "$V_WHAT" || not_answered "agy asks for tool:$V_WHAT, not in the auto-allow list"
     WHAT="tool:$V_WHAT" ;;
-  command) WHAT="read-only command '$V_WHAT'" ;;
   *) not_answered "unexpected classifier output" ;;
 esac
 case "$V_OPT" in
@@ -115,6 +136,10 @@ case "$V_OPT" in
 esac
 
 T0="$TURN"
+# Re-read right before pressing: the dialog must still be the one classified.
+NOW_SCREEN="$(screen)"
+NOW_SIG="$(printf '%s' "$NOW_SCREEN" | signature)"
+[ "$NOW_SIG" = "$SIG" ] || not_answered "the dialog changed between classifying and pressing; not pressing"
 "$HC_BIN" keys "$TERMINAL" "${KEYS[@]}" >/dev/null 2>&1 || not_answered "hc keys failed for $WHAT"
 
 i=0

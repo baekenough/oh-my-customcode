@@ -34,11 +34,15 @@ A child reports with `scripts/hc-report.sh --token <T> <result-file> <summary>`,
 
 ## Antigravity auto-allow (opt-in)
 
-Off by default; `OMCUSTOM_HERDR_AGY_AUTOALLOW=1` turns it on and the choice is the user's alone. `agy-allow.sh` adds only exact `permissions.allow` entries (`custom(tool:update_steps)`, `custom(tool:manage_task)`, `custom(tool:ask_question)`, tools you name, and `command(<hc-report.sh path>)`) and grants no `herdr-core` or `hc` command; it writes only while agy is not running. `hc-watch.sh` may answer a blocked agy dialog only for allow-listed tools or read-only commands, and the default is the one-time approval (option 1). Persisting (option 3) needs a second opt-in, `OMCUSTOM_HERDR_AGY_PERSIST=1`, and happens only when what option 3 persists exactly matches what was classified; otherwise it falls back to the one-time approval. The unmeasured prefix-matching risks are listed in the source; keep it off in repositories that hold secrets.
+Off by default; `OMCUSTOM_HERDR_AGY_AUTOALLOW=1` turns it on and the choice is the user's alone. `agy-allow.sh` adds only exact tool entries to agy's `permissions.allow` (`custom(tool:update_steps)`, `custom(tool:manage_task)`, `custom(tool:ask_question)` and tools you name). It never writes a `command(...)` grant, with or without `OMCUSTOM_HERDR_AGY_PERSIST=1`, and warns about every existing `command(` entry in settings.json; it writes only while agy is not running.
+
+`hc-watch.sh` (the only script that presses keys) answers a blocked agy terminal only when it is a tool dialog whose tool name exactly matches the list printed by `agy-allow.sh --list-tools`: the defaults `update_steps`, `manage_task`, `ask_question` plus every `--agy-tool` name. settings.json is not read for this. Command dialogs are never auto-answered, read-only commands and the skill's own `hc-report.sh` call included: `hc read --json` strips trailing spaces (measured on hc 0.1.23), so a padded and cut command cannot be told apart from a complete one on screen. In agy a person approves each report call, and the watcher exits 5 so the main session asks the user.
+
+The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PERSIST=1` and only happens when option 3 starts with "Yes" and contains both `'tool:<name>'` and `Persist to settings.json`. The watcher receives `--cwd`; a cwd of `/`, the home directory or an ancestor refuses every auto-answer. `agy-answer.sh` re-reads the screen right before pressing and presses only if the dialog is unchanged, which narrows but does not close the race. The unmeasured residuals are listed in the source; keep it off in repositories that hold secrets.
 
 ## Key Details
 
-- **Scope**: core; **User-invocable**: no; **Version**: 0.5.0
+- **Scope**: core; **User-invocable**: no; **Version**: 0.9.0
 - **Default roles**: Claude subagents implement, Codex re-verifies in a real environment, agy reviews independently ([[r010]] now asks for a verifier from another model family when one is available)
 - **Hooks**: `herdr-idle-advisor.sh` (PreToolUse Agent/Task) and a note in `claude-md-reinject.sh` surface idle candidates; see [[hook-data-flow]]
 - **Exit codes**: 0 stopped (launcher: launched and task sent), 1 refused, 2 usage, 3 max time, 4 terminal gone, 5 person needed, 6 not started or not confirmed, 7 hc failing, 8 disabled. `hc-report.sh` uses 0 sent, 1 refused or send failed, 2 invalid argument, 8 disabled. Exit 0 means stopped, not succeeded.

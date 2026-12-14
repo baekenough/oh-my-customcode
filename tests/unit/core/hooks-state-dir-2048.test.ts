@@ -417,7 +417,10 @@ describe('#2048 resolver matrix: refusals of the candidate directory', () => {
   it('sticky (1700) on an own dir is tolerated', () => {
     mkdirSync(shownDir());
     chmodSync(shownDir(), 0o1700);
-    expect(modeOf(shownDir())).toBe(0o1700);
+    // CI observation (run 49254090398): the GitHub-hosted macOS runner left 0700 after chmod 1700.
+    // The sticky path is exercised wherever the filesystem keeps the bit; otherwise the resulting
+    // own 0700 dir must still be accepted.
+    expect([0o1700, 0o700]).toContain(modeOf(shownDir()));
     expectAccepted(runHelper(darwinEnv()), shownDir());
   });
 

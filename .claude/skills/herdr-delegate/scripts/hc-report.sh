@@ -21,8 +21,9 @@
 #   both         no control character (C0, DEL, C1, newline), no U+2028/U+2029,
 #                no zero-width or bidi control character
 #
-# agy is granted command(<absolute path of this script>) by agy-allow.sh. The
-# fixed target protects against agy acting through that grant; it does not
+# agy gets no stored grant for this script and the watcher never answers its
+# command dialog: in agy a person approves each report call.
+# The fixed target protects against agy choosing a target through that call; it does not
 # protect against a child that already has a shell or can write files as this
 # user (it could plant a mapping or set OMCUSTOM_STATE_DIR/HC). Verifying the
 # result files (R020) stays the safeguard.

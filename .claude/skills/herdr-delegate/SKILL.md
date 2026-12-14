@@ -2,7 +2,7 @@
 name: herdr-delegate
 description: Delegate independent work to coding agents (Codex, Antigravity/agy, claude-code) through herdr-core (hc) and get the results back - native hc children via hc-launch.sh plus one background hc wait --children, or user-opened terminals via hc-dispatch.sh with a fallback watcher; children report through hc-report.sh to a target fixed at dispatch; opt-in agy permission auto-allow. Off with OMCUSTOM_HERDR_ORCHESTRATION=off.
 scope: core
-version: 0.5.0
+version: 0.9.0
 user-invocable: false
 effort: medium
 ---
@@ -32,6 +32,9 @@ hc resolution: `HC` env (tests point it at a stub) > `command -v hc` > `$HOME/.l
 - ONE `hc wait` per tool call: no loops, `sleep` or polling inside your own tool call; messages reach you only after the call ends.
 - `blocked` means a person is needed: read the screen and ask the user. Never answer a dialog with `send --force`. The only exception is the opt-in agy auto-allow below.
 - Do not blindly resend after a failed send; `hc read <t>` first.
+- Measured on hc 0.1.23 (a throwaway terminal, 2026-12-14):
+  - `hc read --json <t>` returns `.complete`, `.how` (`"screen"`) and `.text` (lines joined by `\n`). It strips trailing spaces (`printf "abc   "` reads back as `abc`), does not pad lines to the width, and returns a 250-character line on a 200-column terminal as one line.
+  - `hc get --json <t>` has no `.size`; the width and height are the top-level `.cols` and `.rows`.
 
 ## Mode A: native children (preferred)
 
@@ -50,8 +53,8 @@ Use for agents only the user may launch (flags the safety classifier blocks from
 1. `hc-detect.sh` (or `hc ls --table`): pick a live `idle`/`done` candidate.
 2. A subagent writes the brief from `prompt-template.md` (R010).
 3. Dispatch with Bash `run_in_background=true`: `.claude/skills/herdr-delegate/scripts/hc-dispatch.sh <terminal> <brief-file> [<result-file>...]`. It records the report target, sends one line, `Read "<brief>" and carry out the task in it exactly, ... Report with: <skill>/scripts/hc-report.sh --token <T> "<result file absolute path>" "<short summary>" when done or stuck.`, then execs the fallback watcher.
-4. The report arrives as `<hc ...>` input. The watcher also exits when the agent stops, blocks, errors or exits. Both may re-invoke you; handle each once.
-5. After a manual `hc send`, start the watcher yourself in background: `.claude/skills/herdr-delegate/scripts/hc-watch.sh <terminal> --since-turn <turn of the send> [<result-file>...]`.
+4. The report arrives as `<hc ...>` input. The watcher also exits when the agent stops, blocks, errors or exits. Both may re-invoke you; handle each once. In agy the report call opens a command dialog that a person must approve (it is never auto-answered); the watcher exits 5 on it, so ask the user to approve it.
+5. After a manual `hc send`, start the watcher yourself in background: `.claude/skills/herdr-delegate/scripts/hc-watch.sh <terminal> --since-turn <turn of the send> --cwd <delegation cwd> [<result-file>...]`. Known limitation: when `--cwd` is missing, relative or not an existing directory, the broad-cwd refusal (see Antigravity permissions) is skipped.
 
 Never kill or interrupt a user-opened terminal.
 
@@ -64,7 +67,7 @@ Never kill or interrupt a user-opened terminal.
 - a summary longer than 300 characters;
 - control characters, U+2028/U+2029, zero-width and bidi control characters in either argument.
 
-Scope of this protection: the fixed target stops agy from choosing a target through its `command(<hc-report.sh>)` grant. It does not stop a child that already has a shell or can write files as this user: such a child could plant a mapping file or set `OMCUSTOM_STATE_DIR`/`HC` and pick the target. R020 verification of the result files remains the safeguard. Mapping files are not deleted (a child may report "stuck" and later "done").
+Scope of this protection: the fixed target stops agy from choosing a target through its report call (a person approves that call in agy; it is never auto-answered and never a stored grant). It does not stop a child that already has a shell or can write files as this user: such a child could plant a mapping file or set `OMCUSTOM_STATE_DIR`/`HC` and pick the target. R020 verification of the result files remains the safeguard. Mapping files are not deleted (a child may report "stuck" and later "done").
 
 ## Mandatory pattern (both modes)
 
@@ -98,7 +101,7 @@ Default loop: a Claude subagent fixes, agy re-reviews, Codex re-verifies, and th
 | `hc-detect.sh [--cwd DIR] [--all]` | Activation status, own address, candidate table. Read-only (`hc ls`, `hc get`). |
 | `hc-launch.sh --name ROLE [--cwd DIR] <brief> <template\|agent> [args...]` | Mode A launch (above). Calls `hc templates`, `hc run`, `hc get`, `hc read`. |
 | `hc-dispatch.sh [--force] [--no-watch] [--max-minutes M=180] [--agy-tool NAME]... <t> <brief> [files...]` | Mode B. Needs `HC_TERMINAL_ID` (exit 2 if unset) and a live terminal other than itself. `idle` → `hc send --if idle`; `done` → re-check, then a plain send; `working` → refused unless `--force` (then the watch waits one more turn); `blocked`/`error`/no status → always refused. Warns for Codex without `--no-daemon`. Then execs `hc-watch.sh` unless `--no-watch`. |
-| `hc-watch.sh <t> [--since-turn N] [--max-minutes M=180] [--wait-timeout S=600] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N=20] [files...]` | Fallback watcher: one `hc wait --timeout S <t>` (killed at S+10 s) + `hc get` per iteration; every end state re-checked after 3 s. Summary: agent, status, turn, elapsed, agy auto-answers, result-file existence/size/mtime, last 25 non-empty screen lines. |
+| `hc-watch.sh <t> [--since-turn N] [--cwd DIR] [--max-minutes M=180] [--wait-timeout S=600] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N=20] [files...]` | Fallback watcher: one `hc wait --timeout S <t>` (killed at S+10 s) + `hc get` per iteration; every end state re-checked after 3 s. Summary: agent, status, turn, elapsed, agy auto-answers, result-file existence/size/mtime, last 25 non-empty screen lines. |
 | `hc-report.sh --token T <result-file> <summary>` | The child's report command (see Report path). Exit 0 sent, 1 refused/send failed, 2 invalid argument, 8 disabled. |
 | `agy-allow.sh`, `agy-answer.sh`, `agy-dialog.py` | Opt-in agy auto-allow (below). |
 
@@ -114,21 +117,26 @@ Plus **8 = disabled** (`OMCUSTOM_HERDR_ORCHESTRATION=off`), for every script. He
 
 ## Antigravity permissions (opt-in, off by default)
 
-Enable with `OMCUSTOM_HERDR_AGY_AUTOALLOW=1` (persisting additionally needs `OMCUSTOM_HERDR_AGY_PERSIST=1`). This choice is the user's alone.
+Enable with `OMCUSTOM_HERDR_AGY_AUTOALLOW=1`. Persisting tool grants additionally needs `OMCUSTOM_HERDR_AGY_PERSIST=1`; commands are never persisted. This choice is the user's alone.
 
-- `agy-allow.sh` adds to agy's `settings.json` `permissions.allow` exactly these entries and nothing else: `custom(tool:update_steps)`, `custom(tool:manage_task)`, `custom(tool:ask_question)`, any tool you name, and `command(<physical absolute path of this skill's scripts/hc-report.sh>)`. It grants no `herdr-core` or `hc` command. The settings file defaults to `<home>/.gemini/antigravity-cli/settings.json`; `AGY_SETTINGS` may override it only with a regular file (not a link) whose real path is under the real path of `<home>/.gemini/`, otherwise it refuses. It only appends missing entries and never removes any. Before its first write it creates `settings.json.bak-herdr-delegate` once (`O_EXCL`, `O_NOFOLLOW`, 0600); an existing name is never overwritten or followed. `--check` also warns about a leftover `command(<...>/herdr-core)` or `command(<...>/hc)` grant, which lets agy run any hc subcommand (`run`, `keys`, `send --force`, `kill`) without asking; remove it by hand while agy is not running. It writes only while agy is NOT running (`pgrep -x agy`); otherwise it warns, skips and exits 3. `--check` is read-only. `search_web` (external access) and `invoke_subagent` (spawns agents) need a separate explicit choice: name them as arguments or `--agy-tool`.
-- agy behavior (issue #2065, measured 2026-12-14): a running agy does not re-read settings.json. Each persisted grant rewrites the file from memory and drops entries added from outside. Its own "Persist" does not save `custom(...)` grants. So quit agy, run `agy-allow.sh`, start agy, and re-run `--check` after a session. `hc-dispatch.sh` only runs `--check` (agy is running in that terminal).
-- `hc-watch.sh` (opt-in only, off with `--no-agy-auto`) calls `agy-answer.sh` for a blocked agy terminal. It is the only script that presses keys.
-  - **Default: the one-time approval**, option 1 "Yes" (key `enter`), after the dialog is classified on every answer.
-  - It answers only a tool dialog for an allow-listed tool, or a command dialog whose full single-line command has only read-only pipeline segments (`agy-dialog.py` READ_ONLY: no shell operators, no `find -exec/-delete`). Commands with `#`, `$`, globs (`*?[]`), braces, backslashes or backticks are refused, and so is any token naming a secret path (`.ssh`, `.aws`, `.gnupg`, `.config/gh`, `.env*`, `*id_rsa*` and other key files, `*.pem`, `*.key`, `.netrc`, `.kube/config`, ...).
-  - The dialog must be the last thing on the screen. Each marker ("Requesting permission for:", "Run this command?", "Grant requested permission?") must occur exactly once. The command or `tool:<name>` line must sit right after its header, and the numbered option block must follow directly and contiguously, with only blank or border lines after it. So text printed above the dialog cannot pose as the dialog.
-  - Option 1 must be a plain one-time "Yes" and the cursor must be visibly on it; otherwise exit 5.
-  - **Persisting** (option 3 "Yes, and always ... (Persist to settings.json)", keys `down down enter`) also needs a second opt-in, `OMCUSTOM_HERDR_AGY_PERSIST=1`, and is chosen only when what option 3 persists equals exactly what was classified: `tool:<name>`, or a command prefix equal to the full command. Otherwise it falls back to option 1.
-  - Residual risk, unmeasured: agy still stores even an exact match as a prefix. Whether agy then approves a longer command that starts with it (for example `ls -la /tmp; rm ...`) depends on how agy matches prefixes, which nobody has measured. Keep `OMCUSTOM_HERDR_AGY_PERSIST` off unless the user accepts that.
-  - Deviation from the owner's proposal (always option 3), for security: a persisted prefix approves every later command that starts with it (e.g. `git` → `git push`) without classifying it.
-  - Residual risk, unmeasured: `command(<hc-report.sh path>)` is itself stored by agy as a command prefix. If agy matches by plain string prefix, a command that starts with that path but chains more (`<path> ...; rm ...`) might run without a dialog. The wrapper validates its own arguments but cannot see a chained command. Keep the auto-allow off until that is measured, or accept the risk explicitly.
-  - Read-only does not mean harmless: an approved `cat`/`grep` can still read secrets the deny list does not name, and whatever the agent prints can reach the main session through the summary's screen lines. Keep the auto-allow off in repositories or homes that hold secrets.
-  - It never presses twice into an unchanged dialog and stops at `--max-auto-answers` (20). Anything else exits 5: a person is needed.
+- **`agy-allow.sh`** adds to agy's `settings.json` `permissions.allow` only exact tool entries: `custom(tool:update_steps)`, `custom(tool:manage_task)`, `custom(tool:ask_question)` and any tool you name.
+  - It never writes a `command(...)` grant, with or without `OMCUSTOM_HERDR_AGY_PERSIST=1`. agy stores command grants as prefixes and how it matches them is unmeasured.
+  - `search_web` (external access) and `invoke_subagent` (spawns agents) need a separate explicit choice: name them as arguments or `--agy-tool`.
+  - The settings file defaults to `<home>/.gemini/antigravity-cli/settings.json`. `AGY_SETTINGS` may override it only with a regular file (not a link) whose real path is under the real path of `<home>/.gemini/`; otherwise it refuses.
+  - It only appends missing entries and never removes any. Before its first write it creates `settings.json.bak-herdr-delegate` once (`O_EXCL`, `O_NOFOLLOW`, 0600); an existing name is never overwritten or followed.
+  - It writes only while agy is NOT running (`pgrep -x agy`); otherwise it warns, skips and exits 3. `--check` is read-only.
+  - Both the add mode and `--check` warn about EVERY settings entry that begins with `command(`, whoever added it. Remove such grants by hand while agy is not running.
+- **agy behavior** (issue #2065, measured 2026-12-14): a running agy does not re-read settings.json. Each persisted grant rewrites the file from memory and drops entries added from outside. Its own "Persist" does not save `custom(...)` grants. So quit agy, run `agy-allow.sh`, start agy, and re-run `--check` after a session. `hc-dispatch.sh` only runs `--check`, because agy is running in that terminal.
+- **`hc-watch.sh`** (opt-in only, off with `--no-agy-auto`) calls `agy-answer.sh` for a blocked agy terminal. It is the only script that presses keys. It answers ONLY a tool dialog whose tool name exactly matches the auto-allow list printed by `agy-allow.sh --list-tools`: the hard-coded defaults `update_steps`, `manage_task`, `ask_question` (`DEFAULT_TOOLS` in `agy-allow.sh`) plus every `--agy-tool` name. settings.json is not read for this: a tool added with `agy-allow.sh <name>` is not auto-answered without `--agy-tool <name>`, and the defaults are answered even when settings.json lacks them. It presses option 1, or option 3 (keys `down down enter`) only with `OMCUSTOM_HERDR_AGY_PERSIST=1` and only when option 3 starts with "Yes" and contains both `'tool:<name>'` and `Persist to settings.json` (substring matches).
+- **Command dialogs are never auto-answered**, read-only commands and this skill's own `hc-report.sh` call included. In agy a person approves every report call; the watcher still ends with exit 5 (blocked) so the main session asks the user.
+  - Reason: `hc read` strips trailing spaces and does not pad lines (measured on hc 0.1.23, see Facts). A command padded with spaces and cut at the screen edge (`... hc-report.sh --token T /abs sum<spaces>;rm`) reads back exactly like a complete command, so no screen check can prove that the displayed command is all of it. The read-only allowlist, path containment, truncation and report-command checks of earlier versions were removed with this path.
+- **The dialog itself**: it must be the last thing on the screen. "Grant requested permission?" must occur exactly once, the `tool:<name>` line must sit right after it (the only such line), and the numbered option block must follow directly and contiguously. A screen that also shows command dialog markers is refused. Option 1 must be a plain one-time "Yes" with the cursor visibly on it. It never presses twice into an unchanged dialog and stops at `--max-auto-answers` (20).
+- **Broad cwd**: `hc-dispatch.sh` passes `--cwd "$(pwd -P)"` to the watcher. A cwd of `/`, `$HOME` or an ancestor of `$HOME` refuses every auto-answer.
+- **Deviation from the owner's proposal** (always option 3), for security: a persisted command prefix would approve later commands that merely start with it (e.g. `git` → `git push`) without classifying them.
+- **Residuals I2** (unmeasured):
+  - The screen is read, classified and then answered with `hc keys`, so the dialog could change in between. `agy-answer.sh` re-reads the screen right before pressing and presses only if the dialog signature is unchanged. That narrows the window but cannot close it.
+  - Whatever the agent prints can reach the main session through the summary's screen lines. Keep the auto-allow off in repositories that hold secrets.
+- Anything else exits 5: a person is needed.
 
 ## Safety
 

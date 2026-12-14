@@ -147,6 +147,9 @@ case "$STATUS" in
     exit "$HD_EXIT_REFUSED" ;;
 esac
 PRE_STATUS="$STATUS"
+# The delegation cwd: with the opt-in, the watcher auto-answers nothing when it
+# is /, $HOME or an ancestor of $HOME.
+DISPATCH_CWD="$(pwd -P)"
 
 if ! REPORT_SCRIPT="$(hd_report_script)"; then
   echo "hc-dispatch: hc-report.sh is missing or its path has unsupported characters; nothing sent" >&2
@@ -199,7 +202,7 @@ if [ "$PRE_STATUS" = working ] || [ "${SENT_STATUS:-}" = working ]; then
 fi
 
 if [ "$WATCH" -eq 0 ]; then
-  echo "hc-dispatch: --no-watch; start the fallback yourself in background: hc-watch.sh $TERMINAL --since-turn $SINCE${WATCH_AGY_ARGS[*]:+ ${WATCH_AGY_ARGS[*]}}"
+  echo "hc-dispatch: --no-watch; start the fallback yourself in background: hc-watch.sh $TERMINAL --since-turn $SINCE --cwd $DISPATCH_CWD${WATCH_AGY_ARGS[*]:+ ${WATCH_AGY_ARGS[*]}}"
   exit "$HD_EXIT_OK"
 fi
-exec "$HERE/hc-watch.sh" "$TERMINAL" --since-turn "$SINCE" --max-minutes "$MAX_MINUTES" ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"}
+exec "$HERE/hc-watch.sh" "$TERMINAL" --since-turn "$SINCE" --max-minutes "$MAX_MINUTES" --cwd "$DISPATCH_CWD" ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"}

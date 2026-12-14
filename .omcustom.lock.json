@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.38",
-  "generatedAt": "2026-12-14T09:18:37.269Z",
+  "generatedAt": "2026-12-14T10:28:38.042Z",
   "templateVersion": "2.0.38",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -840,8 +840,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/SKILL.md": {
-      "templateHash": "72e037dfef22062f7c9467b4a4179fe59850d2f96fcf166e4d4e9a57aa71fe4d",
-      "size": 18598,
+      "templateHash": "aa325e5571423107706671e75afcb90fd21abe3b8bf02908b67840f47bfd0a50",
+      "size": 19422,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/README.md": {
@@ -865,18 +865,18 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/agy-allow.sh": {
-      "templateHash": "2797befabddb59b326d5379ed838d4d2e44aff5d3f5b41c4a2b94f8602c1ff5b",
-      "size": 9051,
+      "templateHash": "4acccd73c74ba818d70d58d66fb51be2eb4aeb112bfef47f4869357ac6038334",
+      "size": 8883,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/agy-answer.sh": {
-      "templateHash": "3c2e83f0700e3d581500c7bc42c7107a86e1342f35a6bbf611022c30213b6c68",
-      "size": 5445,
+      "templateHash": "4ec5889a0642063a647569425894ff006fea3cd7ff43085292d4f2a6f48bd3cc",
+      "size": 6455,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/agy-dialog.py": {
-      "templateHash": "43d91bcbf18086b5635b944d2c387f5623db2591a82471311098f6d7f5329dbb",
-      "size": 11080,
+      "templateHash": "28b7c107a3f83968804fee881ade9e919fd16ab5480f932e9c86c5073915d59f",
+      "size": 7258,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-detect.sh": {
@@ -885,8 +885,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-dispatch.sh": {
-      "templateHash": "4637618ebffae6af92a5b76f6bab318efca677a394427a998fffc33f8c419d67",
-      "size": 9332,
+      "templateHash": "d919373de01782e546913b08df950a706846e05e1baf7e5a1873d602606f3dd3",
+      "size": 9518,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-launch.sh": {
@@ -895,18 +895,18 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-lib.sh": {
-      "templateHash": "cc16ded7edfea46f7610c5f285116db3aa72b543bfa94e4617e314f8bb83e302",
-      "size": 12372,
+      "templateHash": "ac233209a079b4d5ba42abacd09c83085f31770f0d8c822dc67692012836a0b0",
+      "size": 12368,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-report.sh": {
-      "templateHash": "ba0e90a93c35a77a2c1dd2ca22d7b036251f51411464b06727d53f698556a2ad",
-      "size": 4948,
+      "templateHash": "8540e834daec83536d7c63fa741e66fbb887f47b29f777e117ba739e9c7ff0fc",
+      "size": 5022,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-watch.sh": {
-      "templateHash": "7aaae2d4ab3188f63a1acc88f08c0970f523d97e215be577142ccec8f46a9c34",
-      "size": 11939,
+      "templateHash": "82d8f0482095b2e013604cba13e8a273ba07bfab2bd2bb3017ca75077c0a9621",
+      "size": 12352,
       "component": "skills"
     },
     ".claude/skills/homework/SKILL.md": {

@@ -167,8 +167,8 @@ for name, what in need:
 
 # hd_report_script: prints the physical absolute path of this skill's
 # hc-report.sh. Refuses (returns 1) if it is missing or its path has a
-# character outside [A-Za-z0-9_./-] (the path is sent unquoted and granted
-# verbatim to agy as command(<path>)).
+# character outside [A-Za-z0-9_./-] (the path is sent unquoted in the
+# report instruction the child copies).
 hd_report_script() {
   local d p
   d="$(cd "$HERE" 2>/dev/null && pwd -P)" || return 1
