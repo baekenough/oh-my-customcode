@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -4469,8 +4470,8 @@ describe('feedback-collector.sh under /bin/bash (bash 3.2 compatibility, #1929 F
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'omcc-fc-home-'));
-    mkdirSync(join(home, '.config', 'oh-my-customcode'), { recursive: true });
-    db = join(home, '.config', 'oh-my-customcode', 'eval-core.sqlite');
+    mkdirSync(join(home, '.omcustom'), { recursive: true });
+    db = join(home, '.omcustom', 'eval.db');
     if (haveSqlite) {
       execFileSync(
         'sqlite3',
@@ -4574,6 +4575,107 @@ describe('feedback-collector.sh under /bin/bash (bash 3.2 compatibility, #1929 F
       } finally {
         rmSync(shimDir, { recursive: true, force: true });
       }
+    }
+  );
+
+  // The DB is the file eval-core writes: ~/.omcustom/eval.db (packages/eval-core/src/types/config.ts).
+  // eval-core has no environment override for it (only the CLI --db-path flag), so HOME is the only
+  // input; every case runs against a throwaway HOME, never the real one.
+  it.skipIf(!haveSqlite || !haveJq)(
+    'reads the DB from $HOME/.omcustom/eval.db and does not read the old .config path',
+    () => {
+      const oldDir = join(home, '.config', 'oh-my-customcode');
+      const oldDb = join(oldDir, 'eval-core.sqlite');
+      mkdirSync(oldDir, { recursive: true });
+      execFileSync(
+        'sqlite3',
+        [
+          oldDb,
+          'CREATE TABLE improvement_actions (id INTEGER PRIMARY KEY, target_type TEXT, target_name TEXT, action_type TEXT, description TEXT, confidence TEXT, feedback_source TEXT, status TEXT, created_at TEXT);',
+        ],
+        { stdio: 'pipe' }
+      );
+      writeFileSync(
+        outcomesFile,
+        `${Array(3).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
+      );
+      const result = runUnderBinBash();
+      expect(result.status).toBe(0);
+      expect(rows()).toEqual(['a|augment|medium']);
+      const oldRows = execFileSync(
+        'sqlite3',
+        [oldDb, 'select count(*) from improvement_actions;'],
+        {
+          stdio: 'pipe',
+        }
+      )
+        .toString()
+        .trim();
+      expect(oldRows).toBe('0');
+    }
+  );
+
+  it.skipIf(!haveSqlite || !haveJq)(
+    'does nothing, and creates no DB, when only the old .config DB exists',
+    () => {
+      rmSync(db, { force: true });
+      rmSync(join(home, '.omcustom'), { recursive: true, force: true });
+      const oldDir = join(home, '.config', 'oh-my-customcode');
+      mkdirSync(oldDir, { recursive: true });
+      writeFileSync(join(oldDir, 'eval-core.sqlite'), '');
+      writeFileSync(
+        outcomesFile,
+        `${Array(3).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
+      );
+      const result = runUnderBinBash();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('"hook_event_name":"Stop"'); // passthrough
+      expect(existsSync(db)).toBe(false);
+      expect(existsSync(join(home, '.omcustom'))).toBe(false);
+      expect(statSync(join(oldDir, 'eval-core.sqlite')).size).toBe(0); // old file untouched
+    }
+  );
+
+  it.skipIf(!haveSqlite || !haveJq)(
+    'never creates the DB: a HOME without ~/.omcustom/eval.db stays empty',
+    () => {
+      rmSync(db, { force: true });
+      rmSync(join(home, '.omcustom'), { recursive: true, force: true });
+      writeFileSync(
+        outcomesFile,
+        `${Array(5).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
+      );
+      const result = runUnderBinBash();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('"hook_event_name":"Stop"');
+      expect(readdirSync(home)).toEqual([]);
+    }
+  );
+
+  it.skipIf(!haveSqlite || !haveJq)(
+    'still counts failures from ledger lines carrying the new session_id and cwd keys',
+    () => {
+      const line = (outcome: string) =>
+        JSON.stringify({
+          timestamp: '2026-12-14T00:00:00Z',
+          agent_type: 'a',
+          model: 'inherit',
+          outcome,
+          pattern_used: 'unknown',
+          skill: '',
+          description: '',
+          error_summary: '',
+          duration_seconds: 0,
+          session_id: 'sess-1',
+          cwd: '/work/repo',
+        });
+      writeFileSync(
+        outcomesFile,
+        `${[line('failure'), line('failure'), line('failure'), line('success')].join('\n')}\n`
+      );
+      const result = runUnderBinBash();
+      expect(result.status).toBe(0);
+      expect(rows()).toEqual(['a|augment|medium']);
     }
   );
 

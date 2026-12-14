@@ -149,6 +149,17 @@
           }
         ],
         "description": "Event-driven one-shot context pack injection (L2): delegation conventions on first Agent/Task/SendMessage per session+agent — advisory additionalContext, never blocks (#1970)"
+      },
+      {
+        "matcher": "tool == \"Agent\" || tool == \"Task\"",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/herdr-idle-advisor.sh\"",
+            "timeout": 5
+          }
+        ],
+        "description": "herdr idle-agent advisory (#2065): inside herdr, name idle/done Codex, agy and claude-code terminals in this cwd before an Agent spawn and suggest the herdr-delegate skill — advisory additionalContext, never blocks"
       }
     ],
     "SessionStart": [

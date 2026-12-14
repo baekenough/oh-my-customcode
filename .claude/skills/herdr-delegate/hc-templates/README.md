@@ -1,0 +1,20 @@
+# Example herdr-core templates
+
+`codex-verifier.md` and `agy-reviewer.md` are EXAMPLES of herdr-core (`hc` 0.1.23) template files for herdr-delegate mode A (`scripts/hc-launch.sh`). This skill does not install them and never writes under `~/.config`.
+
+## Install (the user does this)
+
+1. Replace `{MODEL}` in `command:` with a real model name (check `codex --help` / `agy --help`), or delete `--model {MODEL}` to use the agent's configured default. `hc templates` does not flag a left-over `{MODEL}` (it is valid YAML), so check it yourself.
+2. Copy the files yourself to `~/.config/herdr-core/templates/` (create the folder if needed).
+3. Run `hc templates`: each template must be listed without an `error` field.
+
+## Format (from `hc --skill`)
+
+- Template names are role names (`codex-verifier`, `agy-reviewer`), never an executable name: when `hc run`'s first word names a template, hc starts the template and sends the rest of argv as the first message, so a template called `codex` would turn `hc run ... codex --no-daemon` into a message.
+- Frontmatter: `name`, `description`, `command` (the full launch line, including the model). The body is the instructions; `hc run <name> "<task>"` sends body + task as the first message once the agent is ready.
+
+## Rules for these files
+
+- `command:` must fit the Mode A option allowlist (SKILL.md, Safety): the bare program name (`claude`, `codex`, `gemini`, `agy`, `antigravity`) followed only by its model option, plus `--no-daemon` for codex. `hc-launch.sh` reads `hc templates --json` and refuses any other template command. It also refuses when `hc templates --json` fails, a template's `command` cannot be read, or the requested name matches a template only case-insensitively or several templates. Agents that need such flags are opened by the user and used through mode B (`scripts/hc-dispatch.sh`).
+- Codex must run with `--no-daemon` (hc manual: otherwise its commands execute outside hc); `hc-launch.sh` refuses a codex template without it.
+- Spell out the full intended line in `command:`; shell aliases live in interactive shells and are not part of the template.

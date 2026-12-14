@@ -755,6 +755,37 @@ describe('serve.ts', () => {
       expect(recorded).toBeGreaterThan(0);
     });
 
+    it('should pass the project root to the server as OMCUSTOM_PROJECT_ROOT, not OMX_PROJECT_ROOT', async () => {
+      const dumpFile = join(tempDir, 'child-env.json');
+      const buildDir = join(tempDir, 'packages', 'serve', 'build');
+      await mkdir(buildDir, { recursive: true });
+      await writeFile(
+        join(buildDir, 'index.js'),
+        `require('node:fs').writeFileSync(${JSON.stringify(dumpFile)}, JSON.stringify({
+  current: process.env.OMCUSTOM_PROJECT_ROOT ?? null,
+  former: process.env.OMX_PROJECT_ROOT ?? null,
+}));\n`,
+        'utf-8'
+      );
+      const savedFormer = process.env.OMX_PROJECT_ROOT;
+      delete process.env.OMX_PROJECT_ROOT;
+      try {
+        await startServeBackground(tempDir, undefined, { skipNpmFallback: true });
+        // The server is detached with ignored stdio: wait for the file it writes.
+        for (let i = 0; i < 100 && !existsSync(dumpFile); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        // The file is written in one call; give a just-created file a moment to be complete.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(JSON.parse(readFileSync(dumpFile, 'utf-8'))).toEqual({
+          current: tempDir,
+          former: null,
+        });
+      } finally {
+        if (savedFormer !== undefined) process.env.OMX_PROJECT_ROOT = savedFormer;
+      }
+    });
+
     /** Create a build whose index.js stays alive (a stand-in for a long-running server). */
     async function createLingeringBuild(): Promise<void> {
       const buildDir = join(tempDir, 'packages', 'serve', 'build');

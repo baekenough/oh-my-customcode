@@ -700,9 +700,9 @@ const sqliteRows = (db: string): string[] =>
     .stdout.toString()
     .split('\n')
     .filter((l) => l !== '');
-const dbPath = () => join(sb.home, '.config', 'oh-my-customcode', 'eval-core.sqlite');
+const dbPath = () => join(sb.home, '.omcustom', 'eval.db');
 const makeDb = (withTable: boolean) => {
-  mkdirSync(join(sb.home, '.config', 'oh-my-customcode'), { recursive: true });
+  mkdirSync(join(sb.home, '.omcustom'), { recursive: true });
   writeFileSync(dbPath(), '');
   if (withTable) {
     const sql =

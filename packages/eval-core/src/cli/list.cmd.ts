@@ -41,7 +41,9 @@ const listProjectsCommand = new Command('projects')
     }
 
     if (stats.length === 0) {
-      console.log('No projects found. Run `eval-core collect` to import session data.');
+      console.log(
+        'No projects found. Projects come from the hook outcome ledger: the Stop hook runs `eval-core collect --ppid <PID>`.'
+      );
       return;
     }
 
@@ -50,11 +52,10 @@ const listProjectsCommand = new Command('projects')
       'ID'.padEnd(4) +
         'Name'.padEnd(25) +
         'Sessions'.padEnd(10) +
-        'Turns'.padEnd(8) +
         'Invocations'.padEnd(13) +
         'Last Seen'
     );
-    console.log('-'.repeat(80));
+    console.log('-'.repeat(72));
 
     for (const p of stats) {
       const lastSeen = p.lastSeenAt.split('T')[0];
@@ -62,7 +63,6 @@ const listProjectsCommand = new Command('projects')
         String(p.id).padEnd(4) +
           p.name.slice(0, 23).padEnd(25) +
           String(p.sessionCount).padEnd(10) +
-          String(p.totalTurns).padEnd(8) +
           String(p.totalInvocations).padEnd(13) +
           lastSeen
       );
@@ -89,7 +89,9 @@ const listSessionsCommand = new Command('sessions')
     }
 
     if (sessions.length === 0) {
-      console.log('No sessions found. Run `eval-core collect` to import session data.');
+      console.log(
+        'No sessions found. Sessions come from the hook outcome ledger: the Stop hook runs `eval-core collect --ppid <PID>`.'
+      );
       return;
     }
 
@@ -99,10 +101,10 @@ const listSessionsCommand = new Command('sessions')
         'Project'.padEnd(20) +
         'Started'.padEnd(20) +
         'Duration'.padEnd(10) +
-        'Turns'.padEnd(7) +
+        'Invocations'.padEnd(13) +
         'Cost'
     );
-    console.log('-'.repeat(85));
+    console.log('-'.repeat(91));
 
     for (const s of sessions) {
       const started = s.startedAt.replace('T', ' ').slice(0, 19);
@@ -113,7 +115,7 @@ const listSessionsCommand = new Command('sessions')
           project.padEnd(20) +
           started.padEnd(20) +
           formatDuration(s.durationMs).padEnd(10) +
-          String(s.turnCount).padEnd(7) +
+          String(s.invocationCount).padEnd(13) +
           formatCost(s.estimatedCostUsd)
       );
     }

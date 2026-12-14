@@ -138,7 +138,7 @@ L2 이벤트 팩 2개는 훅 `.claude/hooks/scripts/context-pack-injector.sh`가
 project/
 +-- CLAUDE.md                    # 진입점
 +-- .claude/
-|   +-- agents/                  # 서브에이전트 정의 (50 파일)
+|   +-- agents/                  # 서브에이전트 정의 (49 파일)
 |   +-- skills/                  # 스킬 (115 디렉토리)
 |   +-- rules/                   # 전역 규칙 (프로젝트 규칙 포함)
 |   +-- hooks/                   # 훅 스크립트 (보안, 검증, HUD)
@@ -199,10 +199,9 @@ oh-my-customcode는 소프트웨어 컴파일과 동일한 구조를 따릅니�
 | QA Team | 3 | qa-planner, qa-writer, qa-engineer |
 | Manager | 6 | mgr-creator, mgr-updater, mgr-supplier, mgr-gitnerd, mgr-sauron, mgr-claude-code-bible |
 | System | 4 | sys-memory-keeper, sys-naggy, tracker-checkpoint, wiki-curator |
-| Agora | 1 | agora-runner |
 -->
 
-총 **50개** 에이전트 (타입별 표는 위 HTML 주석, 정의 파일은 `.claude/agents/`)
+총 **49개** 에이전트 (타입별 표는 위 HTML 주석, 정의 파일은 `.claude/agents/`)
 
 ## Agent Teams (MUST when enabled)
 

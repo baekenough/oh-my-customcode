@@ -764,6 +764,16 @@ agents:
     base_confidence: 85
     routing_rule: "Invoke stuck-recovery skill"
 
+  # Multi-agent terminal delegation skill
+  skill-herdr-delegate:
+    keywords:
+      korean: [코덱스 터미널, 안티그래비티, 멀티 에이전트, 터미널 에이전트 위임, 에이전트 터미널]
+      english: [herdr, hc, "herdr-core", "codex terminal", agy, antigravity, "multi agent", "multi-agent", "delegate to codex", "delegate to agy"]
+    file_patterns: []
+    supported_actions: [delegate, dispatch, review, verify]
+    base_confidence: 80
+    routing_rule: "Invoke herdr-delegate skill (run scripts/hc-detect.sh first; exit 1 inactive / 8 disabled means route to Claude subagents only)"
+
   # CVE and security skills
   skill-cve-triage:
     keywords:

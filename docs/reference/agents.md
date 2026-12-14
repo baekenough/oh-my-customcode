@@ -1,6 +1,6 @@
 # Agents Reference
 
-oh-my-customcode includes 50 pre-built agents organized by category.
+oh-my-customcode includes 49 pre-built agents organized by category.
 
 ## Overview
 
@@ -18,9 +18,9 @@ oh-my-customcode includes 50 pre-built agents organized by category.
 | Infrastructure (`infra-`) | 2 | Infrastructure and DevOps |
 | QA (`qa-`) | 3 | Quality assurance |
 | Security (`sec-`) | 1 | Security analysis |
-| Other | 4 | `agora-runner`, `slack-cli-expert`, `tracker-checkpoint`, `wiki-curator` |
+| Other | 3 | `slack-cli-expert`, `tracker-checkpoint`, `wiki-curator` |
 
-This table groups agents by name prefix, while docs/index.md, README and CLAUDE.md group them by type. Counts are derived from `.claude/agents/*.md` name prefixes. For the authoritative list see `wiki/agents/` (50 pages) or `.claude/agents/` (50 `.md` files); the sections below cover a representative subset, not all 50 agents.
+This table groups agents by name prefix, while docs/index.md, README and CLAUDE.md group them by type. Counts are derived from `.claude/agents/*.md` name prefixes. For the authoritative list see `wiki/agents/` (49 pages) or `.claude/agents/` (49 `.md` files); the sections below cover a representative subset, not all 49 agents.
 
 ## Manager Agents
 

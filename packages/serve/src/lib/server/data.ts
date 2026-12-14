@@ -26,9 +26,10 @@ async function findProjectRoot(startDir: string): Promise<string> {
 let _rootPromise: Promise<string> | null = null;
 
 export async function getProjectRoot(): Promise<string> {
-	// Always honor env var (may change between server restarts via child_process)
-	if (process.env.OMX_PROJECT_ROOT) {
-		return process.env.OMX_PROJECT_ROOT;
+	// Always honor env var (may change between server restarts via child_process).
+	// Only OMCUSTOM_PROJECT_ROOT is read; the former OMX_PROJECT_ROOT name is not supported.
+	if (process.env.OMCUSTOM_PROJECT_ROOT) {
+		return process.env.OMCUSTOM_PROJECT_ROOT;
 	}
 	// Cache the filesystem traversal result for the process lifetime
 	if (!_rootPromise) {

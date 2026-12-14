@@ -13,7 +13,7 @@
 
 **[한국어 문서 (Korean)](./README_ko.md)**
 
-50 agents. 115 skills. 23 rules. One command.
+49 agents. 115 skills. 23 rules. One command.
 
 ```bash
 npm install -g oh-my-customcode && cd your-project && omcustom init
@@ -113,7 +113,7 @@ Soft default is 4 concurrent agents, hard cap 5. Agent Teams (shared task list, 
 
 ---
 
-### Agents (50)
+### Agents (49)
 
 | Category | Count | Agents |
 |----------|-------|--------|
@@ -124,7 +124,6 @@ Soft default is 4 concurrent agents, hard cap 5. Agent Teams (shared task list, 
 | Database | 4 | db-supabase, db-postgres, db-redis, db-alembic |
 | Tooling | 4 | tool-npm, tool-optimizer, tool-bun, slack-cli |
 | Architecture | 2 | arch-documenter, arch-speckit |
-| Agora | 1 | agora-runner |
 | Infrastructure | 2 | infra-docker, infra-aws |
 | QA | 3 | qa-planner, qa-writer, qa-engineer |
 | Security | 1 | sec-codeql |
@@ -141,7 +140,7 @@ Each agent declares its tools, model, memory scope, and limitations in YAML fron
 |----------|-------|----------|
 | Best Practices | 24 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, kotlin, pipeline-architecture-patterns, postgres, python, react, redis, rust, snowflake, spark, springboot, supabase-postgres, typescript (each as `<name>-best-practices`, except pipeline-architecture-patterns) |
 | Routing | 4 | secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing |
-| Workflow | 16 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate |
+| Workflow | 17 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate, herdr-delegate (delegates independent work to Codex/agy/claude-code terminals inside herdr; off with `OMCUSTOM_HERDR_ORCHESTRATION=off`) |
 | Development | 8 | dev-review, dev-refactor, analysis, create-agent, intent-detection, web-design-guidelines, omcustom-takeover, skill-extractor |
 | Operations | 25 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, help, lists, status, omcustom-web, homework, omcustom-feedback, omcustom-auto-improve, omcustom-improve-report, omcustom-loop, post-release-followup, professor-triage, release-plan, adaptive-harness, profile, agent-eval-framework, harness-eval, claude-code-bible, claude-native, vercel-deploy |
 | Quality & Guardrails | 11 | action-validator, ambiguity-gate, deep-verify, harness-synthesizer, model-escalation, multi-model-verification, pr-auto-improve, pre-generation-arch-check, sec-agentshield-wrapper, stuck-recovery, systematic-debugging |
@@ -150,7 +149,6 @@ Each agent declares its tools, model, memory scope, and limitations in YAML fron
 | Package | 7 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration — the two diagram skills are thin wrappers; the external tools they route to are installed by the user, never by oh-my-customcode |
 | Optimization | 3 | optimize-analyze, optimize-bundle, optimize-report |
 | Security | 2 | adversarial-review, cve-triage |
-| Consensus | 1 | agora — anonymous multi-round multi-vendor consensus review |
 
 Skills use a 3-tier scope system: `core` (universal), `harness` (agent/skill maintenance), `package` (the 7 Package skills above; not installed into projects that do not already have them).
 
@@ -176,7 +174,6 @@ All commands are invoked inside the Claude Code conversation.
 | `/pipeline resume` | Resume a halted pipeline from last failure point |
 | `/omcustom:fsd` | Full Self Driving — autonomous release loop: repeats `/pipeline auto-dev` (issue → implement → verify → release) then `/homework` (retrospective audit) until no eligible issues remain |
 | `/homework` | Retrospective audit of the current session, surfacing process gaps as feedback/issues |
-| `/agora` | Anonymized multi-round, multi-vendor consensus review (independent CLI reviewers + a judge that rotates per round only when agy is enabled with `AGORA_AGY_ENABLE=1`) for decisions that need adversarial scrutiny |
 
 ### Agent Management
 
@@ -238,7 +235,7 @@ Reference documentation covering best practices, architecture decisions, and int
 
 ## Safety
 
-oh-my-customcode ships 45 lifecycle hook scripts covering security, drift detection, and rule reinforcement. A few examples:
+oh-my-customcode ships 46 lifecycle hook scripts covering security, drift detection, and rule reinforcement. A few examples:
 
 | Hook | Trigger | Action |
 |------|---------|--------|
@@ -248,6 +245,7 @@ oh-my-customcode ships 45 lifecycle hook scripts covering security, drift detect
 | claude-md-reinject | SessionStart (compact re-entry only) | Reinjects CLAUDE.md, including its enforced-rule table, after compaction — prevents rule amnesia |
 | stuck-detector | PostToolUse, repeated edits | Flags an agent looping on the same file/edit without progress |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | Advisory check that the last turn carried the required agent/tool identification headers |
+| herdr-idle-advisor | PreToolUse (Agent, Task), only inside herdr | Advisory naming idle Codex/agy/claude-code terminals in the same directory before a subagent spawn; off with `OMCUSTOM_HERDR_ORCHESTRATION=off` |
 
 Most hooks are advisory (exit 0) — they warn but never block. A small number of hard-block hooks (e.g. `stage-blocker`, `rule-deletion-guard`) reject the tool call outright (exit 2). A third group — `stuck-detector`, `context-budget-advisor`, and `cost-cap-advisor` — runs as PostToolUse hooks with `continueOnBlock`: when their threshold is reached they exit 2, but the tool call has already executed, so the reason is fed back into the conversation and the session continues. oh-my-customcode's own governance rules (`.claude/rules/`) follow an **advisory-first enforcement model**: prompt-based guidance is the default, and a rule is only promoted to a blocking hook after repeated, observed violations. Rules also retire — clauses tied to since-fixed platform bugs or that go unused for two minor releases are wrapped in HTML comments (still readable via the source file, invisible to the agent's context) rather than left to accumulate indefinitely.
 
@@ -298,10 +296,10 @@ Very old CLIs (for example 0.148.0, or anything older than 1.0.16) cannot detect
 your-project/
 ├── CLAUDE.md                   # Entry point
 ├── .claude/
-│   ├── agents/                 # 50 agent definitions
+│   ├── agents/                 # 49 agent definitions
 │   ├── skills/                 # 115 skill modules
 │   ├── rules/                  # 23 governance rules (R000-R023)
-│   ├── hooks/                  # 45 lifecycle hook scripts (hooks.json source; compiled into settings.json)
+│   ├── hooks/                  # 46 lifecycle hook scripts (hooks.json source; compiled into settings.json)
 │   ├── schemas/                # Tool input validation schemas
 │   ├── specs/                  # Extracted canonical specs
 │   └── contexts/               # 6 shared context files

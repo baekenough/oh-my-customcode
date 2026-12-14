@@ -13,7 +13,7 @@
 
 **[English Documentation](./README.md)**
 
-50개 에이전트. 115개 스킬. 23개 규칙. 명령어 하나.
+49개 에이전트. 115개 스킬. 23개 규칙. 명령어 하나.
 
 ```bash
 npm install -g oh-my-customcode && cd your-project && omcustom init
@@ -113,7 +113,7 @@ Agent(arch-documenter):haiku      ┘
 
 ---
 
-### 에이전트 (50개)
+### 에이전트 (49개)
 
 | 카테고리 | 수 | 에이전트 |
 |---------|-----|---------|
@@ -124,7 +124,6 @@ Agent(arch-documenter):haiku      ┘
 | 데이터베이스 | 4 | db-supabase, db-postgres, db-redis, db-alembic |
 | 툴링 | 4 | tool-npm, tool-optimizer, tool-bun, slack-cli |
 | 아키텍처 | 2 | arch-documenter, arch-speckit |
-| Agora | 1 | agora-runner |
 | 인프라 | 2 | infra-docker, infra-aws |
 | QA | 3 | qa-planner, qa-writer, qa-engineer |
 | 보안 | 1 | sec-codeql |
@@ -141,7 +140,7 @@ Agent(arch-documenter):haiku      ┘
 |---------|-----|------|
 | 베스트 프랙티스 | 24 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, kotlin, pipeline-architecture-patterns, postgres, python, react, redis, rust, snowflake, spark, springboot, supabase-postgres, typescript (pipeline-architecture-patterns를 제외하고 각각 `<name>-best-practices`) |
 | 라우팅 | 4 | secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing |
-| 워크플로우 | 16 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate |
+| 워크플로우 | 17 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate, herdr-delegate (herdr 안의 Codex/agy/claude-code 터미널에 독립 작업을 위임하며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다) |
 | 개발 | 8 | dev-review, dev-refactor, analysis, create-agent, intent-detection, web-design-guidelines, omcustom-takeover, skill-extractor |
 | 운영 | 25 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, help, lists, status, omcustom-web, homework, omcustom-feedback, omcustom-auto-improve, omcustom-improve-report, omcustom-loop, post-release-followup, professor-triage, release-plan, adaptive-harness, profile, agent-eval-framework, harness-eval, claude-code-bible, claude-native, vercel-deploy |
 | 품질 & 가드레일 | 11 | action-validator, ambiguity-gate, deep-verify, harness-synthesizer, model-escalation, multi-model-verification, pr-auto-improve, pre-generation-arch-check, sec-agentshield-wrapper, stuck-recovery, systematic-debugging |
@@ -150,7 +149,6 @@ Agent(arch-documenter):haiku      ┘
 | 패키지 | 7 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration — 두 다이어그램 스킬은 얇은 래퍼이며, 이들이 연결하는 외부 도구의 설치는 사용자가 직접 실행하고 oh-my-customcode는 설치하지 않습니다 |
 | 최적화 | 3 | optimize-analyze, optimize-bundle, optimize-report |
 | 보안 | 2 | adversarial-review, cve-triage |
-| 합의 | 1 | agora — 익명 다중 라운드 다중 벤더 합의 리뷰 |
 
 스킬은 3-tier scope 시스템을 사용합니다: `core` (범용), `harness` (에이전트/스킬 관리), `package` (위 패키지 스킬 7개이며, 아직 없는 프로젝트에는 설치되지 않습니다).
 
@@ -176,7 +174,6 @@ Agent(arch-documenter):haiku      ┘
 | `/pipeline resume` | 마지막 실패 지점부터 중단된 파이프라인 재개 |
 | `/omcustom:fsd` | Full Self Driving — 자율 릴리즈 루프: 적격 이슈가 남지 않을 때까지 `/pipeline auto-dev`(이슈 → 구현 → 검증 → 릴리즈)와 `/homework`(회고 감사)를 반복 실행 |
 | `/homework` | 현재 세션에 대한 회고 감사 — 프로세스 공백을 피드백/이슈로 표면화 |
-| `/agora` | 적대적 검토가 필요한 결정을 위한 익명 다중 라운드·다중 벤더 합의 리뷰 (독립 CLI 리뷰어 + 순환 심사자) |
 
 ### 에이전트 관리
 
@@ -238,7 +235,7 @@ R018 (Agent Teams)은 조건부입니다: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=
 
 ## 보안
 
-oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 45개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
+oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 46개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
 
 | 훅 | 트리거 | 동작 |
 |----|--------|------|
@@ -248,6 +245,7 @@ oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 45�
 | claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 CLAUDE.md(강제 규칙 표 포함)를 재주입 — 규칙 망각 방지 |
 | stuck-detector | PostToolUse, 반복 편집 | 에이전트가 진행 없이 같은 파일/편집을 반복하면 플래그 |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | 직전 턴이 필수 에이전트/도구 식별 헤더를 포함했는지 확인하는 어드바이저리 체크 |
+| herdr-idle-advisor | PreToolUse (Agent, Task), herdr 안에서만 | 서브에이전트 스폰 전에 같은 디렉토리의 유휴 Codex/agy/claude-code 터미널을 알려 주는 어드바이저리이며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
 
 대부분의 훅은 어드바이저리(exit 0)입니다 — 경고만 하고 절대 차단하지 않습니다. 소수의 하드 블록 훅(예: `stage-blocker`, `rule-deletion-guard`)은 도구 호출 자체를 거부합니다(exit 2). 세 번째 그룹인 `stuck-detector`, `context-budget-advisor`, `cost-cap-advisor`는 `continueOnBlock`이 설정된 PostToolUse 훅으로 실행됩니다. 임계값에 도달하면 exit 2로 종료하지만 도구 호출은 이미 실행된 뒤이므로, 사유가 대화로 피드백되고 세션은 계속됩니다. oh-my-customcode 자체의 거버넌스 규칙(`.claude/rules/`)은 **어드바이저리 우선 집행 모델**을 따릅니다: 프롬프트 기반 가이드가 기본이며, 규칙이 차단 훅으로 승격되는 것은 반복적으로 관측된 위반이 있을 때뿐입니다. 규칙은 은퇴하기도 합니다 — 이미 수정된 플랫폼 버그에 묶인 조항이나 두 마이너 릴리즈 동안 발동되지 않은 조항은 무한히 누적되는 대신 HTML 주석으로 감싸집니다(소스 파일을 통해 여전히 읽을 수 있지만 에이전트의 컨텍스트에는 보이지 않음).
 
@@ -298,10 +296,10 @@ omcustom serve-stop            # Web UI 중지
 your-project/
 ├── CLAUDE.md                   # 진입점
 ├── .claude/
-│   ├── agents/                 # 50개 에이전트 정의
+│   ├── agents/                 # 49개 에이전트 정의
 │   ├── skills/                 # 115개 스킬 모듈
 │   ├── rules/                  # 23개 거버넌스 규칙 (R000-R023)
-│   ├── hooks/                  # 45개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
+│   ├── hooks/                  # 46개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
 │   ├── schemas/                # 도구 입력 검증 스키마
 │   ├── specs/                  # 추출된 canonical spec
 │   └── contexts/               # 6개 공유 컨텍스트 파일

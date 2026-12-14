@@ -575,7 +575,7 @@ describe('getProjectStats', () => {
     expect(stats).toEqual([]);
   });
 
-  it('returns correct sessionCount, totalTurns, totalInvocations', () => {
+  it('returns correct sessionCount and totalInvocations, with no turn count field', () => {
     const { db } = makeDb();
     seedProjects(db);
     const project = db
@@ -594,8 +594,8 @@ describe('getProjectStats', () => {
     const pa = stats.find((s) => s.cwd === '/home/user/project-a');
     expect(pa).toBeDefined();
     expect(pa?.sessionCount).toBe(2);
-    expect(pa?.totalTurns).toBe(2);
     expect(pa?.totalInvocations).toBe(1);
+    expect(pa).not.toHaveProperty('totalTurns');
   });
 
   it('orders projects by lastSeenAt descending', () => {
@@ -619,11 +619,10 @@ describe('getProjectStats', () => {
       .run();
     const stats = getProjectStats(db);
     expect(stats[0]?.sessionCount).toBe(0);
-    expect(stats[0]?.totalTurns).toBe(0);
     expect(stats[0]?.totalInvocations).toBe(0);
   });
 
-  it('does not count sessions/turns from other projects', () => {
+  it('does not count sessions/invocations from other projects', () => {
     const { db } = makeDb();
     seedProjects(db);
     const pa = db
@@ -639,14 +638,17 @@ describe('getProjectStats', () => {
 
     seedSession(db, 'sess-a', pa.id, null, '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z');
     seedSession(db, 'sess-b', pb.id, null, '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z');
-    seedTurn(db, 'sess-a', 'turn-a', '2026-01-01T10:05:00Z');
-    seedTurn(db, 'sess-b', 'turn-b', '2026-01-01T10:05:00Z');
+    seedInvocation(db, 'sess-a', 'ppid-a', 'agent-a', 'success');
+    seedInvocation(db, 'sess-a', 'ppid-a', 'agent-a', 'success');
+    seedInvocation(db, 'sess-b', 'ppid-b', 'agent-b', 'success');
 
     const stats = getProjectStats(db);
     const statsA = stats.find((s) => s.cwd === '/home/user/project-a');
     const statsB = stats.find((s) => s.cwd === '/home/user/project-b');
-    expect(statsA?.totalTurns).toBe(1);
-    expect(statsB?.totalTurns).toBe(1);
+    expect(statsA?.sessionCount).toBe(1);
+    expect(statsA?.totalInvocations).toBe(2);
+    expect(statsB?.sessionCount).toBe(1);
+    expect(statsB?.totalInvocations).toBe(1);
   });
 });
 
@@ -708,7 +710,7 @@ describe('getRecentSessions', () => {
     expect(result[0]?.projectId).toBeNull();
   });
 
-  it('includes correct turnCount and invocationCount', () => {
+  it('includes correct invocationCount, with no turn count field', () => {
     const { db } = makeDb();
     seedSession(db, 'sess-counts', null, null, '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z');
     seedTurn(db, 'sess-counts', 'turn-c1', '2026-01-01T10:05:00Z');
@@ -717,8 +719,8 @@ describe('getRecentSessions', () => {
     seedInvocation(db, 'sess-counts', 'ppid-x', 'lang-golang-expert', 'failure');
     const result = getRecentSessions(db, 10);
     const s = result.find((r) => r.sessionId === 'sess-counts');
-    expect(s?.turnCount).toBe(2);
     expect(s?.invocationCount).toBe(2);
+    expect(s).not.toHaveProperty('turnCount');
   });
 
   it('uses default limit of 20', () => {
@@ -818,7 +820,6 @@ describe('getDashboardStats', () => {
     const { db } = makeDb();
     const stats = getDashboardStats(db);
     expect(stats.totalSessions).toBe(0);
-    expect(stats.totalTurns).toBe(0);
     expect(stats.totalInvocations).toBe(0);
     expect(stats.totalProjects).toBe(0);
     expect(stats.recentSessions).toEqual([]);
@@ -840,7 +841,7 @@ describe('getDashboardStats', () => {
 
     const stats = getDashboardStats(db);
     expect(stats.totalSessions).toBe(2);
-    expect(stats.totalTurns).toBe(1);
+    expect(stats).not.toHaveProperty('totalTurns');
     expect(stats.totalInvocations).toBe(1);
     expect(stats.totalProjects).toBe(2); // project-a + project-b from seedProjects
   });

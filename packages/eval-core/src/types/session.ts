@@ -1,20 +1,8 @@
-export interface RawSessionRecord {
-  session_id: string;
-  started_at: string;
-  ended_at: string | null;
-  cwd: string;
-  pid: number;
-}
-
-export interface RawTurnRecord {
-  timestamp: string;
-  type: string;
-  thread_id: string;
-  turn_id: string;
-  input_preview: string;
-  output_preview: string;
-}
-
+/**
+ * One line of the hook outcome ledger written by task-outcome-recorder.sh.
+ * `session_id` and `cwd` come from the SubagentStop payload and are appended at the end of each
+ * record; they are absent in older records and may be empty strings.
+ */
 export interface RawOutcomeRecord {
   timestamp: string;
   agent_type: string;
@@ -24,4 +12,7 @@ export interface RawOutcomeRecord {
   skill?: string;
   description?: string;
   error_summary?: string;
+  duration_seconds?: number;
+  session_id?: string;
+  cwd?: string;
 }

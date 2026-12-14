@@ -202,8 +202,11 @@ state_count_lines() {
 OUTCOMES_FILE="${OMCUSTOM_TASK_OUTCOMES_FILE:-${OMC_STATE_DIR}/.claude-task-outcomes-${PPID}}"
 state_ok "$OUTCOMES_FILE" || { printf '%s\n' "$input"; exit 0; }
 
-# DB path
-DB_PATH="${HOME}/.config/oh-my-customcode/eval-core.sqlite"
+# DB path: the file eval-core writes (getDefaultConfig().sqlitePath, `~/.omcustom/eval.db`, in
+# packages/eval-core/src/types/config.ts). eval-core resolves it from HOME and has no environment
+# override; only its CLI `--db-path` flag replaces it, and a hook has no such flag. Read-only
+# existence gate: this hook never creates the file.
+DB_PATH="${HOME}/.omcustom/eval.db"
 [ -f "$DB_PATH" ] || { printf '%s\n' "$input"; exit 0; }
 
 # Log file for error diagnostics (in the per-user state directory, #2048; written only through

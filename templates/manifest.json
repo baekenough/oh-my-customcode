@@ -14,7 +14,7 @@
       "name": "agents",
       "path": ".claude/agents",
       "description": "AI agent definitions (flat .md files with prefixes)",
-      "files": 50
+      "files": 49
     },
     {
       "name": "skills",

@@ -9,7 +9,18 @@ import { findTaskOutcomeFiles, readOwnedStateFile } from './state-file.js';
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? '~';
 const EVAL_DIR = join(HOME, '.omcustom', 'evaluations');
-const EVAL_CORE_DB_PATH = join(HOME, '.config', 'oh-my-customcode', 'eval-core.sqlite');
+
+/**
+ * Path of the eval-core database. Mirrors eval-core's default `sqlitePath`
+ * (packages/eval-core/src/types/config.ts: `~/.omcustom/eval.db`). eval-core has no
+ * environment override; its only override is the per-command `--db-path` CLI option,
+ * which serve has no counterpart for, so the default is the only path serve reads.
+ */
+export function resolveEvalCoreDbPath(home: string = HOME): string {
+	return join(home, '.omcustom', 'eval.db');
+}
+
+const EVAL_CORE_DB_PATH = resolveEvalCoreDbPath();
 
 // ---------------------------------------------------------------------------
 // Types

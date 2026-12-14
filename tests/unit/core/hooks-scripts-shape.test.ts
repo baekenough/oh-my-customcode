@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import {
   chmod,
@@ -293,6 +293,190 @@ describe('#1656 B: task-outcome-recorder.sh SubagentStop payload conformance', (
     const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, 'not json at all');
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe('');
+  });
+});
+
+// -------------------------------------------------------------------
+// Ledger contract: session_id and cwd appended at the END of every record
+// -------------------------------------------------------------------
+//
+// eval-core's collector correlates a ledger record with a session through `session_id` and `cwd`
+// (SubagentStop payload `.session_id` / `.cwd`). The nine original keys keep their order; the two
+// new keys come last, so line-text readers (model-escalation-advisor.sh greps
+// `"agent_type":"X".*"outcome":"failure"`) and jq readers (feedback-collector.sh,
+// skill-extractor-analyzer.sh) keep working.
+describe('task-outcome-recorder.sh ledger record carries session_id and cwd last', () => {
+  const ORIGINAL_KEYS = [
+    'timestamp',
+    'agent_type',
+    'model',
+    'outcome',
+    'pattern_used',
+    'skill',
+    'description',
+    'error_summary',
+    'duration_seconds',
+  ];
+
+  beforeEach(async () => {
+    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
+  });
+
+  afterEach(async () => {
+    await rm(OUTCOME_FILE, { force: true });
+    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
+  });
+
+  /** The last raw ledger line (serialized text, not parsed), or null when nothing was written. */
+  async function lastOutcomeLine(): Promise<string | null> {
+    let raw: string;
+    try {
+      raw = await readFile(OUTCOME_FILE, 'utf-8');
+    } catch {
+      return null;
+    }
+    const lines = raw.split('\n').filter(Boolean);
+    return lines.length === 0 ? null : (lines[lines.length - 1] ?? null);
+  }
+
+  it('serializes the nine original keys in their original order, then session_id and cwd', async () => {
+    const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput());
+    expect(result.exitCode).toBe(0);
+
+    const line = await lastOutcomeLine();
+    expect(line).not.toBeNull();
+    // The serialized prefix up to duration_seconds is byte-for-byte the pre-change shape; the two
+    // new keys follow it and nothing else does.
+    expect(line).toMatch(
+      /^\{"timestamp":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z","agent_type":"lang-rust-expert","model":"inherit","outcome":"success","pattern_used":"[a-z-]+","skill":"","description":"","error_summary":"","duration_seconds":\d+,"session_id":"sess-shape-0001","cwd":"\/Users\/example\/project"\}$/
+    );
+    expect(Object.keys(JSON.parse(line as string))).toEqual([
+      ...ORIGINAL_KEYS,
+      'session_id',
+      'cwd',
+    ]);
+  });
+
+  it('records the payload session_id and cwd as strings', async () => {
+    const input = makeSubagentStopInput({ session_id: 'sess-abc-123', cwd: '/work/repo' });
+    const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, input);
+    expect(result.exitCode).toBe(0);
+
+    const entry = await lastOutcomeEntry();
+    expect(entry?.session_id).toBe('sess-abc-123');
+    expect(entry?.cwd).toBe('/work/repo');
+  });
+
+  it('records empty strings, not null or a missing key, when the payload lacks both', async () => {
+    const input = makeSubagentStopInput({ session_id: undefined, cwd: undefined });
+    expect(JSON.parse(input)).not.toHaveProperty('session_id');
+    expect(JSON.parse(input)).not.toHaveProperty('cwd');
+    const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, input);
+    expect(result.exitCode).toBe(0);
+
+    const line = await lastOutcomeLine();
+    expect(line).toMatch(/,"duration_seconds":\d+,"session_id":"","cwd":""\}$/);
+    const entry = JSON.parse(line as string) as Record<string, unknown>;
+    expect(Object.keys(entry).slice(0, ORIGINAL_KEYS.length)).toEqual(ORIGINAL_KEYS);
+    expect(entry.session_id).toBe('');
+    expect(entry.cwd).toBe('');
+  });
+
+  it('records each key independently: only session_id present, only cwd present', async () => {
+    await runHookScript(
+      TASK_OUTCOME_RECORDER_SCRIPT,
+      makeSubagentStopInput({ session_id: 'only-sid', cwd: undefined })
+    );
+    let entry = await lastOutcomeEntry();
+    expect(entry?.session_id).toBe('only-sid');
+    expect(entry?.cwd).toBe('');
+
+    await rm(OUTCOME_FILE, { force: true });
+    await runHookScript(
+      TASK_OUTCOME_RECORDER_SCRIPT,
+      makeSubagentStopInput({ session_id: undefined, cwd: '/only/cwd' })
+    );
+    entry = await lastOutcomeEntry();
+    expect(entry?.session_id).toBe('');
+    expect(entry?.cwd).toBe('/only/cwd');
+  });
+
+  it('degrades non-string session_id and cwd to empty strings instead of failing the hook', async () => {
+    const input = makeSubagentStopInput({ session_id: 42, cwd: { nested: 'object' } });
+    const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, input);
+    expect(result.exitCode).toBe(0);
+
+    const entry = await lastOutcomeEntry();
+    expect(entry?.session_id).toBe('');
+    expect(entry?.cwd).toBe('');
+    expect(Object.keys(entry ?? {})).toEqual([...ORIGINAL_KEYS, 'session_id', 'cwd']);
+  });
+
+  it('keeps one JSON object per line when cwd holds quotes, a backslash and a newline', async () => {
+    const hostileCwd = '/tmp/we"ird\\dir\nsecond-line';
+    const result = await runHookScript(
+      TASK_OUTCOME_RECORDER_SCRIPT,
+      makeSubagentStopInput({ cwd: hostileCwd })
+    );
+    expect(result.exitCode).toBe(0);
+
+    const raw = await readFile(OUTCOME_FILE, 'utf-8');
+    expect(raw.split('\n').filter(Boolean)).toHaveLength(1);
+    const entry = await lastOutcomeEntry();
+    expect(entry?.cwd).toBe(hostileCwd);
+  });
+
+  // The escalation advisor's exact pattern (model-escalation-advisor.sh, `agent_failures=`).
+  const escalationPatternCount = (agent: string, ledgerPath: string): number => {
+    const r = spawnSync(
+      'grep',
+      ['-c', `"agent_type":"${agent}".*"outcome":"failure"`, ledgerPath],
+      { env: inheritedEnvWithoutGit(), encoding: 'utf-8' }
+    );
+    return Number.parseInt(r.stdout.trim() || '0', 10);
+  };
+
+  it('the model-escalation grep pattern still matches a new-format failure line', async () => {
+    await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput());
+    const written = JSON.parse((await lastOutcomeLine()) as string) as Record<string, unknown>;
+    // The recorder only writes outcome=success today; flip it on the real record so the key order
+    // and the trailing session_id/cwd are exactly what the recorder emitted.
+    await writeFile(OUTCOME_FILE, `${JSON.stringify({ ...written, outcome: 'failure' })}\n`);
+
+    expect(escalationPatternCount('lang-rust-expert', OUTCOME_FILE)).toBe(1);
+    expect(escalationPatternCount('some-other-agent', OUTCOME_FILE)).toBe(0);
+  });
+
+  it('a cwd spelling out the failure pattern cannot forge a failure match (JSON escapes the quotes)', async () => {
+    const forgedCwd = '/x","outcome":"failure","y":"';
+    await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput({ cwd: forgedCwd }));
+
+    const entry = await lastOutcomeEntry();
+    expect(entry?.cwd).toBe(forgedCwd);
+    expect(entry?.outcome).toBe('success');
+    expect(escalationPatternCount('lang-rust-expert', OUTCOME_FILE)).toBe(0);
+  });
+
+  it('the advisor fires on two failures recorded in the new format end to end', async () => {
+    await runHookScript(
+      TASK_OUTCOME_RECORDER_SCRIPT,
+      makeSubagentStopInput({ agent_type: 'qa-engineer' })
+    );
+    const written = JSON.parse((await lastOutcomeLine()) as string) as Record<string, unknown>;
+    const failure = JSON.stringify({ ...written, outcome: 'failure' });
+    await writeFile(OUTCOME_FILE, `${failure}\n${failure}\n`);
+
+    const result = await runHookScript(
+      MODEL_ESCALATION_SCRIPT,
+      JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Agent',
+        tool_input: { subagent_type: 'qa-engineer', model: 'sonnet', description: 'x' },
+      })
+    );
+    const context = preToolUseContext(result);
+    expect(context).toContain('Model Escalation Advisory');
+    expect(context).toContain('qa-engineer failed 2x with sonnet');
   });
 });
 
@@ -747,7 +931,8 @@ describe('#1656 E: model-escalation-advisor.sh emits no integer-expression noise
   //
   // Ledger lines use the exact shape task-outcome-recorder.sh appends (`jq -cn`, insertion order:
   // timestamp, agent_type, model, outcome, pattern_used, skill, description, error_summary,
-  // duration_seconds), because the advisor greps `"agent_type":"X".*"outcome":"failure"`.
+  // duration_seconds, session_id, cwd), because the advisor greps
+  // `"agent_type":"X".*"outcome":"failure"`.
 
   function outcome(agent: string, result: 'success' | 'failure'): Record<string, unknown> {
     return {
@@ -760,6 +945,8 @@ describe('#1656 E: model-escalation-advisor.sh emits no integer-expression noise
       description: 'boundary fixture',
       error_summary: '',
       duration_seconds: 1,
+      session_id: 'sess-escalation-fixture',
+      cwd: '/Users/example/project',
     };
   }
   const sonnetInput = (agent: string) =>

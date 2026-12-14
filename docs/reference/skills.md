@@ -10,7 +10,7 @@ To add your own skill and invoke it, see [Adding Custom Skills](/guide/customiza
 |----------|-------|--------|
 | Best Practices | 24 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, kotlin, pipeline-architecture-patterns, postgres, python, react, redis, rust, snowflake, spark, springboot, supabase-postgres, typescript (each as `<name>-best-practices`, except pipeline-architecture-patterns) |
 | Routing | 4 | secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing |
-| Workflow | 16 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate |
+| Workflow | 17 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate, herdr-delegate |
 | Development | 8 | dev-review, dev-refactor, analysis, create-agent, intent-detection, web-design-guidelines, omcustom-takeover, skill-extractor |
 | Operations | 25 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, help, lists, status, omcustom-web, homework, omcustom-feedback, omcustom-auto-improve, omcustom-improve-report, omcustom-loop, post-release-followup, professor-triage, release-plan, adaptive-harness, profile, agent-eval-framework, harness-eval, claude-code-bible, claude-native, vercel-deploy |
 | Quality & Guardrails | 11 | action-validator, ambiguity-gate, deep-verify, harness-synthesizer, model-escalation, multi-model-verification, pr-auto-improve, pre-generation-arch-check, sec-agentshield-wrapper, stuck-recovery, systematic-debugging |
@@ -19,7 +19,6 @@ To add your own skill and invoke it, see [Adding Custom Skills](/guide/customiza
 | Package | 7 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration |
 | Optimization | 3 | optimize-analyze, optimize-bundle, optimize-report |
 | Security | 2 | adversarial-review, cve-triage |
-| Consensus | 1 | agora |
 
 The categories are a documentation grouping; the skill files carry no category field.
 
@@ -37,6 +36,10 @@ Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` 
 | `stack-diagram-integration` | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG) |
 
 Mermaid and PlantUML diagrams are written by the `arch-documenter` agent.
+
+## herdr delegation
+
+`herdr-delegate` (`scope: core`, `user-invocable: false`) delegates independent work to coding agents (Codex, Antigravity/agy, claude-code) running in herdr terminals through the `hc` CLI, and collects their reports. It is inactive outside herdr. The `herdr-idle-advisor.sh` hook (PreToolUse on Agent/Task) only advises, naming idle terminals in the same directory before a subagent spawn. Set `OMCUSTOM_HERDR_ORCHESTRATION=off` to disable both.
 
 ## Skill Structure
 

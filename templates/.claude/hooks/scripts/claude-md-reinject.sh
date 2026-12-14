@@ -162,6 +162,61 @@ Saved summary: ${task_summary}"
   fi
 fi
 
+# herdr note (#2065, owner comment 2026-12-14 proposal 2). Only inside a herdr terminal
+# (HC_TERMINAL_ID set) and not disabled (OMCUSTOM_HERDR_ORCHESTRATION off/0/false/no, any case, as
+# hc-lib.sh hd_disabled): the herdr-delegate detector
+# <project>/.claude/skills/herdr-delegate/scripts/hc-detect.sh --cwd <stdin .cwd or pwd -P> runs
+# in its own process group, killed after 2 seconds, and its candidate list (address, agent, state)
+# plus one instruction line is appended. The project is CLAUDE_PROJECT_DIR when non-empty, else the
+# git toplevel, else pwd. Any failure (no detector or python3, hc failing, timeout, a non-"active"
+# answer, truncated output) appends nothing.
+herdr_ctx=""
+case "${OMCUSTOM_HERDR_ORCHESTRATION:-}" in
+  [Oo][Ff][Ff] | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) herdr_on=0 ;;
+  *) herdr_on=1 ;;
+esac
+if [ "$herdr_on" = 1 ] && [ -n "${HC_TERMINAL_ID:-}" ] && command -v python3 >/dev/null 2>&1; then
+  herdr_root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+  herdr_detect="$herdr_root/.claude/skills/herdr-delegate/scripts/hc-detect.sh"
+  herdr_cwd=$(printf '%s' "$input" | jq -r 'if type == "object" then (.cwd // "") else "" end' 2>/dev/null) || herdr_cwd=""
+  if [ -z "$herdr_cwd" ] || [ ! -d "$herdr_cwd" ]; then
+    herdr_cwd=$(pwd -P 2>/dev/null) || herdr_cwd=""
+  fi
+  if [ -f "$herdr_detect" ] && [ -n "$herdr_cwd" ]; then
+    if herdr_rows=$(python3 -I -c '
+import os, re, signal, subprocess, sys
+try:
+    p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+except Exception:
+    sys.exit(1)
+try:
+    out, _ = p.communicate(timeout=2.0)
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except Exception:
+        pass
+    sys.exit(1)
+if p.returncode != 0:
+    sys.exit(1)
+lines = out.decode("utf-8", "replace").splitlines()
+if not lines or not lines[0].startswith("herdr-delegate: active ") or not lines[-1].startswith("candidates: "):
+    sys.exit(1)
+addr_re = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,63}")
+for line in lines[1:-1]:
+    f = line.split("\t")
+    if len(f) == 5 and f[3] == "yes" and addr_re.fullmatch(f[0]):
+        print("- %s %s %s" % (f[0], f[1][:40], f[2][:40]))
+' bash "$herdr_detect" --cwd "$herdr_cwd" 2>/dev/null); then
+      [ -n "$herdr_rows" ] || herdr_rows="- (none in this directory)"
+      herdr_ctx="[herdr-delegate] This session runs inside herdr. Terminals in this directory (address agent state):
+${herdr_rows}
+Use the herdr-delegate skill: check idle herdr agents at every delegation point; verification/review by a different model family."
+    fi
+  fi
+fi
+
 # CLAUDE.md body (skipped, not fatal, when opted out, missing, oversized or unreadable).
 claude_md_content=""
 if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-on}" != "off" ]; then
@@ -199,8 +254,16 @@ ${task_ctx}"
 elif [ -n "$task_ctx" ]; then
   header="[claude-md-reinject] task-state restore note (source: ${source_field})"
   context=$task_ctx
+elif [ -n "$herdr_ctx" ]; then
+  header="[claude-md-reinject] herdr note (source: ${source_field})"
+  context=""
 else
   exit 0
+fi
+if [ -n "$herdr_ctx" ]; then
+  context="${context:+${context}
+
+}${herdr_ctx}"
 fi
 
 # 사람이 보는 감사 추적용 (SessionStart의 stdout 자체가 컨텍스트로 들어가므로, 사람용 로그는

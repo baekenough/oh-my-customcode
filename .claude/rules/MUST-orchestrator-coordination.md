@@ -870,6 +870,7 @@ After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. N
 
 - 오케스트레이터는 읽기 전용 도구(Read, Glob/Grep 또는 `git grep`/`find`)만 쓰며, 작은 변경도 예외가 아닙니다.
 - 전문 에이전트가 있으면 general-purpose를 쓰지 않습니다.
+- 구현자와 다른 모델 계열의 코딩 에이전트(herdr 터미널의 Codex·agy 등, `herdr-delegate` 스킬)를 쓸 수 있으면 같은 변경의 검증·리뷰는 그 에이전트에 맡깁니다. 없으면 기존 방식을 따릅니다.
 - PR 생성·머지와 로컬 git 상태 변경은 mgr-gitnerd 소유입니다. 다른 산출물의 번호·SHA를 인용하는 GitHub 기록은 참조 대상을 먼저 만들고 그 출력의 번호를 인용합니다(#1803).
 <!-- DETAIL: Delegation Rules original wording (pre-#1970 visible text)
 | Task Type | Required Agent |

@@ -4,7 +4,7 @@
 
 ## 1. 시스템 개요
 
-oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 50개의 사전 구축된 서브에이전트, 115개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
+oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 49개의 사전 구축된 서브에이전트, 115개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
 
 npm 패키지명 `oh-my-customcode`, CLI: `omcustom`. 현재 버전은 `package.json` 참조.
 
@@ -62,7 +62,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | R022 | SHOULD | Wiki 동기화 | 에이전트/스킬/규칙/가이드 변경 시 위키 자동 동기화 |
 | R023 | SHOULD | 검증 래더 | 검증 비용 래더: 결정론적 검증 우선, human 최후 (shift-left) |
 
-### 3.2 에이전트 분류 (50개)
+### 3.2 에이전트 분류 (49개)
 
 | 카테고리 | 수량 | 에이전트 |
 |----------|------|----------|
@@ -74,12 +74,11 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | 데이터베이스 | 4 | db-supabase-expert, db-postgres-expert, db-redis-expert, db-alembic-expert |
 | 보안 | 1 | sec-codeql-expert |
 | 아키텍처 | 2 | arch-documenter, arch-speckit-agent |
-| Agora | 1 | agora-runner |
 | 인프라 | 2 | infra-docker-expert, infra-aws-expert |
 | QA | 3 | qa-planner, qa-writer, qa-engineer |
 | 매니저 | 6 | mgr-creator, mgr-updater, mgr-supplier, mgr-gitnerd, mgr-sauron, mgr-claude-code-bible |
 | 시스템 | 4 | sys-memory-keeper, sys-naggy, wiki-curator, tracker-checkpoint |
-| **합계** | **50** | |
+| **합계** | **49** | |
 
 ### 3.3 스킬 카탈로그 (115개)
 
@@ -104,19 +103,13 @@ go-best-practices, go-backend-best-practices, python-best-practices, rust-best-p
 
 analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, deep-plan, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, professor-triage, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, post-release-followup, token-efficiency-audit
 
-**시스템 / 내부 스킬 (26개)**
+**시스템 / 내부 스킬 (27개)**
 
-intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout
+intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate
 
 **디자인 & 제품 스킬 (6개)**
 
 design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
-
-**합의 스킬 (1개)**
-
-| 스킬 | 설명 |
-|------|------|
-| agora | 익명 다중 라운드 합의 리뷰 — 설계·결정 주제를 독립 벤더 CLI(기본 2개, `AGORA_AGY_ENABLE=1`이면 3개)에 걸쳐 봉인된 A/B/C 라벨로 검토시키고, (`AGORA_AGY_ENABLE=1`일 때) 라운드마다 모델이 바뀌는 심판이 판정한다. 익명성은 결정적으로 보장되지 않으며 그 한계가 스킬 본문에 명시돼 있다. `agora-runner`(3.2 에이전트 분류, Agora)가 위임받아 라운드 1개를 실행하고 verdict 요약만 반환한다. |
 
 ### 3.4 가이드 라이브러리 (56개 토픽)
 
@@ -142,20 +135,20 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 훅 시스템은 모든 에이전트 작업에 횡단 관심사(cross-cutting concerns)를 제공합니다. 훅은 설계상 어드바이저리 우선(R021)입니다: 대부분의 PostToolUse/PreToolUse 훅은 경고하거나 상태를 기록할 뿐 차단하지 않으며, 소수(stage-blocker, rule-deletion-guard)만 `exit 2`로 하드 블록합니다. dev 서버 tmux 훅은 어드바이저리 전용입니다(항상 exit 0).
 
-**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 45개, 훅 matcher 60개.
+**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 46개, 훅 matcher 60개.
 
 **앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)가 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
 
 | 이벤트 | 스크립트 / 핸들러 | 목적 |
 |--------|------------------|------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인 및 안내; codex CLI + Agent Teams 가용성 감지; 오래된 TODO 스캔; 프로젝트 프로파일 스탈 여부 확인; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); node_modules가 없는 공유 플러그인 캐시 감지; 압축 재진입 시 CLAUDE.md 재주입 |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인 및 안내; codex CLI + Agent Teams 가용성 감지; 오래된 TODO 스캔; 프로젝트 프로파일 스탈 여부 확인; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); node_modules가 없는 공유 플러그인 캐시 감지; 압축 재진입 시 CLAUDE.md 재주입(herdr 위임 안내 포함) |
 | PreToolUse (Write/Edit) | stage-blocker.sh | implement 단계 외 쓰기 차단 |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact 카운터: 어드바이저리(exit 0), 논리적 간격마다 수동 compaction 알림을 stdout JSON 한 줄(`hookSpecificOutput.additionalContext`)로 모델에 전달하며 stdin 패스스루와 stderr 알림은 없음(#2053) |
 | PreToolUse (Bash dev server) | 인라인 스크립트 | 어드바이저리(항상 exit 0): tmux/백그라운드 밖에서 포그라운드 dev 서버 시작 시 additionalContext 전달 |
 | PreToolUse (Bash) | bash-cd-advisor.sh | 어드바이저리(차단 없음): Bash 명령에 최상위 지속 `cd`가 있으면 additionalContext 전달 |
 | PreToolUse (Edit) | content-hash-validator.sh | 콘텐츠 해시 기반 스탈 편집 경고 (어드바이저리, additionalContext로 전달) |
 | PreToolUse (Write/Edit/Bash) | schema-validator.sh | 도구 입력 구조 스키마 검증 (어드바이저리, additionalContext로 전달) |
-| PreToolUse (Agent/Task) | HUD 표시, git-delegation-guard.sh, agent-teams-advisor.sh, model-escalation-advisor.sh | 스폰 표시, R010 git 위임 어드바이저리, R018 어드바이저리, 에스컬레이션 어드바이저리 (어드바이저리는 additionalContext로 전달) |
+| PreToolUse (Agent/Task) | HUD 표시, git-delegation-guard.sh, agent-teams-advisor.sh, model-escalation-advisor.sh, herdr-idle-advisor.sh | 스폰 표시, R010 git 위임 어드바이저리, R018 어드바이저리, 에스컬레이션 어드바이저리, 유휴 herdr 에이전트 어드바이저리 (어드바이저리는 additionalContext로 전달하며, herdr-idle-advisor.sh는 herdr 안에서만 동작하고 호출이 제한되며 `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다) |
 | PostToolUse (Edit TS/JS) | prettier, tsc, console.log 탐지 | JS/TS 자동 포맷 + 타입 체크 |
 | PostToolUse (Edit Go) | gofmt | Go 파일 자동 포맷 |
 | PostToolUse (Edit Py) | ruff, ty | Python 자동 포맷 + 타입 체크 |
@@ -404,7 +397,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 
 ### 7.2 스킬 효과성 추적
 
-원장의 각 행에는 설명 텍스트(또는 마지막 어시스턴트 메시지)에서 추출한 `skill` 필드가 있으며, 일치하는 스킬 패턴이 없으면 이 필드는 빈 문자열입니다. 행에는 `pattern_used`, `description`, `error_summary`, `duration_seconds`도 담깁니다. 현재 SubagentStop 배선에서는 모든 행이 outcome=success이므로(레코더에 실패 분기가 남아 있지만 SubagentStop에는 없는 `is_error`가 필요합니다), 스킬별 성공률은 구조상 100%이며 스킬 조합의 순위를 매길 수 없고, 스킬별 실패 데이터는 원장에 없습니다. 이 데이터는 세션 중 PPID 범위 임시 파일(사용자 전용 상태 디렉터리의 `.claude-task-outcomes-$PPID`)에 누적됩니다.
+원장의 각 행에는 설명 텍스트(또는 마지막 어시스턴트 메시지)에서 추출한 `skill` 필드가 있으며, 일치하는 스킬 패턴이 없으면 이 필드는 빈 문자열입니다. 행에는 `pattern_used`, `description`, `error_summary`, `duration_seconds`도 담기며, 그 뒤에 `session_id`와 `cwd`가 마지막으로 추가됩니다(훅 입력에 없으면 빈 문자열). `eval-core collect --ppid`는 이 두 필드로 세션과 프로젝트를 도출합니다. 현재 SubagentStop 배선에서는 모든 행이 outcome=success이므로(레코더에 실패 분기가 남아 있지만 SubagentStop에는 없는 `is_error`가 필요합니다), 스킬별 성공률은 구조상 100%이며 스킬 조합의 순위를 매길 수 없고, 스킬별 실패 데이터는 원장에 없습니다. 이 데이터는 세션 중 PPID 범위 임시 파일(사용자 전용 상태 디렉터리의 `.claude-task-outcomes-$PPID`)에 누적됩니다.
 
 <p align="center">
   <img src="assets/diagrams/08-metrics-observability.png" alt="Metrics and Observability" width="800" />
@@ -483,12 +476,12 @@ npm 배포는 CI/CD 파이프라인의 `release/*` 브랜치에서만 트리거�
 
 git에 추적되는 워크스페이스 패키지는 `eval-core`, `memory-mcp-server`, `serve` 3개입니다. (`packages/eval-web` 등의 디렉토리는 로컬 체크아웃에 있을 수 있으나 추적되는 파일이 없습니다.)
 
-`packages/eval-core/`는 v0.38.0에서 추가된 독립형 SQLite 기반 평가 패키지입니다. 메인 하네스 런타임 외부에서 에이전트 성능을 측정하기 위한 세션/턴/결과 수집 기능을 제공합니다.
+`packages/eval-core/`는 v0.38.0에서 추가된 독립형 SQLite 기반 평가 패키지입니다. 메인 하네스 런타임 외부에서 에이전트 성능을 측정하기 위해 훅 결과 원장을 가져오며(`eval-core collect --ppid`), 원장 레코드의 `session_id`와 `cwd` 필드에서 세션과 프로젝트를 도출하고 재실행 시 중복을 제거합니다. 기존 `.omx`(oh-my-codex) 세션/턴 입력과 턴 수 집계는 제거되었습니다. `serve`는 `~/.omcustom/eval.db`의 eval-core 데이터베이스를 읽고, 프로젝트 루트는 `OMCUSTOM_PROJECT_ROOT`로 정합니다(이전 `OMX_PROJECT_ROOT` 이름은 지원하지 않습니다).
 
 ```
 packages/eval-core/
   src/db/       — SQLite 스키마 + 마이그레이션
-  src/collect/  — 세션, 턴, 결과 수집기
+  src/collect/  — 결과 원장 가져오기(원장 레코드에서 세션과 프로젝트 도출)
   src/query/    — 집계 및 리포팅 쿼리
 ```
 
@@ -655,7 +648,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 | Evaluator-Optimizer | 구현-평가-피드백 루프를 통한 반복적 품질 개선 패턴. |
 | 시간 감쇠 (Temporal Decay) | 메모리 항목의 관련성이 시간 경과에 따라 감소하는 수명 주기 모델. |
 | PostCompact 훅 | 컨텍스트 압축 후 발생하는 Claude Code 라이프사이클 이벤트 (v2.1.72+); 규칙 재활성화 프롬프트에 사용 (효과 미보장; 재주입 경로는 SessionStart matcher `compact`). |
-| eval-core | `packages/eval-core/` 독립형 패키지. SQLite 기반 세션/턴/결과 수집으로 오프라인 평가를 지원. |
+| eval-core | `packages/eval-core/` 독립형 패키지. SQLite 기반 훅 결과 원장 수집(원장 레코드에서 세션과 프로젝트 도출)으로 오프라인 평가를 지원. |
 | Init 위자드 | 새 프로젝트에 `.claude/`를 구성하는 대화형 최초 설정 플로우 (`omcustom init`). |
 
 ---

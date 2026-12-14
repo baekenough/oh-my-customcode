@@ -491,7 +491,7 @@ export async function startServeBackground(
       OMCUSTOM_PORT: String(port),
       OMCUSTOM_HOST: 'localhost',
       OMCUSTOM_ORIGIN: `http://localhost:${port}`,
-      OMX_PROJECT_ROOT: projectRoot,
+      OMCUSTOM_PROJECT_ROOT: projectRoot,
     },
     stdio: 'ignore',
     detached: true,

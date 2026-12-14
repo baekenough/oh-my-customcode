@@ -154,7 +154,7 @@ The markers are reset at compaction (SessionStart compact), so the packs are inj
 project/
 +-- CLAUDE.md                    # Entry point
 +-- .claude/
-|   +-- agents/                  # Subagent definitions (50 files)
+|   +-- agents/                  # Subagent definitions (49 files)
 |   +-- skills/                  # Skills (115 directories)
 |   +-- rules/                   # Global rules (including project rules)
 |   +-- hooks/                   # Hook scripts (security, validation, HUD)
@@ -200,11 +200,10 @@ This is the core oh-my-customcode philosophy: **"No expert? CREATE one, connect 
 | QA Team | 3 | qa-planner, qa-writer, qa-engineer |
 | Manager | 6 | mgr-creator, mgr-updater, mgr-supplier, mgr-gitnerd, mgr-sauron, mgr-claude-code-bible |
 | System | 4 | sys-memory-keeper, sys-naggy, tracker-checkpoint, wiki-curator |
-| Agora | 1 | agora-runner |
-| **Total** | **50** | |
+| **Total** | **49** | |
 -->
 
-**50** agents in total (per-type table in the HTML comment above; definition files in `.claude/agents/`)
+**49** agents in total (per-type table in the HTML comment above; definition files in `.claude/agents/`)
 
 ## Agent Teams (MUST when enabled)
 

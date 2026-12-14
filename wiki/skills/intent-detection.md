@@ -1,7 +1,7 @@
 ---
 title: Intent Detection
 type: skill
-updated: 2026-10-05
+updated: 2026-12-14
 sources:
   - .claude/skills/intent-detection/SKILL.md
 related:
@@ -28,8 +28,9 @@ Pattern-based intent detection for routing decisions. Analyzes user input using 
 
 - **Used by agents**: orchestrator
 - **Related skills**: [[secretary-routing]], [[dev-lead-routing]], [[de-lead-routing]], [[qa-lead-routing]], [[ambiguity-gate]]
-- **See also**: [[R015]]
+- **See also**: [[R015]], [[herdr-delegate]]
 
 ## Sources
 
 - `.claude/skills/intent-detection/SKILL.md` — skill definition
+- Content-drift resync 2026-12-14 (#2065): `patterns/agent-triggers.yaml` gained a `skill-herdr-delegate` entry (keywords such as herdr, hc, agy, antigravity, "delegate to codex"; actions delegate/dispatch/review/verify; base confidence 80; routing rule: run `hc-detect.sh` first, exit 1 inactive or 8 disabled means Claude subagents only). SKILL.md itself did not change.

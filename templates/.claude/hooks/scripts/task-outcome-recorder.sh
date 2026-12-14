@@ -67,6 +67,13 @@ description=$(printf '%s\n' "$input" | jq -r '
   | map(select(. != "")) | first // ""
 ' 2>/dev/null | head -c 200) || description=""
 
+# Session correlation keys (ledger contract shared with eval-core): the SubagentStop payload's
+# top-level `session_id` and `cwd`. `strings` degrades a missing or non-string value to "".
+session_id=$(printf '%s\n' "$input" | jq -r '(.session_id? | strings) // ""' 2>/dev/null) \
+  || session_id=""
+session_cwd=$(printf '%s\n' "$input" | jq -r '(.cwd? | strings) // ""' 2>/dev/null) \
+  || session_cwd=""
+
 # Extract skill name from description or prompt
 skill_name=""
 # `|| true`: a no-match grep exits 1 and `set -euo pipefail` would abort the hook.
@@ -369,7 +376,8 @@ fi
 # eval-core's outcome-parser (`content.split('\n')` + `JSON.parse(line)`) and by
 # model-escalation-advisor.sh (`grep -c '"agent_type":"X".*"outcome":"failure"'`,
 # `tail -N`), and the ring buffer below trims by `wc -l`. A pretty-printed entry
-# spans 11 lines (measured: 9 fields plus the braces), so it broke every one of
+# spans 11 lines (measured: 9 fields plus the braces; session_id and cwd were appended at the
+# end later, so the same pretty-printing would now take 13), so it broke every one of
 # those readers and let `tail -50` slice
 # an object in half. Sibling recorders (agent-start-recorder.sh, stuck-detector.sh)
 # already use `jq -cn`. (#1656 B)
@@ -384,7 +392,9 @@ entry=$(jq -cn \
   --arg desc "$description" \
   --arg err "$error_summary" \
   --arg dur "$duration_seconds" \
-  '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber)}')
+  --arg sid "$session_id" \
+  --arg cwd "$session_cwd" \
+  '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber), session_id: $sid, cwd: $cwd}')
 
 # Append the record (#2009 H1, #2021) through the omcustom-state-io block above: a planted
 # symlink, hard link, FIFO or directory is skipped silently; a missing parent directory fails
