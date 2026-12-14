@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-08
+updated: 2026-12-14
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -431,6 +431,8 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - **Prose anchors in the Line-anchor drift sweep (#2051)**: besides `git grep -n -E '<escaped basename>:[0-9]'`, the sweep runs a `git grep -n -i -P` lookahead pattern for prose anchors (`line N`, `lines N-M`, `N행`) on a line that also names the file. `-P` was measured with git 2.52.0 on macOS. The `continuation-anchor-sweep` python block reports these rows with a `PROSE` tag, and the source warns that a prose anchor may belong to another file named on the same line. Rows whose text before the anchor holds a `<hex> 기준` pin now also end with `PINNED?`, alongside a `YYYY-MM-DD` date or a `<hex>:` commit prefix; this is still a heuristic. The Korean completion-condition sentence now lists the prose forms too.
 - **Count Sync previous-value search (#2055 P2)**: the Standard delegation-prompt block now says that the previous-value search of a count-changing release (R017 「Count Sync」 step (b)) uses the digit-boundary pattern `git grep -n -P '(?<![0-9.#])<이전 값>(?![0-9])'` instead of an English-unit-bound pattern. This also catches Korean count forms (`<이전 값>개`, `(<이전 값>)`), and the extra hits are filtered by step (c)'s meaning check. See [[r017]].
 
+- **Guide 15 anchor test (#2067)**: a new `implement` Rules bullet says that any delegation, first drafting or correction alike, that edits `guides/claude-code/15-version-compatibility.md` or its templates mirror must include, as a completion criterion, running `bun test tests/unit/docs/guide15-rule-anchors.test.ts` standalone with 0 fail (source: about 3 seconds). The source gives the reason that neither a fresh review nor a commit-gate sauron run executes this test, so a violation would first surface in the pre-commit full suite.
+
 ## Relationships
 
 - **Used by agents**: orchestrator
@@ -498,3 +500,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-08 (v2.0.34, #2034, #2038 #6-#8): `auto-dev.yaml` changes summarized in "v2.0.34: copy-link stop, push logs, standing-rules acknowledgement, poll sizing". These cover the stop-and-report rule for a link that resolves outside a mutation copy, the copy-scope sentence, the push log and pre-push hook check for every push delegation, the standing-rules acknowledgement in the first lines, and the `<polls>` sizing and re-run limits.
 - Content-drift resync 2026-12-08 (v2.0.35, #2041, #2045, #2046): `auto-dev.yaml` changes summarized in "v2.0.35: HALT lines, poll sizing, reader/writer inventory, delegation reporting". These cover the `printf '%s\n'` HALT lines, `<polls>` sizing from the largest of the 5 newest attempt-1 runs with background runs above 18 polls, the deep-plan reader/writer inventory, the first-sentence quote as reading proof, numeric exit codes in the subshell form, the re-read after document edits, and the `-t` filter run first. The v2.0.34 bullets on the acknowledgement and on sizing were updated so they no longer state the replaced wording.
 - Content-drift resync 2026-12-08 (v2.0.36, #2049, #2050, #2051, #2055): `.husky/pre-commit` was added to this page's `sources:`. verify-build item 6 and the halt conditions now use the CI floor (the single all-digit `THRESHOLD=` in `ci.yml`, `ci-coverage-floor` block, HALT rc 3) without the pre-commit relaxation. The earlier "threshold `.husky/pre-commit` currently applies" and relaxation statements were replaced. Added the #2050 "All files" note, the prose-anchor sweep and `<hex> 기준` pin recognition (#2051), and the Count Sync digit-boundary pattern (#2055 P2).
+- Content-drift resync 2026-12-14 (#2067): `auto-dev.yaml` gained one `implement` Rules bullet requiring the standalone `guide15-rule-anchors.test.ts` run (0 fail) as a completion criterion for delegations editing guide 15 or its mirror; summarized in "v2.0.36" above.

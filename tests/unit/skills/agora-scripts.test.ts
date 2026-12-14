@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'bun:test';
-import { exec, execFile, spawn } from 'node:child_process';
+import { type ChildProcess, exec, execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7592,3 +7592,547 @@ describe.concurrent('agora SKILL.md documents the review r1 follow-up', () => {
     expect(src).not.toContain('`claude` 심판의 실제 읽기 범위는 측정하지 않았습니다');
   });
 });
+
+// -------------------------------------------------------------------
+// #2020 item 6: INT/TERM handling in reviewers.sh and judge.sh
+//
+// Before: a SIGINT/SIGTERM sent to the script left every vendor CLI, its
+// grandchildren and the timeout watchdog running (each sits in its own
+// process group under `set -m`). The scripts now trap INT (exit 130) and TERM
+// (exit 143), terminate the whole tree, remove the per-attempt temp paths and
+// the private registry directory, and exit.
+// -------------------------------------------------------------------
+
+/**
+ * Mutation-proof hook: point these cases at a scratch copy of the scripts
+ * directory (the copy needs response-schema.json and verdict-schema.json next
+ * to the scripts). Unset in every normal run.
+ */
+const SIGNAL_SCRIPTS_DIR = process.env.SIGNAL_TEST_SCRIPTS_DIR ?? SCRIPTS_DIR;
+const SIGNAL_REVIEWERS_SCRIPT = join(SIGNAL_SCRIPTS_DIR, 'reviewers.sh');
+const SIGNAL_JUDGE_SCRIPT = join(SIGNAL_SCRIPTS_DIR, 'judge.sh');
+
+interface SpawnedScript {
+  child: ChildProcess;
+  done: Promise<ScriptResult & { signal: NodeJS.Signals | null }>;
+}
+
+/** Like runScript, but hands back the child so the test can signal it mid-run. */
+function spawnScript(
+  scriptPath: string,
+  args: string[],
+  env?: EnvOverrides,
+  cwd?: string
+): SpawnedScript {
+  const child = spawn('bash', [scriptPath, ...args], {
+    env: mergeChildEnv(process.env, env),
+    cwd: cwd ?? tmpdir(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const done = new Promise<ScriptResult & { signal: NodeJS.Signals | null }>((resolve_) => {
+    // 'close' waits for every holder of the stdout/stderr pipes, and a script that fails to
+    // clean up leaves holders behind: resolve shortly after 'exit' so the case fails on its
+    // assertions instead of hanging until the test timeout.
+    let exited: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    const settle = (): void => {
+      resolve_({
+        stdout,
+        stderr,
+        exitCode: exited?.code ?? -1,
+        signal: exited?.signal ?? null,
+      });
+    };
+    child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+      exited = { code, signal };
+      setTimeout(settle, 250);
+    });
+    child.on('close', settle);
+  });
+  return { child, done };
+}
+
+/** Poll until `predicate` holds; the deadline only bounds a hang, it is not a timing assertion. */
+async function waitUntil(
+  label: string,
+  predicate: () => boolean | Promise<boolean>,
+  deadlineMs = 30_000
+): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  while (!(await predicate())) {
+    if (Date.now() >= deadline) {
+      throw new Error(`timed out waiting for ${label}`);
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+/** Six-digit number that is both a `sleep` argument and a pgrep pattern. */
+function signalMarker(): string {
+  return String(100000 + Math.floor(Math.random() * 900000));
+}
+
+type SignalName = 'TERM' | 'INT';
+const SIGNAL_EXIT: Record<SignalName, number> = { TERM: 143, INT: 130 };
+const SIGNAL_NAMES: SignalName[] = ['TERM', 'INT'];
+const TIMEOUT_BRANCHES = [
+  { name: 'gtimeout path', forceFallback: false },
+  { name: 'forced fallback path (watchdog)', forceFallback: true },
+];
+
+/**
+ * A vendor stub that hangs. It counts its starts in `calls-<name>`, optionally forks a
+ * background descendant (a single-pid kill would leave it), says it is up through
+ * `ready-<name>` and sleeps for `marker` seconds. `ignoreTerm` makes it (and everything it
+ * starts, which inherits the ignored disposition) survive SIGTERM.
+ */
+function hangStub(
+  obs: string,
+  name: string,
+  marker: string,
+  opts: { fork?: boolean; ignoreTerm?: boolean; auxPsDir?: string } = {}
+): string {
+  const aux = opts.auxPsDir;
+  return [
+    opts.ignoreTerm ? "trap '' TERM" : '',
+    // #2020 review L1: the hanging child is a symlink named `ps` (to sleep), so its command
+    // name ends in `ps` while its parent (this stub) is the vendor the script must kill.
+    aux ? `mkdir -p '${aux}'; ln -sf "$(command -v sleep)" '${aux}/ps'` : '',
+    `echo x >> '${obs}/calls-${name}'`,
+    opts.fork ? `sleep ${marker} &` : '',
+    `: > '${obs}/ready-${name}'`,
+    aux ? `'${aux}/ps' ${marker}\n:` : `sleep ${marker}`,
+  ].join('\n');
+}
+
+/**
+ * Anchored `pgrep -f`/`pkill -f` patterns. They match the WHOLE argv string, so one case's
+ * `sleep 131728` cannot match another case's `sleep 1317284` (the unanchored form did).
+ */
+const sleepArgv = (n: string): string => `^sleep ${n}$`;
+const gtimeoutArgv = (n: string): string => `^gtimeout ${n} `;
+const limitArgv = (n: string): string => `^(sleep|gtimeout) ${n}( |$)`;
+
+interface SignalCaseOptions {
+  forceFallback: boolean;
+  ignoreTerm?: boolean;
+  /** Hang in a child whose command name ends in `ps` (review L1). */
+  auxPs?: boolean;
+}
+
+/**
+ * BSD `mktemp` with no template ignores $TMPDIR and writes into the user's system temp dir, so
+ * a leaked result file (call_vendor's and run_judge's `tmp=$(mktemp)`) would be invisible to a
+ * check of the lab TMPDIR. This shim, placed first on PATH, gives the bare call a template under
+ * $TMPDIR; every other call goes to the real mktemp unchanged.
+ */
+const MKTEMP_IN_TMPDIR_SHIM = `#!/usr/bin/env bash
+if [ "$#" -eq 0 ]; then exec '${REAL_MKTEMP}' "\${TMPDIR:?}/tmp.XXXXXXXX"; fi
+exec '${REAL_MKTEMP}' "$@"`;
+
+/** Env for a signal case: stubs on PATH, private TMPDIR, a unique AGORA_TIMEOUT_SECS. */
+function signalEnv(lab: AgyLab, limit: string, opts: SignalCaseOptions): EnvOverrides {
+  const env: EnvOverrides = {
+    PATH: `${lab.bin}:${process.env.PATH}`,
+    AGORA_OMX_BIN: join(lab.bin, 'omx'),
+    TMPDIR: lab.tmp,
+    AGORA_TIMEOUT_SECS: limit,
+    ...AGY_ON,
+  };
+  if (opts.forceFallback) {
+    env.AGORA_FORCE_TIMEOUT_FALLBACK = '1';
+  }
+  if (opts.ignoreTerm) {
+    env.AGORA_KILL_GRACE_SECS = '1';
+  }
+  return env;
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Last-resort cleanup for one case, by its own unique strings only: the lab directory (named
+ * in the script's, the stubs' and the vendor's command lines) and the two numbers. KILL, because
+ * the ignore-TERM stubs survive TERM. No shell: the pattern must not appear in a `sh -c` line.
+ */
+async function killOwnProcesses(lab: AgyLab, marker: string, limit: string): Promise<void> {
+  for (const pattern of [lab.base, sleepArgv(marker), sleepArgv(limit), gtimeoutArgv(limit)]) {
+    await execFileAsync('pkill', ['-KILL', '-f', pattern]).catch(() => {});
+  }
+}
+
+/** Number of live processes whose command line matches `pattern`. */
+async function pgrepCount(pattern: string): Promise<number> {
+  const out = await pgrepMatches(pattern);
+  return out === '' ? 0 : out.split('\n').length;
+}
+
+/** The post-signal state every case shares: signalled, exited with the code, nothing left. */
+async function expectCleanAfterSignal(
+  lab: AgyLab,
+  run: Awaited<SpawnedScript['done']>,
+  sig: SignalName,
+  marker: string,
+  limit: string,
+  extraGone: string[] = []
+): Promise<void> {
+  expect(run.exitCode).toBe(SIGNAL_EXIT[sig]);
+  expect(run.signal).toBeNull();
+  expect(run.stderr).toContain(`interrupted by SIG${sig}`);
+  expect(await pgrepUntilGone(sleepArgv(marker), 10_000)).toBe('');
+  expect(await pgrepUntilGone(sleepArgv(limit), 10_000)).toBe('');
+  expect(await pgrepUntilGone(gtimeoutArgv(limit), 10_000)).toBe('');
+  for (const pattern of extraGone) {
+    expect(await pgrepUntilGone(pattern, 10_000)).toBe('');
+  }
+  // The registry dir (agora-reg.*), every agy per-attempt path and every mktemp file.
+  expect(readdirSync(lab.tmp)).toEqual([]);
+}
+
+async function reviewersSignalCase(sig: SignalName, opts: SignalCaseOptions): Promise<void> {
+  const lab = await makeAgyLab();
+  const marker = signalMarker();
+  const limit = `${Number(signalMarker()) + 1000000}`;
+  const auxPsDir = opts.auxPs ? join(lab.base, 'aux') : undefined;
+  const auxArgv = auxPsDir ? `^${auxPsDir}/ps ${marker}$` : undefined;
+  try {
+    await labBin(lab, {
+      claude: hangStub(lab.obs, 'claude', marker, {
+        fork: true,
+        ignoreTerm: opts.ignoreTerm,
+        auxPsDir,
+      }),
+      omx: hangStub(lab.obs, 'omx', marker, { ignoreTerm: opts.ignoreTerm, auxPsDir }),
+      agy: hangStub(lab.obs, 'agy', marker, { ignoreTerm: opts.ignoreTerm, auxPsDir }),
+      mktemp: MKTEMP_IN_TMPDIR_SHIM,
+    });
+    const promptFile = join(lab.obs, 'prompt.txt');
+    await writeFile(promptFile, 'PROMPT_TEXT');
+    const run = spawnScript(
+      SIGNAL_REVIEWERS_SCRIPT,
+      ['--run', '--session-dir', lab.session, '--round', '1', '--prompt-file', promptFile],
+      signalEnv(lab, limit, opts),
+      lab.caller
+    );
+    await waitUntil('all three reviewers running', () =>
+      ['claude', 'omx', 'agy'].every((n) => existsSync(join(lab.obs, `ready-${n}`)))
+    );
+    await waitUntil(
+      'three timeout guards running',
+      async () => (await pgrepCount(limitArgv(limit))) >= 3
+    );
+    // Non-vacuity: the run really is mid-flight, with a registry dir and agy temp paths.
+    expect(await pgrepMatches(sleepArgv(marker))).not.toBe('');
+    if (auxArgv) {
+      expect(await pgrepCount(auxArgv)).toBe(3);
+    }
+    expect(readdirSync(lab.tmp).some((n) => n.startsWith('agora-reg.'))).toBe(true);
+    expect(readdirSync(lab.tmp).some((n) => n.startsWith('tmp.'))).toBe(true);
+    expect(agyLeftovers(lab).length).toBeGreaterThan(0);
+
+    run.child.kill(sig === 'TERM' ? 'SIGTERM' : 'SIGINT');
+    const result = await run.done;
+
+    await expectCleanAfterSignal(lab, result, sig, marker, limit, auxArgv ? [auxArgv] : []);
+    // No retry and no further attempt was started after the signal.
+    for (const n of ['claude', 'omx', 'agy']) {
+      expect(lineCount(join(lab.obs, `calls-${n}`))).toBe(1);
+      expect(existsSync(rawFile(lab, n))).toBe(false);
+    }
+  } finally {
+    await killOwnProcesses(lab, marker, limit);
+    await rm(lab.base, { recursive: true, force: true });
+  }
+}
+
+async function judgeSignalCase(
+  sig: SignalName,
+  slot: 'claude' | 'agy',
+  opts: SignalCaseOptions
+): Promise<void> {
+  const lab = await makeAgyLab();
+  const marker = signalMarker();
+  const limit = `${Number(signalMarker()) + 1000000}`;
+  // Round 1 starts on the claude slot; round 2 starts on an agy slot.
+  const round = slot === 'claude' ? 1 : 2;
+  try {
+    await labBin(lab, {
+      claude: hangStub(lab.obs, 'claude', marker, { fork: true, ignoreTerm: opts.ignoreTerm }),
+      agy: hangStub(lab.obs, 'agy', marker, { fork: true, ignoreTerm: opts.ignoreTerm }),
+      mktemp: MKTEMP_IN_TMPDIR_SHIM,
+    });
+    const anon = join(lab.session, 'anon', `round-${round}.json`);
+    await mkdir(dirname(anon), { recursive: true });
+    await writeFile(anon, JSON.stringify({ round, topic: 't', reviewers: [] }));
+    const out = join(lab.session, 'verdict', `round-${round}.json`);
+    const run = spawnScript(
+      SIGNAL_JUDGE_SCRIPT,
+      ['--run', '--anon-file', anon, '--out-file', out, '--round', String(round)],
+      signalEnv(lab, limit, opts),
+      lab.caller
+    );
+    await waitUntil(`${slot} judge running`, () => existsSync(join(lab.obs, `ready-${slot}`)));
+    await waitUntil('timeout guard running', async () => (await pgrepCount(limitArgv(limit))) >= 1);
+    expect(await pgrepMatches(sleepArgv(marker))).not.toBe('');
+    expect(readdirSync(lab.tmp).some((n) => n.startsWith('agora-reg.'))).toBe(true);
+    expect(readdirSync(lab.tmp).some((n) => n.startsWith('tmp.'))).toBe(true);
+    if (slot === 'agy') {
+      expect(agyLeftovers(lab).length).toBeGreaterThan(0);
+    }
+
+    run.child.kill(sig === 'TERM' ? 'SIGTERM' : 'SIGINT');
+    const result = await run.done;
+
+    await expectCleanAfterSignal(lab, result, sig, marker, limit);
+    // The rotation did not advance to another slot, and no verdict was written.
+    expect(lineCount(join(lab.obs, `calls-${slot}`))).toBe(1);
+    expect(existsSync(join(lab.obs, slot === 'claude' ? 'calls-agy' : 'calls-claude'))).toBe(false);
+    expect(existsSync(out)).toBe(false);
+  } finally {
+    await killOwnProcesses(lab, marker, limit);
+    await rm(lab.base, { recursive: true, force: true });
+  }
+}
+
+describe.concurrent('#2020 item 6: reviewers.sh handles INT and TERM', () => {
+  for (const branch of TIMEOUT_BRANCHES) {
+    for (const sig of SIGNAL_NAMES) {
+      it(`${sig} on the ${branch.name}: exit ${SIGNAL_EXIT[sig]}, every vendor, grandchild, watchdog and temp path gone`, async () => {
+        await reviewersSignalCase(sig, { forceFallback: branch.forceFallback });
+      }, 90_000);
+    }
+
+    it(`TERM on the ${branch.name}: a vendor that ignores TERM is killed after AGORA_KILL_GRACE_SECS`, async () => {
+      await reviewersSignalCase('TERM', { forceFallback: branch.forceFallback, ignoreTerm: true });
+    }, 90_000);
+  }
+});
+
+describe.concurrent('#2020 review L1: a vendor whose child is named `ps` is still killed', () => {
+  for (const branch of TIMEOUT_BRANCHES) {
+    it(`TERM on the ${branch.name}: the stub parent of an aux/ps child does not survive`, async () => {
+      await reviewersSignalCase('TERM', { forceFallback: branch.forceFallback, auxPs: true });
+    }, 90_000);
+  }
+});
+
+describe.concurrent('#2020 item 6: judge.sh handles INT and TERM', () => {
+  for (const branch of TIMEOUT_BRANCHES) {
+    for (const slot of ['claude', 'agy'] as const) {
+      for (const sig of SIGNAL_NAMES) {
+        it(`${sig} while the ${slot} slot hangs on the ${branch.name}: exit ${SIGNAL_EXIT[sig]}, nothing left`, async () => {
+          await judgeSignalCase(sig, slot, { forceFallback: branch.forceFallback });
+        }, 90_000);
+      }
+    }
+  }
+
+  it('TERM while the agy slot ignores TERM: killed after AGORA_KILL_GRACE_SECS, temp paths gone', async () => {
+    await judgeSignalCase('TERM', 'agy', { forceFallback: true, ignoreTerm: true });
+  }, 90_000);
+});
+
+describe.concurrent('#2020 review L4: the signal sweep deletes a tmp entry only when it has the mktemp shape', () => {
+  /**
+   * Hang a script, plant two `tmp` registry entries (one with a non-mktemp basename, one with
+   * the `tmp.*` shape), signal it: the first file must survive, the second must be removed,
+   * and the exit code must still be the signal's (a refused entry is not an error).
+   */
+  async function sweepCase(script: 'reviewers' | 'judge'): Promise<void> {
+    const lab = await makeAgyLab();
+    const marker = signalMarker();
+    const limit = `${Number(signalMarker()) + 1000000}`;
+    const keep = join(lab.base, 'keep-me.txt');
+    const planted = join(lab.tmp, 'tmp.planted');
+    try {
+      await labBin(lab, {
+        claude: hangStub(lab.obs, 'claude', marker),
+        omx: hangStub(lab.obs, 'omx', marker),
+        mktemp: MKTEMP_IN_TMPDIR_SHIM,
+      });
+      await writeFile(keep, 'precious');
+      const opts: SignalCaseOptions = { forceFallback: false };
+      let run: SpawnedScript;
+      if (script === 'reviewers') {
+        const promptFile = join(lab.obs, 'prompt.txt');
+        await writeFile(promptFile, 'PROMPT_TEXT');
+        run = spawnScript(
+          SIGNAL_REVIEWERS_SCRIPT,
+          ['--run', '--session-dir', lab.session, '--round', '1', '--prompt-file', promptFile],
+          { ...signalEnv(lab, limit, opts), ...AGY_OFF },
+          lab.caller
+        );
+        await waitUntil('reviewers running', () =>
+          ['claude', 'omx'].every((n) => existsSync(join(lab.obs, `ready-${n}`)))
+        );
+      } else {
+        const anon = join(lab.session, 'anon', 'round-1.json');
+        await mkdir(dirname(anon), { recursive: true });
+        await writeFile(anon, JSON.stringify({ round: 1, topic: 't', reviewers: [] }));
+        run = spawnScript(
+          SIGNAL_JUDGE_SCRIPT,
+          [
+            '--run',
+            '--anon-file',
+            anon,
+            '--out-file',
+            join(lab.session, 'verdict', 'round-1.json'),
+            '--round',
+            '1',
+          ],
+          { ...signalEnv(lab, limit, opts), ...AGY_OFF },
+          lab.caller
+        );
+        await waitUntil('judge running', () => existsSync(join(lab.obs, 'ready-claude')));
+      }
+      const reg = readdirSync(lab.tmp).find((n) => n.startsWith('agora-reg.'));
+      expect(reg).toBeDefined();
+      await writeFile(planted, 'x');
+      await writeFile(join(lab.tmp, reg ?? '', 'a.keep'), `tmp ${keep}\n`);
+      await writeFile(join(lab.tmp, reg ?? '', 'a.shape'), `tmp ${planted}\n`);
+
+      run.child.kill('SIGTERM');
+      const result = await run.done;
+
+      expect(result.exitCode).toBe(143);
+      expect(existsSync(keep)).toBe(true);
+      expect(readFileSync(keep, 'utf-8')).toBe('precious');
+      expect(existsSync(planted)).toBe(false);
+      expect(await pgrepUntilGone(sleepArgv(marker), 10_000)).toBe('');
+    } finally {
+      await killOwnProcesses(lab, marker, limit);
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }
+
+  for (const script of ['reviewers', 'judge'] as const) {
+    it(`${script}.sh: a non-mktemp tmp entry is refused, a tmp.* entry is removed, exit stays 143`, async () => {
+      await sweepCase(script);
+    }, 90_000);
+  }
+});
+
+describe.concurrent('#2020 item 6: normal runs are unchanged and leave no registry behind', () => {
+  it('reviewers.sh: a completed round exits 0, writes the raw files and leaves TMPDIR empty', async () => {
+    const lab = await makeAgyLab();
+    try {
+      await labBin(lab, {
+        claude: OK_STUB,
+        omx: OK_STUB,
+        agy: AGY_OK_STUB,
+        mktemp: MKTEMP_IN_TMPDIR_SHIM,
+      });
+      const result = await runScript(
+        SIGNAL_REVIEWERS_SCRIPT,
+        [
+          '--run',
+          '--session-dir',
+          lab.session,
+          '--round',
+          '1',
+          '--prompt-file',
+          await promptIn(lab),
+        ],
+        '',
+        {
+          PATH: `${lab.bin}:${process.env.PATH}`,
+          AGORA_OMX_BIN: join(lab.bin, 'omx'),
+          TMPDIR: lab.tmp,
+          ...AGY_ON,
+        },
+        lab.caller
+      );
+      expect(result.exitCode).toBe(0);
+      for (const n of ['claude', 'omx', 'agy']) {
+        expect(existsSync(rawFile(lab, n))).toBe(true);
+      }
+      expect(readdirSync(lab.tmp)).toEqual([]);
+    } finally {
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('reviewers.sh: a failed round keeps exit 3 through the EXIT trap and leaves TMPDIR empty', async () => {
+    const lab = await makeAgyLab();
+    try {
+      await labBin(lab, { claude: 'exit 1', omx: 'exit 1', mktemp: MKTEMP_IN_TMPDIR_SHIM });
+      const result = await runScript(
+        SIGNAL_REVIEWERS_SCRIPT,
+        [
+          '--run',
+          '--session-dir',
+          lab.session,
+          '--round',
+          '1',
+          '--prompt-file',
+          await promptIn(lab),
+        ],
+        '',
+        {
+          PATH: `${lab.bin}:${process.env.PATH}`,
+          AGORA_OMX_BIN: join(lab.bin, 'omx'),
+          TMPDIR: lab.tmp,
+        },
+        lab.caller
+      );
+      expect(result.exitCode).toBe(3);
+      expect(readdirSync(lab.tmp)).toEqual([]);
+    } finally {
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('judge.sh: a completed run exits 0 with the verdict and leaves TMPDIR empty', async () => {
+    const lab = await makeAgyLab();
+    try {
+      await labBin(lab, { claude: CLAUDE_VERDICT_STUB, mktemp: MKTEMP_IN_TMPDIR_SHIM });
+      const { result, out } = await runLabJudge(lab, 1, {});
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(readFileSync(out, 'utf-8')).judge).toBe('claude:claude-opus-5-5');
+      expect(readdirSync(lab.tmp)).toEqual([]);
+    } finally {
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('judge.sh: every slot failing keeps exit 4 through the EXIT trap and leaves TMPDIR empty', async () => {
+    const lab = await makeAgyLab();
+    try {
+      await labBin(lab, { claude: 'exit 1', mktemp: MKTEMP_IN_TMPDIR_SHIM });
+      const { result } = await runLabJudge(lab, 1, { ...AGY_OFF });
+      expect(result.exitCode).toBe(4);
+      expect(readdirSync(lab.tmp)).toEqual([]);
+    } finally {
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('--help and --model-for-round install no trap and create no registry', async () => {
+    const lab = await makeAgyLab();
+    try {
+      const help = await runScript(SIGNAL_REVIEWERS_SCRIPT, ['--help'], '', { TMPDIR: lab.tmp });
+      const helpJudge = await runScript(SIGNAL_JUDGE_SCRIPT, ['--help'], '', { TMPDIR: lab.tmp });
+      const rotation = await runScript(SIGNAL_JUDGE_SCRIPT, ['--model-for-round', '1'], '', {
+        TMPDIR: lab.tmp,
+      });
+      expect([help.exitCode, helpJudge.exitCode, rotation.exitCode]).toEqual([0, 0, 0]);
+      expect(readdirSync(lab.tmp)).toEqual([]);
+    } finally {
+      await rm(lab.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+/** Write the reviewers prompt file into the lab and return its path. */
+async function promptIn(lab: AgyLab): Promise<string> {
+  const promptFile = join(lab.obs, 'prompt.txt');
+  await writeFile(promptFile, 'PROMPT_TEXT');
+  return promptFile;
+}

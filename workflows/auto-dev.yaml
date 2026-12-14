@@ -1491,6 +1491,13 @@ steps:
         or per-version notes), a table pairing every revert / removed / "regression in 2.1.x" item
         in the whole range with the earlier item it undoes, built once by the orchestrator before the
         first drafting delegation and passed to every drafting delegation; it is not the (c) comparison.
+      - Any delegation (first drafting or correction alike) that edits
+        `guides/claude-code/15-version-compatibility.md` or its templates mirror MUST include, as a
+        completion criterion, running `bun test tests/unit/docs/guide15-rule-anchors.test.ts`
+        standalone with 0 fail (it takes about 3 seconds). Neither a fresh review nor a commit-gate
+        sauron run executes this test, so without this criterion a violation first surfaces in
+        the pre-commit full suite (이 테스트를 단독으로 실행해 0 fail을 확인합니다 — assertion C가
+        코드 스팬 안의 `@{...}`를 HEAD 상대 리비전으로 판정해 거부한 사례, #2067).
       - The comparison of a `claude-code-release` issue's items against the release's items is a
         separate single-goal delegation from drafting (#1911 찐빠 #3) and is dispatched first. It
         compares the issue body against the release body

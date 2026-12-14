@@ -71,6 +71,217 @@ done < <(compgen -e 2>/dev/null | grep '^AGORA_' || true)
 unset _agora_env_name
 
 # ---------------------------------------------------------------------------
+# INT/TERM handling (#2020 item 6). Without it, a SIGINT/SIGTERM sent to this
+# script left the vendor CLI, its grandchildren and the timeout watchdog
+# running: run_with_timeout starts each of them under job control (`set -m`),
+# so each sits in its OWN process group, and a signal to this script's group
+# never reaches them. Measured on bash 3.2.57 / macOS:
+#   - gtimeout makes itself a process-group leader (pgid == pid) and forwards
+#     TERM to its child, with or without `set -m` in the caller;
+#   - a trapped TERM interrupts `wait` immediately, but is DEFERRED while a
+#     foreground subshell runs (`( ... )`, so the agy attempt below) — which is
+#     why the trap lives in the main shell and kills by process-tree walk
+#     rather than waiting for the foreground work to return;
+#   - a script started as an async job of a non-interactive shell has SIGINT
+#     ignored on entry, and an ignored signal cannot be trapped, so INT
+#     handling only works when the script is started the usual way.
+#
+# On INT (exit 130) or TERM (exit 143) the main shell:
+#   1. walks the process table (`ps`) for every descendant of this shell, plus
+#      every process group registered by run_with_timeout (a grandchild whose
+#      parent already died is no longer a descendant, but still has its pgid),
+#   2. sends TERM to those pids and to every process group other than this
+#      script's own (so the script never signals itself, nor its caller),
+#   3. re-checks every 0.1 s for AGORA_KILL_GRACE_SECS (default 2) and sends KILL to
+#      whatever is left,
+#   4. removes the per-attempt temp paths recorded with _agora_note (agy cwd,
+#      schema copy, capture file, mktemp result files),
+#   5. exits; the EXIT trap removes the registry directory.
+# A second signal while this runs is ignored, so it cannot cut the cleanup
+# short. Exit codes 64-70 are used by the skill and are not reused here.
+#
+# The registry is a private `mktemp -d` directory (agora-reg.*). It is a plain
+# shell variable, never exported, and every AGORA_* name is stripped from the
+# vendor environment anyway. Not covered: SIGKILL of this script, and SIGHUP.
+# ---------------------------------------------------------------------------
+_agora_who='agora script'
+_agora_reg=''
+_agora_tp=''
+_agora_tg=''
+
+_agora_reg_init() {
+  _agora_reg=$(mktemp -d "${TMPDIR:-/tmp}/agora-reg.XXXXXX" 2>/dev/null) || { _agora_reg=''; return 0; }
+  # Absolute, so a later `cd` (the agy attempt) cannot change what it names.
+  _agora_reg=$(CDPATH='' cd -- "$_agora_reg" 2>/dev/null && pwd -P) || _agora_reg=''
+  return 0
+}
+
+# _agora_reg_add / _agora_reg_del <pid> — a backgrounded child (its pid is its
+# process-group id under job control) is registered while it runs.
+_agora_reg_add() {
+  if [ -n "$_agora_reg" ]; then : > "$_agora_reg/g.$1" 2>/dev/null || true; fi
+  return 0
+}
+_agora_reg_del() {
+  if [ -n "$_agora_reg" ]; then rm -f -- "$_agora_reg/g.$1" 2>/dev/null || true; fi
+  return 0
+}
+
+# _agora_note <kind> <path> — record a per-attempt temp path (kind: cwd,
+# schema, out as in _agy_remove, or tmp for a mktemp result file) so the
+# signal handler can remove it. A path that is already gone is a no-op there.
+_agora_note() {
+  local entry=''
+  [ -n "$_agora_reg" ] || return 0
+  entry=$(mktemp "$_agora_reg/a.XXXXXX" 2>/dev/null) || return 0
+  printf '%s %s\n' "$1" "$2" > "$entry" 2>/dev/null || true
+  return 0
+}
+
+# _agora_ps_targets <pids> <pgids> — sets _agora_tp / _agora_tg to the live
+# (non-zombie) pids and foreign process groups to signal: every descendant of
+# this shell, every given pid still alive, and every process in a given group.
+# The snapshot `ps` is written to a file and runs as a DIRECT child of this shell
+# (a redirection forks no subshell), so the only row to leave out is a `ps`
+# whose parent is this shell; a vendor or descendant that merely has a command
+# name ending in `ps` is never hidden (#2020 review L1). This script's own
+# group is excluded as well.
+_agora_ps_targets() {
+  local snap='' out='' kind='' id='' ok=1
+  _agora_tp=''
+  _agora_tg=''
+  if [ -n "$_agora_reg" ]; then
+    snap="$_agora_reg/ps.snap"
+  else
+    snap=$(mktemp "${TMPDIR:-/tmp}/agora-ps.XXXXXX" 2>/dev/null) || return 0
+  fi
+  ps -A -o pid= -o ppid= -o pgid= -o stat= -o comm= > "$snap" 2>/dev/null || ok=0
+  if [ "$ok" -eq 1 ]; then
+    out=$(awk -v root="$$" -v gp="$1" -v gg="$2" '
+    BEGIN {
+      n = split(gp, a, " "); for (i = 1; i <= n; i++) kp[a[i]] = 1
+      n = split(gg, a, " "); for (i = 1; i <= n; i++) kg[a[i]] = 1
+    }
+    {
+      c++; pid[c] = $1; ppid[c] = $2; pg[c] = $3; st[c] = substr($4, 1, 1); cm[c] = $5
+      if ($1 == root) selfpg = $3
+    }
+    END {
+      if (selfpg == "") exit
+      mark[root] = 1
+      do {
+        ch = 0
+        for (i = 1; i <= c; i++)
+          if (!(pid[i] in mark) && (ppid[i] in mark)) { mark[pid[i]] = 1; ch = 1 }
+      } while (ch)
+      for (i = 1; i <= c; i++) {
+        if (st[i] == "Z" || pid[i] == root) continue
+        if (cm[i] ~ /(^|\/)ps$/ && ppid[i] == root) continue
+        if (((pid[i] in mark) || (pid[i] in kp)) && !(pid[i] in sp)) { sp[pid[i]] = 1; print "P", pid[i] }
+        if (pg[i] != selfpg && pg[i] > 1 && ((pid[i] in mark) || (pg[i] in kg)) && !(pg[i] in sg)) {
+          sg[pg[i]] = 1; print "G", pg[i]
+        }
+      }
+    }' "$snap" 2>/dev/null) || out=''
+  fi
+  rm -f -- "$snap" 2>/dev/null || true
+  while read -r kind id; do
+    case "$kind" in
+      P) _agora_tp="$_agora_tp $id" ;;
+      G) _agora_tg="$_agora_tg $id" ;;
+    esac
+  done <<< "$out"
+  return 0
+}
+
+_agora_send() {
+  local id=''
+  for id in $_agora_tp; do kill -"$1" "$id" 2>/dev/null || true; done
+  for id in $_agora_tg; do kill -"$1" -- "-$id" 2>/dev/null || true; done
+  return 0
+}
+
+_agora_kill_tree() {
+  local grace="${AGORA_KILL_GRACE_SECS:-2}" ticks=0 max=0 f='' groups='' p='' g=''
+  case "$grace" in
+    '' | *[!0-9]*) grace=2 ;;
+  esac
+  max=$(( grace * 10 ))
+  if [ -n "$_agora_reg" ]; then
+    for f in "$_agora_reg"/g.*; do
+      [ -e "$f" ] || continue
+      groups="$groups ${f##*/g.}"
+    done
+  fi
+  _agora_ps_targets '' "$groups"
+  [ -n "$_agora_tp$_agora_tg" ] || return 0
+  while :; do
+    _agora_send TERM
+    [ "$ticks" -lt "$max" ] || break
+    sleep 0.1
+    ticks=$(( ticks + 1 ))
+    p="$_agora_tp"
+    g="$_agora_tg$groups"
+    _agora_ps_targets "$p" "$g"
+    [ -n "$_agora_tp$_agora_tg" ] || return 0
+  done
+  _agora_send KILL
+  return 0
+}
+
+_agora_sweep_paths() {
+  local f='' line='' kind='' path=''
+  [ -n "$_agora_reg" ] || return 0
+  for f in "$_agora_reg"/a.*; do
+    [ -f "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      kind="${line%% *}"
+      path="${line#* }"
+      [ -n "$path" ] || continue
+      case "$kind" in
+        # A tmp entry is only ever a mktemp result (tmp.XXXX); any other basename
+        # is refused without deleting anything, like the containment checks of
+        # _agy_remove for the other kinds.
+        tmp)
+          case "${path##*/}" in
+            tmp.?*) rm -f -- "$path" 2>/dev/null || true ;;
+          esac
+          ;;
+        *) _agy_remove "$kind" "$path" 2>/dev/null || true ;;
+      esac
+    done < "$f"
+  done
+  return 0
+}
+
+# _agora_on_signal <exit code> <INT|TERM>
+_agora_on_signal() {
+  trap '' INT TERM
+  _agora_kill_tree
+  _agora_sweep_paths
+  printf '[agora] %s: interrupted by SIG%s; vendor processes terminated, per-attempt temp paths removed\n' \
+    "$_agora_who" "$2" >&2
+  exit "$1"
+}
+
+_agora_on_exit() {
+  case "$_agora_reg" in
+    */agora-reg.*) rm -rf -- "$_agora_reg" 2>/dev/null || true ;;
+  esac
+  _agora_reg=''
+}
+
+# _agora_install_traps <script name> — called by `--run` only, so --help and
+# --model-for-round create nothing and install nothing.
+_agora_install_traps() {
+  _agora_who="$1"
+  _agora_reg_init
+  trap '_agora_on_signal 130 INT' INT
+  trap '_agora_on_signal 143 TERM' TERM
+  trap '_agora_on_exit' EXIT
+}
+
+# ---------------------------------------------------------------------------
 # run_with_timeout <seconds> <cmd>... — R005: macOS ships no GNU timeout.
 # Returns 124 on timeout, otherwise the command's own exit code.
 #
@@ -104,49 +315,51 @@ unset _agora_env_name
 # ---------------------------------------------------------------------------
 run_with_timeout() {
   local secs="$1"; shift
-  if [ "${AGORA_FORCE_TIMEOUT_FALLBACK:-0}" != "1" ] && command -v gtimeout >/dev/null 2>&1; then
-    gtimeout "$secs" "$@"
-    return $?
-  fi
-
-  local restore_job_control=0
+  local restore_job_control=0 pid='' watcher='' rc=0
   case $- in
     *m*) ;;
     *) set -m; restore_job_control=1 ;;
   esac
 
+  # #2020 item 6: both branches run the command in the BACKGROUND and `wait`,
+  # so a trapped INT/TERM interrupts the `wait` at once (a foreground
+  # `gtimeout` would defer the trap until it returned) and the registry below
+  # always names the live process group (job control gives the background
+  # command its own group: pgid == pid). A group that is still registered when
+  # a signal arrives is killed by _agora_on_signal; an entry is removed as soon
+  # as its `wait` returns, so a finished command's pid is never signalled.
+  if [ "${AGORA_FORCE_TIMEOUT_FALLBACK:-0}" != "1" ] && command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$secs" "$@" &
+    pid=$!
+    _agora_reg_add "$pid"
+    # 2>/dev/null: job-control "Terminated" notice of a signal-killed job.
+    wait "$pid" 2>/dev/null || rc=$?
+    _agora_reg_del "$pid"
+    [ "$restore_job_control" -eq 1 ] && set +m
+    return "$rc"
+  fi
+
   "$@" &
-  local pid=$!
+  pid=$!
+  _agora_reg_add "$pid"
   # Negative PID targets the whole process group (job-control-assigned pgid
   # == the group leader's pid), so grandchildren the command forks are
   # reaped too, not just the direct child.
   ( sleep "$secs"; kill -TERM -- "-$pid" 2>/dev/null ) &
-  local watcher=$!
+  watcher=$!
+  _agora_reg_add "$watcher"
 
-  local rc=0
-  # 2>/dev/null: suppresses this shell's own job-control "Terminated"
-  # notification, which (only under `set -m`) prints as a side effect of
-  # `wait` reaping a signal-killed background job — noise, not a diagnostic
-  # this script itself emits.
   wait "$pid" 2>/dev/null || rc=$?
-  # F1 (review round 3, measured): the watchdog must be torn down by PROCESS
-  # GROUP for exactly the reason the command itself is — `kill -TERM
-  # "$watcher"` reaches only the subshell, and its `sleep` child is orphaned
-  # and re-parented to init, where it lingers for the full AGORA_TIMEOUT_SECS
-  # (default 300). This is the SUCCESS path: when the command finishes first
-  # the watchdog's sleep is still running, so every completed vendor call
-  # leaked one. Measured before the fix: 1 orphaned `sleep` per call — up to
-  # 6 per round (3 reviewers + 3 judge attempts). On timeout nothing leaked,
-  # because the sleep had already elapsed by definition, which is why the
-  # existing timeout-path tests never saw it.
-  # Safe under `set -m` (guaranteed on in this branch by the block above):
-  # measured pgid(watcher) == pid(watcher) != pgid(this script), so the
-  # negative-PID kill cannot reach this script's own group. The pid also
-  # cannot have been recycled onto an unrelated group, because $watcher is
-  # still an unreaped child here — its zombie holds both the pid and the
-  # group until the `wait` below.
+  # F1 (review round 3, measured): tear the watchdog down by PROCESS GROUP —
+  # `kill -TERM "$watcher"` reaches only the subshell and orphans its `sleep`
+  # for the full AGORA_TIMEOUT_SECS (one leaked `sleep` per completed call
+  # before the fix). Safe under `set -m`: pgid(watcher) == pid(watcher) !=
+  # pgid(this script), and $watcher is still an unreaped child here, so its
+  # pid/group cannot have been recycled before the `wait` below.
   kill -TERM -- "-$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
+  _agora_reg_del "$pid"
+  _agora_reg_del "$watcher"
 
   [ "$restore_job_control" -eq 1 ] && set +m
 
@@ -348,9 +561,10 @@ _agy_mkfile() {
 #
 # Cleanup runs after every return of run_sanitized (success, failure,
 # timeout). agy's rc is saved first and returned unchanged (124 included);
-# a cwd or schema-copy cleanup failure (rm error) returns 70, also over 124. Not covered: a
-# TERM/INT/HUP/KILL delivered to this script leaves the paths behind
-# (deferred, #2011).
+# a cwd or schema-copy cleanup failure (rm error) returns 70, also over 124.
+# A TERM/INT delivered to the script is covered by _agora_on_signal, which
+# removes the three paths (each is recorded with _agora_note as it is made);
+# HUP/KILL still leave them behind.
 #
 # On rc 0 the captured stdout must be exactly one top-level JSON object with
 # .status == "SUCCESS" and an object .structured_output; that object is
@@ -393,6 +607,7 @@ _invoke_agy() (
       return 70
       ;;
   esac
+  _agora_note cwd "$cwd"
 
   schema_copy=$(_agy_mkfile agora-schema) && cp -- "$schema" "$schema_copy" || {
     printf '[agora] agy: cannot create the per-attempt --json-schema copy; not starting agy (the original schema path is never passed instead)\n' >&2
@@ -400,12 +615,14 @@ _invoke_agy() (
     _agy_remove cwd "$cwd" || true
     return 70
   }
+  _agora_note schema "$schema_copy"
   out=$(_agy_mkfile agora-agyout) || {
     printf '[agora] agy: cannot create the per-attempt output capture file; not starting agy\n' >&2
     _agy_remove schema "$schema_copy" || true
     _agy_remove cwd "$cwd" || true
     return 70
   }
+  _agora_note out "$out"
 
   child_env=(-u OLDPWD)
   while IFS= read -r name; do
@@ -508,6 +725,7 @@ call_vendor() {
   local slug="$1" prompt_file="$2" out_file="$3"
   local attempt rc tmp err_file out_dir_path
   tmp=$(mktemp)
+  _agora_note tmp "$tmp"
   out_dir_path="$(dirname "$out_file")"
 
   for attempt in 1 2; do
@@ -596,7 +814,7 @@ run_reviewers() {
 
 main() {
   case "${1:---help}" in
-    --run) shift; run_reviewers "$@" ;;
+    --run) shift; _agora_install_traps reviewers.sh; run_reviewers "$@" ;;
     --help | -h)
       cat <<'USAGE'
 Usage:
