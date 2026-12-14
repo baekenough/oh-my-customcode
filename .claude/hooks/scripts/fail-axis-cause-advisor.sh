@@ -108,9 +108,10 @@ fi
 # link) sees a regular file owned by this uid with link count 1; then only root or this uid can
 # rename or unlink that name before we use it. Nothing is created, written or read under any other
 # parent. The uid comes from `id -u`, never from the inherited UID/EUID. Refusals are silent and
-# return 0; only state_append returns non-zero (1, missing parent, #1800). Nothing here opens a
-# FIFO, device or directory, follows a final symlink, or exits the hook. Without `id` or `find` on
-# PATH every helper refuses.
+# return 0; only state_append returns non-zero (1, missing parent, #1800), and not even that after
+# the omcustom-state-dir block refused the state directory (_omc_state_refused=1, #2048). Nothing
+# here opens a FIFO, device or directory, follows a final symlink, or exits the hook. Without `id`
+# or `find` on PATH every helper refuses.
 _omc_uid=$(command id -u 2>/dev/null) || _omc_uid=""
 case "$_omc_uid" in '' | *[!0-9]*) _omc_uid="" ;; esac
 _omc_parent() {
@@ -151,7 +152,8 @@ state_create() {
   return 0
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
-# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing.
+# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
+# except rc 0 and no stderr when the state directory was refused (#2048).
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
@@ -160,6 +162,7 @@ state_append() {
   fi
   _omc_parent "$1"
   if [ ! -d "$_omc_d" ]; then
+    [ "${_omc_state_refused:-0}" != 1 ] || return 0
     printf '%s: No such file or directory\n' "$1" >&2
     return 1
   fi

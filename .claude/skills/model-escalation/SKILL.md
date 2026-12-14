@@ -33,7 +33,7 @@ Hard-coded in `model-escalation-advisor.sh` (not configurable via frontmatter or
 | `CONSECUTIVE_THRESHOLD` | 3 | Consecutive failures for the per-spawn advisory |
 | `COOLDOWN` | 5 | Successes before de-escalation advisory (opt-in only) |
 
-Each distinct advisory is shown at most once per session (atomic per-key marker dir `/tmp/.claude-model-advisory-shown-${PPID}.d/`). De-escalation is off by default because, as wired (SubagentStop carries no failure signal), the ledger writer (`task-outcome-recorder.sh`) records success only, so consecutive successes carry no signal. The writer still contains an `outcome="failure"` branch (`is_error == true`) that this wiring never reaches.
+Each distinct advisory is shown at most once per session (atomic per-key marker dir `<state dir>/.claude-model-advisory-shown-${PPID}.d/`). De-escalation is off by default because, as wired (SubagentStop carries no failure signal), the ledger writer (`task-outcome-recorder.sh`) records success only, so consecutive successes carry no signal. The writer still contains an `outcome="failure"` branch (`is_error == true`) that this wiring never reaches.
 
 ## Cost Guard
 
@@ -46,7 +46,7 @@ Each distinct advisory is shown at most once per session (atomic per-key marker 
 ```
 SubagentStop → task-outcome-recorder.sh (the only wiring; not PostToolUse)
   Records: agent_type, model ("inherit"), outcome (as wired, the ledger writer records success only, so the escalation advisory is unreachable)
-  Storage: /tmp/.claude-task-outcomes-$PPID (JSON lines, max 50)
+  Storage: <state dir>/.claude-task-outcomes-$PPID (JSON lines, max 50)
 
 PreToolUse (Task) → model-escalation-advisor.sh
   Reads outcomes → counts failures → advises escalation via additionalContext

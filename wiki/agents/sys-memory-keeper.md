@@ -1,7 +1,7 @@
 ---
 title: sys-memory-keeper
 type: agent
-updated: 2026-12-07
+updated: 2026-12-14
 sources:
   - .claude/agents/sys-memory-keeper.md
 related:
@@ -20,7 +20,7 @@ Session memory management specialist for saving/restoring context across compact
 
 ## Overview
 
-`sys-memory-keeper` runs at session end to ensure context survives compaction. Its workflow: (1) collect session summary (tasks, decisions, open items), (2) extract user behavior patterns with confidence levels into `## Behaviors` (new → `[confidence: low]`, re-observed → promote, contradicted → flag/demote), and (3) update native auto-memory MEMORY.md. It then runs three session-end sub-passes: **Confidence Decay Check** (parses `[confidence, verified: YYYY-MM-DD]` tags; 30+ days unverified demotes one level, 60+ demotes again, 90+ flags `[STALE]`; `[permanent]` entries are skipped), **Metrics Aggregation** (reads `/tmp/.claude-task-outcomes-${PPID}` JSONL, aggregates success rate/model distribution per `agent_type` into the `## Metrics` table, enforcing a 20-row budget), and **User Model Extraction** (skill-invocation counts → top-10 Skill Preferences, R016-style correction detection → Correction Patterns matched to rule IDs, file-extension access → Expertise Profile top-3 domains, explicit routing overrides → last 5, all written to a 30-line-max `## User Model` section).
+`sys-memory-keeper` runs at session end to ensure context survives compaction. Its workflow: (1) collect session summary (tasks, decisions, open items), (2) extract user behavior patterns with confidence levels into `## Behaviors` (new → `[confidence: low]`, re-observed → promote, contradicted → flag/demote), and (3) update native auto-memory MEMORY.md. It then runs three session-end sub-passes: **Confidence Decay Check** (parses `[confidence, verified: YYYY-MM-DD]` tags; 30+ days unverified demotes one level, 60+ demotes again, 90+ flags `[STALE]`; `[permanent]` entries are skipped), **Metrics Aggregation** (reads `<state-dir>/.claude-task-outcomes-${PPID}` JSONL, where `<state-dir>` is the path printed by `omcustom-state-dir.sh`; if the helper fails, aggregation is skipped and reported; aggregates success rate/model distribution per `agent_type` into the `## Metrics` table, enforcing a 20-row budget), and **User Model Extraction** (skill-invocation counts → top-10 Skill Preferences, R016-style correction detection → Correction Patterns matched to rule IDs, file-extension access → Expertise Profile top-3 domains, explicit routing overrides → last 5, all written to a 30-line-max `## User Model` section).
 
 Outside session end, it also writes mid-session feedback memories: the source lists "Write mid-session `feedback_*.md` memory files on orchestrator request (e.g. right after a user correction)". These go into the session's native auto-memory directory that the orchestrator names in the delegation, not into this agent's own `memory: local` directory, because the orchestrator delegates memory file writes ([[r010]], [[r011]] Mid-Session Immediate Save, #2018).
 

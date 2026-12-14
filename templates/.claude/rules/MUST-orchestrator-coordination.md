@@ -187,8 +187,8 @@ When the user explicitly signals full-delegation intent, the orchestrator operat
 ### Activation Protocol
 
 1. User gives explicit autonomous signal (not inferred from task complexity)
-2. Verify stage-blocker is NOT active (`/tmp/.claude-dev-stage-$PPID` must not exist)
-3. Create marker: `echo 1 > /tmp/.claude-autonomous-$PPID`
+2. Verify stage-blocker is NOT active (`.claude-dev-stage-$PPID` must not exist in the user-only state directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh`)
+3. Create marker: `d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && printf '%s\n' 1 > "$d/.claude-autonomous-$PPID"` (if the helper fails, the marker is not written and the failure is reported)
 4. Announce: `[Autonomous Mode] Activated for current task scope`
 
 ### Lightweight Delegation Table
@@ -196,16 +196,17 @@ When the user explicitly signals full-delegation intent, the orchestrator operat
 | Operation | Normal Mode | Autonomous Mode |
 |-----------|-------------|-----------------|
 | File Write/Edit | MUST delegate to specialist | MUST delegate to specialist |
-| Simple git (add, commit, push) | MUST delegate to mgr-gitnerd | MAY execute directly |
-| Complex git (rebase, merge, cherry-pick) | MUST delegate to mgr-gitnerd | MUST delegate to mgr-gitnerd |
+| Git (add, commit, push, rebase, merge, cherry-pick) | MUST delegate to mgr-gitnerd | MUST delegate to mgr-gitnerd |
 | Brainstorming/planning gates | Follow skill workflow | Skip confirmation gates |
 | Confirmation prompts (Execute? [Y/n]) | Per skill workflow | Auto-proceed |
+
+Note (#2036 (a)): this table aligns the text with R010 「Delegation Rules」 (local git state changes are owned by mgr-gitnerd). This DETAIL is not shown to the model and no hook enforced the former git relaxation, so the change does not alter runtime behaviour.
 
 ### Boundaries (NEVER relaxed in autonomous mode)
 
 - **R001 (Safety)**: All safety rules remain absolute — no exceptions
 - **R007/R008 (Identification)**: Agent/tool identification still required for traceability
-- **File Write/Edit delegation**: Still requires specialist agents — autonomous mode only relaxes git and gate overhead
+- **File Write/Edit delegation**: Still requires specialist agents — autonomous mode only relaxes gate overhead
 - **Hard-block hooks**: stage-blocker, rule-deletion-guard remain active
 - **R009 (Parallel execution)**: Still required for efficiency
 
@@ -213,13 +214,13 @@ When the user explicitly signals full-delegation intent, the orchestrator operat
 
 - **Task-scoped**: Expires when the delegated task completes or user gives a new instruction
 - **Session-local**: Never persisted to MEMORY.md or across sessions
-- **Compaction-aware**: PostCompact hook checks `/tmp/.claude-autonomous-$PPID` and preserves mode
+- **Compaction-aware**: PostCompact hook checks `.claude-autonomous-$PPID` in the state directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh` and preserves mode
 - **Explicit exit**: User says "stop", "wait", "멈춰", "잠깐" → mode deactivated
 
 ### Mutual Exclusion
 
 - Autonomous mode and `/structured-dev-cycle` (stage-blocker) are **mutually exclusive**
-- If `/tmp/.claude-dev-stage-$PPID` exists → autonomous mode CANNOT be activated
+- If `.claude-dev-stage-$PPID` exists in the state directory → autonomous mode CANNOT be activated
 - If autonomous mode is active → `/structured-dev-cycle` should not be started
 
 ### Self-Check
@@ -233,7 +234,7 @@ When the user explicitly signals full-delegation intent, the orchestrator operat
 ║     NO  → Do NOT activate                                        ║
 ║                                                                   ║
 ║  2. Is stage-blocker inactive?                                   ║
-║     (/tmp/.claude-dev-stage-$PPID does NOT exist)                      ║
+║     (.claude-dev-stage-$PPID absent from the state directory)    ║
 ║     YES → Continue                                               ║
 ║     NO  → Cannot activate (mutually exclusive)                   ║
 ║                                                                   ║
@@ -962,9 +963,9 @@ The following paths MUST be created or structurally modified ONLY through `mgr-c
 
 읽기·검색·직접 답변은 위임이 필요 없습니다. "Simple" means READ-ONLY operations. If the task involves any file creation, modification, or deletion, it must be delegated.
 
-**Carve-out**: PPID 스코프 `/tmp` 1줄 마커(예: `/tmp/.claude-fsd-$PPID`)는 오케스트레이터가 직접 생성·삭제 가능 — 구조화 파이프라인 상태 JSON은 제외, `tracker-checkpoint`에 위임.
+**Carve-out**: 사용자 전용 상태 디렉터리(헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력) 아래 PPID 스코프 1줄 마커(예: `.claude-fsd-$PPID`)는 오케스트레이터가 직접 생성·삭제할 수 있습니다 — 구조화 파이프라인 상태 JSON은 제외하며 `tracker-checkpoint`에 위임합니다.
 <!-- DETAIL: PPID marker carve-out
-**Carve-out — PPID 스코프 `/tmp` 런타임 상태 마커 (Origin: #1650 C, v1.1.61)**: 프로젝트 트리 **밖**의 `/tmp` 아래에 세션 프로세스 ID로 스코프된 1줄짜리 런타임 마커(예: `/tmp/.claude-fsd-$PPID`)를 만들거나 지우는 것은 프로젝트 파일 쓰기가 아니므로 오케스트레이터가 Bash 한 줄로 직접 수행할 수 있다. 조건: (1) 경로가 `/tmp` 하위이고 프로세스 ID로 스코프됨, (2) 내용이 타임스탬프 등 1줄 신호에 불과함, (3) 프로젝트 트리·홈 디렉토리·설정 파일을 건드리지 않음. 구조화된 파이프라인 상태(`/tmp/.claude-pipeline-{name}-{PPID}.json`)는 이 carve-out 대상이 아니며 기존대로 `tracker-checkpoint`에 위임한다 — 마커와 상태 파일의 차이는 내용 구조(1줄 신호 vs 검증이 필요한 JSON 상태)다. 위임 비용(스폰 30초 이상)이 작업(1줄 touch)보다 큰 경우를 위한 좁은 예외이며, "작아서" 예외가 아니라 **프로젝트 파일이 아니라서** 예외다.
+**Carve-out — PPID 스코프 상태 디렉터리 런타임 마커 (Origin: #1650 C, v1.1.61)**: 프로젝트 트리 **밖**의 사용자 전용 상태 디렉터리(헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력, 0700) 아래에 세션 프로세스 ID로 스코프된 1줄짜리 런타임 마커(예: `.claude-fsd-$PPID`)를 만들거나 지우는 것은 프로젝트 파일 쓰기가 아니므로 오케스트레이터가 Bash 한 줄로 직접 수행할 수 있습니다. 조건: (1) 경로가 헬퍼가 출력한 사용자 전용 상태 디렉터리 하위이고 프로세스 ID로 스코프됩니다(표준 한 줄: `d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$d/.claude-fsd-$PPID"`, 헬퍼가 실패하면 마커를 쓰지 않고 호출자가 보고합니다), (2) 내용이 타임스탬프 등 1줄 신호에 불과합니다, (3) 프로젝트 트리·홈 디렉토리·설정 파일을 건드리지 않습니다. 구조화된 파이프라인 상태(상태 디렉터리의 `.claude-pipeline-{name}-{PPID}.json`)는 이 carve-out 대상이 아니며 기존대로 `tracker-checkpoint`에 위임합니다 — 마커와 상태 파일의 차이는 내용 구조(1줄 신호 vs 검증이 필요한 JSON 상태)입니다. 위임 비용(스폰 30초 이상)이 작업(1줄 touch)보다 큰 경우를 위한 좁은 예외이며, "작아서" 예외가 아니라 **프로젝트 파일이 아니라서** 예외입니다.
 -->
 <!-- DETAIL: Exception: Simple Tasks original wording (pre-#1970 visible text)
 Subagent NOT required for:
@@ -974,7 +975,7 @@ Subagent NOT required for:
 
 "Simple" means READ-ONLY operations. If the task involves any file creation, modification, or deletion, it must be delegated. There is no "too small to delegate" exception for write operations.
 
-**Carve-out**: PPID 스코프 `/tmp` 1줄 마커(예: `/tmp/.claude-fsd-$PPID`)는 오케스트레이터가 직접 생성·삭제 가능 — 구조화 파이프라인 상태 JSON은 제외, `tracker-checkpoint`에 위임.
+**Carve-out**: 사용자 전용 상태 디렉터리(헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력) 아래 PPID 스코프 1줄 마커(예: `.claude-fsd-$PPID`)는 오케스트레이터가 직접 생성·삭제할 수 있습니다 — 구조화 파이프라인 상태 JSON은 제외하며 `tracker-checkpoint`에 위임합니다.
 -->
 ## Dynamic Agent Creation (No-Match Fallback)
 

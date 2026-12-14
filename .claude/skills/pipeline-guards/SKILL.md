@@ -147,7 +147,7 @@ When a pipeline or workflow must be terminated:
 ├── Reason: {max_iterations | timeout | user_request | stuck_detected}
 ├── Pipeline: {name}
 ├── Progress: {completed}/{total} steps
-├── Preserved state: /tmp/.claude-pipeline-$PPID.json
+├── Preserved state: <state dir>/.claude-pipeline-$PPID.json
 └── Action: Stopped gracefully, state saved for resume
 ```
 

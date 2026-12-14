@@ -27,10 +27,16 @@ const AGENT_TEAMS_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'agent-teams-advisor.sh');
 const SESSION_ENV_CHECK_SCRIPT = join(SCRIPTS_DIR, 'session-env-check.sh');
 const SUBAGENT_FAILURE_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'subagent-failure-advisor.sh');
 
-// stage-blocker.sh reads /tmp/.claude-dev-stage-$PPID (PPID-scoped, per project convention).
+// #2048: the hooks keep session state in the per-user state directory; every script spawned by
+// runHookScript gets OMCUSTOM_STATE_DIR = this per-file sandbox, so no test reads or writes the
+// real state directory (or the legacy names under the shared /tmp). A test that needs another state
+// directory still passes OMCUSTOM_STATE_DIR explicitly via `env`.
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-state-'));
+
+// stage-blocker.sh reads <state dir>/.claude-dev-stage-$PPID (PPID-scoped, per project convention).
 // runHookScript spawns `bash <script>` directly from this bun test process (no intermediate
 // shell), so the script's $PPID at runtime equals this process's PID (process.pid).
-const STAGE_FILE = `/tmp/.claude-dev-stage-${process.pid}`;
+const STAGE_FILE = `${STATE_DIR}/.claude-dev-stage-${process.pid}`;
 
 // #1795: hook scripts write under $HOME (e.g. audit-log.sh appends to ~/.claude/audit.jsonl).
 // Every script spawned by runHookScript gets this per-file temp HOME, so no test touches the
@@ -42,19 +48,16 @@ const HOOK_HOME = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-home-'));
 // (beforeEach/afterEach) removes exactly the named paths in ADVISORY_STATE_FILES (task-count,
 // env-status, task-outcomes, destructive-git-guard violations + threshold marker dir, r010
 // violations + threshold marker dir, and the model/teams "advisory shown" marker dirs); the
-// final afterAll sweep also removes every other /tmp/.claude-*-<pid> entry (files, `.log`,
-// `.d` marker dirs) of this pid only (see removeOwnPidStateFiles).
-// A `/tmp/.claude-task-count-*` glob would also delete the state files of every other Claude Code
-// session on this machine, including the one running these tests.
-const TASK_COUNT_FILE = `/tmp/.claude-task-count-${process.pid}`;
-const ENV_STATUS_FILE = `/tmp/.claude-env-status-${process.pid}`;
+// final afterAll removes the whole STATE_DIR sandbox (#2048). Nothing here touches the real
+// state directory, so the state files of other Claude Code sessions on this machine are safe.
+const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
+const ENV_STATUS_FILE = `${STATE_DIR}/.claude-env-status-${process.pid}`;
 
-// Default marker-dir paths: since #2040 they sit under ${OMCUSTOM_STATE_DIR:-/tmp}, so these
-// names assume OMCUSTOM_STATE_DIR is unset in the test environment.
-const MODEL_SHOWN_DIR = `/tmp/.claude-model-advisory-shown-${process.pid}.d`;
-const TEAMS_SHOWN_DIR = `/tmp/.claude-teams-advisory-shown-${process.pid}.d`;
-const HASH_STORE_DIR = `/tmp/.claude-content-hashes-${process.pid}.d`;
-const DESTRUCTIVE_THRESHOLD_DIR = `/tmp/.claude-destructive-git-threshold-${process.pid}`;
+// Marker-dir paths: since #2040 they sit under the state directory (STATE_DIR here, #2048).
+const MODEL_SHOWN_DIR = `${STATE_DIR}/.claude-model-advisory-shown-${process.pid}.d`;
+const TEAMS_SHOWN_DIR = `${STATE_DIR}/.claude-teams-advisory-shown-${process.pid}.d`;
+const HASH_STORE_DIR = `${STATE_DIR}/.claude-content-hashes-${process.pid}.d`;
+const DESTRUCTIVE_THRESHOLD_DIR = `${STATE_DIR}/.claude-destructive-git-threshold-${process.pid}`;
 
 function removeSessionStateFiles(...paths: string[]): void {
   for (const path of paths) {
@@ -70,15 +73,15 @@ function removeSessionStateFiles(...paths: string[]): void {
 const ADVISORY_STATE_FILES = [
   TASK_COUNT_FILE,
   ENV_STATUS_FILE,
-  `/tmp/.claude-task-outcomes-${process.pid}`,
+  `${STATE_DIR}/.claude-task-outcomes-${process.pid}`,
   // Atomic per-key marker DIRECTORIES (one entry per shown advisory key).
   MODEL_SHOWN_DIR,
   TEAMS_SHOWN_DIR,
-  `/tmp/.claude-destructive-git-guard-${process.pid}`,
+  `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`,
   DESTRUCTIVE_THRESHOLD_DIR,
   HASH_STORE_DIR,
-  `/tmp/.claude-r010-violations-${process.pid}`,
-  `/tmp/.claude-r010-threshold-${process.pid}`,
+  `${STATE_DIR}/.claude-r010-violations-${process.pid}`,
+  `${STATE_DIR}/.claude-r010-threshold-${process.pid}`,
 ];
 
 function removeAdvisoryStateFiles(): void {
@@ -86,25 +89,11 @@ function removeAdvisoryStateFiles(): void {
 }
 
 // Other hooks run here leave more state keyed by this process's pid (agent-starts,
-// destructive-git-guard, r010-violations, task-outcomes, hook-perf-<pid>.log, ...). The final
-// sweep removes every /tmp/.claude-<name>-<pid>, /tmp/.claude-<name>-<pid>.log and
-// /tmp/.claude-<name>-<pid>.d (marker dirs) for THIS pid
-// only: the pid must follow a `-` and end the name (before an optional `.log`/`.d`), so another
-// process's files (e.g. pid 183719 when this pid is 83719) never match.
-const OWN_PID_STATE_FILE = new RegExp(`^\\.claude-[A-Za-z0-9-]+-${process.pid}(\\.log|\\.d)?$`);
-
-function removeOwnPidStateFiles(): void {
-  for (const name of readdirSync('/tmp')) {
-    if (OWN_PID_STATE_FILE.test(name)) {
-      rmSync(join('/tmp', name), { recursive: true, force: true });
-    }
-  }
-}
-
+// destructive-git-guard, r010-violations, task-outcomes, hook-perf-<pid>.log, ...), all inside
+// STATE_DIR, which afterAll removes.
 afterAll(() => {
   rmSync(HOOK_HOME, { recursive: true, force: true });
-  removeSessionStateFiles(TASK_COUNT_FILE, ENV_STATUS_FILE);
-  removeOwnPidStateFiles();
+  rmSync(STATE_DIR, { recursive: true, force: true });
 });
 
 /**
@@ -206,7 +195,12 @@ function runHookScript(
     // #1795: the hooks' own git calls get the same GIT_* isolation as runGit (gitFixtureEnv), so an
     // inherited GIT_INDEX_FILE or env-injected config never reaches them.
     const { CLAUDE_PROJECT_DIR: _inheritedProjectDir, ...inheritedEnv } = gitFixtureEnv();
-    const childEnv: NodeJS.ProcessEnv = { ...inheritedEnv, HOME: HOOK_HOME, ...env };
+    const childEnv: NodeJS.ProcessEnv = {
+      ...inheritedEnv,
+      HOME: HOOK_HOME,
+      OMCUSTOM_STATE_DIR: STATE_DIR,
+      ...env,
+    };
     const child = spawn('bash', [scriptPath], {
       env: childEnv,
       cwd: cwd ?? tmpdir(),
@@ -756,17 +750,18 @@ describe('stage-blocker.sh', () => {
 
   // --- Output ---
 
-  it('should output blocking message to stdout when blocking', async () => {
+  it('should output blocking message to stderr when blocking (PreToolUse exit 2 channel)', async () => {
     await writeFile(STAGE_FILE, 'plan');
     const result = await runHookScript(STAGE_BLOCKER_SCRIPT, '{}');
-    // stage-blocker.sh echoes the BLOCKED message to stdout (no >&2 redirect)
-    expect(result.stdout).toContain('BLOCKED');
+    // #2048 review L1: exit 2 shows stderr to the model, so the BLOCKED message goes there.
+    expect(result.stderr).toContain('BLOCKED');
+    expect(result.stdout).toBe('');
   });
 
   it('should include the stage name in the blocking message', async () => {
     await writeFile(STAGE_FILE, 'verify-impl');
     const result = await runHookScript(STAGE_BLOCKER_SCRIPT, '{}');
-    expect(result.stdout).toContain('verify-impl');
+    expect(result.stderr).toContain('verify-impl');
   });
 
   it('should pass through (exit 0) when stage is "implement"', async () => {
@@ -1282,8 +1277,8 @@ describe('git-delegation-guard.sh', () => {
   // --- Count line: once per session, when count >= 3 AND the threshold marker dir mkdir wins ---
 
   describe('count line', () => {
-    const THRESHOLD_DIR = `/tmp/.claude-r010-threshold-${process.pid}`;
-    const VIOLATIONS = `/tmp/.claude-r010-violations-${process.pid}`;
+    const THRESHOLD_DIR = `${STATE_DIR}/.claude-r010-threshold-${process.pid}`;
+    const VIOLATIONS = `${STATE_DIR}/.claude-r010-violations-${process.pid}`;
     const COUNT_LINE_3 =
       '[Hook] R010 git-keyword mentions: 3 this session (advisory telemetry; R021 promotion needs user approval)';
 
@@ -1340,7 +1335,7 @@ describe('git-delegation-guard.sh', () => {
 
   it('still emits the main advisory (rc 0, empty stderr) when the violation file is unwritable', async () => {
     // A directory at the violation-file path: the append fails and the count cannot be read.
-    await mkdir(`/tmp/.claude-r010-violations-${process.pid}`);
+    await mkdir(`${STATE_DIR}/.claude-r010-violations-${process.pid}`);
     const result = await runGuard('lang-typescript-expert', 'git commit now');
     expect(preToolUseContext(result)).toContain("mentions 'git commit'");
   });
@@ -1406,7 +1401,7 @@ describe('destructive-git-guard.sh', () => {
   // --- Count line: once per session, at count >= 3 AND the threshold marker dir mkdir wins ---
 
   it('adds the count line once, on the firing that first reaches count 3', async () => {
-    const violationFile = `/tmp/.claude-destructive-git-guard-${process.pid}`;
+    const violationFile = `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`;
     // Two earlier warnings recorded: the next firing makes the count 3. The seed lines carry no
     // ` tier=` suffix: legacy untiered lines count as tier 1 (#1914 item 1).
     await writeFile(violationFile, 'seed git clean\nseed git restore\n');
@@ -1430,7 +1425,7 @@ describe('destructive-git-guard.sh', () => {
   });
 
   it('adds the count line exactly once even when the count is already above 3', async () => {
-    const violationFile = `/tmp/.claude-destructive-git-guard-${process.pid}`;
+    const violationFile = `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`;
     // Legacy untiered seed lines (no ` tier=` suffix) count as tier 1 (#1914 item 1).
     await writeFile(violationFile, 'seed 1\nseed 2\nseed 3\nseed 4\n');
     const input = makeBashInput('git reset --hard HEAD~1');
@@ -1454,7 +1449,7 @@ describe('destructive-git-guard.sh', () => {
   // (trailing ` tier=2`), but only tier-1 lines (and legacy untiered lines) reach the count line. ---
 
   describe('tier-separated count (#1914 item 1)', () => {
-    const VIOLATION_FILE = `/tmp/.claude-destructive-git-guard-${process.pid}`;
+    const VIOLATION_FILE = `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`;
     // Tier 1: modelled form. Tier 2: quoted subcommand (the option grammar cannot model it).
     const TIER1 = 'git reset --hard HEAD~1';
     const TIER2 = 'git "reset" --hard';
@@ -1704,7 +1699,7 @@ describe('destructive-git-guard.sh', () => {
 
   it('still emits the main advisory (rc 0, empty stderr) when the violation file is unwritable', async () => {
     // A directory at the violation-file path: the append fails and `wc -l <` cannot read it.
-    await mkdir(`/tmp/.claude-destructive-git-guard-${process.pid}`);
+    await mkdir(`${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`);
     const result = await runHookScript(
       DESTRUCTIVE_GIT_GUARD_SCRIPT,
       makeBashInput('git reset --hard HEAD~1')
@@ -1786,12 +1781,12 @@ describe('agent-teams-advisor.sh', () => {
 
   beforeEach(() => {
     // Reset this process's session-scoped counter so counts start from zero.
-    // #1588: session-env-check.sh writes /tmp/.claude-env-status-$PPID, which resolves to
+    // #1588: session-env-check.sh writes <state dir>/.claude-env-status-$PPID, which resolves to
     // the SAME pid-scoped path this advisor reads. A leftover `agent_teams=env-set` file
     // makes every warning assertion below silently vacuous (the script exits early), so it
     // must be cleared here rather than relying on file ordering between describe blocks.
     // #1885: this also clears the "advisory shown" keys, which would otherwise silence a
-    // repeat/batch advisory that an earlier test already consumed.
+    // repeat advisory that an earlier test already consumed.
     removeAdvisoryStateFiles();
   });
 
@@ -1931,22 +1926,6 @@ describe('agent-teams-advisor.sh', () => {
     expect((await readFile(TASK_COUNT_FILE, 'utf-8')).trim()).toBe('8');
   });
 
-  for (const [label, issueCount] of [
-    ['a fractional 3.5', 3.5],
-    ['a non-numeric "abc"', 'abc'],
-  ] as const) {
-    it(`should ignore a workflow issue_count of ${label} (silent, rc 0, empty stderr)`, async () => {
-      const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-      await writeFile(workflowFile, JSON.stringify({ issue_count: issueCount }));
-      try {
-        const input = makeAdvisorInput('lang-typescript-expert', 'Bad issue count');
-        expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
-      } finally {
-        await unlink(workflowFile).catch(() => {});
-      }
-    });
-  }
-
   // Counterpart of the env-set skip above: only `enabled` lets the advisor proceed.
   it('should proceed when the env status says agent_teams=enabled', async () => {
     await writeFile(ENV_STATUS_FILE, 'agent_teams=enabled\n');
@@ -1954,63 +1933,6 @@ describe('agent-teams-advisor.sh', () => {
     expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
     const second = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
     expect(preToolUseContext(second)).toContain('Task tool call #2');
-  });
-
-  // Mutation A3: the batch branch requires COUNT -eq 1. On a later call the repeat advisory
-  // wins even when a (not yet shown) batch key would apply.
-  it('should use the batch advisory only on the first call, not on later calls', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    await writeFile(workflowFile, JSON.stringify({ issue_count: 5 }));
-    await writeFile(TASK_COUNT_FILE, '1\n');
-    try {
-      const input = makeAdvisorInput('lang-typescript-expert', 'Later call in a batch');
-      const result = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      const context = preToolUseContext(result);
-      expect(context).toContain('Task tool call #2');
-      expect(context).not.toContain('Batch context detected');
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
-  });
-
-  it('should still emit a different advisory key after another key was already shown', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    await writeFile(workflowFile, JSON.stringify({ issue_count: 4 }));
-    try {
-      const input = makeAdvisorInput('lang-typescript-expert', 'Different key');
-      // First call: batch:4 is shown.
-      const batch = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      expect(preToolUseContext(batch)).toContain('Batch context detected (4 issues)');
-      // Second call: `repeat` is a different key, so it still emits.
-      const repeat = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      expect(preToolUseContext(repeat)).toContain('Task tool call #2');
-      // Third call: both keys consumed -> silent.
-      expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
-  });
-
-  it('should show each batch:<N> key once but emit again for a different issue count', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    try {
-      const input = makeAdvisorInput('lang-typescript-expert', 'Batch keys');
-      await writeFile(workflowFile, JSON.stringify({ issue_count: 5 }));
-      expect(preToolUseContext(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input))).toContain(
-        '(5 issues)'
-      );
-      // Same batch:5 key on a fresh first call (counter reset) -> silent.
-      removeSessionStateFiles(TASK_COUNT_FILE);
-      expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
-      // batch:6 is a different key -> emits.
-      removeSessionStateFiles(TASK_COUNT_FILE);
-      await writeFile(workflowFile, JSON.stringify({ issue_count: 6 }));
-      expect(preToolUseContext(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input))).toContain(
-        '(6 issues)'
-      );
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
   });
 
   it('should include agent type in warning', async () => {
@@ -2097,64 +2019,8 @@ describe('agent-teams-advisor.sh', () => {
     }
   });
 
-  // --- Batch context detection ---
-
-  it('should warn on FIRST call when workflow file has 3+ issues', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    await writeFile(workflowFile, JSON.stringify({ issue_count: 5 }));
-    try {
-      const input = makeAdvisorInput('lang-typescript-expert', 'Process issues');
-      const result = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      const context = preToolUseContext(result);
-      expect(context).toContain('R018 Advisor');
-      expect(context).toContain('Batch context detected');
-      expect(context).toContain('5');
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
-  });
-
-  it('should warn on FIRST call when release-plan file exists', async () => {
-    const releasePlanFile = `/tmp/.claude-release-plan-${process.pid}`;
-    await writeFile(releasePlanFile, 'release plan content');
-    try {
-      const input = makeAdvisorInput('lang-golang-expert', 'Release fixes');
-      const result = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      const context = preToolUseContext(result);
-      expect(context).toContain('R018 Advisor');
-      expect(context).toContain('Batch context detected');
-    } finally {
-      await unlink(releasePlanFile).catch(() => {});
-    }
-  });
-
-  it('should NOT warn on first call when workflow file has fewer than 3 issues', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    await writeFile(workflowFile, JSON.stringify({ issue_count: 2 }));
-    try {
-      const input = makeAdvisorInput('lang-typescript-expert', 'Process issues');
-      const result = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      expectSilentPreToolUse(result);
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
-  });
-
-  it('should use batch warning format (not sequential) when batch context detected on first call', async () => {
-    const workflowFile = `/tmp/.claude-workflow-test-${process.pid}.json`;
-    await writeFile(workflowFile, JSON.stringify({ issue_count: 4 }));
-    try {
-      const input = makeAdvisorInput('mgr-gitnerd', 'Deploy batch');
-      const result = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
-      const context = preToolUseContext(result);
-      expect(context).toContain('Batch context detected');
-      expect(context).toContain('RECOMMENDATION');
-      // Batch warning is different from sequential warning
-      expect(context).not.toContain('Multiple Task calls detected');
-    } finally {
-      await unlink(workflowFile).catch(() => {});
-    }
-  });
+  // Batch-context detection was removed with its orphan state files (#2048): no writer of
+  // .claude-workflow-*/.claude-release-plan-* exists outside tests.
 });
 
 // -------------------------------------------------------------------
@@ -2188,7 +2054,7 @@ describe('content-hash-validator.sh', () => {
   const noEvent = (tool: 'Read' | 'Edit' | 'Write', path = filePath) =>
     JSON.stringify({ tool_name: tool, tool_input: { file_path: path } });
 
-  // Store layout: one atomic file per path, /tmp/.claude-content-hashes-<pid>.d/<cksum of path>,
+  // Store layout: one atomic file per path, <state dir>/.claude-content-hashes-<pid>.d/<cksum of path>,
   // line 1 = md5 of the content, line 2 = the path.
   const md5Of = (content: string) => createHash('md5').update(content).digest('hex');
   const entryName = (path: string) =>
@@ -3840,7 +3706,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
       //  - model-escalation-advisor.sh: no task-outcome ledger exists for this pid (cleared in
       //    beforeEach), and tool_input carries no model (top-level `model` is not read), so it
       //    would be 'inherit' anyway.
-      //  - agent-teams-advisor.sh: first call of the session (counter cleared), no batch context.
+      //  - agent-teams-advisor.sh: first call of the session (counter cleared).
       const result = await runHookScript(join(SCRIPTS_DIR, scriptName), input);
       expectSilentPreToolUse(result);
     });
@@ -4587,8 +4453,8 @@ describe('Issue #1656 A: scalar-shaped tool_input/tool_response', () => {
 
 describe('feedback-collector.sh under /bin/bash (bash 3.2 compatibility, #1929 F8)', () => {
   const SCRIPT = join(SCRIPTS_DIR, 'feedback-collector.sh');
-  const outcomesFile = `/tmp/.claude-task-outcomes-${process.pid}`;
-  const logFile = `/tmp/.claude-feedback-collector-${process.pid}.log`;
+  const outcomesFile = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
+  const logFile = `${STATE_DIR}/.claude-feedback-collector-${process.pid}.log`;
   const haveSqlite = (() => {
     try {
       execFileSync('sqlite3', ['-version'], { stdio: 'pipe' });
@@ -4638,7 +4504,7 @@ describe('feedback-collector.sh under /bin/bash (bash 3.2 compatibility, #1929 F
     try {
       const stdout = execFileSync('/bin/bash', [SCRIPT], {
         input: '{"hook_event_name":"Stop"}',
-        env: { ...gitFixtureEnv(), HOME: home, ...extraEnv },
+        env: { ...gitFixtureEnv(), HOME: home, OMCUSTOM_STATE_DIR: STATE_DIR, ...extraEnv },
         stdio: ['pipe', 'pipe', 'pipe'],
       }).toString();
       return { stdout, status: 0 };

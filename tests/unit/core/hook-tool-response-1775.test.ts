@@ -24,6 +24,8 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     ...e,
     HOME: join(rt, 'home'),
     TMPDIR: join(rt, 'tmp'),
+    // #2048: the perf log and any other state stay in the sandbox, not the per-user state dir.
+    OMCUSTOM_STATE_DIR: join(rt, 'tmp'),
     OMCUSTOM_STUCK_HISTORY_FILE: historyFile,
     ...extra,
   };
@@ -118,16 +120,20 @@ describe('#1775 stuck-detector.sh reads tool_response', () => {
 });
 
 describe('#1775 auto-dev-token-tracker.sh reads tool_response', () => {
-  const state = `/tmp/.claude-pipeline-auto-dev-${process.pid}.json`;
-  const log = `/tmp/auto-dev-spend-${process.pid}.json`;
+  // #2048: the tracker's state lives in OMCUSTOM_STATE_DIR = a per-test sandbox, never the real
+  // per-user state directory.
+  let stateDir = '';
+  let state = '';
+  let log = '';
   beforeEach(() => {
     rt = mkdtempSync(join(tmpdir(), 'omcc-1775-'));
+    stateDir = join(rt, 'state');
+    mkdirSync(stateDir, { mode: 0o700 });
+    state = join(stateDir, `.claude-pipeline-auto-dev-${process.pid}.json`);
+    log = join(stateDir, `auto-dev-spend-${process.pid}.json`);
     writeFileSync(state, JSON.stringify({ current_phase: 'p1' }));
-    rmSync(log, { force: true });
   });
   afterEach(() => {
-    rmSync(state, { force: true });
-    rmSync(log, { force: true });
     rmSync(rt, { recursive: true, force: true });
   });
 
@@ -135,6 +141,7 @@ describe('#1775 auto-dev-token-tracker.sh reads tool_response', () => {
     const r = spawnSync('bash', [TRACKER], {
       input: JSON.stringify(payload),
       encoding: 'utf-8',
+      env: { ...process.env, OMCUSTOM_STATE_DIR: stateDir },
     });
     const entry = existsSync(log)
       ? JSON.parse(readFileSync(log, 'utf-8').trim().split('\n').pop() as string)

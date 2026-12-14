@@ -53,6 +53,9 @@ function hookEnvironment(overrides: Record<string, string> = {}): NodeJS.Process
   }
   return {
     ...childEnv,
+    // #2048: the default history and the perf log live in this sandbox, never in the real
+    // per-user state directory.
+    OMCUSTOM_STATE_DIR: join(testRuntime, 'state'),
     ...overrides,
     HOME: join(testRuntime, 'home'),
     TMPDIR: join(testRuntime, 'tmp'),
@@ -157,7 +160,7 @@ function historyFilePath(): string {
 }
 
 function defaultHistoryFilePath(): string {
-  return `/tmp/.claude-tool-history-${process.pid}`;
+  return join(testRuntime, 'state', `.claude-tool-history-${process.pid}`);
 }
 
 function cleanHistory(): void {
@@ -171,14 +174,13 @@ function cleanHistory(): void {
 describe('stuck-detector.sh', () => {
   beforeEach(() => {
     testRuntime = mkdtempSync(join(tmpdir(), 'omcc-stuck-test-'));
-    for (const name of ['home', 'tmp', 'cache']) mkdirSync(join(testRuntime, name));
+    for (const name of ['home', 'tmp', 'cache', 'state']) mkdirSync(join(testRuntime, name));
     cleanHistory();
   });
 
   afterEach(() => {
     cleanHistory();
     // runScript resolves on child close, after the hook's final performance write.
-    rmSync(`/tmp/.claude-hook-perf-${process.pid}.log`, { force: true });
     rmSync(testRuntime, { recursive: true, force: true });
   });
 
@@ -313,7 +315,7 @@ describe('stuck-detector.sh', () => {
     /** Entries next to the history file other than the fixture subdirectories. */
     const strayEntries = (): string[] =>
       readdirSync(testRuntime).filter(
-        (name) => !['home', 'tmp', 'cache', 'history.jsonl'].includes(name)
+        (name) => !['home', 'tmp', 'cache', 'state', 'history.jsonl'].includes(name)
       );
 
     it('trims to the last 100 entries and leaves no temp file', async () => {

@@ -380,6 +380,29 @@ describe('mergeHookBlocks', () => {
       expect(merged.PostToolUse).toEqual(generated.PostToolUse);
     });
 
+    it('replaces a consumer PostCompact group carrying the old prompt (same description)', () => {
+      const description =
+        'Reinforce enforced rules after context compaction — prevents rule amnesia (v2.1.76+)';
+      const old = {
+        matcher: '*',
+        description,
+        hooks: [
+          {
+            type: 'prompt',
+            prompt:
+              'Autonomous mode: if /tmp/.claude-autonomous-$PPID exists → simple git may run directly',
+          },
+        ],
+      };
+      const generated = {
+        PostCompact: [
+          { matcher: '*', description, hooks: [{ type: 'prompt', prompt: 'new prompt text' }] },
+        ],
+      };
+      const merged = mergeHookBlocks({ PostCompact: [old] }, generated);
+      expect(merged.PostCompact).toEqual(generated.PostCompact);
+    });
+
     it('drops an owned prompt group by description', () => {
       const old = {
         matcher: '*',

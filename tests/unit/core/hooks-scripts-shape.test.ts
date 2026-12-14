@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import {
   chmod,
   link,
@@ -51,23 +51,30 @@ const AUDIT_LOG_SCRIPT = join(SCRIPTS_DIR, 'audit-log.sh');
 const MODEL_ESCALATION_SCRIPT = join(SCRIPTS_DIR, 'model-escalation-advisor.sh');
 const GIT_DELEGATION_GUARD_SCRIPT = join(SCRIPTS_DIR, 'git-delegation-guard.sh');
 
-// task-outcome-recorder.sh appends to /tmp/.claude-task-outcomes-$PPID. runHookScript
+// #2048: every hook run here gets OMCUSTOM_STATE_DIR = this per-file sandbox (runHookScript), so no
+// test touches the real per-user state directory.
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-shape-state-'));
+afterAll(() => {
+  rmSync(STATE_DIR, { recursive: true, force: true });
+});
+
+// task-outcome-recorder.sh appends to <state dir>/.claude-task-outcomes-$PPID. runHookScript
 // spawns bash directly from this bun process, so the script's $PPID is process.pid.
-const OUTCOME_FILE = `/tmp/.claude-task-outcomes-${process.pid}`;
-const TASK_COUNT_FILE = `/tmp/.claude-task-count-${process.pid}`;
-const R010_VIOLATION_FILE = `/tmp/.claude-r010-violations-${process.pid}`;
+const OUTCOME_FILE = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
+const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
+const R010_VIOLATION_FILE = `${STATE_DIR}/.claude-r010-violations-${process.pid}`;
 // #1885: model-escalation-advisor.sh shows each distinct advisory key once per session
 // (state keyed by $PPID = this bun process, shared by every test file in the run).
 // Atomic per-key marker DIRECTORY: one entry per shown key (cksum of the key).
 // #1885: count-line marker dir of git-delegation-guard.sh (claimed once per session).
-const R010_THRESHOLD_DIR = `/tmp/.claude-r010-threshold-${process.pid}`;
-// Default path: since #2040 the marker dir sits under ${OMCUSTOM_STATE_DIR:-/tmp} (mode 0700, used
-// only when state_dir_ok accepts it), so this name assumes OMCUSTOM_STATE_DIR is unset.
-const MODEL_ADVISORY_SHOWN_DIR = `/tmp/.claude-model-advisory-shown-${process.pid}.d`;
+const R010_THRESHOLD_DIR = `${STATE_DIR}/.claude-r010-threshold-${process.pid}`;
+// Since #2040 the marker dir sits under the state directory (mode 0700, used only when
+// state_dir_ok accepts it).
+const MODEL_ADVISORY_SHOWN_DIR = `${STATE_DIR}/.claude-model-advisory-shown-${process.pid}.d`;
 
 // runHookScript resolves on child close, after audit-log's final performance write.
 afterEach(async () => {
-  await rm(`/tmp/.claude-hook-perf-${process.pid}.log`, { force: true });
+  await rm(`${STATE_DIR}/.claude-hook-perf-${process.pid}.log`, { force: true });
 });
 
 interface ScriptResult {
@@ -118,7 +125,11 @@ function runHookScript(
   env?: Record<string, string>
 ): Promise<ScriptResult> {
   return new Promise((resolve_) => {
-    const childEnv: NodeJS.ProcessEnv = { ...inheritedEnvWithoutGit(), ...env };
+    const childEnv: NodeJS.ProcessEnv = {
+      ...inheritedEnvWithoutGit(),
+      OMCUSTOM_STATE_DIR: STATE_DIR,
+      ...env,
+    };
     const child = spawn('bash', [scriptPath], { env: childEnv, cwd: tmpdir() });
 
     let stdout = '';
@@ -1302,6 +1313,7 @@ describe('#2009 r3: a node planted inside the creation window', () => {
     const env: NodeJS.ProcessEnv = {
       ...inheritedEnvWithoutGit(),
       PATH: `${join(windowDir, 'shim')}:${process.env.PATH ?? ''}`,
+      OMCUSTOM_STATE_DIR: windowDir,
       OMCUSTOM_AGENT_STARTS_FILE: target,
     };
     const p = Bun.spawnSync(['bash', SCRIPT], {

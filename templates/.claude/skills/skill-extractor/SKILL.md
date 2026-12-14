@@ -43,10 +43,10 @@ Read task outcome data from the session:
 
 ```bash
 # Current session outcomes (from task-outcome-recorder hook)
-OUTCOMES_FILE="/tmp/.claude-task-outcomes-${PPID}"
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && OUTCOMES_FILE="$d/.claude-task-outcomes-${PPID}"
 ```
 
-If file doesn't exist or is empty: report "No task outcomes recorded in this session." and stop.
+If the helper fails: report the failure and stop. If file doesn't exist or is empty: report "No task outcomes recorded in this session." and stop.
 
 Parse JSONL entries. Each entry has:
 ```json

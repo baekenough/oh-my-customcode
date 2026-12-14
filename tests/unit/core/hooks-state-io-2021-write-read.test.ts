@@ -32,9 +32,10 @@ import { basename, dirname, join, resolve } from 'node:path';
  * state path there, so planted nodes never touch /tmp. A hook spawned directly by this process
  * sees process.pid as $PPID. Since #2040 the advisory marker dirs of agent-teams-advisor and
  * model-escalation-advisor, the StrategicCompact counter and the statusline debug log also sit
- * under OMCUSTOM_STATE_DIR. A mutated script that ignores the state dir would create their
- * default /tmp names for this $PPID instead; those exact names are removed before and after
- * each test (TMP_SIDE_EFFECTS).
+ * under OMCUSTOM_STATE_DIR. A mutated script that ignores OMCUSTOM_STATE_DIR would write into
+ * the per-user state directory (#2048) or, if it regressed to a literal path, into /tmp; the
+ * positive controls assert that no legacy /tmp name for this $PPID appears. Nothing here deletes
+ * anything outside the sandbox.
  *
  * Each W/R point is driven with five planted nodes: a symlink to a victim file, a hard link to
  * it (link count 2), a FIFO, a directory and an own mode-000 file. The hook must exit 0 without
@@ -49,7 +50,7 @@ const STATUSLINE = join(REPO, '.claude/statusline.sh');
 const TEMPLATE_STATUSLINE = join(REPO, 'templates/.claude/statusline.sh');
 
 /** sha256 of the FROZEN block text, BEGIN through END lines, each ending in a newline. */
-const BLOCK_SHA256 = '064698bb9fa39a36629e4a7711c2e7736b916d1c9850887147a75884cdbbd545';
+const BLOCK_SHA256 = '2b2f764751065a1acbd9f46d386a307720f155d3dfdd25f4bd28c6df847669d7';
 
 const A1B_HOOKS = [
   'agent-teams-advisor.sh',
@@ -82,17 +83,6 @@ const PLANT_KIND: Record<Plant, string> = {
   mode000: 'file',
 };
 
-/**
- * Default /tmp names (exact, this $PPID only) that a hook ignoring OMCUSTOM_STATE_DIR would
- * create, e.g. a mutated copy in a mutation run (#2040). The unmutated hooks create none of them.
- */
-const TMP_SIDE_EFFECTS = [
-  `/tmp/.claude-teams-advisory-shown-${PID}.d`,
-  `/tmp/.claude-model-advisory-shown-${PID}.d`,
-  `/tmp/claude-tool-count-${PID}`,
-  `/tmp/.claude-statusline-debug-${PID}.jsonl`,
-];
-
 interface Box {
   root: string;
   state: string;
@@ -114,10 +104,6 @@ interface Run {
 
 let box: Box;
 
-function removeTmpSideEffects(): void {
-  for (const name of TMP_SIDE_EFFECTS) rmSync(name, { recursive: true, force: true });
-}
-
 /** Opens a FIFO non-blocking for read+write and closes it, so a stuck opener can finish. */
 function releaseFifo(path: string): void {
   try {
@@ -129,7 +115,6 @@ function releaseFifo(path: string): void {
 }
 
 beforeEach(() => {
-  removeTmpSideEffects();
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'omcustom-state-io-wr-')));
   box = {
     root,
@@ -161,7 +146,6 @@ afterEach(() => {
     }
   }
   rmSync(box.root, { recursive: true, force: true });
-  removeTmpSideEffects();
 });
 
 /** Inherited env without GIT_/OMCUSTOM_/CLAUDE_/STATUSLINE_ keys, pointed at the sandbox. */
@@ -436,7 +420,7 @@ describe('#2021 A1b static: frozen block, mirrors, no raw state I/O outside the 
   }
 
   test('the literal-/tmp redirect pattern matches the pre-#2040 debug-log line (positive control)', () => {
-    const old = '    printf \'%s\\n\' "$json" >> "/tmp/.claude-statusline-debug-123.jsonl"';
+    const old = '    printf \'%s\\n\' "$json" >> "/tmp/statusline-debug-123.jsonl"';
     expect(LITERAL_TMP_REDIRECT.test(old)).toBe(true);
     expect(LITERAL_TMP_REDIRECT.test('cmd 2>/dev/null')).toBe(false);
   });
@@ -444,7 +428,7 @@ describe('#2021 A1b static: frozen block, mirrors, no raw state I/O outside the 
   for (const name of ['agent-teams-advisor.sh', 'model-escalation-advisor.sh']) {
     test(`${name}: the marker dir is a 0700 dir under the state dir, checked by state_dir_ok (#2040)`, () => {
       const code = outsideBlock(readFileSync(hook(name), 'utf8')).join('\n');
-      expect(code).toMatch(/^SHOWN_DIR="\$\{OMCUSTOM_STATE_DIR:-\/tmp\}\/\.claude-/m);
+      expect(code).toMatch(/^SHOWN_DIR="\$\{OMC_STATE_DIR\}\/\.claude-/m);
       expect(code).toContain('{ mkdir -m 700 "$SHOWN_DIR"; } 2>/dev/null || true');
       expect(code).toContain('state_dir_ok "$SHOWN_DIR" || return 0');
       expect(code).not.toContain('mkdir -p "$SHOWN_DIR"');
@@ -804,7 +788,8 @@ const READERS: ReaderPoint[] = [
     },
     honoured: (r) => {
       expectExit(r, 2);
-      expect(r.stdout).toContain("BLOCKED: Write/Edit disabled in 'plan' stage");
+      expect(r.stderr).toContain("BLOCKED: Write/Edit disabled in 'plan' stage");
+      expect(r.stdout).toBe('');
     },
   },
   {
@@ -888,36 +873,6 @@ const READERS: ReaderPoint[] = [
     honoured: (r) => {
       expectExit(r, 0);
       expect(existsSync(join(box.state, `.claude-task-count-${PID}`))).toBe(false);
-    },
-  },
-  {
-    id: 'R11 agent-teams-advisor workflow glob',
-    script: () => hook('agent-teams-advisor.sh'),
-    target: () => join(box.state, `.claude-workflow-a-${PID}.json`),
-    victimText: () => '{"issue_count":5}\n',
-    input: () => agentInput(),
-    absent: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toBe('');
-    },
-    honoured: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toContain('Batch context detected (5 issues)');
-    },
-  },
-  {
-    id: 'R11 agent-teams-advisor release plan',
-    script: () => hook('agent-teams-advisor.sh'),
-    target: () => join(box.state, `.claude-release-plan-${PID}`),
-    victimText: () => 'plan\n',
-    input: () => agentInput(),
-    absent: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toBe('');
-    },
-    honoured: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toContain('Batch context detected (3 issues)');
     },
   },
   {
@@ -1159,20 +1114,6 @@ describe('#2021 R7/R9/R10 readers honour OMCUSTOM_TASK_OUTCOMES_FILE like their 
 
 describe('#2021 glob readers skip planted names that sort first', () => {
   test(
-    'R11 workflow: a FIFO sorting first is skipped, the own file is used',
-    () => {
-      const fifo = join(box.state, `.claude-workflow-0-${PID}.json`);
-      plant('fifo', fifo, '');
-      writeFileSync(join(box.state, `.claude-workflow-z-${PID}.json`), '{"issue_count":4}\n');
-      const r = runHook(hook('agent-teams-advisor.sh'), agentInput());
-      expectExit(r, 0);
-      expect(r.stdout).toContain('Batch context detected (4 issues)');
-      expect(nodeKind(fifo)).toBe('fifo');
-    },
-    CASE_TIMEOUT_MS
-  );
-
-  test(
     'R16 pipeline: a symlink sorting first is skipped, the own file is used',
     () => {
       const victim = writeVictim('pipe', '{"step":"victim"}\n');
@@ -1234,7 +1175,7 @@ describe('#2021 R16 task-state-precompact readers', () => {
   );
 
   // The reader uses its writer's expression (auto-continue-guard.sh):
-  // ${OMCUSTOM_LOOP_COUNT_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/.claude-loop-count-${PPID}}.
+  // ${OMCUSTOM_LOOP_COUNT_FILE:-${OMC_STATE_DIR}/.claude-loop-count-${PPID}}.
   test(
     'loop count: with only OMCUSTOM_STATE_DIR set, <dir>/.claude-loop-count-<ppid> is read',
     () => {
@@ -1625,7 +1566,7 @@ describe('#2040 statusline debug log', () => {
       expectExit(runDebug(), 0);
       const lines = readFileSync(debugLog(), 'utf8').split('\n');
       expect(lines.filter((line) => line !== '')).toHaveLength(2);
-      expect(existsSync(`/tmp/.claude-statusline-debug-${PID}.jsonl`)).toBe(false);
+      expect(existsSync(join('/tmp', `.claude-statusline-debug-${PID}.jsonl`))).toBe(false);
     },
     CASE_TIMEOUT_MS
   );

@@ -219,7 +219,7 @@ MEMORY.md supports an optional `## Metrics` section for tracking per-agent-type 
 
 sys-memory-keeper aggregates metrics at session end:
 
-1. Read `/tmp/.claude-task-outcomes-${PPID}` (JSONL from task-outcome-recorder hook)
+1. Read `.claude-task-outcomes-${PPID}` in the state directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh` (JSONL from task-outcome-recorder hook)
 2. Parse each entry: `{agent_type, outcome, model, timestamp}`
 3. Aggregate by agent_type: total tasks, success count, model distribution
 4. Merge with existing Metrics table in MEMORY.md

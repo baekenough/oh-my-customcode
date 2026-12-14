@@ -121,13 +121,15 @@ path pre-check(`auto-dev.yaml`)가 `.claude/hooks/**` 대상 이슈를 발견하
 
 `pipeline auto-dev`의 scope-selection Step 3가 요구하는 "무인 여부"는 산문 추론이 아니라 마커 파일로
 판정한다. FSD 진입 시 오케스트레이터가 Bash로 아래 한 줄을 실행한다. 이 마커는 R010 「Exception:
-Simple Tasks」의 carve-out(PPID 스코프 `/tmp` 런타임 상태 마커 — v1.1.61 신설)에 해당하므로
-오케스트레이터가 직접 실행한다. 구조화된 파이프라인 상태(`/tmp/.claude-pipeline-*-{PPID}.json`)는 이
+Simple Tasks」의 carve-out(PPID 스코프 런타임 상태 마커 — v1.1.61 신설)에 해당하므로
+오케스트레이터가 직접 실행합니다. 구조화된 파이프라인 상태(`<state dir>/.claude-pipeline-*-{PPID}.json`)는 이
 예외 대상이 아니며 기존대로 `tracker-checkpoint`에 위임된다.
 
 ```bash
-printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "/tmp/.claude-fsd-$PPID"
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$d/.claude-fsd-$PPID"
 ```
+
+- 상태 디렉터리(`<state dir>`)는 헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력하는 사용자 전용 절대 경로입니다. 헬퍼가 실패하면 마커를 쓰지 않고 그 사실을 보고합니다(무인 판별은 env `OMCUSTOM_UNATTENDED=1`만 남습니다).
 
 - `$PPID`는 Bash 도구 셸의 부모, 즉 Claude Code 프로세스이며 호출 간 안정적이다(2026-09-03 실측: 두
   호출 모두 동일 값).
@@ -138,14 +140,14 @@ printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "/tmp/.claude-fsd-$PPID"
   오래된 마커를 **부재로 취급**한다 — 프로세스 크래시·PID 재사용으로 남은 마커가 이후 수동
   `/pipeline auto-dev`를 무인으로 오판하지 않게 하는 가드다.
 - 수렴(`[FSD Done]`), 릴리즈 cap 도달, safety classifier 차단으로 인한 중단, 사용자 인터럽트 — **어느
-  경로로 끝나든** `[ -e "/tmp/.claude-fsd-$PPID" ] && rm "/tmp/.claude-fsd-$PPID"`로 마커를 제거한다 — 남겨두면
+  경로로 끝나든** `d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && [ -e "$d/.claude-fsd-$PPID" ] && rm "$d/.claude-fsd-$PPID"`로 마커를 제거합니다(헬퍼가 실패하면 제거하지 않고 그 사실을 보고합니다) — 남겨두면
   같은 세션의 이후 수동 `/pipeline auto-dev`가 무인으로 오판된다. `rm`이 안전 래퍼(`trash` alias)면
   `-f` 없이(trash는 `-f`를 거부하고 없는 파일에는 오류를 낸다) 래퍼로 지우거나 보고하고 `command rm`·`\rm`·`/bin/rm`으로 우회하지 않는다(#1947).
 
 ### Iteration Flow (per iteration)
 
 ```
-[FSD Entry] write marker /tmp/.claude-fsd-$PPID
+[FSD Entry] write marker <state dir>/.claude-fsd-$PPID
 [FSD Entry] R020 autonomous-mode inventory before the first action (workflows, recent runs, publish target, manual points, workflows this work will trigger)
 [FSD Iteration N]
 ├── /pipeline auto-dev        → one release (PR create → merge → npm publish → milestone close)
@@ -154,8 +156,8 @@ printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "/tmp/.claude-fsd-$PPID"
 │                                                  fix-then-merge (known CI failure pattern)
 │                                                  defer+surface (design decision needed)
 └── Check convergence: eligible issues = 0 AND open PRs = 0 (merged or deferred)?
-    ├── YES → record any missing homework artifact (recall-based) → [FSD Done] converged naturally → rm /tmp/.claude-fsd-$PPID (if present)
-    └── NO  → cap reached or classifier block? → YES → [FSD Stop] → rm /tmp/.claude-fsd-$PPID (if present)
+    ├── YES → record any missing homework artifact (recall-based) → [FSD Done] converged naturally → rm <state dir>/.claude-fsd-$PPID (if present)
+    └── NO  → cap reached or classifier block? → YES → [FSD Stop] → rm <state dir>/.claude-fsd-$PPID (if present)
                                                  → NO  → next iteration (re-write marker first)
 ```
 
@@ -166,7 +168,7 @@ FSD의 루프 드라이버는 **메인 대화(오케스트레이터) 자신**입
 | 반복마다 지켜야 할 최소 계약 | 근거 |
 |------------------------------|------|
 | FSD 진입 시 1회(반복마다가 아님), 첫 동작 전에 자율 모드 인벤토리(워크플로우, 최근 run, publish 대상, 수동 개입 지점, 이번 작업이 트리거할 워크플로우)를 실측합니다 | R020 「Self-Check (Before Declaring Done)」, #1984 |
-| 반복 시작 시 무인 마커 갱신(`/tmp/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
+| 반복 시작 시 무인 마커 갱신(`<state dir>/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
 | `/pipeline auto-dev` 1회 → homework 아티팩트 1개 기록 → 열린 PR 처리 | 「Iteration Flow」 |
 | 반복 끝에 수렴 판정(적격 이슈 0 AND 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복 수 == homework 아티팩트 수**를 `ls .claude/outputs/sessions/{YYYY-MM-DD}/homework-*.md`로 대조 — 세션이 UTC 자정을 넘길 수 있으므로 세션이 걸친 **모든 날짜 디렉토리**를 포함합니다(예: `ls .claude/outputs/sessions/2026-09-1[78]/homework-*.md`) | R020, #1688 |
 | 종료 경로와 무관하게 마커 제거(`rm`, 안전 래퍼면 옵션 없이) | 「무인 모드 마커」 |

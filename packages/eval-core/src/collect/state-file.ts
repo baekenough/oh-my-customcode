@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   closeSync,
   constants,
@@ -14,9 +15,10 @@ import { dirname, join } from 'node:path';
 // ---------------------------------------------------------------------------
 // Hook state-file reader (#2021)
 //
-// The hooks keep predictable files under /tmp (e.g. /tmp/.claude-task-outcomes-<PPID>). Any other
-// local user can plant a FIFO, a symlink or a hard link at such a name, so these files are read
-// only through readOwnedStateFile(): it never throws and never blocks.
+// The hooks keep their state files in a per-user directory (#2048: <base>/omcustom-state-<uid>, e.g.
+// .claude-task-outcomes-<PPID>). The directory is private (0700), but a file inside it may still be
+// planted or swapped, so state files are read only through readOwnedStateFile(): it never throws
+// and never blocks. The directory itself is resolved read-only by resolveStateDir().
 //
 // This module imports Node built-ins only. The same logic (tab-indented) lives in
 // packages/serve/src/lib/server/state-file.ts; the two packages do not depend on each other.
@@ -53,24 +55,124 @@ function envValue(name: string): string | undefined {
   return value ? value : undefined;
 }
 
-/** Directory that holds the hook state files: OMCUSTOM_STATE_DIR, else the literal /tmp. */
-export function stateDir(): string {
-  return envValue('OMCUSTOM_STATE_DIR') ?? '/tmp';
+const GETCONF_PATH = '/usr/bin/getconf';
+const GETCONF_TIMEOUT_MS = 2000;
+const STATE_DIR_PREFIX = 'omcustom-state-';
+
+/** The parts of fs.Stats that the state-directory check reads. */
+export type StateDirStat = Pick<Stats, 'isDirectory' | 'mode' | 'uid'>;
+
+/**
+ * Injection points for resolveStateDir(). Production code calls stateDir(), which passes none of
+ * them; every field defaults to the real process/OS value. Tests use them to reach darwin and
+ * linux branches, getconf failures and a directory owned by another uid on any machine.
+ */
+export interface StateDirDeps {
+  env?: Readonly<Record<string, string | undefined>>;
+  platform?: NodeJS.Platform;
+  uid?: number;
+  /** Raw stdout of `getconf DARWIN_USER_TEMP_DIR`, or null when it cannot be obtained. */
+  getconf?: () => string | null;
+  /** Replaces lstatSync for the final path component only; the mode/owner rule still runs on it. */
+  lstat?: (path: string) => StateDirStat;
 }
 
-/** Path of the outcome log for one session: OMCUSTOM_TASK_OUTCOMES_FILE, else <dir>/.claude-task-outcomes-<ppid>. */
-export function taskOutcomesPath(ppid: string): string {
-  return envValue('OMCUSTOM_TASK_OUTCOMES_FILE') ?? `${stateDir()}/.claude-task-outcomes-${ppid}`;
+let cachedGetconfOutput: string | undefined;
+
+// Absolute path, not a PATH lookup: the reader must not run a planted `getconf`. Only a successful
+// non-empty answer is cached; a failure is retried on the next call.
+function runGetconf(): string | null {
+  if (cachedGetconfOutput !== undefined) return cachedGetconfOutput;
+  try {
+    const output = execFileSync(GETCONF_PATH, ['DARWIN_USER_TEMP_DIR'], {
+      encoding: 'utf8',
+      timeout: GETCONF_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (output.trim() === '') return null;
+    cachedGetconfOutput = output;
+    return output;
+  } catch {
+    return null;
+  }
+}
+
+// getconf prints an absolute directory with a trailing slash and newline. Anything else is refused.
+function darwinBase(getconf: () => string | null): string | null {
+  let raw: string | null;
+  try {
+    raw = getconf();
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  const base = raw.replace(/\n+$/, '').replace(/\/+$/, '');
+  return base.startsWith('/') ? base : null;
+}
+
+// One lstat of the final component: a symlink reports isDirectory() === false, so it is refused.
+function isPrivateOwnedDir(stat: StateDirStat, uid: number): boolean {
+  return (
+    stat.isDirectory() &&
+    stat.uid === uid &&
+    (stat.mode & 0o077) === 0 &&
+    (stat.mode & 0o700) === 0o700
+  );
+}
+
+/**
+ * Resolves the hook state directory without creating it (read-only).
+ * OMCUSTOM_STATE_DIR set and non-empty: returned verbatim, not created and not checked (the
+ * #2021 semantics, same as the hooks; file-level hasSafeParent() still guards each file in it).
+ * Otherwise the computed default <base>/omcustom-state-<uid>, with base = `getconf
+ * DARWIN_USER_TEMP_DIR` (trailing slash stripped) on darwin, /tmp elsewhere. Only the default is
+ * checked: null, never a fallback path, when getconf fails or prints nothing, the uid is unknown,
+ * or one lstat does not show a real directory owned by this uid with no group/other bits and
+ * owner rwx (missing, symlink, foreign owner, wrong mode).
+ */
+export function resolveStateDir(deps: StateDirDeps = {}): string | null {
+  try {
+    const override = (deps.env ?? process.env).OMCUSTOM_STATE_DIR;
+    if (override) return override;
+    const uid = deps.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined);
+    if (uid === undefined) return null;
+    const platform = deps.platform ?? process.platform;
+    const base = platform === 'darwin' ? darwinBase(deps.getconf ?? runGetconf) : '/tmp';
+    if (base === null) return null;
+    const dir = `${base}/${STATE_DIR_PREFIX}${uid}`;
+    const stat = (deps.lstat ?? ((path: string) => lstatSync(path)))(dir);
+    return isPrivateOwnedDir(stat, uid) ? dir : null;
+  } catch {
+    return null; // missing directory, no permission, or an unreadable path: show no live data
+  }
+}
+
+/** Directory that holds the hook state files, or null when there is no safe one (see resolveStateDir). */
+export function stateDir(): string | null {
+  return resolveStateDir();
+}
+
+/**
+ * Path of the outcome log for one session: OMCUSTOM_TASK_OUTCOMES_FILE, else
+ * <state dir>/.claude-task-outcomes-<ppid>; null when there is no override and no safe state dir.
+ * `deps` is the test-only StateDirDeps seam; production callers omit it.
+ */
+export function taskOutcomesPath(ppid: string, deps?: StateDirDeps): string | null {
+  const override = envValue('OMCUSTOM_TASK_OUTCOMES_FILE');
+  if (override) return override;
+  const dir = resolveStateDir(deps);
+  return dir === null ? null : `${dir}/.claude-task-outcomes-${ppid}`;
 }
 
 /**
  * Outcome files to read. OMCUSTOM_TASK_OUTCOMES_FILE set means only that file; otherwise the
- * names in stateDir() that match /^\.claude-task-outcomes-\d+$/ (sorted).
+ * names in stateDir() (none when it is null) that match /^\.claude-task-outcomes-\d+$/ (sorted).
  */
 export function findTaskOutcomeFiles(): string[] {
   const override = envValue('OMCUSTOM_TASK_OUTCOMES_FILE');
   if (override) return [override];
   const dir = stateDir();
+  if (dir === null) return [];
   try {
     return readdirSync(dir)
       .filter((name) => OUTCOME_FILE_NAME.test(name))

@@ -33,10 +33,13 @@ import { mergeHooksIntoSettings } from '../../../src/core/hooks-settings.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
+// #2048: every script run here gets OMCUSTOM_STATE_DIR = this sandbox (inheritedEnvWithoutGit), so
+// session-fixes / env-status state never reaches the real per-user state directory.
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-wiring-state-'));
+
 // runScript/runIsolatedScript await synchronous children before this file teardown.
 afterAll(() => {
-  rmSync(`/tmp/.claude-session-fixes-${process.pid}`, { force: true });
-  rmSync(`/tmp/.claude-env-status-${process.pid}`, { force: true });
+  rmSync(STATE_DIR, { recursive: true, force: true });
 });
 
 // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell expansion matched verbatim, not a JS template
@@ -125,6 +128,7 @@ interface SpawnOutcome {
  * Copy of process.env without any GIT_-prefixed variable (#1983). Hook scripts call git (for
  * example `git rev-parse --show-toplevel`), so an inherited GIT_DIR or GIT_INDEX_FILE from a
  * parent git context would redirect them to another repository. Local to this file on purpose.
+ * OMCUSTOM_STATE_DIR is set to this file's sandbox (#2048).
  */
 function inheritedEnvWithoutGit(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -133,6 +137,7 @@ function inheritedEnvWithoutGit(): NodeJS.ProcessEnv {
       env[key] = value;
     }
   }
+  env.OMCUSTOM_STATE_DIR = STATE_DIR;
   return env;
 }
 

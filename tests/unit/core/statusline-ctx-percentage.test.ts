@@ -12,10 +12,12 @@ import { join, resolve } from 'node:path';
  * special-cases the legacy `context_window.used` / `context_window.total` pair.
  *
  * Isolation notes (observed in statusline.sh):
- * - The script writes `/tmp/.claude-cost-${PPID}` (bridge file). The spawned bash
+ * - Every run gets OMCUSTOM_STATE_DIR = a per-test sandbox (#2048), so nothing below
+ *   reaches the real per-user state directory.
+ * - The script writes `<state dir>/.claude-cost-${PPID}` (bridge file). The spawned bash
  *   sees the spawning process (this test process) as `$PPID`, which the first test
  *   verifies, so the exact name is derived from `process.pid`.
- * - The script writes `/tmp/statusline-pr-${project_name}` only when it finds a git
+ * - The script writes `<state dir>/statusline-pr-${project_name}` only when it finds a git
  *   branch (`${current_dir}/.git/HEAD`) and `gh` exists. The fixture directory is a
  *   fresh mkdtemp dir that is not a git repo, so no branch is found, `gh` is never
  *   called, and no network access happens. The PR-cache name is still removed by
@@ -35,6 +37,7 @@ let projectName: string;
 let costFile: string;
 let prCacheFile: string;
 let debugFile: string;
+let stateDir: string;
 
 function childEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -48,6 +51,7 @@ function childEnv(): Record<string, string> {
   delete env.STATUSLINE_DEBUG;
   delete env.STATUSLINE_EXTRA_PROVIDERS;
   env.TERM = 'xterm-256color';
+  env.OMCUSTOM_STATE_DIR = stateDir;
   return env;
 }
 
@@ -73,12 +77,12 @@ beforeEach(() => {
   projectDir = mkdtempSync(join(tmpdir(), 'omcustom-statusline-ctx-'));
   projectName = projectDir.split('/').at(-1) ?? '';
   expect(projectName).toStartWith('omcustom-statusline-ctx-');
-  costFile = `/tmp/.claude-cost-${process.pid}`;
-  prCacheFile = `/tmp/statusline-pr-${projectName}`;
+  stateDir = mkdtempSync(join(tmpdir(), 'omcustom-statusline-ctx-state-'));
+  costFile = `${stateDir}/.claude-cost-${process.pid}`;
+  prCacheFile = `${stateDir}/statusline-pr-${projectName}`;
   // statusline.sh appends here (the `STATUSLINE_DEBUG` state_append right after
-  // `# END omcustom-state-io`, #2040) only when STATUSLINE_DEBUG is set (unset in childEnv) and
-  // OMCUSTOM_STATE_DIR is unset (otherwise the file would be under that dir).
-  debugFile = `/tmp/.claude-statusline-debug-${process.pid}.jsonl`;
+  // `# END omcustom-state-io`, #2040) only when STATUSLINE_DEBUG is set (unset in childEnv).
+  debugFile = `${stateDir}/.claude-statusline-debug-${process.pid}.jsonl`;
 });
 
 afterEach(() => {
@@ -89,6 +93,7 @@ afterEach(() => {
   rmSync(costFile, { force: true });
   rmSync(prCacheFile, { force: true });
   rmSync(projectDir, { recursive: true, force: true });
+  rmSync(stateDir, { recursive: true, force: true });
 });
 
 describe('statusline.sh CTX% (#2026)', () => {

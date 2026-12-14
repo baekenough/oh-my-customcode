@@ -69,7 +69,7 @@ Execute these steps to display available pipelines:
 
 ### Resume Mode (/pipeline resume)
 
-1. Scan `/tmp/.claude-pipeline-*-{PPID}.json` for state files
+1. Scan `<state dir>/.claude-pipeline-*-{PPID}.json` for state files (`<state dir>` is the absolute path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`; if the helper fails, report it and stop)
 2. If none found: "No halted pipelines found."
 3. If found: display pipeline name, failed step, error message
 4. Options:
@@ -94,7 +94,7 @@ Track per-step state:
 }
 ```
 
-State saved to `/tmp/.claude-pipeline-{name}-{PPID}.json` on failure.
+State saved to `<state dir>/.claude-pipeline-{name}-{PPID}.json` on failure.
 
 ## Parallel Execution
 

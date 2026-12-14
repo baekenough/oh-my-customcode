@@ -1,6 +1,6 @@
 ---
 name: tracker-checkpoint
-description: Pipeline state tracker with checkpoint persistence. Reads/writes /tmp/.claude-pipeline-*-{PPID}.json; used by dag-orchestration and pipeline-guards.
+description: Pipeline state tracker with checkpoint persistence. Reads/writes <state dir>/.claude-pipeline-*-{PPID}.json; used by dag-orchestration and pipeline-guards.
 model: haiku
 effort: medium
 tools: [Read, Write, Edit, Bash, Glob, Grep]
@@ -22,7 +22,8 @@ Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline res
 
 ## Capabilities
 
-- Read/write `/tmp/.claude-pipeline-{name}-{PPID}.json` state files
+- Resolve `<state dir>` first: run `bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh"` with Bash and use the absolute path it prints for every Read/Write/Edit (the Write/Read tools do not expand shell variables). If the helper fails (no stdout, exit 1), do not write or read any state file and report the failure to the caller
+- Read/write `<state dir>/.claude-pipeline-{name}-{PPID}.json` state files
 - Validate state transitions (pending → running → completed | failed)
 - Coordinate with dag-orchestration for step-level checkpointing
 - Coordinate with pipeline-guards for gate-level state snapshots
@@ -31,7 +32,7 @@ Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline res
 ## Workflow
 
 ### 1. Pipeline Start (Bootstrap)
-- Create `/tmp/.claude-pipeline-{name}-{PPID}.json` with initial state
+- Create `<state dir>/.claude-pipeline-{name}-{PPID}.json` with initial state
 - Record: pipeline name, started timestamp, total steps, current_step=0
 
 ### 2. Per-Step Checkpoint
@@ -44,7 +45,7 @@ Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline res
 - Capture: error message, stack trace (if any), partial artifacts
 
 ### 4. Resume Coordination
-- On `/pipeline resume`: scan `/tmp/.claude-pipeline-*-{PPID}.json`
+- On `/pipeline resume`: scan `<state dir>/.claude-pipeline-*-{PPID}.json`
 - Return state to orchestrator: name, failed step, error, options (retry/skip/abort)
 - On retry: reset failed step to pending, resume execution
 

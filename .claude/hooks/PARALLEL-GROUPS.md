@@ -11,14 +11,19 @@ which hooks are theoretically parallelizable and which require serial ordering.
 
 ## Hook Inventory
 
+`<state>` below is the per-user state directory (#2048): `OMCUSTOM_STATE_DIR` when it is set and
+non-empty, else `$(getconf DARWIN_USER_TEMP_DIR)omcustom-state-<uid>` on macOS and
+`/tmp/omcustom-state-<uid>` elsewhere (mode 0700, owned by you). Print it with
+`bash .claude/hooks/scripts/omcustom-state-dir.sh`.
+
 | Hook script | Trigger (PostToolUse) | Reads | Writes | Blocks? |
 |---|---|---|---|---|
 | `audit-log.sh` | Edit, Write, Bash, Agent | none | `~/.claude/audit.jsonl` | never (exit 0) |
-| `context-budget-advisor.sh` | Edit, Write, Agent, Task, Read, Glob, Grep, Bash | `/tmp/.claude-context-budget-$PPID` | `/tmp/.claude-context-budget-$PPID`, `/tmp/.claude-budget-blocked-$PPID` | exits 2 once per session when the task-type threshold is first reached (continueOnBlock feedback); otherwise exit 0 |
-| `stuck-detector.sh` | Edit, Write, Bash, Task, Agent | `/tmp/.claude-tool-history-$PPID` | `/tmp/.claude-tool-history-$PPID` | exits 1 on hard-block only |
-| `cost-cap-advisor.sh` | Edit, Write, Bash, Task, Agent | `/tmp/.claude-cost-$PPID`, `/tmp/.claude-cost-advisory-$PPID` | `/tmp/.claude-cost-advisory-$PPID` | never (exit 0) |
-| `content-hash-validator.sh` (PostToolUse/Read+Edit+Write) | Read, Edit, Write | none | `/tmp/.claude-content-hashes-${PPID}.d/` | never (exit 0) |
-| `content-hash-validator.sh` (PreToolUse/Edit) | Edit (PreToolUse) | `/tmp/.claude-content-hashes-${PPID}.d/` | none | never (exit 0) |
+| `context-budget-advisor.sh` | Edit, Write, Agent, Task, Read, Glob, Grep, Bash | `<state>/.claude-context-budget-$PPID` | `<state>/.claude-context-budget-$PPID`, `<state>/.claude-budget-blocked-$PPID` | exits 2 once per session when the task-type threshold is first reached (continueOnBlock feedback); otherwise exit 0 |
+| `stuck-detector.sh` | Edit, Write, Bash, Task, Agent | `<state>/.claude-tool-history-$PPID` | `<state>/.claude-tool-history-$PPID` | exits 1 on hard-block only |
+| `cost-cap-advisor.sh` | Edit, Write, Bash, Task, Agent | `<state>/.claude-cost-$PPID`, `<state>/.claude-cost-advisory-$PPID` | `<state>/.claude-cost-advisory-$PPID` | never (exit 0) |
+| `content-hash-validator.sh` (PostToolUse/Read+Edit+Write) | Read, Edit, Write | none | `<state>/.claude-content-hashes-${PPID}.d/` | never (exit 0) |
+| `content-hash-validator.sh` (PreToolUse/Edit) | Edit (PreToolUse) | `<state>/.claude-content-hashes-${PPID}.d/` | none | never (exit 0) |
 | `secret-filter.sh` | Bash, Read, Grep | none (scans stdin output) | none | never (exit 0) |
 | `prettier` (inline) | Edit .ts/.tsx/.js/.jsx | filesystem (file being edited) | filesystem (file being edited) | never (exit 0) |
 | `tsc check` (inline) | Edit .ts/.tsx | filesystem (tsconfig, files) | none (noEmit) | never (exit 0) |
@@ -38,7 +43,7 @@ These hooks only WRITE to independent, non-overlapping state files.
 No other hook reads their output during the same tool invocation.
 
 - **`audit-log.sh`** → writes `~/.claude/audit.jsonl` (append-only, independent path)
-- **`content-hash-validator.sh` (PostToolUse/Read+Edit+Write store mode)** → writes `/tmp/.claude-content-hashes-${PPID}.d/`
+- **`content-hash-validator.sh` (PostToolUse/Read+Edit+Write store mode)** → writes `<state>/.claude-content-hashes-${PPID}.d/`
   - Written on PostToolUse Read/Edit/Write; read only by PreToolUse/Edit (for Edit, validate fires before the call and store after it, same call)
 
 **Parallelizable**: Yes — each writes to a distinct file; no hook in this group reads another's output.
@@ -50,14 +55,14 @@ No other hook reads their output during the same tool invocation.
 These hooks READ state and emit `stderr` warnings only. They do not write shared state
 that other hooks depend on within the same invocation.
 
-- **`context-budget-advisor.sh`** → reads+writes `/tmp/.claude-context-budget-$PPID`
+- **`context-budget-advisor.sh`** → reads+writes `<state>/.claude-context-budget-$PPID`
   (self-contained counter; no other hook reads this file). The file is parsed as allow-listed
   `key=value` data and replaced via a per-instance `mktemp` + `mv -f` (#2009), so concurrent
   instances never tear it; a concurrent instance may lose an increment (last rename wins),
   which is acceptable for an advisory counter
-- **`cost-cap-advisor.sh`** → reads `/tmp/.claude-cost-$PPID` (written by `statusline.sh`, not a hook);
-  reads+writes `/tmp/.claude-cost-advisory-$PPID` (self-contained dedup state)
-- **`stuck-detector.sh`** → reads+writes `/tmp/.claude-tool-history-$PPID` (self-contained ring buffer);
+- **`cost-cap-advisor.sh`** → reads `<state>/.claude-cost-$PPID` (written by `statusline.sh`, not a hook);
+  reads+writes `<state>/.claude-cost-advisory-$PPID` (self-contained dedup state)
+- **`stuck-detector.sh`** → reads+writes `<state>/.claude-tool-history-$PPID` (self-contained ring buffer);
   can exit 1 on hard-block — this is the **only non-advisory hook in this group**
 - **`secret-filter.sh`** → reads only from stdin JSON (no filesystem state)
 
@@ -165,7 +170,7 @@ Three hooks have timing instrumentation added (Issue #437):
 - `.claude/hooks/scripts/stuck-detector.sh`
 
 Each records wall-clock time (nanoseconds via `date +%s%N`) before and after execution,
-appending a line to `/tmp/.claude-hook-perf-${PPID}.log`:
+appending a line to `<state>/.claude-hook-perf-${PPID}.log`:
 
 ```
 [Hook Perf] audit-log.sh: 12ms
@@ -175,7 +180,7 @@ appending a line to `/tmp/.claude-hook-perf-${PPID}.log`:
 
 **Reading the perf log**:
 ```bash
-cat /tmp/.claude-hook-perf-${PPID}.log
+cat "$(bash .claude/hooks/scripts/omcustom-state-dir.sh)/.claude-hook-perf-${PPID}.log"
 ```
 
 **macOS note**: `date +%s%N` is available on macOS via GNU coreutils (`gdate`). The scripts

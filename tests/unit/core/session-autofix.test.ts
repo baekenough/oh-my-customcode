@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,8 +28,10 @@ interface ScriptResult {
 function runSessionAutofix(cwd: string, projectDir?: string): Promise<ScriptResult> {
   return new Promise((res) => {
     const { CLAUDE_PROJECT_DIR: _inheritedProjectDir, ...inheritedEnv } = process.env;
+    // #2048: the session-fixes marker goes to this file's sandbox, not the per-user state dir.
+    const base: NodeJS.ProcessEnv = { ...inheritedEnv, OMCUSTOM_STATE_DIR: STATE_DIR };
     const env: NodeJS.ProcessEnv =
-      projectDir === undefined ? inheritedEnv : { ...inheritedEnv, CLAUDE_PROJECT_DIR: projectDir };
+      projectDir === undefined ? base : { ...base, CLAUDE_PROJECT_DIR: projectDir };
     const child = spawn('bash', [SESSION_AUTOFIX_SCRIPT], { cwd, env });
     let stdout = '';
     let stderr = '';
@@ -53,8 +55,14 @@ function brokenRefCount(stderr: string): number {
 
 let dir: string;
 
+/** OMCUSTOM_STATE_DIR for every run (#2048); removed after the file. */
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'session-autofix-state-'));
+afterAll(() => {
+  rmSync(STATE_DIR, { recursive: true, force: true });
+});
+
 // Direct bash children write this marker using their PPID (this Bun process).
-function cleanSessionFixes(markerDir = '/tmp', parentPid = process.pid): void {
+function cleanSessionFixes(markerDir = STATE_DIR, parentPid = process.pid): void {
   rmSync(join(markerDir, `.claude-session-fixes-${parentPid}`), { force: true });
 }
 

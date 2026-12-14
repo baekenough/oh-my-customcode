@@ -106,8 +106,9 @@ export async function saveEvaluation(
 }
 
 // ---------------------------------------------------------------------------
-// Session summaries — derived from ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-<PPID> JSONL
-// files, or only OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
+// Session summaries — derived from <state dir>/.claude-task-outcomes-<PPID> JSONL files (state dir =
+// OMCUSTOM_STATE_DIR or the per-user omcustom-state-<uid> directory, #2048), or only
+// OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
 // ---------------------------------------------------------------------------
 
 function readTaskOutcomesSync(): TaskOutcome[] {
@@ -163,7 +164,7 @@ function readEvalCoreSessionsSync(): TaskOutcome[] {
 export async function getSessionSummaries(): Promise<SessionSummary[]> {
 	// Primary: eval-core DB (persistent across sessions)
 	const dbOutcomes = readEvalCoreSessionsSync();
-	// Secondary: /tmp JSONL (live session data)
+	// Secondary: hook state-dir JSONL (live session data)
 	const tmpOutcomes = readTaskOutcomesSync();
 
 	// Merge, deduplicating by session_id + timestamp + agent_type

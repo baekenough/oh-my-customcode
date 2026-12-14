@@ -42,9 +42,8 @@ When sys-naggy detects recurring violations (3+ occurrences of the same rule ID 
 ### Detection Flow
 
 1. Read violation history from native memory (`MEMORY.md` violations section)
-2. Cross-reference with session compliance data (PPID-scoped `/tmp/.claude-session-compliance-*`)
-3. Identify rules with 3+ violations across different sessions
-4. Generate rule patch proposal as GitHub issue
+2. Identify rules with 3+ violations across different sessions
+3. Generate rule patch proposal as GitHub issue
 
 ### Proposal Format
 

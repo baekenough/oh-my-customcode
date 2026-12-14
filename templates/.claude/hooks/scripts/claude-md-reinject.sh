@@ -22,15 +22,18 @@
 # 동작:
 #   stdin JSON의 .source(startup/resume/clear/compact/기타)를 로그 헤더에 포함해
 #   hookSpecificOutput.additionalContext로 CLAUDE.md 전체를 재주입한다.
+#   Task-state restore (#2048, moved here from the PostCompact prompt): when the PreCompact hook
+#   (task-state-precompact.sh) left <state dir>/.claude-task-state-$PPID.json as this uid's own
+#   regular file, its absolute path and a one-line pipeline / dev stage / autonomous summary are
+#   appended to the same additionalContext. The state dir is resolved by the frozen
+#   omcustom-state-dir block below (same answer as omcustom-state-dir.sh).
 #
 # Opt-out: OMCUSTOM_CLAUDEMD_REINJECT=off (기본 on — 이 훅은 R021 advisory-first이되 기본 활성).
-# Graceful degradation (R021): CLAUDE.md 부재 / jq 부재 / 초과 크기 → 무음 exit 0. 절대 exit 2 금지.
+#   The opt-out covers the CLAUDE.md body only; the task-state restore note is still emitted.
+# Graceful degradation (R021): jq 부재 → 무음 exit 0. CLAUDE.md 부재 / 초과 크기 / opt-out 이고
+#   복원할 task state도 없으면 무음 exit 0. 절대 exit 2 금지.
 
 input=$(cat 2>/dev/null || echo '{}')
-
-if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-on}" = "off" ]; then
-  exit 0
-fi
 
 if ! command -v jq >/dev/null 2>&1; then
   exit 0
@@ -38,40 +41,174 @@ fi
 
 source_field=$(printf '%s' "$input" | jq -r '.source // "unknown"' 2>/dev/null) || source_field="unknown"
 
+# BEGIN omcustom-state-dir (#2048)
+# Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
+# tests/unit/core/hooks-state-dir-2048.test.ts). A non-empty OMCUSTOM_STATE_DIR is used verbatim:
+# not created, not checked (#2021). Otherwise the directory is <base>/omcustom-state-<uid>, with
+# the uid from `id -u` (never the inherited UID/EUID). On darwin base is `getconf
+# DARWIN_USER_TEMP_DIR` without its trailing slash and there is no /tmp fallback: a failed or
+# non-absolute answer is a refusal. Elsewhere base is /tmp. The base must pass the
+# omcustom-state-io parent rule (owned by this uid, or sticky and owned by root); on darwin it must
+# be this uid's own (the per-user T/). Then `mkdir -m 700` (an existing name is left as it is) and
+# ONE lstat (`find -P` never follows a link) must print the name back as a directory owned by this
+# uid with owner rwx and no group or other bit; setuid, setgid and sticky are tolerated, as in
+# context-pack-injector.sh. Off darwin an extended ACL (`ls -ld` mode string ending in `+`) is
+# refused; this relies on an `ls` that marks ACLs with `+` (GNU coreutils does; busybox `ls` does
+# not, so there an ACL goes undetected). On darwin that per-call ACL scan is skipped: the parent
+# T/ is user-only, so no other user can reach the name. Accepted risk off darwin: another uid can
+# pre-create /tmp/omcustom-state-<uid> (squat); that only forces a refusal, never a shared dir,
+# so the state-backed gates fail open, session-env-check.sh tells the model at SessionStart, and
+# the recovery is OMCUSTOM_STATE_DIR=<a dir you own, mode 0700>. Nothing is chmod-ed, followed,
+# deleted or copied. Result: OMC_STATE_DIR; on refusal
+# OMC_STATE_DIR=/dev/null/omcustom-state-refused (every path under it fails), _omc_state_refused=1,
+# _omc_state_refused_reason says why and _omc_state_refused_path names the refused dir (empty when
+# there was no usable base).
+# shellcheck disable=SC2034 # each caller reads only the part of the result it needs
+{
+  _omc_state_refused=0
+  _omc_state_refused_path=""
+  _omc_state_refused_reason=""
+  if [ -n "${OMCUSTOM_STATE_DIR:-}" ]; then
+    OMC_STATE_DIR=$OMCUSTOM_STATE_DIR
+  else
+    OMC_STATE_DIR=""
+    _omc_sd_uid=$(command id -u 2>/dev/null) || _omc_sd_uid=""
+    case "$_omc_sd_uid" in '' | *[!0-9]*) _omc_sd_uid="" ;; esac
+    _omc_sd_darwin=""
+    _omc_sd_base=/tmp
+    case "${OSTYPE:-}" in
+      darwin*)
+        _omc_sd_darwin=1
+        _omc_sd_base=$(command getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || _omc_sd_base=""
+        while [ "${_omc_sd_base%/}" != "$_omc_sd_base" ]; do _omc_sd_base=${_omc_sd_base%/}; done
+        ;;
+    esac
+    _omc_sd_d="$_omc_sd_base/omcustom-state-$_omc_sd_uid"
+    case "$_omc_sd_base" in '' | [!/]* | *[[:cntrl:]]*) _omc_sd_base="" ;; esac
+    if [ -z "$_omc_sd_uid" ]; then
+      _omc_state_refused_reason='the uid is unavailable (id -u failed)'
+    elif [ -z "$_omc_sd_base" ]; then
+      _omc_state_refused_reason='getconf DARWIN_USER_TEMP_DIR failed or printed no absolute path'
+    elif [ ! -O "$_omc_sd_base" ] && { [ -n "$_omc_sd_darwin" ] || [ ! -k "$_omc_sd_base" ] ||
+      [ -z "$(command find "$_omc_sd_base/" -prune -user 0 2>/dev/null)" ]; }; then
+      _omc_state_refused_reason="its parent is not owned by uid $_omc_sd_uid (nor, off darwin, sticky and owned by root)"
+    else
+      { command mkdir -m 700 "$_omc_sd_d"; } 2>/dev/null || true
+      if [ "$(command find "$_omc_sd_d" -prune -type d -user "$_omc_sd_uid" -perm -0700 ! -perm -0040 \
+        ! -perm -0020 ! -perm -0010 ! -perm -0004 ! -perm -0002 ! -perm -0001 2>/dev/null)" = "$_omc_sd_d" ]; then
+        if [ -n "$_omc_sd_darwin" ]; then
+          OMC_STATE_DIR=$_omc_sd_d
+        else
+          _omc_sd_ms=$(command ls -ld "$_omc_sd_d" 2>/dev/null) || _omc_sd_ms=""
+          case "${_omc_sd_ms%% *}" in
+            d?????????+*) _omc_state_refused_reason='carries an extended ACL' ;;
+            d?????????*) OMC_STATE_DIR=$_omc_sd_d ;;
+            *) _omc_state_refused_reason='its ACL state cannot be verified (ls -ld failed)' ;;
+          esac
+        fi
+      elif [ -L "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is a symbolic link'
+      elif [ ! -e "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='does not exist and could not be created'
+      elif [ ! -d "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is not a directory'
+      elif ! command -v find >/dev/null 2>&1; then
+        _omc_state_refused_reason='cannot be verified (find is unavailable)'
+      elif [ "$(command ls -ldn "$_omc_sd_d" 2>/dev/null | command awk '{ print $3 }')" != "$_omc_sd_uid" ]; then
+        _omc_state_refused_reason="is not owned by uid $_omc_sd_uid"
+      else
+        _omc_state_refused_reason='has a mode other than owner-only (owner rwx missing or a group/other bit set)'
+      fi
+    fi
+    if [ -z "$OMC_STATE_DIR" ]; then
+      OMC_STATE_DIR=/dev/null/omcustom-state-refused
+      _omc_state_refused=1
+      [ -z "$_omc_sd_base" ] || _omc_state_refused_path=$_omc_sd_d
+    fi
+  fi
+}
+# END omcustom-state-dir
+
+
+# Task-state restore note (#2048). The file counts only under the omcustom-state-io state_ok rule:
+# its parent is owned by this uid, or sticky and owned by root, and one lstat (`find -P`) sees a
+# regular file owned by this uid with link count 1. At most 4096 bytes are parsed; control
+# characters in the summary become `?`.
+TASK_STATE_FILE="${OMC_STATE_DIR}/.claude-task-state-$PPID.json"
+task_ctx=""
+task_uid=$(command id -u 2>/dev/null) || task_uid=""
+case "$task_uid" in '' | *[!0-9]*) task_uid="" ;; esac
+task_state_ok() {
+  [ -n "$task_uid" ] || return 1
+  { [ -O "$OMC_STATE_DIR" ] || { [ -k "$OMC_STATE_DIR" ] &&
+    [ -n "$(command find "$OMC_STATE_DIR/" -prune -user 0 2>/dev/null)" ]; }; } || return 1
+  [ -n "$(command find "$TASK_STATE_FILE" -prune -type f -user "$task_uid" -links 1 2>/dev/null)" ]
+}
+if task_state_ok; then
+  task_summary=$(head -c 4096 -- "$TASK_STATE_FILE" 2>/dev/null | jq -r '
+    def clean: tostring | gsub("[[:cntrl:]]"; "?");
+    if type != "object" then empty else
+      [ (if .pipeline != null then "pipeline: " + (.pipeline | tojson | .[0:300]) else empty end),
+        (if .dev_stage != null then "dev stage: " + (.dev_stage | clean | .[0:60]) else empty end),
+        (if .autonomous_mode == true then "autonomous mode: on" else empty end) ]
+      | join("; ")
+    end' 2>/dev/null) || task_summary=""
+  # The command form is shell-quoted with %q, so a state dir with spaces, `$` or backticks stays
+  # one safe word (#2048 review L2); jq --arg below keeps the JSON valid for any bytes.
+  task_ctx="[task-state-restore] The PreCompact hook saved task state at ${TASK_STATE_FILE}. Read that file to restore the active pipeline, dev stage and autonomous mode before continuing: cat $(printf '%q' "$TASK_STATE_FILE")"
+  if [ -n "$task_summary" ]; then
+    task_ctx="${task_ctx}
+Saved summary: ${task_summary}"
+  fi
+fi
+
+# CLAUDE.md body (skipped, not fatal, when opted out, missing, oversized or unreadable).
+claude_md_content=""
+if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-on}" != "off" ]; then
+
 # #1770 / B-L1: nonempty CLAUDE_PROJECT_DIR selects the anchor. When manually
 # running inside a Git monorepo package, set it to that package to select its
 # CLAUDE.md; unset/empty instead selects the Git toplevel, then pwd if Git fails.
 # The script location is never the fallback project anchor.
 # B-L2: a nonempty invalid anchor is authoritative; there is no Git/cwd retry.
 # If its CLAUDE.md is missing (including a missing directory or a file anchor),
-# the file check below returns silently with exit 0, preserving advisory behavior.
+# the file check below skips the body silently, preserving advisory behavior.
 PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 CLAUDE_MD="$PROJECT_ROOT/CLAUDE.md"
 
-if [ ! -f "$CLAUDE_MD" ]; then
-  exit 0
+if [ -f "$CLAUDE_MD" ]; then
+  # 크기 가드 — 훅 출력 폭주로 세션을 wedge시키는 실패 클래스 방지 (R021).
+  MAX_BYTES=${OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES:-102400}
+  file_size=$(wc -c < "$CLAUDE_MD" 2>/dev/null | tr -d ' ') || file_size=0
+  if [ -n "$file_size" ] && ! [ "$file_size" -gt "$MAX_BYTES" ] 2>/dev/null; then
+    claude_md_content=$(cat "$CLAUDE_MD" 2>/dev/null) || claude_md_content=""
+  fi
+fi
 fi
 
-# 크기 가드 — 훅 출력 폭주로 세션을 wedge시키는 실패 클래스 방지 (R021).
-MAX_BYTES=${OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES:-102400}
-file_size=$(wc -c < "$CLAUDE_MD" 2>/dev/null | tr -d ' ') || file_size=0
-if [ -z "$file_size" ] || [ "$file_size" -gt "$MAX_BYTES" ] 2>/dev/null; then
+if [ -n "$claude_md_content" ]; then
+  header="[claude-md-reinject] CLAUDE.md re-injection (source: ${source_field})"
+  context="${header}
+
+${claude_md_content}"
+  if [ -n "$task_ctx" ]; then
+    context="${context}
+
+${task_ctx}"
+  fi
+elif [ -n "$task_ctx" ]; then
+  header="[claude-md-reinject] task-state restore note (source: ${source_field})"
+  context=$task_ctx
+else
   exit 0
 fi
-
-claude_md_content=$(cat "$CLAUDE_MD" 2>/dev/null) || exit 0
-if [ -z "$claude_md_content" ]; then
-  exit 0
-fi
-
-header="[claude-md-reinject] CLAUDE.md re-injection (source: ${source_field})"
 
 # 사람이 보는 감사 추적용 (SessionStart의 stdout 자체가 컨텍스트로 들어가므로, 사람용 로그는
 # stderr로만 남긴다 — additionalContext 본문에는 섞지 않는다).
 printf '%s\n' "$header" >&2
 
-jq -cn --arg header "$header" --arg body "$claude_md_content" \
-  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($header + "\n\n" + $body)}}' \
+jq -cn --arg ctx "$context" \
+  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}' \
   2>/dev/null || exit 0
 
 exit 0

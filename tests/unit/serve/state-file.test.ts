@@ -4,7 +4,7 @@
  * OMCUSTOM_STATE_DIR / OMCUSTOM_TASK_OUTCOMES_FILE overrides; nothing is written to /tmp or $HOME.
  * FIFO cases run in a child process with a timeout so a regression fails instead of hanging.
  *
- * Not testable here [가설]: a regular file owned by ANOTHER uid (needs root or a second user).
+ * Not testable here [가설]: a regular file (or the state directory) owned by ANOTHER uid (needs root or a second user).
  * The uid comparison is exercised by mocking process.getuid, which proves the check exists but
  * not that the kernel reports a foreign owner the same way.
  */
@@ -18,6 +18,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -31,6 +32,8 @@ import {
   hasSafeParent,
   readOwnedStateFile,
   readOwnedStateFileWithSeam,
+  resolveStateDir,
+  type StateDirStat,
   stateDir,
   taskOutcomesPath,
 } from '../../../packages/serve/src/lib/server/state-file.js';
@@ -372,15 +375,254 @@ describe('seam: parent check and inode recheck are wired in (serve)', () => {
   });
 });
 
-describe('outcome file discovery (serve)', () => {
-  it('uses the literal /tmp when OMCUSTOM_STATE_DIR is unset or empty', () => {
-    expect(stateDir()).toBe('/tmp');
-    process.env.OMCUSTOM_STATE_DIR = '';
-    expect(stateDir()).toBe('/tmp');
-    process.env.OMCUSTOM_STATE_DIR = sandbox;
-    expect(stateDir()).toBe(sandbox);
+// #2048: the default state directory is <base>/omcustom-state-<uid> (darwin base = `getconf
+// DARWIN_USER_TEMP_DIR`, else /tmp), never a bare /tmp; only that computed default is lstat-checked,
+// an OMCUSTOM_STATE_DIR override is returned verbatim (#2021 semantics, same as the hooks). Cases reach the darwin/linux branches,
+// getconf failures and a foreign-owned directory through the injected StateDirDeps (lstat/getconf/
+// platform/uid/env), so they run identically on any machine; the real-filesystem cases use an
+// mkdtemp sandbox as the getconf base. Foreign owner is simulated by an injected lstat result [가설]:
+// it proves the owner comparison exists, not that the kernel reports a foreign owner the same way.
+describe('resolveStateDir (#2048)', () => {
+  const uid = process.getuid?.() ?? 0;
+  const dirStat = (mode: number, owner = uid, isDir = true): StateDirStat => ({
+    isDirectory: () => isDir,
+    mode,
+    uid: owner,
+  });
+  const failGetconf = (): string | null => {
+    throw new Error('getconf must not run on this branch');
+  };
+  function recordingLstat(stat: StateDirStat): {
+    paths: string[];
+    lstat: (path: string) => StateDirStat;
+  } {
+    const paths: string[] = [];
+    return {
+      paths,
+      lstat: (path) => {
+        paths.push(path);
+        return stat;
+      },
+    };
+  }
+
+  it('returns OMCUSTOM_STATE_DIR verbatim without getconf or lstat, even for a 0755/foreign dir', () => {
+    // positive: the lstat would reject all of these, but it is never called for an override
+    for (const stat of [
+      dirStat(0o40755),
+      dirStat(0o40700, uid + 1),
+      dirStat(0o120700, uid, false),
+    ]) {
+      const rec = recordingLstat(stat);
+      const dir = resolveStateDir({
+        env: { OMCUSTOM_STATE_DIR: '/x/y/' },
+        platform: 'darwin',
+        getconf: failGetconf,
+        lstat: rec.lstat,
+      });
+      expect(dir).toBe('/x/y/');
+      expect(rec.paths).toEqual([]);
+    }
+    // even with no known uid the override is returned
+    expect(resolveStateDir({ env: { OMCUSTOM_STATE_DIR: '/x/y' }, getconf: failGetconf })).toBe(
+      '/x/y'
+    );
   });
 
+  it('an empty OMCUSTOM_STATE_DIR counts as unset and falls through to the default', () => {
+    const rec = recordingLstat(dirStat(0o40700));
+    const dir = resolveStateDir({
+      env: { OMCUSTOM_STATE_DIR: '' },
+      platform: 'linux',
+      lstat: rec.lstat,
+    });
+    expect(dir).toBe(`/tmp/omcustom-state-${uid}`);
+  });
+
+  it('linux branch: /tmp/omcustom-state-<uid>, getconf never runs', () => {
+    for (const platform of ['linux', 'freebsd'] as const) {
+      const rec = recordingLstat(dirStat(0o40700));
+      const dir = resolveStateDir({ env: {}, platform, getconf: failGetconf, lstat: rec.lstat });
+      expect(dir).toBe(`/tmp/omcustom-state-${uid}`);
+      expect(rec.paths).toEqual([`/tmp/omcustom-state-${uid}`]);
+    }
+  });
+
+  it('uses the injected uid in the directory name and in the owner comparison', () => {
+    const ok = resolveStateDir({
+      env: {},
+      platform: 'linux',
+      uid: 4242,
+      lstat: recordingLstat(dirStat(0o40700, 4242)).lstat,
+    });
+    expect(ok).toBe('/tmp/omcustom-state-4242');
+    const foreign = resolveStateDir({
+      env: {},
+      platform: 'linux',
+      uid: 4242,
+      lstat: recordingLstat(dirStat(0o40700, 4243)).lstat,
+    });
+    expect(foreign).toBeNull();
+  });
+
+  it('darwin branch: getconf output with the trailing slash and newline stripped', () => {
+    const rec = recordingLstat(dirStat(0o40700));
+    const dir = resolveStateDir({
+      env: {},
+      platform: 'darwin',
+      getconf: () => '/var/folders/ab/xyz/T/\n',
+      lstat: rec.lstat,
+    });
+    expect(dir).toBe(`/var/folders/ab/xyz/T/omcustom-state-${uid}`);
+    expect(rec.paths).toEqual([`/var/folders/ab/xyz/T/omcustom-state-${uid}`]);
+  });
+
+  it('darwin: getconf failure or unusable output is a refusal, never /tmp, and no lstat runs', () => {
+    const outputs: Array<() => string | null> = [
+      () => null, // non-zero exit / spawn failure
+      () => {
+        throw new Error('spawn failed');
+      },
+      () => '', // prints nothing
+      () => '\n',
+      () => '/\n', // strips to an empty base
+      () => 'relative/dir/\n', // not absolute
+    ];
+    for (const getconf of outputs) {
+      const rec = recordingLstat(dirStat(0o40700));
+      expect(
+        resolveStateDir({ env: {}, platform: 'darwin', getconf, lstat: rec.lstat })
+      ).toBeNull();
+      expect(rec.paths).toEqual([]);
+    }
+  });
+
+  it('accepts only a directory owned by us with no group/other bits and owner rwx', () => {
+    const resolve1 = (stat: StateDirStat) =>
+      resolveStateDir({ env: {}, platform: 'linux', lstat: () => stat });
+    const want = `/tmp/omcustom-state-${uid}`;
+    expect(resolve1(dirStat(0o40700))).toBe(want); // positive
+    expect(resolve1(dirStat(0o40755))).toBeNull(); // group/other read+exec
+    expect(resolve1(dirStat(0o40750))).toBeNull(); // group read+exec
+    expect(resolve1(dirStat(0o40705))).toBeNull(); // other read+exec
+    expect(resolve1(dirStat(0o40770))).toBeNull(); // group rwx
+    expect(resolve1(dirStat(0o40701))).toBeNull(); // other exec only
+    expect(resolve1(dirStat(0o40500))).toBeNull(); // owner not writable
+    expect(resolve1(dirStat(0o40600))).toBeNull(); // owner not searchable
+    expect(resolve1(dirStat(0o40000))).toBeNull();
+    expect(resolve1(dirStat(0o40700, uid + 1))).toBeNull(); // foreign owner
+    expect(resolve1(dirStat(0o40700, 0))).toBe(uid === 0 ? want : null); // root-owned is not ours
+    expect(resolve1(dirStat(0o120700, uid, false))).toBeNull(); // lstat of a symlink: not a directory
+    expect(resolve1(dirStat(0o100600, uid, false))).toBeNull(); // regular file
+  });
+
+  it('a throwing lstat (ENOENT, EACCES) is a refusal', () => {
+    const dir = resolveStateDir({
+      env: {},
+      platform: 'linux',
+      lstat: () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      },
+    });
+    expect(dir).toBeNull();
+  });
+
+  describe('real filesystem (sandbox as the getconf base)', () => {
+    const viaSandbox = (): string | null =>
+      resolveStateDir({ env: {}, platform: 'darwin', getconf: () => `${sandbox}/\n` });
+    const target = (): string => join(sandbox, `omcustom-state-${uid}`);
+
+    it('missing directory: null, and the reader creates nothing', () => {
+      expect(viaSandbox()).toBeNull();
+      expect(existsSync(target())).toBe(false);
+      expect(readdirSync(sandbox)).toEqual([]);
+    });
+
+    it('a 0700 directory of ours is accepted; loosening it to 0755 or 0750 refuses it', () => {
+      mkdirSync(target());
+      chmodSync(target(), 0o700);
+      expect(viaSandbox()).toBe(target());
+      chmodSync(target(), 0o755);
+      expect(viaSandbox()).toBeNull();
+      chmodSync(target(), 0o750);
+      expect(viaSandbox()).toBeNull();
+      chmodSync(target(), 0o700);
+      expect(viaSandbox()).toBe(target());
+    });
+
+    it('a symlink to a private directory is refused (lstat, not stat)', () => {
+      const real = join(sandbox, 'real-private');
+      mkdirSync(real);
+      chmodSync(real, 0o700);
+      symlinkSync(real, target());
+      expect(lstatSync(target()).isSymbolicLink()).toBe(true);
+      expect(viaSandbox()).toBeNull();
+    });
+
+    it('a regular file at the directory name is refused', () => {
+      writeFileSync(target(), 'x');
+      expect(viaSandbox()).toBeNull();
+    });
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'darwin integration: the resolved base equals `getconf DARWIN_USER_TEMP_DIR`',
+    () => {
+      const real = spawnSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' });
+      expect(real.status).toBe(0);
+      const base = real.stdout.replace(/\n+$/, '').replace(/\/+$/, '');
+      expect(base.startsWith('/')).toBe(true);
+      const dir = resolveStateDir({ env: {}, lstat: () => dirStat(0o40700) });
+      expect(dir).toBe(`${base}/omcustom-state-${uid}`);
+    }
+  );
+
+  describe('stateDir() with the real process environment', () => {
+    it('OMCUSTOM_STATE_DIR set to a private sandbox is returned verbatim', () => {
+      process.env.OMCUSTOM_STATE_DIR = sandbox;
+      expect(stateDir()).toBe(sandbox);
+    });
+
+    it('a 0755 override is returned verbatim and its outcome files are discovered', () => {
+      chmodSync(sandbox, 0o755);
+      process.env.OMCUSTOM_STATE_DIR = sandbox;
+      writeFileSync(join(sandbox, '.claude-task-outcomes-1'), 'x\n');
+      expect(stateDir()).toBe(sandbox);
+      expect(findTaskOutcomeFiles()).toEqual([join(sandbox, '.claude-task-outcomes-1')]);
+      expect(taskOutcomesPath('1')).toBe(`${sandbox}/.claude-task-outcomes-1`);
+    });
+
+    it('a 0755 computed default (negative) yields no state dir, no files and no path', () => {
+      const deps = { env: {}, platform: 'darwin', getconf: () => `${sandbox}/\n` } as const;
+      const dir = join(sandbox, `omcustom-state-${uid}`);
+      mkdirSync(dir);
+      chmodSync(dir, 0o700);
+      expect(resolveStateDir(deps)).toBe(dir);
+      expect(taskOutcomesPath('1', deps)).toBe(`${dir}/.claude-task-outcomes-1`);
+      chmodSync(dir, 0o755);
+      expect(resolveStateDir(deps)).toBeNull();
+      expect(taskOutcomesPath('1', deps)).toBeNull();
+    });
+
+    it('OMCUSTOM_TASK_OUTCOMES_FILE still wins over an unusable default', () => {
+      process.env.OMCUSTOM_TASK_OUTCOMES_FILE = join(sandbox, 'chosen.jsonl');
+      const deps = { env: {}, platform: 'darwin', getconf: () => null } as const;
+      expect(taskOutcomesPath('1', deps)).toBe(join(sandbox, 'chosen.jsonl'));
+    });
+
+    it('unset or empty override never yields the literal /tmp', () => {
+      for (const value of [undefined, '']) {
+        if (value === undefined) delete process.env.OMCUSTOM_STATE_DIR;
+        else process.env.OMCUSTOM_STATE_DIR = value;
+        const dir = stateDir();
+        expect(dir === null || dir.endsWith(`/omcustom-state-${uid}`)).toBe(true);
+        expect(dir).not.toBe('/tmp');
+      }
+    });
+  });
+});
+
+describe('outcome file discovery (serve)', () => {
   it('matches only .claude-task-outcomes-<digits>; mktemp siblings and look-alikes are ignored', () => {
     const names = [
       '.claude-task-outcomes-123',

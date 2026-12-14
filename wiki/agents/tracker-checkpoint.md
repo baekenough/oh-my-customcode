@@ -1,7 +1,7 @@
 ---
 title: "tracker-checkpoint"
 type: agent
-updated: 2026-11-14
+updated: 2026-12-14
 sources:
   - .claude/agents/tracker-checkpoint.md
 related:
@@ -20,7 +20,7 @@ Pipeline execution state tracker that persists checkpoint files so failed pipeli
 
 ## Overview
 
-`tracker-checkpoint` owns the lifecycle of `/tmp/.claude-pipeline-{name}-{PPID}.json` state files. It creates the file on pipeline bootstrap, updates it atomically after each step, freezes state on failure, and serves the saved state back to the orchestrator on `/pipeline resume`. This design separates state persistence from pipeline logic — dag-orchestration resolves dependencies, pipeline-guards enforces quality gates, and tracker-checkpoint is the single writer of ground-truth execution state.
+`tracker-checkpoint` owns the lifecycle of `<state-dir>/.claude-pipeline-{name}-{PPID}.json` state files. `<state-dir>` is the per-user directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh` (#2048); the agent runs the helper with Bash first and uses the absolute path for every Read/Write/Edit, because those tools do not expand shell variables. If the helper fails (no stdout, exit 1), it reads and writes no state file and reports the failure to the caller. It creates the file on pipeline bootstrap, updates it atomically after each step, freezes state on failure, and serves the saved state back to the orchestrator on `/pipeline resume`. This design separates state persistence from pipeline logic — dag-orchestration resolves dependencies, pipeline-guards enforces quality gates, and tracker-checkpoint is the single writer of ground-truth execution state.
 
 ## State File Schema
 

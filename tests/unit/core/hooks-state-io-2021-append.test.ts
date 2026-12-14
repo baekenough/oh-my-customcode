@@ -38,7 +38,7 @@ const STATUSLINE_FILES = [
 ];
 
 /** sha256 of the frozen block text (markers included, trailing newline). */
-const FROZEN_BLOCK_SHA256 = '064698bb9fa39a36629e4a7711c2e7736b916d1c9850887147a75884cdbbd545';
+const FROZEN_BLOCK_SHA256 = '2b2f764751065a1acbd9f46d386a307720f155d3dfdd25f4bd28c6df847669d7';
 const BEGIN_MARKER = '# BEGIN omcustom-state-io';
 const END_MARKER = '# END omcustom-state-io';
 
@@ -333,7 +333,7 @@ function linesOutsideBlock(source: string): { before: string[]; after: string[] 
 const STATE_HELPER_CALL =
   /\b(state_ok|state_dir_ok|state_create|state_append|state_write|state_read|state_count_lines)\b/;
 const RAW_STATE_REDIRECT =
-  /(^|[^0-9&>])(>>?|2>>)\s*"?(\/tmp\/|\$\{?(PERF_LOG|LOG_FILE|VIOLATION_FILE|OUTCOME_FILE|OUTCOMES_FILE|AGENT_START_FILE|DURATION_FILE|HISTORY_FILE|TASK_COUNT_FILE|PIPELINE_STATE)\b)/;
+  /(^|[^0-9&>])(>>?|2>>)\s*"?(\/tmp\/|\$\{?(OMC_STATE_DIR|PERF_LOG|LOG_FILE|VIOLATION_FILE|OUTCOME_FILE|OUTCOMES_FILE|AGENT_START_FILE|DURATION_FILE|HISTORY_FILE|TASK_COUNT_FILE|PIPELINE_STATE)\b)/;
 
 describe('#2021 omcustom-state-io block identity and placement', () => {
   it('every file carrying the BEGIN marker holds exactly one block with the frozen sha256', () => {
@@ -421,7 +421,8 @@ describe('#2021 omcustom-state-io block identity and placement', () => {
 
   it('the redirect pattern matches the pre-#2021 shapes (positive control)', () => {
     const old = [
-      `  echo "[Hook Perf] x" >> "/tmp/.claude-hook-perf-\${PPID}.log"`,
+      `  echo "[Hook Perf] x" >> "/tmp/hook-perf-\${PPID}.log"`,
+      `  echo "[Hook Perf] x" >> "\${OMC_STATE_DIR}/.claude-hook-perf-\${PPID}.log"`,
       `    echo "[Hook Perf] x" >> "$PERF_LOG"`,
       `  2>>"$LOG_FILE" || {`,
       `printf '%s\\n' "$entry" >> "$LOG_FILE" 2>/dev/null || true`,
@@ -503,6 +504,22 @@ describe('#2021 helper contract (sourced block, set -euo pipefail)', () => {
       '0\n'
     );
     expect(existsSync(parent)).toBe(false);
+  });
+
+  it('#2048: after a refused state dir, state_append under it is silent with rc 0', () => {
+    const refused = '/dev/null/omcustom-state-refused/.claude-x';
+    const r = runHelper('_omc_state_refused=1; state_append "$1" x', [refused]);
+    expectHelperOk(r, '');
+    // Negative control: without the flag the same missing parent keeps the #1800 rc 1.
+    const plain = runHelper('state_append "$1" x', [refused]);
+    expect({ exitCode: plain.exitCode, stderr: plain.stderr }).toEqual({
+      exitCode: 1,
+      stderr: `${refused}: No such file or directory\n`,
+    });
+    // A usable path still appends while the flag is set (file-specific overrides keep working).
+    const own = join(sb.state, 'own');
+    expectHelperOk(runHelper('_omc_state_refused=1; state_append "$1" kept', [own]), '');
+    expect(readFileSync(own, 'utf-8')).toBe('kept\n');
   });
 
   it('a parent that is neither owned nor sticky-and-root-owned is refused (/etc/hosts)', () => {

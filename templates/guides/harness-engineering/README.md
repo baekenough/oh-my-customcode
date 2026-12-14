@@ -49,7 +49,7 @@ Deep Insight가 제안하는 4계층 구조는 oh-my-customcode에 이미 구현
 
 ### Tracker 체크포인트 패턴
 
-현재 파이프라인 상태 추적은 `/tmp/.claude-pipeline-{PID}.json` 파일과 `.claude/outputs/sessions/{YYYY-MM-DD}/` 아티팩트 규약으로 구현되어 있습니다. ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`): 전용 Tracker 에이전트(dag-orchestration / pipeline-guards 통합형)가 배포되어 checkpoint persistence, resume-after-failure, gate state 기록을 담당합니다.
+현재 파이프라인 상태 추적은 사용자 전용 상태 디렉터리의 `.claude-pipeline-{PPID}.json` 파일(`hook-data-flow` 가이드 참조)과 `.claude/outputs/sessions/{YYYY-MM-DD}/` 아티팩트 규약으로 구현되어 있습니다. ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`): 전용 Tracker 에이전트(dag-orchestration / pipeline-guards 통합형)가 배포되어 checkpoint persistence, resume-after-failure, gate state 기록을 담당합니다.
 
 ---
 
@@ -207,7 +207,7 @@ oh-my-customcode 매핑:
 |------|--------|
 | 단계별 자체 검증 | `pipeline-guards` 스킬의 품질 게이트 + R020 완료 검증 매트릭스 |
 | 검증 실패 시 중단 | `deep-verify` 스킬의 다각도 검증 → 회귀 차단 |
-| 결과 기록 | tracker-checkpoint 에이전트의 `/tmp/.claude-pipeline-{PPID}.json` checkpoint |
+| 결과 기록 | tracker-checkpoint 에이전트의 `<state-dir>/.claude-pipeline-{PPID}.json` checkpoint |
 
 ### Doom Loop 탐지
 
@@ -379,7 +379,7 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 단기 실행 (< 3분):      Agent Tool + R009 병렬 실행
 중기 실행 (3-10분):     Agent Teams + shared task list (R018)
 장기 실행 (> 10분):     omcustom-loop(SubagentStop 어드바이저리 훅) + tracker-checkpoint
-장기 + 재시작 필요:     /tmp/.claude-pipeline-{PPID}.json checkpoint → resume
+장기 + 재시작 필요:     <state-dir>/.claude-pipeline-{PPID}.json checkpoint → resume
 ```
 
 ---

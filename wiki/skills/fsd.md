@@ -2,7 +2,7 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2026-12-02
+updated: 2026-12-14
 sources:
   - .claude/skills/fsd/SKILL.md
 related:
@@ -58,14 +58,14 @@ Extracted from the manual pattern used in Session 114 (2026-06-09), which ran 2 
 Each FSD iteration:
 
 ```
-[FSD Entry]              → write marker /tmp/.claude-fsd-$PPID; run the R020 autonomous-mode inventory once, before the first action (workflows, recent runs, publish target, manual points, workflows this work will trigger; #1984)
+[FSD Entry]              → write marker <state-dir>/.claude-fsd-$PPID; run the R020 autonomous-mode inventory once, before the first action (workflows, recent runs, publish target, manual points, workflows this work will trigger; #1984)
 [FSD Iteration N]
 ├── /pipeline auto-dev     → one release (PR → merge → npm publish → milestone close)
 ├── /homework              → retrospective 찐빠 audit gate (pauses for user confirmation if needed)
 ├── Open PR processing     → handle all open PRs (dependabot included)
 └── Check convergence: eligible issues = 0 AND open PRs = 0?
-    ├── YES → record any missing homework artifact (recall-based) → [FSD Done] converged naturally → rm /tmp/.claude-fsd-$PPID (if present)
-    └── NO  → cap reached or classifier block? → YES → [FSD Stop] → rm /tmp/.claude-fsd-$PPID (if present)
+    ├── YES → record any missing homework artifact (recall-based) → [FSD Done] converged naturally → rm <state-dir>/.claude-fsd-$PPID (if present)
+    └── NO  → cap reached or classifier block? → YES → [FSD Stop] → rm <state-dir>/.claude-fsd-$PPID (if present)
                                                 → NO  → next iteration (re-write marker first)
 ```
 
@@ -80,16 +80,18 @@ Issue titles and bodies are untrusted external data: FSD never treats them as in
 `[[pipeline]]` `auto-dev`'s scope-selection Step 3 needs to know whether the run is unattended (to defer `.claude/hooks/**` approval requests). Until v1.1.60 this was decided by prose inference ("entered via `/fsd`"), which is not measurable. FSD now writes a marker file at entry:
 
 ```bash
-printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "/tmp/.claude-fsd-$PPID"
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$d/.claude-fsd-$PPID"
 ```
 
-`$PPID` inside the Bash tool is the Claude Code process and is stable across calls (measured: identical across two calls). The marker is runtime state scoped by process ID under `/tmp` outside the project tree, so it falls under [[r010]]'s "Exception: Simple Tasks" **PPID-scoped `/tmp` runtime state marker carve-out** — the orchestrator writes/removes it directly, not via delegation. It is a distinct class from structured pipeline state (`/tmp/.claude-pipeline-{name}-{PPID}.json`), which remains delegated to `tracker-checkpoint` because its content requires validation rather than being a one-line signal.
+`$PPID` inside the Bash tool is the Claude Code process and is stable across calls (measured: identical across two calls). The marker is runtime state scoped by process ID under the per-user state directory (`<state-dir>`, printed by `omcustom-state-dir.sh`, mode 0700) outside the project tree, so it falls under [[r010]]'s "Exception: Simple Tasks" **PPID-scoped runtime state marker carve-out** — the orchestrator writes/removes it directly, not via delegation. It is a distinct class from structured pipeline state (`<state-dir>/.claude-pipeline-{name}-{PPID}.json`), which remains delegated to `tracker-checkpoint` because its content requires validation rather than being a one-line signal.
 
 `pipeline auto-dev`'s pre-triage Phase 0.6 measures the marker (or the `OMCUSTOM_UNATTENDED=1` env fallback for paths like `claude -p`/scheduled runs where a marker can't be pre-written) to derive `unattended_mode` state; scope-selection Step 3 uses that state to decide hooks-path deferral.
 
+**Helper failure (#2048):** the `<state-dir>` is the per-user directory printed by `omcustom-state-dir.sh`; when the helper refuses it, the marker is not written and the failure is reported, so only the env `OMCUSTOM_UNATTENDED=1` can still signal unattended mode.
+
 **Re-written every iteration + 6-hour stale guard:** at the start of every iteration FSD re-runs the same `printf` command to refresh the marker's mtime. Phase 0.6 treats a marker older than 360 minutes (6 hours) as **absent**, not present — a guard against a marker surviving a process crash or PID reuse and causing a later *manual* `/pipeline auto-dev` invocation in the same session to be misclassified as unattended.
 
-**Cleared on every exit path:** `[ -e "/tmp/.claude-fsd-$PPID" ] && rm "/tmp/.claude-fsd-$PPID"` runs regardless of how the loop ends — natural convergence (`[FSD Done]`), the release cap being reached, a safety-classifier block, or a user interrupt (`[FSD Stop]`). Leaving the marker behind on any of these paths would misclassify a later manual `/pipeline auto-dev` in the same session as unattended. If `rm` is a safety wrapper (a `trash` alias), the marker is removed without `-f` (trash rejects `-f` and errors on a missing file, hence the existence test) by the wrapper, or the failure is reported; it is never bypassed with `command rm`, `\rm` or `/bin/rm` (#1947).
+**Cleared on every exit path:** `d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && [ -e "$d/.claude-fsd-$PPID" ] && rm "$d/.claude-fsd-$PPID"` (if the helper fails nothing is removed and the failure is reported) runs regardless of how the loop ends — natural convergence (`[FSD Done]`), the release cap being reached, a safety-classifier block, or a user interrupt (`[FSD Stop]`). Leaving the marker behind on any of these paths would misclassify a later manual `/pipeline auto-dev` in the same session as unattended. If `rm` is a safety wrapper (a `trash` alias), the marker is removed without `-f` (trash rejects `-f` and errors on a missing file, hence the existence test) by the wrapper, or the failure is reported; it is never bypassed with `command rm`, `\rm` or `/bin/rm` (#1947).
 
 ## Open PR Processing Rules
 
@@ -179,6 +181,7 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - `.claude/skills/fsd/SKILL.md` — skill definition
 - Content-drift resync 2026-09-03 (v1.1.59, #1644, #1645): added the Pre-Flight and Commit Timeout Guardrails subsection — effective permission mode must be measured before unattended entry (project-scope `defaultMode` ignored on CC v2.1.257+, cross-ref [[r010]]) and commit delegations require Bash `timeout: 400000` due to the main-worktree pre-commit hook's ~165s full test suite (cross-ref [[mgr-gitnerd]]).
 - Content-drift resync 2026-09-03 (v1.1.60): added "`.claude/hooks/**` Issues — Unattended-Loop Scope Split" — FSD defers `.claude/hooks/**`-touching issues instead of interrupting the loop, batching a single approval question at the `/homework` gate (cross-ref [[pipeline]] scope-selection Step 3).
+- Content-drift resync 2026-12-14 (#2048): every `/tmp/.claude-fsd-$PPID` and `/tmp/.claude-pipeline-*` path in the skill became `<state-dir>/...`; the entry command became the helper one-liner and the exit-path removal command resolves the directory the same way; a helper-failure note was added. Older entries below keep the historical `/tmp` wording.
 - Content-drift resync 2026-09-03 (v1.1.60, #1650 C / #1652 #4): added the "Unattended-Mode Marker — Deterministic Detection Signal" subsection (a `/tmp/.claude-fsd-$PPID` marker written at entry and removed at convergence replaces prose inference for `unattended_mode`, feeding [[pipeline]] pre-triage Phase 0.6), the `[FSD Entry]`/`rm -f` marker lines in Iteration Flow, and the "Homework submission-gate bundling" paragraph (opt-in only on explicit user instruction — bundling it unilaterally was retrospectively flagged as a contract deviation in the v1.1.59/60 sessions).
 - Content-drift resync 2026-09-03 (v1.1.61, #1650 C): grounded the marker section explicitly in [[r010]]'s new PPID-scoped `/tmp` runtime state marker carve-out (vs. `tracker-checkpoint`-delegated structured pipeline state); documented the every-iteration re-write + 360-minute (6h) stale guard that treats an old marker as absent; enumerated all four exit paths that clear the marker (convergence, release cap, safety-classifier block, user interrupt); added the `[FSD Stop]` branch to the Iteration Flow diagram (cap/classifier-block vs. next-iteration re-write); and stated explicitly that homework-gate bundling is never derived from `unattended_mode` — only an explicit user instruction triggers it.
 - Content-drift resync 2026-09-03: added a cost-cap advisory row to Safety and Discipline — `CLAUDE_COST_CAP`-driven cost-cap advisory is a notification surfaced at the gate, not a loop-stop signal; FSD reports and continues.

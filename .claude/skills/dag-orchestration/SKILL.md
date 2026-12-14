@@ -96,7 +96,6 @@ config:
 | Agent Teams gate | 3+ parallel nodes → check R018 eligibility |
 | Orchestrator only | DAG scheduling runs in main conversation (R010) |
 | Node execution | Each node = one Task tool call to specified agent |
-| State tracking | `/tmp/.claude-dag-$PPID.json` |
 | Stall detection | Running node > 2x avg completed duration → enqueue independent pending nodes early |
 
 ## Failure Strategies
@@ -208,14 +207,14 @@ Pipeline 상태는 `tracker-checkpoint` 에이전트로 위임됩니다.
 
 ### Flow
 
-1. Pipeline 시작 → orchestrator가 tracker-checkpoint 호출 → 초기 state 파일 생성 (`/tmp/.claude-pipeline-{name}-{PPID}.json`)
+1. Pipeline 시작 → orchestrator가 tracker-checkpoint 호출 → 초기 state 파일 생성 (`<state dir>/.claude-pipeline-{name}-{PPID}.json`)
 2. 각 step 후 → tracker-checkpoint가 state 업데이트 (atomic write)
 3. step 실패 → tracker-checkpoint가 halted 상태로 freeze
 4. `/pipeline resume` → tracker-checkpoint가 state 로드 → orchestrator에 복원 옵션 제공
 
 ### Integration
 
-- PPID-scoped state file 경로: `/tmp/.claude-pipeline-{name}-{PPID}.json`
+- PPID-scoped state file 경로: `<state dir>/.claude-pipeline-{name}-{PPID}.json` (`<state dir>`은 헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력하는 절대 경로이며, 헬퍼가 실패하면 state 파일을 쓰지 않고 호출자에게 보고)
 - step 실행 전후로 tracker-checkpoint delegation
 - resume 시 checkpoint → dag 재빌드 → 미완료 step부터 재개
 

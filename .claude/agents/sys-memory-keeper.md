@@ -59,7 +59,7 @@ At session start and end, sys-memory-keeper performs temporal decay:
 
 After updating memory entries, aggregate agent performance:
 
-1. Read task outcomes: `/tmp/.claude-task-outcomes-${PPID}`
+1. Read task outcomes: `<state dir>/.claude-task-outcomes-${PPID}` (`<state dir>` is the absolute path printed by `bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh"`; if the helper fails, skip aggregation and report it)
 2. Parse JSONL entries: extract `agent_type`, `outcome`, `model`
 3. Aggregate by agent_type:
    - Increment task count

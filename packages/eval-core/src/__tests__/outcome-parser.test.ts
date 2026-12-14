@@ -6,7 +6,15 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseOutcomeFile } from '../collect/outcome-parser.js';
@@ -52,6 +60,28 @@ describe('parseOutcomeFile', () => {
     expect(parseOutcomeFile('42')).toEqual([]);
     writeFileSync(join(sandbox, '.claude-task-outcomes-42'), '  \n\n');
     expect(parseOutcomeFile('42')).toEqual([]);
+  });
+
+  it('a 0755 OMCUSTOM_STATE_DIR override is read verbatim (#2021 semantics)', () => {
+    writeFileSync(join(sandbox, '.claude-task-outcomes-42'), `${line('a')}\n`);
+    chmodSync(sandbox, 0o755);
+    expect(parseOutcomeFile('42').map((r) => r.agent_type)).toEqual(['a']);
+  });
+
+  it('computed default (#2048): read from a 0700 omcustom-state-<uid> dir, [] once it is 0755', () => {
+    delete process.env.OMCUSTOM_STATE_DIR;
+    const uid = process.getuid?.() ?? 0;
+    const dir = join(sandbox, `omcustom-state-${uid}`);
+    mkdirSync(dir);
+    chmodSync(dir, 0o700);
+    writeFileSync(join(dir, '.claude-task-outcomes-42'), `${line('a')}\n`);
+    // injected getconf base = sandbox, so the default path is exercised without touching the real one
+    const deps = { env: {}, platform: 'darwin', getconf: () => `${sandbox}/\n` } as const;
+    expect(parseOutcomeFile('42', deps).map((r) => r.agent_type)).toEqual(['a']); // positive
+    chmodSync(dir, 0o755);
+    expect(parseOutcomeFile('42', deps)).toEqual([]); // negative: group/other bits set
+    chmodSync(dir, 0o700);
+    expect(parseOutcomeFile('42', { ...deps, getconf: () => null })).toEqual([]); // getconf failure
   });
 
   it('OMCUSTOM_TASK_OUTCOMES_FILE wins over the state directory name', () => {

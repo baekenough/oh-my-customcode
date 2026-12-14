@@ -54,8 +54,9 @@ interface AgentAccumulator {
 }
 
 // ---------------------------------------------------------------------------
-// JSONL file discovery — ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-<PPID>, or only
-// OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
+// JSONL file discovery — <state dir>/.claude-task-outcomes-<PPID> (state dir = OMCUSTOM_STATE_DIR or
+// the per-user omcustom-state-<uid> directory, #2048), or only OMCUSTOM_TASK_OUTCOMES_FILE when set
+// (#2021; see state-file.ts)
 // ---------------------------------------------------------------------------
 
 function findOutcomeFiles(): string[] {

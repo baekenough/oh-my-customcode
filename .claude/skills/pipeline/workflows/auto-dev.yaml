@@ -113,8 +113,9 @@ steps:
       `/fsd` now writes a marker at entry (fsd SKILL.md 「무인 모드 마커」) and removes it at convergence.
 
       1. Measure (both signals; either one is sufficient):
-         marker="/tmp/.claude-fsd-$PPID"; unattended_mode=false; marker_state=absent
-         if [ -f "$marker" ]; then
+         unattended_mode=false; marker_state=absent; marker=""
+         if d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh"); then marker="$d/.claude-fsd-$PPID"; else marker_state=helper-failed; fi
+         if [ -n "$marker" ] && [ -f "$marker" ]; then
            if [ -n "$(command find "$marker" -mmin +360 2>/dev/null)" ]; then marker_state=stale; else marker_state=present; fi
          fi
          if [ "$marker_state" = "present" ] || [ "${OMCUSTOM_UNATTENDED:-}" = "1" ]; then unattended_mode=true; fi
@@ -124,8 +125,11 @@ steps:
          A marker older than 360 minutes is treated as absent (stale guard — crash / PID reuse); `/fsd`
          re-writes the marker at every iteration start. The snippet always exits 0 so a false result is
          not mistaken for a measurement failure.
+         `marker=helper-failed` (the state-dir helper exited non-zero) is treated like `absent`: the marker
+         signal does not count, and only `OMCUSTOM_UNATTENDED=1` can still make the run unattended
+         (when that env is set, `unattended_mode=true` even if the helper failed).
 
-      2. Report: "[pre-triage] unattended_mode=<true|false> (marker /tmp/.claude-fsd-$PPID: <present|stale|absent>; OMCUSTOM_UNATTENDED=<value|unset>)"
+      2. Report: "[pre-triage] unattended_mode=<true|false> (marker <state dir>/.claude-fsd-$PPID: <present|stale|absent|helper-failed>; OMCUSTOM_UNATTENDED=<value|unset>)"
 
       3. Output `unattended_mode` as pipeline state for scope-selection Step 3. Do NOT infer unattended
          mode from prose or from the fact that this pipeline was invoked by a skill — only the two
@@ -404,7 +408,7 @@ steps:
       승인 질문을 **1회** 묶어 제시한다. 승인을 받으면 R015 directive persistence로 세션 내 동일
       카테고리에 지속 적용. 유인 모드에서는 기존대로 즉시 승인 요청. 무인 판별은 pre-triage Phase 0.6이 실측한
       `unattended_mode` 상태를 사용한다(마커
-      `/tmp/.claude-fsd-$PPID` 또는 env `OMCUSTOM_UNATTENDED=1`; #1650 C). 산문 추론("/fsd로 진입한 것
+      `<state dir>/.claude-fsd-$PPID` 또는 env `OMCUSTOM_UNATTENDED=1`; #1650 C). 산문 추론("/fsd로 진입한 것
       같다")으로 무인 여부를 판정하지 않는다.
 
       Output approval_required_paths (list, empty if none) as pipeline state.
@@ -1036,7 +1040,10 @@ steps:
         `/private/tmp`) 심볼릭 링크 `/tmp`를 끝 슬래시 없이 읽었으면 계수를 무효로 보고 사유를
         기록하십시오. 그 밖에 심볼릭 링크가 아닌 빈 `/tmp`(Linux 등)의 0과, 심볼릭 링크 `/tmp`를 끝 슬래시로 읽어 오류 없이
         나온 0(`command ls -ld /tmp` 출력을 함께 기록)은 유효한 값으로
-        판정하십시오. 자기가 만든 PPID 상태 파일은 이름 끝의 PID가 프로브에서 훅
+        판정하십시오. PPID 상태 파일은 `/tmp`가 아니라 상태 디렉터리(`d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh")`가 출력하는
+        절대 경로)에 있으므로 그 계수·잔여 확인은 `find "$d/" -maxdepth 1 …`으로 하고, 헬퍼가 실패하면
+        계수하지 않고 그 사실을 보고하십시오(`/tmp` 계수 규약은 scratch 파일에만 씁니다).
+        자기가 만든 PPID 상태 파일은 이름 끝의 PID가 프로브에서 훅
         프로세스가 본 `$PPID`인 파일만을 뜻합니다. `bash -c`가 마지막 명령을 exec하면 훅의
         `$PPID`는 래퍼가 아니라 래퍼의 부모가 되므로, 래퍼 PID로 이름을 정하려면
         `bash -c 'echo "$$"; bash <hook> < <input>; :'`처럼 훅 뒤에 `:`를 두십시오(관측: macOS
@@ -1047,8 +1054,8 @@ steps:
         `ps -A -o comm= | grep -cx claude`가 1이었고 서브에이전트 Bash 도구 셸의 `$PPID`가 그
         PID였습니다. 오케스트레이터 쪽은 단일 `claude` 프로세스에서 추론한 [가설]입니다). 자기가 만든 PPID 상태 파일과 프로브 파일은 정확한 이름으로만 삭제하고 와일드카드로 지우지 마십시오(같은 접두사를
         다른 세션의 상태 파일도 쓰며, 공유 marker는 만들지도 지우지도 않습니다). 정리 후에는 지운
-        정확한 이름마다 `find /tmp/ -maxdepth 1 -name '<정확한 이름>' | wc -l`로 잔여 수를
-        기록하고, `/tmp` 전체 계수를 잔여 수로 쓰지 마십시오(양성 대조는 그대로 출력합니다). (모든 위임서에 위 표준 블록을 넣어야 하며, 이를 이름으로
+        정확한 이름마다 `find "$d/" -maxdepth 1 -name '<정확한 이름>' | wc -l`로 잔여 수를
+        기록하고, 상태 디렉터리 전체 계수를 잔여 수로 쓰지 마십시오(양성 대조는 그대로 출력합니다). (모든 위임서에 위 표준 블록을 넣어야 하며, 이를 이름으로
         가리키는 규범은 이 블록의 제목 구절 "Standard delegation-prompt block"을 인용합니다,
         #1807 찐빠 #5, #1807 찐빠 #8, #1811 찐빠 #4).
         추가 표준 항목은 다음과 같습니다. 발주자는 현재 형제 작업뿐 아니라 곧 발주할
@@ -1065,8 +1072,8 @@ steps:
         저장소 작업 트리와 자기 `mktemp -d`·scratch 디렉터리 안에서만 하십시오. 예외는 저장소의
         시험·훅을 실행해 그 기본 경로에 생기는 파일(#2021 격리 전까지), 위 (5)의 PPID 상태 파일과
         프로브 파일, 에이전트 자신의 메모리 디렉터리, 저장소 명령이 쓰는 도구 캐시(예: Bun 캐시)입니다.
-        변이 실험에서는 override 없이 기본 `/tmp` 경로(`/tmp/.claude-task-outcomes-<pid>`,
-        `/tmp/.claude-tool-history-<pid>`)에 쓰는 시험(`tests/unit/core/hooks-scripts.test.ts`,
+        변이 실험에서는 override 없이 기본 상태 디렉터리 경로(`<state dir>/.claude-task-outcomes-<pid>`,
+        `<state dir>/.claude-tool-history-<pid>`)에 쓰는 시험(`tests/unit/core/hooks-scripts.test.ts`,
         `tests/unit/core/hooks-scripts-shape.test.ts`, `tests/unit/core/start-epoch-validation.test.ts`,
         `tests/unit/core/stuck-detector.test.ts`, #2021)을 실행하지 마십시오. 위임서에 사실로 적는 파일·스크립트 경로는 작성 직전에
         `git ls-files <path>`(untracked 경로는 `command ls <path>`, 새로 만들 경로는 부모 디렉터리를
@@ -1215,7 +1222,7 @@ steps:
       - The orchestrator captures verification output in-process (e.g. `$(...)` with the exit code
         read first, or a pipe when the exit code is not needed or is preserved) and writes no
         files, scratchpad included; a check that needs a file is delegated. The only carve-out is
-        R010's PPID-scoped one-line `/tmp` state marker (e.g. `/tmp/.claude-fsd-$PPID`; R010 「Exception: Simple Tasks」);
+        R010's PPID-scoped one-line state-dir marker (e.g. `<state dir>/.claude-fsd-$PPID`; R010 「Exception: Simple Tasks」);
         it never holds verification output (#1904 P3).
       - No state-changing command (`gh issue create/edit/close`, `gh pr create/edit/close/merge`,
         `git push`, label changes) — including the orchestrator's own direct commands, not only
@@ -1728,8 +1735,10 @@ steps:
       표를 QA와 dispatcher가 읽으십시오. 기존 nonempty/identity/failclosed floor는 조건과 무관하게
       유지하십시오.
       전체 suite가 끝나면 fake HOME 생성물을 나열하고 문서화한 좁은 Bun cache 예외만 제외하십시오.
-      `/tmp/.claude-*` 전후 차이는 끝 슬래시 형태 `find /tmp/ -maxdepth 1 -name '.claude-*'`
-      (또는 `/private/tmp`)로 계수하십시오. macOS의 `/tmp`는 심볼릭 링크라서 끝 슬래시 없는
+      `.claude-*` 상태 파일의 전후 차이는 상태 디렉터리(`d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh")`가
+      출력하는 절대 경로)에서 끝 슬래시 형태 `find "$d/" -maxdepth 1 -name '.claude-*'`로 계수하십시오.
+      헬퍼가 실패하면 계수를 무효로 보고하고 사유를 기록하십시오. 상태 디렉터리 계수 전에도 같은 형태의
+      `find "$d/" -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하십시오. 아래 `/tmp` 계수 규약은 scratch 파일에만 씁니다. macOS의 `/tmp`는 심볼릭 링크라서 끝 슬래시 없는
       `find /tmp -maxdepth 1 …`은 존재하는 파일도 0으로 셉니다. 계수 전에 같은 형태의
       `find /tmp/ -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하고, 0이면
       `command ls -ld /tmp`와 find의 stderr를 기록하십시오. find가 오류를 냈거나(예: Linux의

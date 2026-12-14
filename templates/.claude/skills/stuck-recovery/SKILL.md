@@ -33,7 +33,7 @@ Detects when tasks are stuck in repetitive failure loops and advises recovery st
 ```
 PostToolUse (Edit, Write, Bash, Task) → stuck-detector.sh
   Tracks: tool_name, file_path, error_hash, agent_type
-  Storage: /tmp/.claude-tool-history-$PPID (JSON lines, max 100)
+  Storage: <state dir>/.claude-tool-history-$PPID (JSON lines, max 100)
   Detection: sliding window pattern matching
   Output: stderr advisory when loop detected
 ```

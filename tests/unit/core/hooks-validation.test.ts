@@ -440,13 +440,17 @@ describe('Hooks Validation', () => {
       const command = hookCmd?.type === 'command' ? hookCmd.command : '';
       expect(command).toContain('stage-blocker.sh');
 
-      // Read the script file to verify it references /tmp/.claude-dev-stage
+      // Read the script file to verify it reads the stage file from the per-user state
+      // directory (#2048), never from the shared /tmp.
       const scriptPath = resolve(
         import.meta.dir,
         '../../../templates/.claude/hooks/scripts/stage-blocker.sh'
       );
       const scriptContent = await readFile(scriptPath, 'utf-8');
-      expect(scriptContent).toContain('/tmp/.claude-dev-stage');
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell expansion matched verbatim
+      expect(scriptContent).toContain('STAGE_FILE="${OMC_STATE_DIR}/.claude-dev-stage-$PPID"');
+      expect(scriptContent).toContain('# BEGIN omcustom-state-dir (#2048)');
+      expect(scriptContent).not.toContain(['/tmp', '.claude-dev-stage'].join('/'));
     });
 
     it('should block Write/Edit in plan, verify-plan, verify-impl, and compound stages', async () => {

@@ -37,9 +37,10 @@ fi
 # link) sees a regular file owned by this uid with link count 1; then only root or this uid can
 # rename or unlink that name before we use it. Nothing is created, written or read under any other
 # parent. The uid comes from `id -u`, never from the inherited UID/EUID. Refusals are silent and
-# return 0; only state_append returns non-zero (1, missing parent, #1800). Nothing here opens a
-# FIFO, device or directory, follows a final symlink, or exits the hook. Without `id` or `find` on
-# PATH every helper refuses.
+# return 0; only state_append returns non-zero (1, missing parent, #1800), and not even that after
+# the omcustom-state-dir block refused the state directory (_omc_state_refused=1, #2048). Nothing
+# here opens a FIFO, device or directory, follows a final symlink, or exits the hook. Without `id`
+# or `find` on PATH every helper refuses.
 _omc_uid=$(command id -u 2>/dev/null) || _omc_uid=""
 case "$_omc_uid" in '' | *[!0-9]*) _omc_uid="" ;; esac
 _omc_parent() {
@@ -80,7 +81,8 @@ state_create() {
   return 0
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
-# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing.
+# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
+# except rc 0 and no stderr when the state directory was refused (#2048).
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
@@ -89,6 +91,7 @@ state_append() {
   fi
   _omc_parent "$1"
   if [ ! -d "$_omc_d" ]; then
+    [ "${_omc_state_refused:-0}" != 1 ] || return 0
     printf '%s: No such file or directory\n' "$1" >&2
     return 1
   fi
@@ -202,13 +205,101 @@ fi
 # 프로젝트 루트 (OMCUSTOM_PROJECT_ROOT 로 override 가능)
 PROJECT_ROOT="${OMCUSTOM_PROJECT_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 
+# BEGIN omcustom-state-dir (#2048)
+# Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
+# tests/unit/core/hooks-state-dir-2048.test.ts). A non-empty OMCUSTOM_STATE_DIR is used verbatim:
+# not created, not checked (#2021). Otherwise the directory is <base>/omcustom-state-<uid>, with
+# the uid from `id -u` (never the inherited UID/EUID). On darwin base is `getconf
+# DARWIN_USER_TEMP_DIR` without its trailing slash and there is no /tmp fallback: a failed or
+# non-absolute answer is a refusal. Elsewhere base is /tmp. The base must pass the
+# omcustom-state-io parent rule (owned by this uid, or sticky and owned by root); on darwin it must
+# be this uid's own (the per-user T/). Then `mkdir -m 700` (an existing name is left as it is) and
+# ONE lstat (`find -P` never follows a link) must print the name back as a directory owned by this
+# uid with owner rwx and no group or other bit; setuid, setgid and sticky are tolerated, as in
+# context-pack-injector.sh. Off darwin an extended ACL (`ls -ld` mode string ending in `+`) is
+# refused; this relies on an `ls` that marks ACLs with `+` (GNU coreutils does; busybox `ls` does
+# not, so there an ACL goes undetected). On darwin that per-call ACL scan is skipped: the parent
+# T/ is user-only, so no other user can reach the name. Accepted risk off darwin: another uid can
+# pre-create /tmp/omcustom-state-<uid> (squat); that only forces a refusal, never a shared dir,
+# so the state-backed gates fail open, session-env-check.sh tells the model at SessionStart, and
+# the recovery is OMCUSTOM_STATE_DIR=<a dir you own, mode 0700>. Nothing is chmod-ed, followed,
+# deleted or copied. Result: OMC_STATE_DIR; on refusal
+# OMC_STATE_DIR=/dev/null/omcustom-state-refused (every path under it fails), _omc_state_refused=1,
+# _omc_state_refused_reason says why and _omc_state_refused_path names the refused dir (empty when
+# there was no usable base).
+# shellcheck disable=SC2034 # each caller reads only the part of the result it needs
+{
+  _omc_state_refused=0
+  _omc_state_refused_path=""
+  _omc_state_refused_reason=""
+  if [ -n "${OMCUSTOM_STATE_DIR:-}" ]; then
+    OMC_STATE_DIR=$OMCUSTOM_STATE_DIR
+  else
+    OMC_STATE_DIR=""
+    _omc_sd_uid=$(command id -u 2>/dev/null) || _omc_sd_uid=""
+    case "$_omc_sd_uid" in '' | *[!0-9]*) _omc_sd_uid="" ;; esac
+    _omc_sd_darwin=""
+    _omc_sd_base=/tmp
+    case "${OSTYPE:-}" in
+      darwin*)
+        _omc_sd_darwin=1
+        _omc_sd_base=$(command getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || _omc_sd_base=""
+        while [ "${_omc_sd_base%/}" != "$_omc_sd_base" ]; do _omc_sd_base=${_omc_sd_base%/}; done
+        ;;
+    esac
+    _omc_sd_d="$_omc_sd_base/omcustom-state-$_omc_sd_uid"
+    case "$_omc_sd_base" in '' | [!/]* | *[[:cntrl:]]*) _omc_sd_base="" ;; esac
+    if [ -z "$_omc_sd_uid" ]; then
+      _omc_state_refused_reason='the uid is unavailable (id -u failed)'
+    elif [ -z "$_omc_sd_base" ]; then
+      _omc_state_refused_reason='getconf DARWIN_USER_TEMP_DIR failed or printed no absolute path'
+    elif [ ! -O "$_omc_sd_base" ] && { [ -n "$_omc_sd_darwin" ] || [ ! -k "$_omc_sd_base" ] ||
+      [ -z "$(command find "$_omc_sd_base/" -prune -user 0 2>/dev/null)" ]; }; then
+      _omc_state_refused_reason="its parent is not owned by uid $_omc_sd_uid (nor, off darwin, sticky and owned by root)"
+    else
+      { command mkdir -m 700 "$_omc_sd_d"; } 2>/dev/null || true
+      if [ "$(command find "$_omc_sd_d" -prune -type d -user "$_omc_sd_uid" -perm -0700 ! -perm -0040 \
+        ! -perm -0020 ! -perm -0010 ! -perm -0004 ! -perm -0002 ! -perm -0001 2>/dev/null)" = "$_omc_sd_d" ]; then
+        if [ -n "$_omc_sd_darwin" ]; then
+          OMC_STATE_DIR=$_omc_sd_d
+        else
+          _omc_sd_ms=$(command ls -ld "$_omc_sd_d" 2>/dev/null) || _omc_sd_ms=""
+          case "${_omc_sd_ms%% *}" in
+            d?????????+*) _omc_state_refused_reason='carries an extended ACL' ;;
+            d?????????*) OMC_STATE_DIR=$_omc_sd_d ;;
+            *) _omc_state_refused_reason='its ACL state cannot be verified (ls -ld failed)' ;;
+          esac
+        fi
+      elif [ -L "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is a symbolic link'
+      elif [ ! -e "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='does not exist and could not be created'
+      elif [ ! -d "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is not a directory'
+      elif ! command -v find >/dev/null 2>&1; then
+        _omc_state_refused_reason='cannot be verified (find is unavailable)'
+      elif [ "$(command ls -ldn "$_omc_sd_d" 2>/dev/null | command awk '{ print $3 }')" != "$_omc_sd_uid" ]; then
+        _omc_state_refused_reason="is not owned by uid $_omc_sd_uid"
+      else
+        _omc_state_refused_reason='has a mode other than owner-only (owner rwx missing or a group/other bit set)'
+      fi
+    fi
+    if [ -z "$OMC_STATE_DIR" ]; then
+      OMC_STATE_DIR=/dev/null/omcustom-state-refused
+      _omc_state_refused=1
+      [ -z "$_omc_sd_base" ] || _omc_state_refused_path=$_omc_sd_d
+    fi
+  fi
+}
+# END omcustom-state-dir
+
 # ── 백그라운드 분석 스크립트를 임시 파일로 생성 ──
 # nohup bash -c "..." 또는 heredoc 방식은 글로브 확장/shell escape/stdin 충돌 문제 발생.
 # 임시 파일 방식은 이 문제를 완전히 회피한다.
 # The worker file is written and then executed, so it is created under the state dir and used only
 # when state_ok accepts it (an own regular file with link count 1 under an acceptable parent, #2040);
 # otherwise reflection is skipped for this stop.
-WORKER_SCRIPT=$(mktemp "${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-worker-${PPID}-$$.XXXXXX" 2>/dev/null) || { printf '%s\n' "$input"; exit 0; }
+WORKER_SCRIPT=$(mktemp "${OMC_STATE_DIR}/.claude-reflection-worker-${PPID}-$$.XXXXXX" 2>/dev/null) || { printf '%s\n' "$input"; exit 0; }
 if ! state_ok "$WORKER_SCRIPT"; then rm -f "$WORKER_SCRIPT" 2>/dev/null || true; printf '%s\n' "$input"; exit 0; fi
 
 cat > "$WORKER_SCRIPT" <<'WORKER_EOF'
@@ -389,7 +480,7 @@ WORKER_EOF
 # ── 백그라운드로 실행 (Stop hook 시간 예산 <3s 준수) ──
 # 전체 subshell의 표준 입출력을 분리하여 부모의 파이프를 붙들지 않는다.
 # 분석은 비동기이며 완료 후 임시 파일을 제거한다. setsid/session 생존 보장은 없다.
-WORKER_ERR_LOG="${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-err-${PPID}.log"
+WORKER_ERR_LOG="${OMC_STATE_DIR}/.claude-reflection-err-${PPID}.log"
 # Create the log on first run; a FIFO, symlink or foreign file at that path goes to /dev/null (#2021).
 state_create "$WORKER_ERR_LOG"
 if state_ok "$WORKER_ERR_LOG"; then
