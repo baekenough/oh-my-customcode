@@ -1139,15 +1139,15 @@ opened. The complete license is preserved in
         <text x="123" y="268" class="t-security" font-size="7" text-anchor="middle">R017</text>
         </g>
 
-        <g id="node-agents" data-node-id="agents" data-node-label="Build artifacts" tabindex="0" role="button" aria-label="Focus Build artifacts, 50 agents, Build &amp; Verify" aria-pressed="false" data-node-kind="backend" data-node-sublabel="50 agents" data-node-tag=".claude/agents/" data-node-context="Build &amp; Verify">
-          <title>Build artifacts · 50 agents · Build &amp; Verify · .claude/agents/</title>
+        <g id="node-agents" data-node-id="agents" data-node-label="Build artifacts" tabindex="0" role="button" aria-label="Focus Build artifacts, 49 agents, Build &amp; Verify" aria-pressed="false" data-node-kind="backend" data-node-sublabel="49 agents" data-node-tag=".claude/agents/" data-node-context="Build &amp; Verify">
+          <title>Build artifacts · 49 agents · Build &amp; Verify · .claude/agents/</title>
           <rect x="268.8" y="212" width="150" height="68" rx="8" class="c-mask"/>
           <rect x="268.8" y="212" width="150" height="68" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(274.8 218) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="343.8" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Build artifacts</text>
-          <text x="343.8" y="250" class="t-muted" font-size="8" text-anchor="middle">50 agents</text>
+          <text x="343.8" y="250" class="t-muted" font-size="8" text-anchor="middle">49 agents</text>
         <text x="343.8" y="268" class="t-backend" font-size="7" text-anchor="middle">.claude/agents/</text>
         </g>
 

@@ -1,7 +1,7 @@
 ---
 title: Skill Taxonomy
 type: architecture
-updated: 2026-12-02
+updated: 2026-12-14
 sources:
   - .claude/rules/MUST-agent-design.md
   - CLAUDE.md
@@ -59,6 +59,7 @@ Multi-step process orchestration:
 - `professor-triage` — issue cross-analysis
 - `pipeline` — YAML-defined pipeline execution
 - `worker-reviewer-pipeline` — iterative work/review loop
+- `herdr-delegate` — delegation of independent work to Codex, agy and claude-code terminals inside herdr, with token-based reports (added 2026-12-14; the removed `agora` skill leaves the 115 count unchanged)
 
 ### Quality and Verification Skills
 - `dev-review` — code review against language-specific best practices

@@ -5,7 +5,6 @@ export interface ProjectStats {
   lastSeenAt: string;
   createdAt: string;
   sessionCount: number;
-  totalTurns: number;
   totalInvocations: number;
 }
 
@@ -18,7 +17,6 @@ export interface SessionStats {
   endedAt: string | null;
   cwd: string | null;
   durationMs: number | null;
-  turnCount: number;
   invocationCount: number;
   estimatedCostUsd: number | null;
 }
@@ -34,7 +32,6 @@ export interface AgentStat {
 
 export interface DashboardStats {
   totalSessions: number;
-  totalTurns: number;
   totalInvocations: number;
   totalProjects: number;
   recentSessions: SessionStats[];

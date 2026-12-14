@@ -98,36 +98,14 @@ keywords: implement, build, create, add feature, 구현, 만들어
 
 **Action**: `[Pre-flight] INFO: If the implementation approach is already known, consider /structured-dev-cycle instead of research. Proceeding with research.`
 
-### Guard 4: Context Budget Check
-
-**Level**: WARN
-
-**Check**: Estimate context impact of 10-team research
-
-```bash
-# Check current context usage from statusline data
-CONTEXT_FILE="/tmp/.claude-context-$PPID"
-if [ -f "$CONTEXT_FILE" ]; then
-  context_pct=$(cat "$CONTEXT_FILE")
-  if [ "$context_pct" -gt 40 ]; then
-    # WARN — research will consume significant additional context
-  fi
-fi
-```
-
-**Action**: `[Pre-flight] WARN: Context usage at {pct}%. 10-team research typically adds 30-40% context. Consider /compact before proceeding, or results may be truncated.`
-
-> **File-absent branch (#1298)**: `$CONTEXT_FILE`가 존재하지 않으면 입력이 측정 불가하다 — `PASS (context budget unmeasured — file absent)`로 보고하고 WARN을 내지 않는다. 파일을 읽지 않고 WARN 상태를 특성화하지 않는다(R020 Read-Before-Characterize). WARN은 파일이 존재하고 context_pct > 40 일 때만 emit한다.
-
 ### Display Format
 
 ```
 [Pre-flight] research
 ├── Query complexity: PASS — multi-dimensional comparison detected
 ├── Single-file review: PASS
-├── Known solution: PASS
-└── Context budget: WARN — context at 45%, research adds ~35%
-Result: PROCEED WITH CAUTION (0 GATE, 1 WARN, 0 INFO)
+└── Known solution: PASS
+Result: PROCEED (0 GATE, 0 WARN, 0 INFO)
 Cost estimate: ~USD 8-15 for 10-team parallel research
 ```
 

@@ -1,7 +1,7 @@
 ---
 title: "Multi-Model Routing Guide"
 type: guide
-updated: 2026-11-11
+updated: 2026-12-14
 sources:
   - guides/multi-model-routing/README.md
 related:
@@ -37,7 +37,7 @@ The Tier-1 base `sonnet` and `opus` aliases are **resolved by CC itself, not pin
 
 ## Escalation Pattern (Agent-tool spawn, Tier 3)
 
-When a lower-tier model fails, escalate: `haiku → sonnet → opus` (de-escalation: `opus → sonnet → haiku`; `opus` is the top tier, so no further escalation target exists above it). This operates at Agent-tool spawn time, so it uses the Tier-3 enum (`sonnet`\|`opus`\|`haiku`\|`fable`) — not full model IDs, and not `sonnet5`/`opus5`. There is no agent-frontmatter switch for escalation: `model-escalation-advisor.sh` reads no frontmatter, its thresholds are hard-coded, and "it exits early unless the session outcome ledger file" exists (`/tmp/.claude-task-outcomes-${PPID}`), then evaluates the escalation advisory only for haiku and sonnet spawns. That escalation advisory is currently unreachable because the outcome recorder writes success only ("it records success only") and never failures. The de-escalation advisory (`opus → sonnet → haiku`) is separate and opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`; see [[model-escalation]] skill.
+When a lower-tier model fails, escalate: `haiku → sonnet → opus` (de-escalation: `opus → sonnet → haiku`; `opus` is the top tier, so no further escalation target exists above it). This operates at Agent-tool spawn time, so it uses the Tier-3 enum (`sonnet`\|`opus`\|`haiku`\|`fable`) — not full model IDs, and not `sonnet5`/`opus5`. There is no agent-frontmatter switch for escalation: `model-escalation-advisor.sh` reads no frontmatter, its thresholds are hard-coded, and "it exits early unless the session outcome ledger file" exists (`.claude-task-outcomes-${PPID}` in the per-user state directory, see [[hook-data-flow]]), then evaluates the escalation advisory only for haiku and sonnet spawns. That escalation advisory is currently unreachable because the outcome recorder writes success only ("it records success only") and never failures. The de-escalation advisory (`opus → sonnet → haiku`) is separate and opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`; see [[model-escalation]] skill.
 
 ## PROJECT Override (frontmatter, Tier 2)
 

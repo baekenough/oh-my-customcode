@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const SCRIPT = resolve(
   import.meta.dir,
@@ -32,16 +33,11 @@ interface ScriptResult {
 /**
  * Copy of process.env without any GIT_-prefixed variable (#1983). Hook scripts call git (for
  * example `git rev-parse --show-toplevel`), so an inherited GIT_DIR or GIT_INDEX_FILE from a
- * parent git context would redirect them to another repository. Local to this file on purpose.
+ * parent git context would redirect them to another repository. The strip itself is the shared
+ * helper tests/helpers/git-env.ts (`envWithoutGit()`).
  */
 function inheritedEnvWithoutGit(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_')) {
-      env[key] = value;
-    }
-  }
-  return env;
+  return envWithoutGit();
 }
 
 /** Run the hook script with a given stdin payload, env, and working directory. */

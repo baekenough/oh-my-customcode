@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path';
 // arithmetic, and rewrites the file via a per-instance mktemp + mv -f.
 //
 // Every run uses OMCUSTOM_CONTEXT_BUDGET_FILE inside a per-test mkdtemp directory, so the
-// shared /tmp/.claude-context-budget-$PPID, the block marker and the perf log are never
+// default <state dir>/.claude-context-budget-$PPID, the block marker and the perf log are never
 // touched. Hooks are spawned directly from this process (their $PPID is process.pid).
 
 const SCRIPT = resolve(

@@ -9,7 +9,18 @@ import { findTaskOutcomeFiles, readOwnedStateFile } from './state-file.js';
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? '~';
 const EVAL_DIR = join(HOME, '.omcustom', 'evaluations');
-const EVAL_CORE_DB_PATH = join(HOME, '.config', 'oh-my-customcode', 'eval-core.sqlite');
+
+/**
+ * Path of the eval-core database. Mirrors eval-core's default `sqlitePath`
+ * (packages/eval-core/src/types/config.ts: `~/.omcustom/eval.db`). eval-core has no
+ * environment override; its only override is the per-command `--db-path` CLI option,
+ * which serve has no counterpart for, so the default is the only path serve reads.
+ */
+export function resolveEvalCoreDbPath(home: string = HOME): string {
+	return join(home, '.omcustom', 'eval.db');
+}
+
+const EVAL_CORE_DB_PATH = resolveEvalCoreDbPath();
 
 // ---------------------------------------------------------------------------
 // Types
@@ -106,8 +117,9 @@ export async function saveEvaluation(
 }
 
 // ---------------------------------------------------------------------------
-// Session summaries — derived from ${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-<PPID> JSONL
-// files, or only OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
+// Session summaries — derived from <state dir>/.claude-task-outcomes-<PPID> JSONL files (state dir =
+// OMCUSTOM_STATE_DIR or the per-user omcustom-state-<uid> directory, #2048), or only
+// OMCUSTOM_TASK_OUTCOMES_FILE when set (#2021; see state-file.ts)
 // ---------------------------------------------------------------------------
 
 function readTaskOutcomesSync(): TaskOutcome[] {
@@ -163,7 +175,7 @@ function readEvalCoreSessionsSync(): TaskOutcome[] {
 export async function getSessionSummaries(): Promise<SessionSummary[]> {
 	// Primary: eval-core DB (persistent across sessions)
 	const dbOutcomes = readEvalCoreSessionsSync();
-	// Secondary: /tmp JSONL (live session data)
+	// Secondary: hook state-dir JSONL (live session data)
 	const tmpOutcomes = readTaskOutcomesSync();
 
 	// Merge, deduplicating by session_id + timestamp + agent_type

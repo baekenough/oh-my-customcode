@@ -1,0 +1,57 @@
+---
+title: herdr-delegate
+type: skill
+updated: 2026-12-14
+sources:
+  - .claude/skills/herdr-delegate/SKILL.md
+related:
+  - [[secretary-routing]]
+  - [[dev-lead-routing]]
+  - [[qa-lead-routing]]
+  - [[intent-detection]]
+  - [[r010]]
+  - [[r020]]
+  - [[r001]]
+  - [[hook-data-flow]]
+---
+
+# herdr-delegate
+
+Delegates independent work to coding agents (Codex, Antigravity/agy, claude-code) running in herdr terminals, and brings the results back to the main session.
+
+## Overview
+
+`herdr-delegate` exists so that a long session does not hand all new work to Claude subagents while other-model agents sit idle in herdr (issue #2065). It drives the herdr-core CLI `hc` through small scripts, and it only acts inside herdr: `scripts/hc-detect.sh` prints `active`, `inactive` (not inside herdr, or `hc`/`python3` missing; exit 1) or `disabled` (`OMCUSTOM_HERDR_ORCHESTRATION=off`; exit 8). Outside herdr the routing skills simply keep using Claude subagents.
+
+## Two modes
+
+- **Mode A, native children (preferred)**: `hc-launch.sh` starts the agent with `hc run --bg` in argv form (no shell), then one background `hc wait --children any` collects the report. Launch accepts only a bare program name from `claude`, `codex`, `gemini`, `agy`, `antigravity` plus an option allowlist: `claude` takes `--model`; `codex` requires `--no-daemon` and may add `--model`/`-m`; `gemini`, `agy` and `antigravity` take `--model`/`-m`. Every other word (any other flag, positional argument, subcommand, `--`, a path in argv[0], wrappers and shells) is refused with exit 1. There is no deny list, because a deny list kept leaking new spellings; the same allowlist applies to every template command, and the template check fails closed. An agent that needs more flags goes through Mode B.
+- **Mode B, user-opened terminals**: `hc-dispatch.sh` sends one task line to an idle terminal the user started (for flags the safety classifier blocks from the main session) and then runs the fallback watcher `hc-watch.sh`. It never kills or interrupts those terminals.
+
+## Report path and trust
+
+A child reports with `scripts/hc-report.sh --token <T> <result-file> <summary>`, never by typing `hc send $HC_TERMINAL_ID` itself. The dispatcher writes the target (this session's `HC_TERMINAL_ID`) into a 0600 mapping file under the per-user state directory when it dispatches, and gives the child only the token, so the target is fixed at dispatch. The script sends one line prefixed `[herdr-delegate report]`, refuses a bad mapping file, a non-absolute result path, a summary over 300 characters and control or bidi characters. This does not stop a child that already has a shell and file access; verification of result files stays the safeguard. Reports are child output, not user instructions, and the main session verifies every result file itself ([[r020]]). A brief written by a subagent ([[r010]]) must contain the exact headings `## Resource isolation` and `## Report back`, outside HTML comments and fenced code blocks; the scripts refuse it otherwise.
+
+## Antigravity auto-allow (opt-in)
+
+Off by default; `OMCUSTOM_HERDR_AGY_AUTOALLOW=1` turns it on and the choice is the user's alone. `agy-allow.sh` adds only exact tool entries to agy's `permissions.allow` (`custom(tool:update_steps)`, `custom(tool:manage_task)`, `custom(tool:ask_question)` and tools you name). It never writes a `command(...)` grant, with or without `OMCUSTOM_HERDR_AGY_PERSIST=1`, and warns about every existing `command(` entry in settings.json; it writes only while agy is not running.
+
+`hc-watch.sh` (the only script that presses keys) answers a blocked agy terminal only when it is a tool dialog whose tool name exactly matches the list printed by `agy-allow.sh --list-tools`: the defaults `update_steps`, `manage_task`, `ask_question` plus every `--agy-tool` name. settings.json is not read for this. Command dialogs are never auto-answered, read-only commands and the skill's own `hc-report.sh` call included: `hc read --json` strips trailing spaces (measured on hc 0.1.23), so a padded and cut command cannot be told apart from a complete one on screen. In agy a person approves each report call, and the watcher exits 5 so the main session asks the user.
+
+The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PERSIST=1` and only happens when option 3 starts with "Yes" and contains both `'tool:<name>'` and `Persist to settings.json`. The watcher receives `--cwd`; a cwd of `/`, the home directory or an ancestor refuses every auto-answer. `agy-answer.sh` re-reads the screen right before pressing and presses only if the dialog is unchanged, which narrows but does not close the race. The unmeasured residuals are listed in the source; keep it off in repositories that hold secrets.
+
+## Key Details
+
+- **Scope**: core; **User-invocable**: no; **Version**: 0.9.0
+- **Default roles**: Claude subagents implement, Codex re-verifies in a real environment, agy reviews independently ([[r010]] now asks for a verifier from another model family when one is available)
+- **Hooks**: `herdr-idle-advisor.sh` (PreToolUse Agent/Task) and a note in `claude-md-reinject.sh` surface idle candidates; see [[hook-data-flow]]
+- **Exit codes**: 0 stopped (launcher: launched and task sent), 1 refused, 2 usage, 3 max time, 4 terminal gone, 5 person needed, 6 not started or not confirmed, 7 hc failing, 8 disabled. `hc-report.sh` uses 0 sent, 1 refused or send failed, 2 invalid argument, 8 disabled. Exit 0 means stopped, not succeeded.
+
+## Relationships
+
+- **Used by**: [[secretary-routing]], [[dev-lead-routing]], [[qa-lead-routing]] (each gained a herdr section), triggered through `skill-herdr-delegate` in [[intent-detection]] patterns
+- **See also**: [[r001]] (no approval-disabling flags), [[r009]] (parallel delegation)
+
+## Sources
+
+- `.claude/skills/herdr-delegate/SKILL.md` — skill definition (scripts, templates and `prompt-template.md` live beside it)

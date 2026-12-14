@@ -37,13 +37,15 @@
  * 6. Multi-line turn reconstruction + isSidechain filtering (#1553)
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { execFileSync, spawn } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -71,9 +73,18 @@ interface Spawned {
 let spawned: Spawned[] = [];
 
 /**
+ * #2048: every hook run gets OMCUSTOM_STATE_DIR = this per-file sandbox (unless a test passes its
+ * own), so worker scripts and the worker error log never reach the real per-user state directory.
+ */
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-session-reflection-state-'));
+afterAll(() => {
+  rmSync(STATE_DIR, { recursive: true, force: true });
+});
+
+/**
  * The hook backgrounds a worker as
- * `${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-worker-${PPID}-$$.XXXXXX` (mktemp, so the random
- * suffix is unpredictable, #2021; under the state dir since #2040) and removes it as its last
+ * `${OMC_STATE_DIR}/.claude-reflection-worker-${PPID}-$$.XXXXXX` (mktemp, so the random
+ * suffix is unpredictable, #2021; under the state dir since #2040, #2048) and removes it as its last
  * action. From this process, the hook's PPID is process.pid and `$$` is the spawned child's pid. The
  * suffix cannot be derived, so the live worker scripts of one hook process are found by a prefix
  * scan of the state dir that spawn ran with (recorded per spawn, so an exported
@@ -118,13 +129,17 @@ function runScript(
   cwd?: string
 ): Promise<ScriptResult> {
   return new Promise((done) => {
-    const childEnv: Record<string, string | undefined> = { ...process.env, ...env };
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      OMCUSTOM_STATE_DIR: STATE_DIR,
+      ...env,
+    };
     const child = spawn('bash', [SCRIPT], {
       env: childEnv,
       cwd: cwd ?? tmpdir(),
     });
-    // Same default as the hook's ${OMCUSTOM_STATE_DIR:-/tmp} (an empty value counts as unset).
-    const stateDir = childEnv.OMCUSTOM_STATE_DIR || '/tmp';
+    // The hook uses a non-empty OMCUSTOM_STATE_DIR verbatim (#2048); runScript always sets one.
+    const stateDir = childEnv.OMCUSTOM_STATE_DIR || STATE_DIR;
     if (child.pid !== undefined) spawned.push({ pid: child.pid, stateDir });
     let stdout = '';
     let stderr = '';
@@ -261,7 +276,7 @@ afterEach(async () => {
   // Wait for the disowned background worker (its script file disappears when it is done)
   // before deleting tmpRoot; bounded at 2000ms.
   await waitForWorkers();
-  await rm(`/tmp/.claude-reflection-err-${process.pid}.log`, { force: true });
+  await rm(join(STATE_DIR, `.claude-reflection-err-${process.pid}.log`), { force: true });
   await rm(tmpRoot, { recursive: true, force: true });
 });
 
@@ -314,14 +329,14 @@ describe('session-reflection.sh — file existence', () => {
   });
 
   it('keeps the worker-script naming contract that waitForWorkers() relies on', async () => {
-    // waitForWorkers() scans each spawn's state dir (${OMCUSTOM_STATE_DIR:-/tmp}) for
+    // waitForWorkers() scans each spawn's state dir (OMCUSTOM_STATE_DIR) for
     // `.claude-reflection-worker-${process.pid}-${childPid}.`. If the hook renames, moves or stops
     // removing that file, the wait silently becomes a no-op. The name must come from mktemp
     // (O_EXCL, 0600), never a predictable fixed name (#2021), and the file is used only after
     // state_ok accepts it (#2040).
     const src = await Bun.file(SCRIPT).text();
     expect(src).toContain(
-      `WORKER_SCRIPT=$(mktemp "\${OMCUSTOM_STATE_DIR:-/tmp}/.claude-reflection-worker-\${PPID}-$$.XXXXXX" 2>/dev/null)`
+      `WORKER_SCRIPT=$(mktemp "\${OMC_STATE_DIR}/.claude-reflection-worker-\${PPID}-$$.XXXXXX" 2>/dev/null)`
     );
     expect(src).toContain('if ! state_ok "$WORKER_SCRIPT"; then rm -f "$WORKER_SCRIPT"');
     expect(src).toContain('rm -f "$WORKER_SCRIPT"');
@@ -444,7 +459,10 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       expect(log).toContain('**R008 violations**: 0');
       await waitForWorkers();
       expect(spawned.every((s) => workerScripts(s).length === 0)).toBe(true);
-      const diagnostic = await readFile(`/tmp/.claude-reflection-err-${process.pid}.log`, 'utf-8');
+      const diagnostic = await readFile(
+        join(STATE_DIR, `.claude-reflection-err-${process.pid}.log`),
+        'utf-8'
+      );
       expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
       expect(diagnostic).toContain('[session-reflection] Analysis complete:');
     } finally {
@@ -472,7 +490,10 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     expect(log).toContain('**R008 violations**: 0');
     await waitForWorkers();
     expect(spawned.every((s) => workerScripts(s).length === 0)).toBe(true);
-    const diagnostic = await readFile(`/tmp/.claude-reflection-err-${process.pid}.log`, 'utf-8');
+    const diagnostic = await readFile(
+      join(STATE_DIR, `.claude-reflection-err-${process.pid}.log`),
+      'utf-8'
+    );
     expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
     expect(diagnostic).toContain('[session-reflection] Analysis complete:');
   }, 15000);

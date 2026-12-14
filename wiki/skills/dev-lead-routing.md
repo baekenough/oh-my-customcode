@@ -1,7 +1,7 @@
 ---
 title: Dev Lead Routing
 type: skill
-updated: 2026-12-02
+updated: 2026-12-14
 sources:
   - .claude/skills/dev-lead-routing/SKILL.md
 related:
@@ -30,6 +30,10 @@ Step 1 evaluates Agent Teams eligibility ([[R018]]), Step 2 selects the expert a
 
 The table now splits diagram requests (v2.0.32, #1989, #1990): `architecture`, `adr`, `openapi`, `swagger`, `mermaid`, `plantuml` go to [[arch-documenter]]; `diagram` goes to `general-purpose` with [[skills/archify-integration]]; `stack diagram` and `logo diagram` go to `general-purpose` with [[skills/stack-diagram-integration]]. The most specific row wins (stack/logo over diagram, diagram over architecture, so "architecture diagram" takes the diagram row), and Mermaid/PlantUML requests, or requests with no named format that target a repository Markdown document rendering Mermaid, stay with arch-documenter. Both wrappers are `scope: package`, which `init`/`update` do not install, so a row applies only when `.claude/skills/<skill>/SKILL.md` exists in the project; otherwise the request falls back to arch-documenter (Mermaid/PlantUML), and for stack diagrams to archify first when that one is installed.
 
+## herdr Delegation
+
+New section (2026-12-14, #2065): at session start and at every delegation point the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: Claude experts implement, Codex re-verifies in a real environment, agy reviews independently. Implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: the expert agents still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
+
 ## Key Details
 
 - **Scope**: core
@@ -40,10 +44,11 @@ The table now splits diagram requests (v2.0.32, #1989, #1990): `architecture`, `
 
 - **Used by agents**: orchestrator
 - **Related skills**: [[secretary-routing]], [[de-lead-routing]], [[qa-lead-routing]], [[intent-detection]]
-- **See also**: [[R010]], [[R015]], [[R019]]
+- **See also**: [[R010]], [[R015]], [[R019]], [[herdr-delegate]]
 
 ## Sources
 
 - `.claude/skills/dev-lead-routing/SKILL.md` — skill definition
 - Content-drift resync 2026-08-15 (v1.1.47, #1582): documented the Step 1/Step 2 routing order and the tightened Agent Teams availability check — env var **AND** `TeamCreate` present (previously "env var or TeamCreate/SendMessage present"), plus the newly added explicit fallback that a **No** Detection skips Step 1 and routes via the Agent tool under [[R009]]/[[R010]].
 - Content-drift resync 2026-12-02 (v2.0.32): added the Diagram Routing section for the archify and stack-diagram wrappers, replacing the old `diagram` keyword under arch-documenter.
+- Content-drift resync 2026-12-14 (#2065): added the herdr Delegation section (idle-agent check via `herdr-delegate`, default roles, R010/R009 unchanged).

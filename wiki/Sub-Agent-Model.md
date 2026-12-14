@@ -1,6 +1,6 @@
 # Sub-Agent Model
 
-Each sub-agent declares a model preference for its task type. Model specification is 3-tier — see [[wiki/rules/r006]] "3-tier model specification": Tier-1 native alias (`sonnet`/`opus`/`haiku`/`opusplan`, valid in both frontmatter and the Agent-tool `model` param), Tier-2 full model ID (frontmatter only, recommended), Tier-3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` — exactly these 4). Across 50 agents, **frontmatter** declares 42 `claude-sonnet-5-5` and five `claude-opus-5-5` full IDs (Tier 2), plus three `haiku` aliases (Tier 1). These are configured preferences, not measured runtime model selection.
+Each sub-agent declares a model preference for its task type. Model specification is 3-tier — see [[wiki/rules/r006]] "3-tier model specification": Tier-1 native alias (`sonnet`/`opus`/`haiku`/`opusplan`, valid in both frontmatter and the Agent-tool `model` param), Tier-2 full model ID (frontmatter only, recommended), Tier-3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` — exactly these 4). Across 49 agents, **frontmatter** declares 41 `claude-sonnet-5-5` and five `claude-opus-5-5` full IDs (Tier 2), plus three `haiku` aliases (Tier 1). These are configured preferences, not measured runtime model selection.
 
 | Model (frontmatter, Tier 1 or Tier 2) | Usage | Examples |
 |------------------------------|-------|---------|

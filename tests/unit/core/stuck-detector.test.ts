@@ -15,6 +15,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const STUCK_DETECTOR_SCRIPT = resolve(SCRIPTS_DIR, 'stuck-detector.sh');
@@ -34,25 +35,23 @@ interface ScriptResult {
  * The default PPID path is exercised separately, never used by other fixtures.
  */
 function hookEnvironment(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const childEnv: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(childEnv)) {
-    if (
-      key.startsWith('GIT_') ||
-      key.startsWith('BASH_FUNC_') ||
-      [
-        'BASH_ENV',
-        'ENV',
-        'LD_PRELOAD',
-        'DYLD_INSERT_LIBRARIES',
-        'OMCUSTOM_STUCK_HISTORY_FILE',
-        'CLAUDE_STUCK_THRESHOLD',
-      ].includes(key)
-    ) {
-      delete childEnv[key];
-    }
-  }
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  const childEnv = envWithoutGit({
+    alsoDrop: [
+      'BASH_ENV',
+      'ENV',
+      'LD_PRELOAD',
+      'DYLD_INSERT_LIBRARIES',
+      'OMCUSTOM_STUCK_HISTORY_FILE',
+      'CLAUDE_STUCK_THRESHOLD',
+    ],
+    dropPrefixes: ['BASH_FUNC_'],
+  });
   return {
     ...childEnv,
+    // #2048: the default history and the perf log live in this sandbox, never in the real
+    // per-user state directory.
+    OMCUSTOM_STATE_DIR: join(testRuntime, 'state'),
     ...overrides,
     HOME: join(testRuntime, 'home'),
     TMPDIR: join(testRuntime, 'tmp'),
@@ -157,7 +156,7 @@ function historyFilePath(): string {
 }
 
 function defaultHistoryFilePath(): string {
-  return `/tmp/.claude-tool-history-${process.pid}`;
+  return join(testRuntime, 'state', `.claude-tool-history-${process.pid}`);
 }
 
 function cleanHistory(): void {
@@ -171,14 +170,13 @@ function cleanHistory(): void {
 describe('stuck-detector.sh', () => {
   beforeEach(() => {
     testRuntime = mkdtempSync(join(tmpdir(), 'omcc-stuck-test-'));
-    for (const name of ['home', 'tmp', 'cache']) mkdirSync(join(testRuntime, name));
+    for (const name of ['home', 'tmp', 'cache', 'state']) mkdirSync(join(testRuntime, name));
     cleanHistory();
   });
 
   afterEach(() => {
     cleanHistory();
     // runScript resolves on child close, after the hook's final performance write.
-    rmSync(`/tmp/.claude-hook-perf-${process.pid}.log`, { force: true });
     rmSync(testRuntime, { recursive: true, force: true });
   });
 
@@ -313,7 +311,7 @@ describe('stuck-detector.sh', () => {
     /** Entries next to the history file other than the fixture subdirectories. */
     const strayEntries = (): string[] =>
       readdirSync(testRuntime).filter(
-        (name) => !['home', 'tmp', 'cache', 'history.jsonl'].includes(name)
+        (name) => !['home', 'tmp', 'cache', 'state', 'history.jsonl'].includes(name)
       );
 
     it('trims to the last 100 entries and leaves no temp file', async () => {

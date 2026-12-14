@@ -14,8 +14,9 @@ export function runMigrations(dbPath: string): void {
   db.close();
 }
 
+/** Applies the schema to an open connection (used by collect's in-memory dry run). */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: complexity 22 measured by biome 2.3.12; sequential per-table DDL/migration guards, splitting it is a behaviour-bearing refactor outside this lint-wiring change
-function runMigrationsOnDb(db: InstanceType<typeof Database>): void {
+export function runMigrationsOnDb(db: InstanceType<typeof Database>): void {
   db.run('PRAGMA journal_mode = WAL');
   db.run('PRAGMA foreign_keys = ON');
   db.run('PRAGMA busy_timeout = 5000');

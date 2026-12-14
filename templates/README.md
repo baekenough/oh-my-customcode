@@ -47,12 +47,12 @@ templates/
 ├── CLAUDE.md                        # 에이전트 시스템 진입점
 ├── manifest.json                    # 배포 컴포넌트 카운트 및 메타데이터
 ├── .claude/
-│   ├── agents/                      # 에이전트 정의 파일 (*.md, 50개)
+│   ├── agents/                      # 에이전트 정의 파일 (*.md, 49개)
 │   ├── skills/                      # 스킬 모듈 (각 디렉토리에 SKILL.md, 115개)
 │   ├── rules/                       # 전역 규칙 (R000–R023, 23개)
 │   ├── hooks/
 │   │   ├── hooks.json               # 훅 이벤트 설정 (PreToolUse/PostToolUse 등)
-│   │   └── scripts/                 # 훅 셸 스크립트 (44개)
+│   │   └── scripts/                 # 훅 셸 스크립트 (46개)
 │   └── contexts/                    # 컨텍스트 설정 파일 (ecomode 등)
 └── guides/                          # 레퍼런스 문서 디렉토리 (56개)
 ```
@@ -64,7 +64,7 @@ templates/
 아래 카운트는 `templates/manifest.json`과 동기화됩니다.
 CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합니다.
 
-### Agents (50)
+### Agents (49)
 
 `.claude/agents/*.md` — 에이전트 정의 파일.
 
@@ -84,7 +84,6 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 | QA Team | 3 |
 | Manager | 6 |
 | System | 4 |
-| Agora | 1 |
 
 ### Skills (115)
 
@@ -115,7 +114,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 
 각 디렉토리는 단일 토픽에 대한 best practices, 튜토리얼, 또는 설계 가이드를 담습니다. 에이전트가 작업 중 참조합니다 (R006 관심사 분리).
 
-### Hooks (44)
+### Hooks (46)
 
 `.claude/hooks/scripts/*.sh` — 라이프사이클 훅 스크립트.
 
@@ -131,6 +130,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 | `stuck-detector.sh` | 에이전트 무한루프 감지 |
 | `context-budget-advisor.sh` | 컨텍스트 예산 경고 |
 | `cost-cap-advisor.sh` | 비용 한도 초과 경고 |
+| `herdr-idle-advisor.sh` | herdr 안에서 Agent/Task 스폰 전에 유휴 Codex/agy/claude-code 터미널을 알리는 어드바이저리 (`OMCUSTOM_HERDR_ORCHESTRATION=off`로 끔) |
 
 ---
 

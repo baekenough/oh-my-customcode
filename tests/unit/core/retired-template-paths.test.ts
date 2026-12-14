@@ -20,12 +20,13 @@ import {
   RETIRED_TEMPLATE_PATHS_FILE,
   RETIRED_TEMPLATE_PATHS_SCHEMA_VERSION,
 } from '../../../src/core/retired-template-paths.js';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const repoRoot = join(import.meta.dir, '..', '..', '..');
 const committedPath = join(repoRoot, 'templates', RETIRED_TEMPLATE_PATHS_FILE);
 
 function gitEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return envWithoutGit();
 }
 
 /** True only when this checkout has full history; shallow clones and missing git skip. */

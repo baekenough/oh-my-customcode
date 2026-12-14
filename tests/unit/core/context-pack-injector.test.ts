@@ -23,6 +23,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const SOURCE_SCRIPT = resolve(
   import.meta.dir,
@@ -45,14 +46,9 @@ afterAll(() => {
   }
 });
 
+// GIT_* stripping is the shared helper tests/helpers/git-env.ts; the two names are dropped as well.
 function baseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || key.startsWith('GIT_')) continue;
-    if (key === 'OMCUSTOM_CONTEXT_PACKS' || key === 'CLAUDE_PROJECT_DIR') continue;
-    env[key] = value;
-  }
-  return env;
+  return defined(envWithoutGit({ alsoDrop: ['OMCUSTOM_CONTEXT_PACKS', 'CLAUDE_PROJECT_DIR'] }));
 }
 
 interface Sandbox {

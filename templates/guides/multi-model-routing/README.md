@@ -118,7 +118,7 @@ When a task fails at a lower model tier, escalate. Escalation is executed by re-
 haiku → sonnet → opus
 ```
 
-There is no agent-frontmatter switch for escalation: `model-escalation-advisor.sh` reads no frontmatter, its thresholds are hard-coded constants in the script, and it exits early unless the session outcome ledger file (`/tmp/.claude-task-outcomes-${PPID}`) exists, then evaluates the escalation advisory only for haiku and sonnet spawns. That escalation advisory is currently unreachable because the outcome recorder never writes failures (it records success only). The separate de-escalation advisory is opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`. See the `model-escalation` skill.
+There is no agent-frontmatter switch for escalation: `model-escalation-advisor.sh` reads no frontmatter, its thresholds are hard-coded constants in the script, and it exits early unless the session outcome ledger file (`.claude-task-outcomes-${PPID}` in the per-user state directory; see the `hook-data-flow` guide) exists, then evaluates the escalation advisory only for haiku and sonnet spawns. That escalation advisory is currently unreachable because the outcome recorder never writes failures (it records success only). The separate de-escalation advisory is opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`. See the `model-escalation` skill.
 
 ## Fast Mode Interaction
 

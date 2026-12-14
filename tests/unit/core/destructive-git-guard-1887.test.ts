@@ -4,10 +4,11 @@
  * Safety: the guard and the frozen oracle only ever receive command STRINGS (the guard through the
  * hook's stdin JSON, the oracle as lines of a text file). No git command is executed.
  *
- * State: the guard hardcodes /tmp/.claude-destructive-git-guard-$PPID and the threshold marker dir
- * /tmp/.claude-destructive-git-threshold-$PPID. $PPID is this bun process, so a file-level
- * beforeEach/afterEach removes exactly those two paths for process.pid around EVERY test in this
- * file (per-test reset; never a glob over other sessions' files), and afterAll removes them once more.
+ * State: the guard keeps <state dir>/.claude-destructive-git-guard-$PPID and the threshold marker
+ * dir <state dir>/.claude-destructive-git-threshold-$PPID. Every guard run here gets
+ * OMCUSTOM_STATE_DIR = STATE_DIR, a sandbox inside WORK_DIR (#2048), so the real per-user state
+ * directory is never touched. $PPID is this bun process, so a file-level beforeEach/afterEach
+ * removes exactly those two paths around EVERY test in this file, and afterAll removes them once more.
  *
  * Test seam: DESTRUCTIVE_GIT_GUARD_UNDER_TEST points the suite at a scratch mutant copy of the
  * script (mutation proof); it is unset in normal runs.
@@ -24,12 +25,14 @@ const SOURCE_SCRIPT = join(REPO_ROOT, '.claude/hooks/scripts/destructive-git-gua
 const MIRROR_SCRIPT = join(REPO_ROOT, 'templates/.claude/hooks/scripts/destructive-git-guard.sh');
 const GUARD = process.env.DESTRUCTIVE_GIT_GUARD_UNDER_TEST ?? SOURCE_SCRIPT;
 
-const STATE_PATHS = [
-  `/tmp/.claude-destructive-git-guard-${process.pid}`,
-  `/tmp/.claude-destructive-git-threshold-${process.pid}`,
-];
-
 const WORK_DIR = mkdtempSync(join(tmpdir(), 'omcc-dgg-1887-'));
+const STATE_DIR = join(WORK_DIR, 'state');
+mkdirSync(STATE_DIR, { mode: 0o700 });
+
+const STATE_PATHS = [
+  `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`,
+  `${STATE_DIR}/.claude-destructive-git-threshold-${process.pid}`,
+];
 
 function removeOwnState(): void {
   for (const path of STATE_PATHS) {
@@ -72,7 +75,7 @@ function runGuard(command: string, ignoreSigpipe = false): Promise<GuardResult> 
       ? ['sh', ['-c', 'trap "" PIPE; exec bash "$0"', GUARD]]
       : ['bash', [GUARD]];
     const child = spawn(file as string, args as string[], {
-      env: { ...process.env, HOME: WORK_DIR },
+      env: { ...process.env, HOME: WORK_DIR, OMCUSTOM_STATE_DIR: STATE_DIR },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -689,7 +692,7 @@ describe('7. hostile environment: ulimit -f 0 keeps the guard fail-open and sile
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return new Promise((resolvePromise) => {
       const child = spawn('sh', ['-c', `${prelude}; exec "$1" "$0"`, GUARD, HOSTILE_BASH], {
-        env: { ...process.env, HOME: WORK_DIR },
+        env: { ...process.env, HOME: WORK_DIR, OMCUSTOM_STATE_DIR: STATE_DIR },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stdout = '';

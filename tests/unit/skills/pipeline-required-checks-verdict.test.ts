@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 checks for the canonical required-checks-verdict block in auto-dev.yaml (#2033).
@@ -87,20 +88,7 @@ function commandExists(bin: string): boolean {
 
 function childEnv(extra: Record<string, string>): Record<string, string> {
   // Strip every inherited GIT_* (hooks export GIT_INDEX_FILE etc.) and shell startup hooks.
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      value === undefined ||
-      key.startsWith('GIT_') ||
-      key === 'BASH_ENV' ||
-      key === 'ENV' ||
-      key === 'SHELLOPTS' ||
-      key === 'BASHOPTS'
-    ) {
-      continue;
-    }
-    env[key] = value;
-  }
+  const env = defined(envWithoutGit({ alsoDrop: ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'] }));
   return { ...env, ...extra };
 }
 

@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../db/client.js';
 import { runMigrations } from '../db/migrate.js';
-import { agentInvocations, sessions, turns } from '../db/schema.js';
+import { agentInvocations, sessions } from '../db/schema.js';
 import { getDefaultConfig } from '../types/config.js';
 
 interface ShowCliOptions {
@@ -29,15 +29,11 @@ export const showCommand = new Command('show')
     );
 
     if (!session) {
-      console.error(`Session not found: ${sessionIdArg}`);
+      console.error(
+        `Session not found: ${sessionIdArg}. Sessions come from the hook outcome ledger: the Stop hook runs \`eval-core collect --ppid <PID>\`.`
+      );
       process.exit(1);
     }
-
-    const sessionTurns = db
-      .select()
-      .from(turns)
-      .where(eq(turns.sessionId, session.sessionId))
-      .all();
 
     const sessionInvocations = db
       .select()
@@ -47,7 +43,6 @@ export const showCommand = new Command('show')
 
     const detail = {
       session,
-      turns: sessionTurns,
       invocations: sessionInvocations,
     };
 
@@ -73,20 +68,10 @@ export const showCommand = new Command('show')
     );
     console.log('');
 
-    console.log(`Turns (${sessionTurns.length})`);
-    console.log('-'.repeat(60));
-    for (const t of sessionTurns) {
-      const ts = t.timestamp.replace('T', ' ').slice(0, 19);
-      const input = (t.inputPreview ?? '').slice(0, 60).replace(/\n/g, ' ');
-      const output = (t.outputPreview ?? '').slice(0, 60).replace(/\n/g, ' ');
-      console.log(`  [${ts}] ${t.turnId.slice(0, 8)}`);
-      if (input) console.log(`    Input:  ${input}`);
-      if (output) console.log(`    Output: ${output}`);
-    }
-
-    if (sessionInvocations.length > 0) {
-      console.log('');
-      console.log(`Agent Invocations (${sessionInvocations.length})`);
+    console.log(`Agent Invocations (${sessionInvocations.length})`);
+    if (sessionInvocations.length === 0) {
+      console.log('  (none recorded in the hook outcome ledger)');
+    } else {
       console.log('-'.repeat(60));
       for (const inv of sessionInvocations) {
         const ts = inv.timestamp.replace('T', ' ').slice(0, 19);

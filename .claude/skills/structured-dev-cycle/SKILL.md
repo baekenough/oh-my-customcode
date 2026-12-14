@@ -45,14 +45,15 @@ Model selection is advisory — the orchestrator may override based on task comp
 Stage state is tracked via a marker file for hook enforcement:
 
 ```bash
-# Set stage (used by orchestrator or skill)
-echo "plan" > /tmp/.claude-dev-stage-$PPID
+# Set stage (used by orchestrator or skill). If the helper fails, the marker is not written
+# and the caller reports it.
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "plan" > "$d/.claude-dev-stage-$PPID"
 
 # Valid stage values (all block Write/Edit except 'implement'):
 # plan, verify-plan, implement, verify-impl, compound, done
 
 # Clear stage (disable blocking)
-rm -f /tmp/.claude-dev-stage-$PPID
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && rm -f "$d/.claude-dev-stage-$PPID"
 ```
 
 A PreToolUse hook in `.claude/hooks/hooks.json` checks this marker and blocks Write/Edit tools during non-implementation stages.
@@ -140,7 +141,7 @@ Stage 1 (Plan) maps to Claude Code's `EnterPlanMode`. When the structured cycle 
 Stage 2 (Verify Plan) and Stage 4 (Verify Implementation) can invoke the `multi-model-verification` skill for comprehensive review.
 
 ### With PreToolUse Hooks
-The stage marker file (`/tmp/.claude-dev-stage-$PPID`) is read by a PreToolUse hook that enforces tool restrictions. This provides a safety net beyond instruction-based compliance.
+The stage marker file (`<state dir>/.claude-dev-stage-$PPID`, where `<state dir>` is the path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`) is read by a PreToolUse hook that enforces tool restrictions. This provides a safety net beyond instruction-based compliance.
 
 ### With Agent Teams
 For complex tasks, Agent Teams is **preferred** when available (R018):
@@ -164,20 +165,20 @@ When Agent Teams is enabled AND task involves 3+ agents or review→fix cycles, 
 ## Stage Transition Commands
 
 ```bash
-# Orchestrator manages transitions:
-echo "plan" > /tmp/.claude-dev-stage-$PPID           # Enter planning
-echo "verify-plan" > /tmp/.claude-dev-stage-$PPID    # Enter plan verification
-echo "implement" > /tmp/.claude-dev-stage-$PPID      # Enter implementation
-echo "verify-impl" > /tmp/.claude-dev-stage-$PPID    # Enter impl verification
-echo "compound" > /tmp/.claude-dev-stage-$PPID       # Enter compound testing
-echo "done" > /tmp/.claude-dev-stage-$PPID           # Mark done
-rm -f /tmp/.claude-dev-stage-$PPID                   # Clear (disable blocking)
+# Orchestrator manages transitions (if the helper fails, nothing is written and the caller reports it):
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "plan" > "$d/.claude-dev-stage-$PPID"   # Enter planning
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "verify-plan" > "$d/.claude-dev-stage-$PPID"   # Enter plan verification
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "implement" > "$d/.claude-dev-stage-$PPID"   # Enter implementation
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "verify-impl" > "$d/.claude-dev-stage-$PPID"   # Enter impl verification
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "compound" > "$d/.claude-dev-stage-$PPID"   # Enter compound testing
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "done" > "$d/.claude-dev-stage-$PPID"   # Mark done
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && rm -f "$d/.claude-dev-stage-$PPID"   # Clear (disable blocking)
 ```
 
 ## Limitations
 
-- **Session scoping**: The marker path is scoped by parent PID (`/tmp/.claude-dev-stage-$PPID`), so concurrent Claude Code sessions use distinct markers and do not conflict. The reader hooks (`stage-blocker.sh`, `task-state-precompact.sh`) and the writer commands above all resolve `$PPID` to the same Claude Code process, keeping the gate consistent.
-- **World-writable path**: The `/tmp/` directory is accessible to all users. The `-$PPID` suffix isolates per-session state but does not restrict filesystem permissions; avoid storing sensitive data in the marker file.
+- **Session scoping**: The marker path is scoped by parent PID (`<state dir>/.claude-dev-stage-$PPID`), so concurrent Claude Code sessions use distinct markers and do not conflict. The reader hooks (`stage-blocker.sh`, `task-state-precompact.sh`) and the writer commands above all resolve `$PPID` to the same Claude Code process, keeping the gate consistent.
+- **Per-user state directory**: The marker lives in the user-private state directory printed by the helper, not in a shared directory. If the helper fails, the marker is not written (no fallback to a shared path) and the caller reports it; avoid storing sensitive data in the marker file.
 
 ## Permission Mode
 

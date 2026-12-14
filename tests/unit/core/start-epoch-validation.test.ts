@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -14,11 +14,13 @@ const RECORDER = join(SCRIPTS_DIR, 'task-outcome-recorder.sh');
 const STALL = join(SCRIPTS_DIR, 'stall-detection-advisor.sh');
 
 // Both scripts key their state by $PPID. runHookScript spawns bash directly from this bun
-// process, so $PPID is process.pid. Only these named paths are removed.
-const START_FILE = `/tmp/.claude-agent-starts-${process.pid}`;
-const OUTCOME_FILE = `/tmp/.claude-task-outcomes-${process.pid}`;
-const DURATION_FILE = `/tmp/.claude-agent-durations-${process.pid}`;
-const TASK_COUNT_FILE = `/tmp/.claude-task-count-${process.pid}`;
+// process, so $PPID is process.pid. #2048: every run gets OMCUSTOM_STATE_DIR = STATE_DIR, a
+// per-file sandbox, so the real per-user state directory is never touched.
+const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-start-epoch-state-'));
+const START_FILE = `${STATE_DIR}/.claude-agent-starts-${process.pid}`;
+const OUTCOME_FILE = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
+const DURATION_FILE = `${STATE_DIR}/.claude-agent-durations-${process.pid}`;
+const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
 const STATE_FILES = [START_FILE, OUTCOME_FILE, DURATION_FILE, TASK_COUNT_FILE];
 
 const INVALID_VALUES = ['', '0', 'null', 'abc', '1792939922.5', '09', '-5'];
@@ -41,6 +43,10 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+afterAll(() => {
+  rmSync(STATE_DIR, { recursive: true, force: true });
+});
+
 interface ScriptResult {
   stdout: string;
   stderr: string;
@@ -50,7 +56,7 @@ interface ScriptResult {
 function run(script: string, stdin: string): Promise<ScriptResult> {
   return new Promise((resolve_) => {
     const child = spawn('bash', [script], {
-      env: { ...process.env, HOME: home },
+      env: { ...process.env, HOME: home, OMCUSTOM_STATE_DIR: STATE_DIR },
       cwd: tmpdir(),
     });
     let stdout = '';

@@ -35,6 +35,7 @@
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Scanner
@@ -702,9 +703,7 @@ const TEST_FILE_PATTERNS: RegExp[] = [
 
 function listTrackedTestFiles(): string[] {
   // A parent's absolute index can select a different corpus despite cwd.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-  );
+  const env = envWithoutGit();
   // Use Bun.spawnSync, not child_process, so module mocks cannot affect the scan
   const result = Bun.spawnSync(['git', 'ls-files', '--', 'tests', 'packages'], {
     cwd: REPO_ROOT,

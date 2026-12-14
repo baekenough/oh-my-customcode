@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const sourcePath = resolve(
   import.meta.dir,
@@ -33,24 +34,19 @@ const activeChildren = new Set<number>();
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'omcustom-cost-cap-')));
   // The real hook runs with OMCUSTOM_STATE_DIR=root (#2021). Both state paths are defined once,
-  // with the default /tmp names, so pointing the env at root relocates every state file.
+  // under the resolved state directory (#2048), so pointing the env at root relocates every state
+  // file.
   script = sourcePath;
   costFile = join(root, `.claude-cost-${process.pid}`);
   stateFile = join(root, `.claude-cost-advisory-${process.pid}`);
   const names = source.match(/\.claude-cost(?:-advisory)?-\$\{PPID\}/g) ?? [];
   expect(names.map((name) => name.includes('-advisory-'))).toEqual([false, true]);
-  const roots = source.match(
-    /"\$\{OMCUSTOM_STATE_DIR:-\/tmp\}\/\.claude-cost(?:-advisory)?-\$\{PPID\}"/g
-  );
+  const roots = source.match(/"\$\{OMC_STATE_DIR\}\/\.claude-cost(?:-advisory)?-\$\{PPID\}"/g);
   expect(roots).toHaveLength(2);
   mkdirSync(join(root, 'home'));
   mkdirSync(join(root, 'tmp'));
   mkdirSync(join(root, 'bin'));
-  env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !entry[0].startsWith('GIT_')
-    )
-  );
+  env = defined(envWithoutGit());
   delete env.CLAUDE_COST_CAP;
   delete env.BASH_ENV;
   env.HOME = join(root, 'home');

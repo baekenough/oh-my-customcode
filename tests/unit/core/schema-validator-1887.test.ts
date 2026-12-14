@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 /**
  * #1887 A1 — schema-validator.sh must keep its dangerous-Bash-pattern warnings when the match is
@@ -115,12 +116,8 @@ function runHook(
   command: string,
   prelude?: string
 ): { status: number | null; stdout: string; stderr: string } {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith('GIT_') && key !== 'CLAUDE_PROJECT_DIR') {
-      env[key] = value;
-    }
-  }
+  // GIT_* stripping is the shared helper tests/helpers/git-env.ts.
+  const env = defined(envWithoutGit({ alsoDrop: ['CLAUDE_PROJECT_DIR'] }));
   // schema-validator.sh:29-30 resolves ROOT from CLAUDE_PROJECT_DIR (else its own location three
   // levels up) and exits silently at :33-35 when $ROOT/.claude/schemas/tool-inputs.json is absent.
   env.CLAUDE_PROJECT_DIR = root;

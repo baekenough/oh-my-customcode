@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 deterministic checks for #1831 F9/F10: gh bodies travel through files,
@@ -43,12 +44,7 @@ function readText(rel: string): string {
 
 function run(cmd: string[], env: Record<string, string> = {}, cwd = REPO_ROOT) {
   // Strip every inherited GIT_* (pre-commit hooks export GIT_INDEX_FILE etc.).
-  const inherited: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_') && value !== undefined) {
-      inherited[key] = value;
-    }
-  }
+  const inherited = defined(envWithoutGit());
   const proc = Bun.spawnSync(cmd, { cwd, env: { ...inherited, ...env } });
   return {
     code: proc.exitCode,

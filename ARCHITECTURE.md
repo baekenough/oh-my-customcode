@@ -4,7 +4,7 @@
 
 ## 1. System Overview
 
-oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 50 pre-built subagents, 115 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
+oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 49 pre-built subagents, 115 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
 
 The harness operates on three engineering pillars — **Context Engineering** (what goes into the prompt), **Architectural Constraints** (rules that shape agent behavior), and **Entropy Management** (hooks, verification, and observability that keep the system coherent at scale).
 
@@ -72,7 +72,7 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 | R022 | SHOULD | Wiki Sync | Wiki pages auto-update on agent/skill/rule/guide changes |
 | R023 | SHOULD | Verification Ladder | Verification cost ladder: deterministic first, human last (shift-left) |
 
-### 3.2 Agent Taxonomy (50 agents)
+### 3.2 Agent Taxonomy (49 agents)
 
 | Category | Count | Agents |
 |----------|-------|--------|
@@ -84,12 +84,11 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 | Database | 4 | db-supabase-expert, db-postgres-expert, db-redis-expert, db-alembic-expert |
 | Security | 1 | sec-codeql-expert |
 | Architecture | 2 | arch-documenter, arch-speckit-agent |
-| Agora | 1 | agora-runner |
 | Infrastructure | 2 | infra-docker-expert, infra-aws-expert |
 | QA | 3 | qa-planner, qa-writer, qa-engineer |
 | Manager | 6 | mgr-creator, mgr-updater, mgr-supplier, mgr-gitnerd, mgr-sauron, mgr-claude-code-bible |
 | System | 4 | sys-memory-keeper, sys-naggy, wiki-curator, tracker-checkpoint |
-| **Total** | **50** | |
+| **Total** | **49** | |
 
 Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specifying model, tools, skills, memory scope, and optional features (soul identity, isolation mode).
 
@@ -116,19 +115,13 @@ go-best-practices, go-backend-best-practices, python-best-practices, rust-best-p
 
 analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, deep-plan, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, professor-triage, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, post-release-followup, token-efficiency-audit
 
-**System / internal skills (26)**
+**System / internal skills (27)**
 
-intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout
+intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate
 
 **Design & product skills (6)**
 
 design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
-
-**Consensus skill (1)**
-
-| Skill | Description |
-|-------|-------------|
-| agora | Anonymous multi-round consensus review — reviews design/decision topics across independent vendor CLIs (2 by default, a third with `AGORA_AGY_ENABLE=1`) under sealed A/B/C labels, judged each round by a judge that rotates per round only when agy is enabled with `AGORA_AGY_ENABLE=1`. Anonymity is not guaranteed deterministic; the limitation is documented in the skill body. `agora-runner` (Agora, 3.2) executes a single round on delegation and returns only the verdict summary. |
 
 ### 3.4 Guide Library (56 topics)
 
@@ -154,20 +147,20 @@ The table lists selected guides by category; `guides/` holds 56 directories (mea
 
 The hook system provides cross-cutting concerns across all agent operations. Hooks are advisory-first by design (R021): most PostToolUse/PreToolUse hooks warn or record state but never block; a small set (stage-blocker, rule-deletion-guard) hard-blocks via `exit 2`. The dev-server tmux hook is advisory only (always exit 0).
 
-**Source → build artifact**: `.claude/hooks/hooks.json` is a **source file** — Claude Code does not load it directly. The actual load path is the `hooks` block inside `.claude/settings.json` (+ `.claude/settings.local.json`, + `templates/` mirrors), compiled from `hooks.json` by `src/core/hooks-settings.ts` and merged in during `omcustom init` via `installer.ts`. Editing `hooks.json` alone does not change runtime behavior until the settings files are regenerated — this source/build split was discovered and fixed in v1.1.53 after `hooks.json` had silently gone unloaded for prior releases. Measured (verify-template-sync output): 44 hook scripts, 60 hook matchers.
+**Source → build artifact**: `.claude/hooks/hooks.json` is a **source file** — Claude Code does not load it directly. The actual load path is the `hooks` block inside `.claude/settings.json` (+ `.claude/settings.local.json`, + `templates/` mirrors), compiled from `hooks.json` by `src/core/hooks-settings.ts` and merged in during `omcustom init` via `installer.ts`. Editing `hooks.json` alone does not change runtime behavior until the settings files are regenerated — this source/build split was discovered and fixed in v1.1.53 after `hooks.json` had silently gone unloaded for prior releases. Measured (verify-template-sync output): 46 hook scripts, 60 hook matchers.
 
 **Anchored command form and sync**: Hook commands use `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` because hooks run in the session cwd (measured with a `claude -p` probe on CC 2.1.288), so a cwd-relative path breaks when the cwd is not the project root. Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and `:-.` keeps the old behavior if it is unset. Flow: `.claude/hooks/hooks.json` (source of truth) → generated `.claude/settings.json` (+ `templates/`) via `bun run sync:hooks` (`scripts/sync-hooks-settings.ts`, logic in `src/core/hooks-settings-sync.ts`); `bun run build` ends with this step, and `tests/unit/core/hooks-wiring.test.ts` guards against drift. In installed projects, `omcustom update` (full update or hooks component) rewrites old relative hook commands in `.claude/settings.local.json` (`src/core/hook-command-migration.ts`); the migration is rewrite-only and leaves custom hooks untouched. Accepted behavior change: subagents spawned with `isolation: worktree` run the main checkout's hook scripts (`CLAUDE_PROJECT_DIR` = main checkout, cwd = worktree).
 
 | Event | Scripts / Handlers | Purpose |
 |-------|--------------------|---------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates and prompt; detect codex CLI + Agent Teams availability; scan for stale TODOs; check project-profile staleness; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); detect shared plugin caches missing node_modules; re-inject CLAUDE.md on compact re-entry |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates and prompt; detect codex CLI + Agent Teams availability; scan for stale TODOs; check project-profile staleness; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); detect shared plugin caches missing node_modules; re-inject CLAUDE.md (including a herdr delegation note) on compact re-entry |
 | PreToolUse (Write/Edit) | stage-blocker.sh | Block writes outside implement stage |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact counter: advisory (exits 0; its only explicit exit) manual-compaction reminder at logical intervals, given to the model as one stdout JSON line (`hookSpecificOutput.additionalContext`) with no stdin passthrough and no stderr reminder (#2053); counter state read and written through the omcustom-state-io helper block |
 | PreToolUse (Bash dev server) | inline script | Advisory (always exit 0): additionalContext when a foreground dev server starts outside tmux/background |
 | PreToolUse (Bash) | bash-cd-advisor.sh | Advisory (never blocks): additionalContext when a Bash command contains a top-level persistent `cd` |
 | PreToolUse (Edit) | content-hash-validator.sh | Advisory staleness warning via content hash (delivered as additionalContext) |
 | PreToolUse (Write/Edit/Bash) | schema-validator.sh | Schema-based tool input validation (advisory, delivered as additionalContext) |
-| PreToolUse (Agent/Task) | HUD display, git-delegation-guard.sh, agent-teams-advisor.sh, model-escalation-advisor.sh | Spawn display, R010 git-delegation advisory, R018 advisory, escalation advisory (advisories delivered as additionalContext) |
+| PreToolUse (Agent/Task) | HUD display, git-delegation-guard.sh, agent-teams-advisor.sh, model-escalation-advisor.sh, herdr-idle-advisor.sh | Spawn display, R010 git-delegation advisory, R018 advisory, escalation advisory, idle-herdr-agent advisory (advisories delivered as additionalContext; herdr-idle-advisor.sh only acts inside herdr, is throttled, and is off with `OMCUSTOM_HERDR_ORCHESTRATION=off`) |
 | PostToolUse (Edit TS/JS) | prettier, tsc, console.log detector | Auto-format + type-check JS/TS |
 | PostToolUse (Edit Go) | gofmt | Auto-format Go files |
 | PostToolUse (Edit Py) | ruff, ty | Auto-format + type-check Python |
@@ -188,10 +181,10 @@ Four hooks form the observability backbone, added as part of the Harness Enginee
 
 | Hook | Type | Description |
 |------|------|-------------|
-| audit-log.sh | PostToolUse | Append-only audit trail of all state-changing tool calls (Edit, Write, Bash, Agent). Writes to `/tmp/.claude-audit-$PPID.jsonl`. |
+| audit-log.sh | PostToolUse | Append-only audit trail of all state-changing tool calls (Edit, Write, Bash, Agent). Writes to `${HOME}/.claude/audit.jsonl`. |
 | secret-filter.sh | PostToolUse | Pattern-based detection of secrets (API keys, tokens, passwords) in Bash/Read output. Advisory warning only. |
 | schema-validator.sh | PreToolUse | Validates tool input structure against expected schemas. Phase 1 advisory mode; findings are delivered as `additionalContext` (stdout JSON), silent when clean. |
-| content-hash-validator.sh | Pre+PostToolUse | On PostToolUse Read/Edit/Write, stores or refreshes the file's MD5 hash (so edits made through the Edit/Write tools do not trigger a false warning; hashes are stored as per-path atomic entries in `/tmp/.claude-content-hashes-${PPID}.d/`). On PreToolUse Edit, warns via `additionalContext` only if the file changed with no PostToolUse in between (external change). A file rewritten afterwards (a PostToolUse formatter hook running in parallel, or a Bash edit) can still trigger the warning. |
+| content-hash-validator.sh | Pre+PostToolUse | On PostToolUse Read/Edit/Write, stores or refreshes the file's MD5 hash (so edits made through the Edit/Write tools do not trigger a false warning; hashes are stored as per-path atomic entries in `.claude-content-hashes-${PPID}.d/` in the per-user state directory). On PreToolUse Edit, warns via `additionalContext` only if the file changed with no PostToolUse in between (external change). A file rewritten afterwards (a PostToolUse formatter hook running in parallel, or a Bash edit) can still trigger the warning. |
 
 ---
 
@@ -371,7 +364,7 @@ Collects triage-complete issues, groups by priority and size into release units.
 
 ### 5.11 Autonomous Mode (R010)
 
-When user signals full-delegation intent ("진행시켜", "알아서 해"), the orchestrator operates in lightweight mode: file write/edit delegation still required, but simple git operations and confirmation gates are relaxed.
+When user signals full-delegation intent ("진행시켜", "알아서 해"), the orchestrator operates in lightweight mode: file write/edit delegation still required, but only confirmation gates are relaxed; all git operations still go to mgr-gitnerd.
 
 ---
 
@@ -461,11 +454,11 @@ MCP saves are non-blocking — failure does not prevent session end.
   <img src="assets/diagrams/10-feedback-loop.png" alt="Feedback Analysis Loop" width="800" />
 </p>
 
-The task-outcome-recorder hook (wired to SubagentStop only) records each subagent completion per agent type. SubagentStop carries no failure signal and no model, so every entry is outcome=success with model "inherit". The ledger is read by `model-escalation-advisor.sh` and three other hooks (`feedback-collector.sh`, `eval-core-batch-save.sh`, `skill-extractor-analyzer.sh`); `eval-core-batch-save.sh` reads it through eval-core (`parseOutcomeFile` in `packages/eval-core/src/collect/outcome-parser.ts`, run via `eval-core collect --ppid`), so eval-core is that hook's read path, not a separate reader. Outside the hooks it is also read, among other readers, by the sys-memory-keeper agent at session end and by the serve Web UI (`analytics.ts` and `eval-reader.ts` in `packages/serve/src/lib/server/`, reading all `/tmp/.claude-task-outcomes-*` files). Two of these uses are described below:
+The task-outcome-recorder hook (wired to SubagentStop only) records each subagent completion per agent type. SubagentStop carries no failure signal and no model, so every entry is outcome=success with model "inherit". The ledger is read by `model-escalation-advisor.sh` and three other hooks (`feedback-collector.sh`, `eval-core-batch-save.sh`, `skill-extractor-analyzer.sh`); `eval-core-batch-save.sh` reads it through eval-core (`parseOutcomeFile` in `packages/eval-core/src/collect/outcome-parser.ts`, run via `eval-core collect --ppid`), so eval-core is that hook's read path, not a separate reader. Outside the hooks it is also read, among other readers, by the sys-memory-keeper agent at session end and by the serve Web UI (`analytics.ts` and `eval-reader.ts` in `packages/serve/src/lib/server/`, reading all `.claude-task-outcomes-*` files in the per-user state directory). Two of these uses are described below:
 
 **Model Escalation (model-escalation-advisor.sh)**: Designed to advise the orchestrator, via `additionalContext` (model-visible), to escalate to a higher model (haiku -> sonnet -> opus) when an agent type has 2 or more recorded failures, or the last 3 outcomes are all failures (thresholds hard-coded in the script, no frontmatter switch). Under the current wiring this path is unreachable: the recorder only writes outcome=success, so the failure count is always 0. Recording failure rows into this ledger was evaluated and not adopted (#1912), so the advisory stays unreachable. It is also evaluated only when the spawn's `model` parameter is haiku or sonnet. Each distinct advisory is shown at most once per session (atomic per-key marker directory), provided the marker directory exists or can be created; if it cannot be created the advisory repeats on every call (fail-open), and a pre-existing read-only marker directory makes it silent. The de-escalation advisory is opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`, because the recorder logs every subagent completion as success, so consecutive "successes" carry no signal. This is advisory-only — the orchestrator decides whether to accept.
 
-**Skill Effectiveness**: Each ledger row carries a `skill` field extracted from the description text (or the last assistant message); the field is an empty string when no skill pattern matches. Rows also carry `pattern_used`, `description`, `error_summary` and `duration_seconds`. Under the current SubagentStop wiring every row is outcome=success (the recorder keeps a failure branch, but it needs `is_error`, which SubagentStop never carries), so a per-skill success rate is 100% by construction and cannot rank skill combinations; the ledger holds no per-skill failure data. This data accumulates in PPID-scoped temp files (`/tmp/.claude-task-outcomes-$PPID`) during a session.
+**Skill Effectiveness**: Each ledger row carries a `skill` field extracted from the description text (or the last assistant message); the field is an empty string when no skill pattern matches. Rows also carry `pattern_used`, `description`, `error_summary` and `duration_seconds`, followed by `session_id` and `cwd` appended last (empty strings when the hook input has none); `eval-core collect --ppid` uses these two fields to derive sessions and projects. Under the current SubagentStop wiring every row is outcome=success (the recorder keeps a failure branch, but it needs `is_error`, which SubagentStop never carries), so a per-skill success rate is 100% by construction and cannot rank skill combinations; the ledger holds no per-skill failure data. This data accumulates in PPID-scoped temp files (`.claude-task-outcomes-$PPID` in the per-user state directory) during a session.
 
 <p align="center">
   <img src="assets/diagrams/08-metrics-observability.png" alt="Metrics and Observability" width="800" />
@@ -541,12 +534,12 @@ Version tagging is automated via `auto-tag.yml`: when a `release/*` PR is merged
 
 Three workspace packages are tracked in git: `eval-core`, `memory-mcp-server` and `serve`. (Directories such as `packages/eval-web` may exist in a local checkout but have no tracked files.)
 
-`packages/eval-core/` is a standalone SQLite-backed evaluation package introduced in v0.38.0. It provides session/turn/outcome collection for measuring agent performance outside the main harness runtime.
+`packages/eval-core/` is a standalone SQLite-backed evaluation package introduced in v0.38.0. It imports the hook outcome ledger (`eval-core collect --ppid`), deriving sessions and projects from the ledger records' `session_id` and `cwd` fields, with dedup on reruns, for measuring agent performance outside the main harness runtime. The former `.omx` (oh-my-codex) session/turn input and per-turn counts were removed. `serve` reads eval-core's database at `~/.omcustom/eval.db` and resolves the project root from `OMCUSTOM_PROJECT_ROOT` (the old `OMX_PROJECT_ROOT` name is not supported).
 
 ```
 packages/eval-core/
   src/db/       — SQLite schema + migrations
-  src/collect/  — session, turn, and outcome collectors
+  src/collect/  — outcome-ledger importer (sessions and projects derived from ledger records)
   src/query/    — aggregation and reporting queries
 ```
 
@@ -728,7 +721,7 @@ The `context-budget-advisor.sh` PostToolUse hook monitors usage and emits adviso
 | Skill effectiveness | The correlation of skill combinations with task outcomes to identify high-success-rate patterns. |
 | Model escalation | Advisory mechanism that suggests upgrading an agent's model after repeated failures (haiku -> sonnet -> opus). |
 | PostCompact hook | A Claude Code lifecycle event (v2.1.72+) that fires after context compaction; used for a rule re-activation prompt (effect not guaranteed; the re-injection path is SessionStart matcher `compact`). |
-| eval-core | Standalone `packages/eval-core/` package providing SQLite-backed session/turn/outcome collection for offline evaluation. |
+| eval-core | Standalone `packages/eval-core/` package providing SQLite-backed collection of the hook outcome ledger (sessions and projects derived from ledger records) for offline evaluation. |
 | Init wizard | Interactive first-run setup flow (`omcustom init`) that configures `.claude/` for a new project. |
 | User Model | Structured section in MEMORY.md maintained by sys-memory-keeper; tracks correction patterns, skill preferences, and expertise profile across sessions (v0.73.0+). |
 | skill-extractor | The 100th skill; analyzes recorded task trajectories to propose reusable SKILL.md candidates from successful patterns. |

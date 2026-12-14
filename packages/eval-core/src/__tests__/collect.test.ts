@@ -1,0 +1,518 @@
+/**
+ * collect(): imports the hook outcome ledger into the eval DB.
+ * Every case uses a mkdtemp sandbox: the ledger is selected with OMCUSTOM_TASK_OUTCOMES_FILE and
+ * the DB is a temp file, so neither the hook state directory nor ~/.omcustom/eval.db is touched.
+ * The CLI cases spawn the real CLI with the same sandbox (and HOME pointed into it).
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { type CollectResult, collect } from '../collect/index.js';
+import { createDb } from '../db/client.js';
+import { runMigrations } from '../db/migrate.js';
+import { agentInvocations, projects, sessions } from '../db/schema.js';
+
+const CLI = resolve(import.meta.dir, '../cli/index.ts');
+const ENV_NAMES = ['OMCUSTOM_STATE_DIR', 'OMCUSTOM_TASK_OUTCOMES_FILE'] as const;
+const PPID = '4242';
+
+let sandbox: string;
+let ledger: string;
+let dbPath: string;
+const savedEnv = new Map<string, string | undefined>();
+
+beforeEach(() => {
+  sandbox = mkdtempSync(join(tmpdir(), 'omc-collect-'));
+  ledger = join(sandbox, 'outcomes.jsonl');
+  dbPath = join(sandbox, 'db', 'eval.db');
+  for (const name of ENV_NAMES) {
+    savedEnv.set(name, process.env[name]);
+    delete process.env[name];
+  }
+  process.env.OMCUSTOM_STATE_DIR = sandbox;
+  process.env.OMCUSTOM_TASK_OUTCOMES_FILE = ledger;
+});
+
+afterEach(() => {
+  for (const name of ENV_NAMES) {
+    const value = savedEnv.get(name);
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+interface LineOptions {
+  timestamp?: string;
+  agent?: string;
+  description?: string;
+  sessionId?: string;
+  cwd?: string;
+  duration?: number;
+}
+
+/** A ledger line in the recorder's key order; session_id/cwd only when given (new format). */
+function line(options: LineOptions = {}): string {
+  const record: Record<string, unknown> = {
+    timestamp: options.timestamp ?? '2026-12-14T10:00:00Z',
+    agent_type: options.agent ?? 'lang-typescript-expert',
+    model: 'inherit',
+    outcome: 'success',
+    pattern_used: '',
+    skill: '',
+    description: options.description ?? 'task',
+    error_summary: '',
+    duration_seconds: options.duration ?? 3,
+  };
+  if (options.sessionId !== undefined) record.session_id = options.sessionId;
+  if (options.cwd !== undefined) record.cwd = options.cwd;
+  return JSON.stringify(record);
+}
+
+function writeLedger(...lines: string[]): void {
+  writeFileSync(ledger, lines.map((l) => `${l}\n`).join(''));
+}
+
+function migratedDb() {
+  runMigrations(dbPath);
+  return createDb(dbPath);
+}
+
+function run(extra: { since?: string; dryRun?: boolean } = {}): Promise<CollectResult> {
+  return collect({ dbPath, ppid: PPID, ...extra });
+}
+
+function rows() {
+  const db = createDb(dbPath);
+  try {
+    return {
+      invocations: db.select().from(agentInvocations).all(),
+      sessions: db.select().from(sessions).all(),
+      projects: db.select().from(projects).all(),
+    };
+  } finally {
+    db.$client.close();
+  }
+}
+
+/** Rows as a dedup-less collect stored the default line(): no session_id. */
+function insertLegacyRows(count: number): void {
+  const db = migratedDb();
+  for (let i = 0; i < count; i++) {
+    db.insert(agentInvocations)
+      .values({
+        sessionPpid: PPID,
+        timestamp: '2026-12-14T10:00:00Z',
+        agentType: 'lang-typescript-expert',
+        model: 'inherit',
+        outcome: 'success',
+        patternUsed: '',
+        skillName: '',
+        description: 'task',
+        errorSummary: '',
+      })
+      .run();
+  }
+  db.$client.close();
+}
+
+const NONE = { invocations: 0, duplicates: 0, sessions: 0, sessionsUpdated: 0, projects: 0 };
+
+describe('collect: input selection', () => {
+  it('without a ppid imports nothing and creates no DB file', async () => {
+    writeLedger(line());
+    expect(await collect({ dbPath })).toEqual({ records: 0, ...NONE });
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it('an empty or missing ledger imports nothing', async () => {
+    migratedDb().$client.close();
+    expect(await run()).toEqual({ records: 0, ...NONE });
+    writeLedger();
+    expect(await run()).toEqual({ records: 0, ...NONE });
+    expect(rows().invocations).toEqual([]);
+  });
+
+  it('skips lines that are not JSON or lack the stored required fields', async () => {
+    migratedDb().$client.close();
+    const noModel = JSON.stringify({ timestamp: 't', agent_type: 'a', outcome: 'success' });
+    writeLedger('not json', 'null', '42', noModel, line({ agent: 'kept' }));
+    const result = await run();
+    expect(result).toEqual({ ...NONE, records: 1, invocations: 1 });
+    expect(rows().invocations.map((r) => r.agentType)).toEqual(['kept']);
+  });
+
+  it('--since keeps only records at or after the given time', async () => {
+    migratedDb().$client.close();
+    writeLedger(
+      line({ timestamp: '2026-12-13T23:59:59Z', agent: 'old' }),
+      line({ timestamp: '2026-12-14T00:00:00Z', agent: 'boundary' }),
+      line({ timestamp: '2026-12-14T08:00:00Z', agent: 'new' })
+    );
+    const result = await run({ since: '2026-12-14T00:00:00Z' });
+    expect(result.records).toBe(2);
+    expect(rows().invocations.map((r) => r.agentType)).toEqual(['boundary', 'new']);
+  });
+
+  it('propagates a DB error (unmigrated DB) instead of swallowing it', async () => {
+    writeLedger(line());
+    await expect(run()).rejects.toThrow(/no such table/);
+  });
+});
+
+describe('collect: old-format records (no session_id/cwd)', () => {
+  it('imports invocations only, with a null session_id and no sessions/projects', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ agent: 'a' }), line({ agent: 'b', timestamp: '2026-12-14T10:00:01Z' }));
+    expect(await run()).toEqual({ ...NONE, records: 2, invocations: 2 });
+    const { invocations, sessions: s, projects: p } = rows();
+    expect(invocations).toHaveLength(2);
+    expect(invocations[0]).toMatchObject({
+      sessionPpid: PPID,
+      sessionId: null,
+      timestamp: '2026-12-14T10:00:00Z',
+      agentType: 'a',
+      model: 'inherit',
+      outcome: 'success',
+      patternUsed: '',
+      skillName: '',
+      description: 'task',
+      errorSummary: '',
+    });
+    expect(s).toEqual([]);
+    expect(p).toEqual([]);
+  });
+
+  it('an empty session_id or cwd counts as absent', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId: '', cwd: '/work/proj' }));
+    expect(await run()).toEqual({ ...NONE, records: 1, invocations: 1 });
+    expect(rows().sessions).toEqual([]);
+  });
+});
+
+describe('collect: new-format records derive sessions and projects', () => {
+  it('creates one session per session_id with min/max bounds, pid and project', async () => {
+    migratedDb().$client.close();
+    writeLedger(
+      line({ timestamp: '2026-12-14T10:05:00Z', sessionId: 'sess-1', cwd: '' }),
+      line({ timestamp: '2026-12-14T10:00:00Z', sessionId: 'sess-1', cwd: '/work/alpha' }),
+      line({ timestamp: '2026-12-14T10:10:00Z', sessionId: 'sess-1', cwd: '/work/other' }),
+      line({ timestamp: '2026-12-14T11:00:00Z', sessionId: 'sess-2', cwd: '/work/alpha' }),
+      line({ timestamp: '2026-12-14T12:00:00Z', agent: 'no-session' })
+    );
+    expect(await run()).toEqual({
+      records: 5,
+      invocations: 5,
+      duplicates: 0,
+      sessions: 2,
+      sessionsUpdated: 0,
+      projects: 1,
+    });
+
+    const { invocations, sessions: s, projects: p } = rows();
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatchObject({
+      name: 'alpha',
+      cwd: '/work/alpha',
+      lastSeenAt: '2026-12-14T11:00:00Z',
+    });
+    const one = s.find((row) => row.sessionId === 'sess-1');
+    expect(one).toMatchObject({
+      startedAt: '2026-12-14T10:00:00Z',
+      endedAt: '2026-12-14T10:10:00Z',
+      durationMs: 600_000,
+      cwd: '/work/alpha', // first non-empty cwd in ledger order
+      pid: 4242,
+      projectId: p[0]?.id,
+    });
+    expect(s.find((row) => row.sessionId === 'sess-2')).toMatchObject({
+      startedAt: '2026-12-14T11:00:00Z',
+      endedAt: '2026-12-14T11:00:00Z',
+      durationMs: 0,
+      projectId: p[0]?.id,
+    });
+    expect(invocations.map((r) => r.sessionId)).toEqual([
+      'sess-1',
+      'sess-1',
+      'sess-1',
+      'sess-2',
+      null,
+    ]);
+  });
+
+  it('a session without any cwd has no project; a non-numeric ppid gives a null pid', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId: 'sess-nocwd' }));
+    const result = await collect({ dbPath, ppid: 'not-a-pid' });
+    expect(result).toEqual({ ...NONE, records: 1, invocations: 1, sessions: 1 });
+    expect(rows().sessions[0]).toMatchObject({ cwd: null, pid: null, projectId: null });
+  });
+
+  it('unparsable timestamps give a null duration', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ timestamp: 'not-a-time', sessionId: 'sess-bad' }));
+    await run();
+    expect(rows().sessions[0]?.durationMs).toBeNull();
+  });
+});
+
+describe('collect: idempotent reruns', () => {
+  it('a second run over the same ledger inserts nothing', async () => {
+    migratedDb().$client.close();
+    writeLedger(
+      line({ sessionId: 'sess-1', cwd: '/work/alpha' }),
+      line({ timestamp: '2026-12-14T10:01:00Z' })
+    );
+    await run();
+    const before = rows();
+    expect(await run()).toEqual({ ...NONE, records: 2, duplicates: 2 });
+    expect(rows()).toEqual(before);
+  });
+
+  it('identical lines in one ledger collapse into one row (documented key limit)', async () => {
+    migratedDb().$client.close();
+    writeLedger(line(), line());
+    expect(await run()).toEqual({ ...NONE, records: 2, invocations: 1, duplicates: 1 });
+  });
+
+  it('records that differ only in description are both kept', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ description: 'one' }), line({ description: 'two' }));
+    expect((await run()).invocations).toBe(2);
+  });
+
+  it('a grown ledger adds the new record and widens the session and project', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ timestamp: '2026-12-14T10:00:00Z', sessionId: 's', cwd: '/work/alpha' }));
+    await run();
+    appendFileSync(
+      ledger,
+      `${line({ timestamp: '2026-12-14T10:30:00Z', sessionId: 's', cwd: '/work/alpha' })}\n`
+    );
+    expect(await run()).toEqual({
+      ...NONE,
+      records: 2,
+      invocations: 1,
+      duplicates: 1,
+      sessionsUpdated: 1,
+    });
+    const { sessions: s, projects: p } = rows();
+    expect(s[0]).toMatchObject({ endedAt: '2026-12-14T10:30:00Z', durationMs: 1_800_000 });
+    expect(p[0]?.lastSeenAt).toBe('2026-12-14T10:30:00Z');
+  });
+
+  it('a stored row without session_id is matched and backfilled, not duplicated', async () => {
+    insertLegacyRows(1);
+    writeLedger(line({ sessionId: 'sess-late' }));
+    expect(await run()).toEqual({ ...NONE, records: 1, duplicates: 1, sessions: 1 });
+    const { invocations } = rows();
+    expect(invocations).toHaveLength(1);
+    expect(invocations[0]?.sessionId).toBe('sess-late');
+    const before = rows();
+    expect(await run()).toEqual({ ...NONE, records: 1, duplicates: 1 });
+    expect(rows()).toEqual(before);
+  });
+
+  it('identical records of different sessions in the same second stay separate', async () => {
+    migratedDb().$client.close();
+    writeLedger(
+      line({ sessionId: 'S1', cwd: '/work/one', duration: 4 }),
+      line({ sessionId: 'S2', cwd: '/work/two', duration: 9 })
+    );
+    expect(await run()).toEqual({ ...NONE, records: 2, invocations: 2, sessions: 2, projects: 2 });
+    const perSession = (id: string) => rows().invocations.filter((r) => r.sessionId === id);
+    expect(perSession('S1')).toHaveLength(1);
+    expect(perSession('S2')).toHaveLength(1);
+    const before = rows();
+    expect(await run()).toEqual({ ...NONE, records: 2, duplicates: 2 });
+    expect(rows()).toEqual(before);
+  });
+
+  it('legacy NULL copies: each session claims one row and reruns claim no more', async () => {
+    insertLegacyRows(3); // a dedup-less collect imported the same line three times
+    writeLedger(line({ sessionId: 'S1' }), line({ sessionId: 'S2' }));
+    expect(await run()).toEqual({ ...NONE, records: 2, duplicates: 2, sessions: 2 });
+    const ids = () => rows().invocations.map((r) => r.sessionId);
+    expect(ids()).toEqual(['S1', 'S2', null]);
+    expect(await run()).toEqual({ ...NONE, records: 2, duplicates: 2 });
+    expect(ids()).toEqual(['S1', 'S2', null]);
+  });
+
+  it('a record without session_id still matches a row that has one (current key)', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId: 'S1' }));
+    await run();
+    writeLedger(line());
+    expect(await run()).toEqual({ ...NONE, records: 1, duplicates: 1 });
+    expect(rows().invocations.map((r) => r.sessionId)).toEqual(['S1']);
+  });
+
+  it('a stored session only widens, and keeps its own cwd, pid and project', async () => {
+    const db = migratedDb();
+    const other = db
+      .insert(projects)
+      .values({ name: 'other', cwd: '/work/other', lastSeenAt: '2026-12-20T00:00:00Z' })
+      .returning({ id: projects.id })
+      .get();
+    db.insert(sessions)
+      .values({
+        sessionId: 'wide',
+        startedAt: '2026-12-14T09:00:00Z',
+        endedAt: '2026-12-14T09:30:00Z',
+        cwd: '/work/other',
+        pid: 7,
+        projectId: other.id,
+      })
+      .run();
+    db.insert(sessions)
+      .values({ sessionId: 'open', startedAt: '2026-12-14T10:30:00Z', endedAt: null })
+      .run();
+    db.$client.close();
+
+    writeLedger(
+      line({ timestamp: '2026-12-14T10:00:00Z', sessionId: 'wide', cwd: '/work/alpha' }),
+      line({ timestamp: '2026-12-14T10:20:00Z', sessionId: 'open', cwd: '/work/alpha' })
+    );
+    expect(await run()).toEqual({
+      ...NONE,
+      records: 2,
+      invocations: 2,
+      sessionsUpdated: 2,
+      projects: 1,
+    });
+    const { sessions: s, projects: p } = rows();
+    expect(s.find((row) => row.sessionId === 'wide')).toMatchObject({
+      startedAt: '2026-12-14T09:00:00Z',
+      endedAt: '2026-12-14T10:00:00Z',
+      cwd: '/work/other',
+      pid: 7,
+      projectId: other.id,
+    });
+    const alpha = p.find((row) => row.cwd === '/work/alpha');
+    expect(s.find((row) => row.sessionId === 'open')).toMatchObject({
+      startedAt: '2026-12-14T10:20:00Z',
+      endedAt: '2026-12-14T10:20:00Z',
+      cwd: '/work/alpha',
+      pid: 4242,
+      projectId: alpha?.id,
+    });
+    // last_seen_at never moves backward
+    expect(p.find((row) => row.cwd === '/work/other')?.lastSeenAt).toBe('2026-12-20T00:00:00Z');
+  });
+});
+
+describe('collect: --dry-run', () => {
+  it('on a missing DB reports first-run counts and creates no file', async () => {
+    writeLedger(
+      line({ sessionId: 'sess-1', cwd: '/work/alpha' }),
+      line({ timestamp: '2026-12-14T10:01:00Z' })
+    );
+    expect(await run({ dryRun: true })).toEqual({
+      ...NONE,
+      records: 2,
+      invocations: 2,
+      sessions: 1,
+      projects: 1,
+    });
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it('on an existing DB reports the counts of the next run and writes nothing', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId: 's', cwd: '/work/alpha' }));
+    await run();
+    const before = rows();
+    appendFileSync(
+      ledger,
+      `${line({ timestamp: '2026-12-14T11:00:00Z', sessionId: 's', cwd: '/work/alpha' })}\n`
+    );
+    const dry = await run({ dryRun: true });
+    expect(dry).toEqual({
+      ...NONE,
+      records: 2,
+      invocations: 1,
+      duplicates: 1,
+      sessionsUpdated: 1,
+    });
+    expect(rows()).toEqual(before);
+    expect(await run()).toEqual(dry);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CLI (subprocess): the Stop hook argv `collect --ppid <PID>` and the list/show empty states
+// ---------------------------------------------------------------------------
+
+function cli(...args: string[]) {
+  const result = spawnSync(process.execPath, ['run', CLI, ...args], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      HOME: sandbox,
+      OMCUSTOM_STATE_DIR: sandbox,
+      OMCUSTOM_TASK_OUTCOMES_FILE: ledger,
+    },
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+describe('CLI', () => {
+  it('collect --ppid <PID> (Stop hook argv) imports, then reports duplicates on rerun', () => {
+    writeLedger(line({ sessionId: 'sess-cli-1', cwd: '/work/alpha' }));
+    const first = cli('collect', '--ppid', PPID, '--db-path', dbPath);
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain(
+      'Imported from the outcome ledger of PPID 4242: 1 records, 1 new agent invocations ' +
+        '(0 already imported), 1 new sessions (0 updated), 1 new projects'
+    );
+    const second = cli('collect', '--ppid', PPID, '--db-path', dbPath);
+    expect(second.stdout).toContain('0 new agent invocations (1 already imported)');
+    expect(rows().invocations).toHaveLength(1);
+  }, 60_000);
+
+  it('collect --dry-run writes nothing; collect without --ppid explains the input', () => {
+    writeLedger(line());
+    const dry = cli('collect', '--ppid', PPID, '--db-path', dbPath, '--dry-run');
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toContain('Would import from the outcome ledger of PPID 4242: 1 records');
+    expect(existsSync(dbPath)).toBe(false);
+    const bare = cli('collect', '--db-path', dbPath);
+    expect(bare.status).toBe(0);
+    expect(bare.stdout).toContain('Nothing to import: pass --ppid <pid>.');
+    expect(existsSync(dbPath)).toBe(false);
+    expect(cli('collect', '--help').stdout).not.toContain('omx');
+  }, 60_000);
+
+  it('list and show point to the hook ledger when empty and print no turn columns', () => {
+    const projectsEmpty = cli('list', 'projects', '--db-path', dbPath);
+    expect(projectsEmpty.stdout).toContain(
+      'No projects found. Projects come from the hook outcome ledger'
+    );
+    const sessionsEmpty = cli('list', 'sessions', '--db-path', dbPath);
+    expect(sessionsEmpty.stdout).toContain(
+      'No sessions found. Sessions come from the hook outcome ledger'
+    );
+    const missing = cli('show', 'nope', '--db-path', dbPath);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('Session not found: nope. Sessions come from the hook');
+
+    writeLedger(line({ sessionId: 'sess-show', cwd: '/work/alpha' }));
+    cli('collect', '--ppid', PPID, '--db-path', dbPath);
+    const listed = cli('list', 'sessions', '--db-path', dbPath);
+    expect(listed.stdout).toContain('Invocations');
+    expect(listed.stdout).not.toContain('Turns');
+    expect(cli('list', 'projects', '--db-path', dbPath).stdout).not.toContain('Turns');
+    const shown = cli('show', 'sess-show', '--db-path', dbPath);
+    expect(shown.stdout).toContain('Agent Invocations (1)');
+    expect(shown.stdout).not.toContain('Turns');
+    const json = JSON.parse(
+      cli('show', 'sess-show', '--db-path', dbPath, '--format', 'json').stdout
+    );
+    expect(Object.keys(json)).toEqual(['session', 'invocations']);
+  }, 90_000);
+});

@@ -67,6 +67,13 @@ description=$(printf '%s\n' "$input" | jq -r '
   | map(select(. != "")) | first // ""
 ' 2>/dev/null | head -c 200) || description=""
 
+# Session correlation keys (ledger contract shared with eval-core): the SubagentStop payload's
+# top-level `session_id` and `cwd`. `strings` degrades a missing or non-string value to "".
+session_id=$(printf '%s\n' "$input" | jq -r '(.session_id? | strings) // ""' 2>/dev/null) \
+  || session_id=""
+session_cwd=$(printf '%s\n' "$input" | jq -r '(.cwd? | strings) // ""' 2>/dev/null) \
+  || session_cwd=""
+
 # Extract skill name from description or prompt
 skill_name=""
 # `|| true`: a no-match grep exits 1 and `set -euo pipefail` would abort the hook.
@@ -112,11 +119,99 @@ else
   error_summary=""
 fi
 
+# BEGIN omcustom-state-dir (#2048)
+# Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
+# tests/unit/core/hooks-state-dir-2048.test.ts). A non-empty OMCUSTOM_STATE_DIR is used verbatim:
+# not created, not checked (#2021). Otherwise the directory is <base>/omcustom-state-<uid>, with
+# the uid from `id -u` (never the inherited UID/EUID). On darwin base is `getconf
+# DARWIN_USER_TEMP_DIR` without its trailing slash and there is no /tmp fallback: a failed or
+# non-absolute answer is a refusal. Elsewhere base is /tmp. The base must pass the
+# omcustom-state-io parent rule (owned by this uid, or sticky and owned by root); on darwin it must
+# be this uid's own (the per-user T/). Then `mkdir -m 700` (an existing name is left as it is) and
+# ONE lstat (`find -P` never follows a link) must print the name back as a directory owned by this
+# uid with owner rwx and no group or other bit; setuid, setgid and sticky are tolerated, as in
+# context-pack-injector.sh. Off darwin an extended ACL (`ls -ld` mode string ending in `+`) is
+# refused; this relies on an `ls` that marks ACLs with `+` (GNU coreutils does; busybox `ls` does
+# not, so there an ACL goes undetected). On darwin that per-call ACL scan is skipped: the parent
+# T/ is user-only, so no other user can reach the name. Accepted risk off darwin: another uid can
+# pre-create /tmp/omcustom-state-<uid> (squat); that only forces a refusal, never a shared dir,
+# so the state-backed gates fail open, session-env-check.sh tells the model at SessionStart, and
+# the recovery is OMCUSTOM_STATE_DIR=<a dir you own, mode 0700>. Nothing is chmod-ed, followed,
+# deleted or copied. Result: OMC_STATE_DIR; on refusal
+# OMC_STATE_DIR=/dev/null/omcustom-state-refused (every path under it fails), _omc_state_refused=1,
+# _omc_state_refused_reason says why and _omc_state_refused_path names the refused dir (empty when
+# there was no usable base).
+# shellcheck disable=SC2034 # each caller reads only the part of the result it needs
+{
+  _omc_state_refused=0
+  _omc_state_refused_path=""
+  _omc_state_refused_reason=""
+  if [ -n "${OMCUSTOM_STATE_DIR:-}" ]; then
+    OMC_STATE_DIR=$OMCUSTOM_STATE_DIR
+  else
+    OMC_STATE_DIR=""
+    _omc_sd_uid=$(command id -u 2>/dev/null) || _omc_sd_uid=""
+    case "$_omc_sd_uid" in '' | *[!0-9]*) _omc_sd_uid="" ;; esac
+    _omc_sd_darwin=""
+    _omc_sd_base=/tmp
+    case "${OSTYPE:-}" in
+      darwin*)
+        _omc_sd_darwin=1
+        _omc_sd_base=$(command getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || _omc_sd_base=""
+        while [ "${_omc_sd_base%/}" != "$_omc_sd_base" ]; do _omc_sd_base=${_omc_sd_base%/}; done
+        ;;
+    esac
+    _omc_sd_d="$_omc_sd_base/omcustom-state-$_omc_sd_uid"
+    case "$_omc_sd_base" in '' | [!/]* | *[[:cntrl:]]*) _omc_sd_base="" ;; esac
+    if [ -z "$_omc_sd_uid" ]; then
+      _omc_state_refused_reason='the uid is unavailable (id -u failed)'
+    elif [ -z "$_omc_sd_base" ]; then
+      _omc_state_refused_reason='getconf DARWIN_USER_TEMP_DIR failed or printed no absolute path'
+    elif [ ! -O "$_omc_sd_base" ] && { [ -n "$_omc_sd_darwin" ] || [ ! -k "$_omc_sd_base" ] ||
+      [ -z "$(command find "$_omc_sd_base/" -prune -user 0 2>/dev/null)" ]; }; then
+      _omc_state_refused_reason="its parent is not owned by uid $_omc_sd_uid (nor, off darwin, sticky and owned by root)"
+    else
+      { command mkdir -m 700 "$_omc_sd_d"; } 2>/dev/null || true
+      if [ "$(command find "$_omc_sd_d" -prune -type d -user "$_omc_sd_uid" -perm -0700 ! -perm -0040 \
+        ! -perm -0020 ! -perm -0010 ! -perm -0004 ! -perm -0002 ! -perm -0001 2>/dev/null)" = "$_omc_sd_d" ]; then
+        if [ -n "$_omc_sd_darwin" ]; then
+          OMC_STATE_DIR=$_omc_sd_d
+        else
+          _omc_sd_ms=$(command ls -ld "$_omc_sd_d" 2>/dev/null) || _omc_sd_ms=""
+          case "${_omc_sd_ms%% *}" in
+            d?????????+*) _omc_state_refused_reason='carries an extended ACL' ;;
+            d?????????*) OMC_STATE_DIR=$_omc_sd_d ;;
+            *) _omc_state_refused_reason='its ACL state cannot be verified (ls -ld failed)' ;;
+          esac
+        fi
+      elif [ -L "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is a symbolic link'
+      elif [ ! -e "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='does not exist and could not be created'
+      elif [ ! -d "$_omc_sd_d" ]; then
+        _omc_state_refused_reason='is not a directory'
+      elif ! command -v find >/dev/null 2>&1; then
+        _omc_state_refused_reason='cannot be verified (find is unavailable)'
+      elif [ "$(command ls -ldn "$_omc_sd_d" 2>/dev/null | command awk '{ print $3 }')" != "$_omc_sd_uid" ]; then
+        _omc_state_refused_reason="is not owned by uid $_omc_sd_uid"
+      else
+        _omc_state_refused_reason='has a mode other than owner-only (owner rwx missing or a group/other bit set)'
+      fi
+    fi
+    if [ -z "$OMC_STATE_DIR" ]; then
+      OMC_STATE_DIR=/dev/null/omcustom-state-refused
+      _omc_state_refused=1
+      [ -z "$_omc_sd_base" ] || _omc_state_refused_path=$_omc_sd_d
+    fi
+  fi
+}
+# END omcustom-state-dir
+
 # Session-scoped outcome log and agent count tracker
 # Path precedence (#2021): the file-specific env (OMCUSTOM_TASK_OUTCOMES_FILE,
-# OMCUSTOM_TASK_COUNT_FILE), else OMCUSTOM_STATE_DIR in place of /tmp (tests; precedent #1800).
-OUTCOME_FILE="${OMCUSTOM_TASK_OUTCOMES_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-outcomes-${PPID}}"
-TASK_COUNT_FILE="${OMCUSTOM_TASK_COUNT_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/.claude-task-count-${PPID}}"
+# OMCUSTOM_TASK_COUNT_FILE; tests, precedent #1800), else the per-user state directory (#2048).
+OUTCOME_FILE="${OMCUSTOM_TASK_OUTCOMES_FILE:-${OMC_STATE_DIR}/.claude-task-outcomes-${PPID}}"
+TASK_COUNT_FILE="${OMCUSTOM_TASK_COUNT_FILE:-${OMC_STATE_DIR}/.claude-task-count-${PPID}}"
 
 # --- Pattern Detection ---
 # Priority: skill-specific patterns > parallel > agent-count inference > default.
@@ -148,9 +243,10 @@ fi
 # link) sees a regular file owned by this uid with link count 1; then only root or this uid can
 # rename or unlink that name before we use it. Nothing is created, written or read under any other
 # parent. The uid comes from `id -u`, never from the inherited UID/EUID. Refusals are silent and
-# return 0; only state_append returns non-zero (1, missing parent, #1800). Nothing here opens a
-# FIFO, device or directory, follows a final symlink, or exits the hook. Without `id` or `find` on
-# PATH every helper refuses.
+# return 0; only state_append returns non-zero (1, missing parent, #1800), and not even that after
+# the omcustom-state-dir block refused the state directory (_omc_state_refused=1, #2048). Nothing
+# here opens a FIFO, device or directory, follows a final symlink, or exits the hook. Without `id`
+# or `find` on PATH every helper refuses.
 _omc_uid=$(command id -u 2>/dev/null) || _omc_uid=""
 case "$_omc_uid" in '' | *[!0-9]*) _omc_uid="" ;; esac
 _omc_parent() {
@@ -191,7 +287,8 @@ state_create() {
   return 0
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
-# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing.
+# silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
+# except rc 0 and no stderr when the state directory was refused (#2048).
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
@@ -200,6 +297,7 @@ state_append() {
   fi
   _omc_parent "$1"
   if [ ! -d "$_omc_d" ]; then
+    [ "${_omc_state_refused:-0}" != 1 ] || return 0
     printf '%s: No such file or directory\n' "$1" >&2
     return 1
   fi
@@ -260,7 +358,7 @@ fi
 # ORDERING: This script MUST run BEFORE stall-detection-advisor.sh in hooks.json SubagentStop array.
 # Reason: stall-detection-advisor removes consumed entries from AGENT_START_FILE after reading.
 # Same path expression as the writer, agent-start-recorder.sh (#2021).
-AGENT_START_FILE="${OMCUSTOM_AGENT_STARTS_FILE:-${OMCUSTOM_STATE_DIR:-/tmp}/.claude-agent-starts-${PPID}}"
+AGENT_START_FILE="${OMCUSTOM_AGENT_STARTS_FILE:-${OMC_STATE_DIR}/.claude-agent-starts-${PPID}}"
 duration_seconds=0
 if state_ok "$AGENT_START_FILE"; then
   start_epoch=$(grep -F "\"agent_type\":\"${agent_type}\"" "$AGENT_START_FILE" 2>/dev/null | tail -1 | jq -r '.start_epoch // "0"' 2>/dev/null || echo "0")
@@ -278,7 +376,8 @@ fi
 # eval-core's outcome-parser (`content.split('\n')` + `JSON.parse(line)`) and by
 # model-escalation-advisor.sh (`grep -c '"agent_type":"X".*"outcome":"failure"'`,
 # `tail -N`), and the ring buffer below trims by `wc -l`. A pretty-printed entry
-# spans 11 lines (measured: 9 fields plus the braces), so it broke every one of
+# spans 11 lines (measured: 9 fields plus the braces; session_id and cwd were appended at the
+# end later, so the same pretty-printing would now take 13), so it broke every one of
 # those readers and let `tail -50` slice
 # an object in half. Sibling recorders (agent-start-recorder.sh, stuck-detector.sh)
 # already use `jq -cn`. (#1656 B)
@@ -293,7 +392,9 @@ entry=$(jq -cn \
   --arg desc "$description" \
   --arg err "$error_summary" \
   --arg dur "$duration_seconds" \
-  '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber)}')
+  --arg sid "$session_id" \
+  --arg cwd "$session_cwd" \
+  '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber), session_id: $sid, cwd: $cwd}')
 
 # Append the record (#2009 H1, #2021) through the omcustom-state-io block above: a planted
 # symlink, hard link, FIFO or directory is skipped silently; a missing parent directory fails

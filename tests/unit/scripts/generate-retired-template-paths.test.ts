@@ -17,17 +17,13 @@ import {
   serializeRetiredTemplatePaths,
 } from '../../../scripts/generate-retired-template-paths.js';
 import { RETIRED_TEMPLATE_PATHS_DESCRIPTION } from '../../../src/core/retired-template-paths.js';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
 
 function fixtureEnv(): NodeJS.ProcessEnv {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-  );
   return {
-    ...env,
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
+    ...envWithoutGit({ pinConfig: true }),
     GIT_AUTHOR_NAME: 'Fixture',
     GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture',

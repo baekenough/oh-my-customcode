@@ -3,6 +3,15 @@
   "schemaVersion": 1,
   "paths": [
     {
+      "path": ".claude/agents/agora-runner.md",
+      "sha256": [
+        "61b0e8efc09329701cfdf51bcf4641adc8cd32782b8e96f72ec58a6a1b796364",
+        "78ce9a4caada3977a84b47ff521a5c02285de899d86e212763119fd0dfc95c10",
+        "8ef403878a0595da99e8e90e1ee3aec07014acf92963b5a2076d604907988a69",
+        "fd8278c697399cc281be1bf642df2d359887594ced45b295a73f1f149377115f"
+      ]
+    },
+    {
       "path": ".claude/agents/lang-java21-expert.md",
       "sha256": [
         "0c70edf48ca57091f6b8e6e309c908c88d8d1125d5c6b6af97c100b5f6118022",
@@ -191,6 +200,84 @@
       "sha256": [
         "371b7b405dc223d7d1732c5042679e3e25fe20c09d5e1d5e535787193195fe90",
         "73dfb8c982787d059d183f8424491acce895f1175752676dc940be0bd5592574"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/SKILL.md",
+      "sha256": [
+        "23c88bd0e74d0386748cbe8de185483cb127dfe105c44a72a6e58ac638d41e12",
+        "2cc48326002edf8e4e8e23726899c33ad6d9f59371c7f6e36393826f00b2ad47",
+        "38245e55207ea37588b38090ec6c62ce6d2119a7d2b1f156fc53bdb37c6379c1",
+        "4ad93b22dda14fab3a232ae973d063a28fd72710df958f55149c0b225b05d11d",
+        "4e4b3ce270fe01e5908ff95081df318ffcd0d46401a8c921bbb96b61e0ced352",
+        "4f8d10f9eb6d040caeb35171267692d68f2c12b3e68f678dbf179eef25d8cbc1",
+        "6900276bc356445a8a72769c64853e7e224789d184cdd1513f6c109b3fe7c5b1",
+        "719a40c7996cd03dd772377636e3c2b351d967984c572eb57e524bb618a84bcb",
+        "79571236af5984d705d51c6f1a9bd4ebf70befe08dc0396999ab769fd9181efb",
+        "8e321434a7977cfe239d284fc678b502d36739198ccf82506cc7c2cf258c8ada",
+        "99c128a49f8c61ad4985b8aa050eedef53112a54506258e028b4e9550156b4b5",
+        "9df9728bf794f037ab652d7bbba89a4a55026f5f644f622b7d2ddb8f02f3b1dc",
+        "a02664c5a5669fdbc20d84377912036b6b3b81b57856e0f5ebf2f9fcddcb476d",
+        "a33922a64821f7ca384c46fd047edae708bf1b210ea1c24b48f3a8cafd85b4e8",
+        "e503e47cd0490619c35def6923537884bbd0052df9d0cfe0eea7785526572141",
+        "e6c037bc5a848469e1781ea62479360f32836ec6e03cf93c1a59dfcf3d80e76d"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/agora.sh",
+      "sha256": [
+        "372079720084b8d9bd2f076abe3eaca14289db343fcf33ef57b566cad23a966e",
+        "8a2ed1d28907700e6e024b7085bd1666808b06ead935efaa1d451430001f537d",
+        "907d707383e675ad8c97cf6d44c3f1b0c2ce6b2bd5c6afe47e2a6ed15b12a496",
+        "9b1e4e2d804e8f4f2f885b9728c3e0764f078c7f4d90e6005deb5db3e9be8f1f",
+        "ab71ed77941bcdf6d9da0e36e7fcad900c9a9e7d95195c8ac498db75ae7b5966"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/anonymize.sh",
+      "sha256": [
+        "6b59cb18941125fe057b592cc552d3c6ac0458eeb6ea8ccc4bf1775b4f0f3a3d",
+        "73f96977770009b260f6fd81ab050e1a9073218e8dcfb610ea5d0be9bf95b554",
+        "7a49dc783a44068ae623f7116aebd3d2655e3664e96d394ea50b7951b41288b2",
+        "e767c907f6f69ebbe88c69ef0605aebc2d34c3e2009ffdb400b06424ec0688c9",
+        "ec07a0745e311312ab880610114ae21686305cee85683843ccc095a144c8711d"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/judge.sh",
+      "sha256": [
+        "18b08ecc8aa6be06eac0de655ea9c10072d5ee93163aaf4d9bd51cb19ed42170",
+        "4d22860555c996711dddf2b75337f4d8456fb2b021cdbdc4ad57c666902b396d",
+        "6d2794cfacdae2f9c1b4b2cff28a65d9b125b3ff28c7ee2777b432ea41ae8cce",
+        "7e0a43ff95e44ce36d32525e3dce4617d6a7fc89e8e2fc7ac64c6398235c44c8",
+        "8b7dffc935ed20ad79a8ef692131956c111650872e39eae92871b696ba0c1051",
+        "8e84a07bd7ff2cc6320f589b034d64a134615486d57022f3d679aafc526599e4",
+        "b0f19dff1c87c641dcddbbbd6a1ecb6aa36a01b5c6adb0faea43465c4c864ad6",
+        "e01109c75eab5a1f41a66cb8f1f2f1a39faf7a87b51b00e5abe907e45f583b60"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/response-schema.json",
+      "sha256": [
+        "e6052dacc3e4f2ff1c38870a3d58e0efcd9f091f7d1d1f0565649c3c49e92ce1"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/reviewers.sh",
+      "sha256": [
+        "031fa7d537cade41bb061e4b43f33ec33200e56489924fc17203f5c6a8b8a70b",
+        "1cd46dab40b81b87cdb67af5645d6753eb84249d99cc88cf4219895b06a2be69",
+        "8ee5dde68655efe1ffa00d0760b2864de46c1617134116799d62eee4dc72cca7",
+        "9056672702720a944d3ccebf4351e59de7def798c14c7aac82fc40a61e59ffda",
+        "9e3e152a6733916c719e6720ce40cdca3539c017975b1f2c26ae71310842d4db",
+        "b7332adfbf606d9295eb8d31d387f8f2ed2668b7b0e1c51d6a093656e4bd159e"
+      ]
+    },
+    {
+      "path": ".claude/skills/agora/scripts/verdict-schema.json",
+      "sha256": [
+        "d3ceacb4a9c9170189fffc85f5a0a23a96843a43c33bc8eedccaeb4cf63a112f",
+        "e325b70b1d9a7adc6070e5e48af72e3c42fa48343c2f59dcd1cc12aaf5879a60"
       ]
     },
     {

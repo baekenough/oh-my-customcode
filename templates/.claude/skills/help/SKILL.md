@@ -95,7 +95,7 @@ Infra Engineer:
   infra-docker-expert       Docker containerization
   infra-aws-expert          AWS architecture
 
-Total: 50 agents
+Total: 49 agents
 ```
 
 ### Rules List

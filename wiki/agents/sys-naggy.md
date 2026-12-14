@@ -1,7 +1,7 @@
 ---
 title: sys-naggy
 type: agent
-updated: 2026-11-14
+updated: 2026-12-14
 sources:
   - .claude/agents/sys-naggy.md
 related:
@@ -37,7 +37,7 @@ Task management and proactive reminder specialist that monitors stale tasks, tra
 
 ## Relationships
 
-- **Depends on**: MEMORY.md violations section, `/tmp/.claude-session-compliance-*` data
+- **Depends on**: MEMORY.md violations section (the former PPID-scoped session-compliance data dependency was removed; the agent now reads violation history from native memory only)
 - **Used by**: Proactive task management, R016 violation pattern detection
 - **See also**: [[sys-memory-keeper]] (session memory), [[mgr-sauron]] (rule violation context)
 

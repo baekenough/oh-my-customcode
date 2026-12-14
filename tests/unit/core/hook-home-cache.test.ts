@@ -36,6 +36,9 @@ let projectDir: string; // non-git, has .omcustomrc.json version 1.0.0
 let binDir: string; // stub npm + timeout
 let npmLog: string;
 let gitProjectDir: string; // temp `git init` repo with one commit + .omcustomrc.json
+// #2048: hook state (env-status) goes to OMCUSTOM_STATE_DIR = this sandbox, kept outside `tmp`
+// so the "nothing created under tmp" snapshots are unaffected.
+let stateDir: string;
 
 function run(
   script: string,
@@ -47,6 +50,7 @@ function run(
     PATH: `${binDir}:/usr/bin:/bin:/sbin:/opt/homebrew/bin`, // /sbin: macOS md5
     CLAUDE_PROJECT_DIR: project,
     TMPDIR: tmp,
+    OMCUSTOM_STATE_DIR: stateDir,
   };
   if (home !== null) env.HOME = home;
   const r = spawnSync('/bin/bash', [...extra, script], {
@@ -72,6 +76,7 @@ function snapshot(dir: string): string[] {
 
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), 'omcc-hook-home-cache-'));
+  stateDir = mkdtempSync(join(tmpdir(), 'omcc-hook-home-cache-state-'));
   projectDir = join(tmp, 'project');
   binDir = join(tmp, 'bin');
   npmLog = join(tmp, 'npm.log');
@@ -107,8 +112,8 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
-  // session-env-check.sh writes /tmp/.claude-env-status-$PPID; $PPID is this process.
-  rmSync(`/tmp/.claude-env-status-${process.pid}`, { force: true });
+  // session-env-check.sh writes <state dir>/.claude-env-status-$PPID; $PPID is this process.
+  rmSync(stateDir, { recursive: true, force: true });
 });
 
 const INVALID_HOMES: Array<[string, string | null]> = [
@@ -168,7 +173,7 @@ describe('session-env-check.sh cache with invalid HOME (#1775)', () => {
       expect(r.stderr).not.toContain('available (current:');
       expect(existsSync('/.oh-my-customcode')).toBe(false);
       expect(existsSync(join(projectDir, '.oh-my-customcode'))).toBe(false);
-      const status = readFileSync(`/tmp/.claude-env-status-${process.pid}`, 'utf-8');
+      const status = readFileSync(join(stateDir, `.claude-env-status-${process.pid}`), 'utf-8');
       expect(status).toContain('omcustom_update=no-cache');
     });
   }

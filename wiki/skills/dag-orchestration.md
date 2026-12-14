@@ -1,7 +1,7 @@
 ---
 title: DAG Orchestration
 type: skill
-updated: 2026-07-20
+updated: 2026-12-14
 sources:
   - .claude/skills/dag-orchestration/SKILL.md
 related:
@@ -19,7 +19,7 @@ YAML-based DAG workflow engine with dependency resolution and parallel execution
 
 ## Overview
 
-Defines a DAG-based workflow execution engine for multi-step agent pipelines. Parses YAML workflow definitions, resolves task dependencies, executes independent nodes in parallel (respecting R009 limits), handles retries, and tracks state. Enforces pipeline-guards limits (max 20 nodes, 300s per node, 900s pipeline). Used by the `pipeline` skill for complex multi-step workflows. State persistence during execution is delegated to `tracker-checkpoint`, which owns `/tmp/.claude-pipeline-{name}-{PPID}.json`.
+Defines a DAG-based workflow execution engine for multi-step agent pipelines. Parses YAML workflow definitions, resolves task dependencies, executes independent nodes in parallel (respecting R009 limits), handles retries, and tracks state. Enforces pipeline-guards limits (max 20 nodes, 300s per node, 900s pipeline). Used by the `pipeline` skill for complex multi-step workflows. State persistence during execution is delegated to `tracker-checkpoint`, which owns `<state-dir>/.claude-pipeline-{name}-{PPID}.json` (`<state-dir>` is printed by `omcustom-state-dir.sh`; if the helper fails no state file is written and the caller is told). The skill no longer lists a separate `.claude-dag-$PPID.json` tracking file.
 
 ## Key Details
 

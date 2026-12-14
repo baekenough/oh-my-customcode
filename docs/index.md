@@ -15,7 +15,7 @@ hero:
 
 features:
   - icon: "🤖"
-    title: 50 Pre-built Agents
+    title: 49 Pre-built Agents
     details: Specialized agents for development, testing, documentation, infrastructure, and more. Each agent has a clear role and expertise.
   - icon: "⚡"
     title: 115 Skills
@@ -59,7 +59,6 @@ That's it! Your project now has a full agent system ready to use with Claude Cod
 | Database | 4 | db-supabase-expert, db-postgres-expert, db-redis-expert |
 | Security | 1 | sec-codeql-expert |
 | Architecture | 2 | arch-documenter, arch-speckit-agent |
-| Agora | 1 | agora-runner |
 | Infrastructure | 2 | infra-docker-expert, infra-aws-expert |
 | QA | 3 | qa-planner, qa-writer, qa-engineer |
 | Manager | 6 | mgr-creator, mgr-updater, mgr-gitnerd, mgr-sauron |

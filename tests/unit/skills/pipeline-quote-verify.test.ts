@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
 // Tier-1 checks for the canonical quote-verify block in auto-dev.yaml (#1831 F1, F7).
@@ -28,12 +29,7 @@ function readText(rel: string): string {
 
 function run(cmd: string[], stdin: string, env: Record<string, string> = {}, cwd = REPO_ROOT) {
   // Strip every inherited GIT_* so child processes do not resolve from the parent's repo state.
-  const inherited: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_') && value !== undefined) {
-      inherited[key] = value;
-    }
-  }
+  const inherited = defined(envWithoutGit());
   const proc = Bun.spawnSync(cmd, {
     cwd,
     stdin: Buffer.from(stdin),

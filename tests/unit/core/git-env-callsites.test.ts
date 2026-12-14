@@ -9,6 +9,7 @@ import {
   type GitWorkflowResult,
   isGitRepo,
 } from '../../../src/core/git-workflow.js';
+import { envWithoutGit, scrubProcessGitEnv } from '../../helpers/git-env.js';
 
 /**
  * #1983: every production git call site that inspects a target directory ignores the git
@@ -39,6 +40,7 @@ import {
 const GIT_WORKFLOW_MODULE = resolve(import.meta.dir, '../../../src/core/git-workflow.ts');
 
 let savedEnv: Record<string, string | undefined>;
+let restoreGitEnv: () => void;
 let scratch: string;
 
 beforeEach(() => {
@@ -46,18 +48,15 @@ beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'omcustom-git-env-callsites-'));
   const home = join(scratch, 'home');
   mkdirSync(home);
-  for (const key of Object.keys(process.env)) {
-    if (key.startsWith('GIT_')) {
-      delete process.env[key];
-    }
-  }
   process.env.HOME = home;
   process.env.XDG_CONFIG_HOME = home;
-  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
-  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  // Drops every GIT_* variable and pins GIT_CONFIG_GLOBAL/GIT_CONFIG_NOSYSTEM (shared helper).
+  restoreGitEnv = scrubProcessGitEnv({ pinConfig: true });
 });
 
 afterEach(() => {
+  // The helper restores the GIT_* part only; the whole-env snapshot below covers every other key.
+  restoreGitEnv();
   for (const key of Object.keys(process.env)) {
     if (!(key in savedEnv)) {
       delete process.env[key];
@@ -73,15 +72,7 @@ afterEach(() => {
 
 /** process.env without any GIT_* variable, plus a fixed empty global/system config. */
 function fixtureEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_')) {
-      env[key] = value;
-    }
-  }
-  env.GIT_CONFIG_GLOBAL = '/dev/null';
-  env.GIT_CONFIG_NOSYSTEM = '1';
-  return env;
+  return envWithoutGit({ pinConfig: true });
 }
 
 /** Build fixtures: never affected by the decoys planted in process.env. */

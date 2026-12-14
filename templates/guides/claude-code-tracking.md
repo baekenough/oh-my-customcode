@@ -15,7 +15,6 @@ oh-my-customcode가 의존하는 CC upstream API/기능 추적 목록. 각 항�
 
 | 방법 | 구현 | 한계 |
 |------|------|------|
-| stdout/stderr tail | `/tmp/.claude-bg-<id>.log` 파일을 수동으로 tail | 세션 간 log 파일 위치 불일치 가능 |
 | statusline agent count | R012 statusline에 `claude agents --json` (v2.1.144+) active count segment 추가 | count만 표시, 개별 진행률 없음 |
 | PostToolUse hook | `BackgroundTask` 이벤트 수신 후 별도 로그 작성 (커스텀) | hook 구현 부담, 이벤트 타입 안정성 미보장 |
 

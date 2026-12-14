@@ -1,7 +1,7 @@
 ---
 title: Agent Taxonomy
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-14
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -14,7 +14,7 @@ related:
 
 # Agent Taxonomy
 
-50 agents are organized into 13 functional categories. Each agent is a specialist "build artifact" that composes skills into a focused domain expert with a specific model, toolset, and memory scope.
+49 agents are organized into 12 functional categories. Each agent is a specialist "build artifact" that composes skills into a focused domain expert with a specific model, toolset, and memory scope.
 
 ## Overview
 
@@ -91,19 +91,18 @@ System maintenance and coordination layer.
 | Infra | `infra-docker-expert`, `infra-aws-expert` | Deploy and cloud |
 | QA | `qa-planner`, `qa-writer`, `qa-engineer` | Full QA lifecycle |
 | System | `sys-memory-keeper`, `sys-naggy`, `tracker-checkpoint`, `wiki-curator` | Session memory, task tracking, pipeline checkpoints, and wiki maintenance |
-| Agora | `agora-runner` | Executes one Agora session step and returns only its verdict summary |
 
 ## Model Selection Patterns
 
-Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specification"): Tier 1 native alias (`sonnet`/`opus`/`haiku`/`opusplan`, resolved by CC itself, valid in both frontmatter and Agent-tool params), Tier 2 full model ID (frontmatter only, recommended — used by 47 project agents), Tier 3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` only, used by routing-skill spawn instructions). The remaining three agents declare the Tier-1 `haiku` alias. These counts describe frontmatter declarations, not measured runtime model selection. `sonnet5`/`opus5`/`opus48` are **not real values in any tier** — CC does not interpret them; a spawn using them fails.
+Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specification"): Tier 1 native alias (`sonnet`/`opus`/`haiku`/`opusplan`, resolved by CC itself, valid in both frontmatter and Agent-tool params), Tier 2 full model ID (frontmatter only, recommended — used by 46 project agents), Tier 3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` only, used by routing-skill spawn instructions). The remaining three agents declare the Tier-1 `haiku` alias. These counts describe frontmatter declarations, not measured runtime model selection. `sonnet5`/`opus5`/`opus48` are **not real values in any tier** — CC does not interpret them; a spawn using them fails.
 
 | Frontmatter value (Tier 1 or Tier 2) | Use Case | Example Agents |
 |-------------------------------------|----------|---------------|
-| `haiku` (Tier-1 alias) | Fast, cheap: search, simple edits | mgr-supplier, sys-naggy, tracker-checkpoint (3 of 50) |
+| `haiku` (Tier-1 alias) | Fast, cheap: search, simple edits | mgr-supplier, sys-naggy, tracker-checkpoint (3 of 49) |
 | `sonnet` (Tier-1 alias, CC-resolved — not pinned by this project) | General code generation, legacy usage | None currently — project agents migrated to `claude-sonnet-5-5` |
-| `claude-sonnet-5-5` | General code generation | Most language/backend/manager agents (42 of 50) |
+| `claude-sonnet-5-5` | General code generation | Most language/backend/manager agents (41 of 49) |
 | `opus` (Tier-1 alias, CC-resolved — not pinned by this project) | Complex reasoning, legacy usage | None currently — elevated agents migrated to `claude-opus-5-5` |
-| `claude-opus-5-5` | Complex reasoning, elevated structural verification (CC default Opus, v2.1.280+) | mgr-sauron, sec-codeql-expert, db-alembic-expert, de-pipeline-expert, infra-aws-expert (5 of 50) |
+| `claude-opus-5-5` | Complex reasoning, elevated structural verification (CC default Opus, v2.1.280+) | mgr-sauron, sec-codeql-expert, db-alembic-expert, de-pipeline-expert, infra-aws-expert (5 of 49) |
 | `opusplan` | Architecture planning with approval gates | None currently assigned — 0 project agents use `opusplan` (arch-speckit-agent runs `claude-sonnet-5-5`) |
 
 ## Cross-Category Relationships
@@ -120,3 +119,4 @@ Backend agents depend on their corresponding language agent's skills. The manage
 
 - `CLAUDE.md` — agent summary table with counts and names
 - `.claude/rules/MUST-agent-design.md` — R006 frontmatter and model alias table
+- Content-drift resync 2026-12-14: the `agora` skill and its `agora-runner` agent were deleted, so the Agora category is gone (49 agents, 12 categories) and the frontmatter model counts are 46 Tier-2 agents (41 `claude-sonnet-5-5`, 5 `claude-opus-5-5`) plus 3 `haiku`, measured with `grep -h '^model:' .claude/agents/*.md`.

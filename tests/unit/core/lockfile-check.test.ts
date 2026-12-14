@@ -25,6 +25,7 @@ import {
   type Lockfile,
   preserveGeneratedAt,
 } from '../../../src/core/lockfile.js';
+import { scrubProcessGitEnv } from '../../helpers/git-env.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SCRIPT = join(repoRoot, 'scripts', 'sync-source-lockfile.ts');
@@ -127,8 +128,13 @@ describe('lockfile --check (#2005)', () => {
   let tempDir: string;
   let gitHome: string;
   let savedEnv: Map<string, string | undefined>;
+  let restoreGitEnv: () => void;
 
-  /** Same hermetic-git policy as the excludeGitIgnored block in lockfile.test.ts. */
+  /**
+   * Hermetic git: GIT_* is scrubbed and the global/system config pinned by the shared helper
+   * tests/helpers/git-env.ts; HOME and XDG_CONFIG_HOME are set and restored here, because the
+   * helper's restore covers GIT_* only.
+   */
   function setEnv(key: string, value: string | undefined): void {
     if (!savedEnv.has(key)) {
       savedEnv.set(key, process.env[key]);
@@ -144,13 +150,7 @@ describe('lockfile --check (#2005)', () => {
     savedEnv = new Map();
     tempDir = await mkdtemp(join(tmpdir(), 'omcustom-lockfile-check-'));
     gitHome = await mkdtemp(join(tmpdir(), 'omcustom-lockfile-check-home-'));
-    for (const key of Object.keys(process.env)) {
-      if (key.startsWith('GIT_')) {
-        setEnv(key, undefined);
-      }
-    }
-    setEnv('GIT_CONFIG_GLOBAL', '/dev/null');
-    setEnv('GIT_CONFIG_NOSYSTEM', '1');
+    restoreGitEnv = scrubProcessGitEnv({ pinConfig: true });
     setEnv('HOME', gitHome);
     setEnv('XDG_CONFIG_HOME', join(gitHome, 'xdg'));
   });
@@ -163,6 +163,7 @@ describe('lockfile --check (#2005)', () => {
         process.env[key] = value;
       }
     }
+    restoreGitEnv();
     await rm(tempDir, { recursive: true, force: true });
     await rm(gitHome, { recursive: true, force: true });
   });

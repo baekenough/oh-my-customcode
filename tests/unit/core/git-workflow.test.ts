@@ -15,6 +15,7 @@ import {
   renderGitWorkflowKO,
   renderGitWorkflowSection,
 } from '../../../src/core/git-workflow.js';
+import { envWithoutGit } from '../../helpers/git-env.js';
 
 /**
  * #1795: env for every git call that builds a fixture repo (the `git()` helper and the two `clone`
@@ -35,19 +36,11 @@ import {
  *   global (~/.gitconfig and $XDG_CONFIG_HOME/git/config) and system config files, so settings
  *   such as commit.gpgsign=true or init.defaultBranch cannot change how fixtures are created.
  * Dropping the whole GIT_ prefix rather than a list of names also covers variables not named
- * here, such as GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR. Same policy as gitFixtureEnv() in
- * tests/unit/core/hooks-scripts.test.ts; keep the two in sync.
+ * here, such as GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR. The policy lives in the shared helper
+ * tests/helpers/git-env.ts (`envWithoutGit({ pinConfig: true })`).
  */
 function gitFixtureEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_')) {
-      env[key] = value;
-    }
-  }
-  env.GIT_CONFIG_GLOBAL = '/dev/null';
-  env.GIT_CONFIG_NOSYSTEM = '1';
-  return env;
+  return envWithoutGit({ pinConfig: true });
 }
 
 /**

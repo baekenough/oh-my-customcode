@@ -138,6 +138,34 @@ describe('serve-commands.ts', () => {
     });
   });
 
+  describe('serveCommand() — foreground project root env', () => {
+    it('should pass the project root to the server as OMCUSTOM_PROJECT_ROOT, not OMX_PROJECT_ROOT', async () => {
+      const dumpFile = join(emptyTempDir, 'child-env.json');
+      const fakeBuildDir = join(emptyTempDir, 'packages', 'serve', 'build');
+      await mkdir(fakeBuildDir, { recursive: true });
+      await writeFile(
+        join(fakeBuildDir, 'index.js'),
+        `require('node:fs').writeFileSync(${JSON.stringify(dumpFile)}, JSON.stringify({
+  current: process.env.OMCUSTOM_PROJECT_ROOT ?? null,
+  former: process.env.OMX_PROJECT_ROOT ?? null,
+}));\n`,
+        'utf-8'
+      );
+      const savedFormer = process.env.OMX_PROJECT_ROOT;
+      delete process.env.OMX_PROJECT_ROOT;
+      try {
+        await serveCommand({ port: '4321', foreground: true, _projectRoot: emptyTempDir });
+        // spawnSync has returned, so the child has finished writing.
+        expect(JSON.parse(readFileSync(dumpFile, 'utf-8'))).toEqual({
+          current: emptyTempDir,
+          former: null,
+        });
+      } finally {
+        if (savedFormer !== undefined) process.env.OMX_PROJECT_ROOT = savedFormer;
+      }
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // serveCommand — failure path: server does not start (line 49-51)
   // startServeBackground silently skips when build dir is missing,

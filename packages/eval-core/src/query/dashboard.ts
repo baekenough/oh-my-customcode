@@ -1,6 +1,6 @@
 import { and, count, desc, eq, sql } from 'drizzle-orm';
 import type { EvalDb } from '../db/client.js';
-import { agentInvocations, projects, sessions, turns } from '../db/schema.js';
+import { agentInvocations, projects, sessions } from '../db/schema.js';
 import type { AgentStat, DashboardStats, ProjectStats, SessionStats } from './types.js';
 
 export function getProjectStats(db: EvalDb): ProjectStats[] {
@@ -20,13 +20,6 @@ export function getProjectStats(db: EvalDb): ProjectStats[] {
     .all();
 
   return rows.map((row) => {
-    const turnCountRow = db
-      .select({ total: count(turns.id) })
-      .from(turns)
-      .innerJoin(sessions, eq(turns.sessionId, sessions.sessionId))
-      .where(eq(sessions.projectId, row.id))
-      .get();
-
     const invCountRow = db
       .select({ total: count(agentInvocations.id) })
       .from(agentInvocations)
@@ -41,7 +34,6 @@ export function getProjectStats(db: EvalDb): ProjectStats[] {
       lastSeenAt: row.lastSeenAt,
       createdAt: row.createdAt,
       sessionCount: row.sessionCount,
-      totalTurns: turnCountRow?.total ?? 0,
       totalInvocations: invCountRow?.total ?? 0,
     };
   });
@@ -67,12 +59,6 @@ export function getRecentSessions(db: EvalDb, limit = 20): SessionStats[] {
     .all();
 
   return rows.map((row) => {
-    const turnCountRow = db
-      .select({ total: count(turns.id) })
-      .from(turns)
-      .where(eq(turns.sessionId, row.sessionId))
-      .get();
-
     const invCountRow = db
       .select({ total: count(agentInvocations.id) })
       .from(agentInvocations)
@@ -88,7 +74,6 @@ export function getRecentSessions(db: EvalDb, limit = 20): SessionStats[] {
       endedAt: row.endedAt ?? null,
       cwd: row.cwd ?? null,
       durationMs: row.durationMs ?? null,
-      turnCount: turnCountRow?.total ?? 0,
       invocationCount: invCountRow?.total ?? 0,
       estimatedCostUsd: row.estimatedCostUsd ?? null,
     };
@@ -135,10 +120,6 @@ export function getDashboardStats(db: EvalDb): DashboardStats {
     .select({ total: count(sessions.id) })
     .from(sessions)
     .get();
-  const totalTurnsRow = db
-    .select({ total: count(turns.id) })
-    .from(turns)
-    .get();
   const totalInvocationsRow = db
     .select({ total: count(agentInvocations.id) })
     .from(agentInvocations)
@@ -150,7 +131,6 @@ export function getDashboardStats(db: EvalDb): DashboardStats {
 
   return {
     totalSessions: totalSessionsRow?.total ?? 0,
-    totalTurns: totalTurnsRow?.total ?? 0,
     totalInvocations: totalInvocationsRow?.total ?? 0,
     totalProjects: totalProjectsRow?.total ?? 0,
     recentSessions: getRecentSessions(db, 10),
