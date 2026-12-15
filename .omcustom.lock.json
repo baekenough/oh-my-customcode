@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.39",
-  "generatedAt": "2026-12-15T04:22:11.179Z",
+  "generatedAt": "2026-12-15T07:15:07.413Z",
   "templateVersion": "2.0.39",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -170,8 +170,8 @@
       "component": "agents"
     },
     ".claude/agents/mgr-gitnerd.md": {
-      "templateHash": "90f0917c31d3871e07d2ed53ce373d5814076bdadbae6dc97b35909301d435bb",
-      "size": 5532,
+      "templateHash": "a2bbe14fdbfd8709b9eed385189355cee759cf29b4f99d1037156f00fb48b4bc",
+      "size": 5615,
       "component": "agents"
     },
     ".claude/agents/mgr-sauron.md": {
@@ -780,8 +780,8 @@
       "component": "skills"
     },
     ".claude/skills/fsd/SKILL.md": {
-      "templateHash": "49fa2ddfbc377d75459d28977a984e994fc910dd1cf952c84ea63fb1ff904a97",
-      "size": 26925,
+      "templateHash": "c2bacd8c6bb6d76a359059c6634b922278673dc1c7bbb697c210bb3add1d7cf1",
+      "size": 26947,
       "component": "skills"
     },
     ".claude/skills/go-backend-best-practices/SKILL.md": {
@@ -1065,8 +1065,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "b01bdc43ba7b262105316f0ac267e8012354a707c67650aca151dd79344c9631",
-      "size": 228138,
+      "templateHash": "c87527665afb4bcbda67cd179532c0c16bcd012673f98883d2e4724797e77243",
+      "size": 228319,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1550,8 +1550,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "4a3e1cfbfc1d951127b68b072897a4abed5f549a7fabfe8087926aabf4880bfb",
-      "size": 1228805,
+      "templateHash": "cccae8a49e4972bd6a4821f35a134d78dc499513806d877678a71685421f1cb9",
+      "size": 1228819,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
