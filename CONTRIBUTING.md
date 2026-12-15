@@ -342,7 +342,7 @@ bun test              # Run all tests (MUST pass before commit)
 bun test:unit         # Run unit tests only
 bun test:integration  # Run integration tests
 bun test:e2e          # Run end-to-end tests
-bun test --coverage   # Check coverage (target: 100%)
+bun test --coverage --parallel   # Check coverage (target: 100%; same command as pre-commit/CI)
 ```
 
 ### Writing Tests

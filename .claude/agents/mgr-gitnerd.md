@@ -58,8 +58,8 @@ Types: feat, fix, docs, style, refactor, test, chore
 
 ## Commit Timeout Budget (#1645)
 
-`.husky/pre-commit` 는 **메인 워크트리**에서 typecheck + `bun run lint` + `bun test --coverage`
-전체 스위트(실측 약 **165초**) + 커버리지 임계값 + CLAUDE.md 카운트 검증까지 순차 실행한다.
+`.husky/pre-commit` 는 **메인 워크트리**에서 typecheck + `bun run lint` + `bun test --coverage --parallel`
+전체 스위트(10코어 실측 약 **110초**, 직렬 약 390초; 2026-12-15 실측, 10코어 Mac, bun 1.4.2) + 커버리지 임계값 + CLAUDE.md 카운트 검증까지 순차 실행한다.
 Bash 도구 기본 타임아웃은 **120000ms(2분)** 이라 `git commit` 이 훅 실행 도중
 **exit 143(SIGTERM)** 으로 끊긴다.
 

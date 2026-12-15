@@ -295,7 +295,7 @@ jq -r '.permissions.defaultMode // "unset"' "$(git rev-parse --show-toplevel)/.c
 (`[pre-triage] excluded ...`)에 나타납니다.
 
 ⚠ **커밋 위임 타임아웃 (#1645)**: 메인 워크트리의 `.husky/pre-commit` 이 전체 테스트
-스위트(약 165초)를 돌리므로, `git commit` 을 위임할 때는 Bash `timeout: 400000` 을 명시한다.
+스위트(10코어 `--parallel` 약 110초)를 돌리므로, `git commit` 을 위임할 때는 Bash `timeout: 400000` 을 명시한다.
 기본값 120000ms 로는 exit 143(SIGTERM)으로 끊긴다. `--no-verify` 우회는 금지(R010).
 
 ## Artifact Output

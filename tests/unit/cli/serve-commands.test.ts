@@ -327,7 +327,9 @@ describe('serve-commands.ts', () => {
 
         const logOutput = consoleLogSpy.mock.calls.map((c) => c.join(' ')).join('\n');
         expect(logOutput).toContain(i18n.t('cli.web.start.alreadyRunning', { pid: process.pid }));
-        expect(logOutput).not.toContain('4321');
+        // The message embeds the PID, which can itself contain the digits of the
+        // port under test (e.g. PID 43219): strip it before checking for the port.
+        expect(logOutput.split(String(process.pid)).join('')).not.toContain('4321');
         expect(spawnSpy).not.toHaveBeenCalled();
       } finally {
         spawnSpy.mockRestore();

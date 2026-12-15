@@ -419,7 +419,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 
 | 게이트 | 도구 / 스크립트 | 임계값 |
 |--------|----------------|--------|
-| 코드 커버리지 | bun test --coverage | 98% |
+| 코드 커버리지 | bun test --coverage --parallel | 98% |
 | 버전 동기화 | manifest.json <-> package.json | 정확히 일치 |
 | 문서 검증 | validate-docs.ts | README 카운트 일관성 |
 | Sauron 검증 | mgr-sauron (R017) | 5+3 라운드 모두 통과 |

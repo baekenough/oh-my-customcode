@@ -111,7 +111,7 @@ jobs:
 
       - name: Run tests with coverage
         if: steps.prverified.outputs.skip != 'true'
-        run: bun test --coverage
+        run: bun test --coverage --parallel
 
       - name: Build
         run: bun run build

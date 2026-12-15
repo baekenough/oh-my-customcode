@@ -82,7 +82,7 @@ const MERGE_GATED_JOBS: Record<string, JobGateSpec> = {
   'validate-docs': mergeGated('Validate documentation', 'validate-docs.ts --programmatic-only'),
   test: mergeGated(
     'Run tests with coverage and check threshold',
-    'bun test --coverage 2>&1 | tee /tmp/coverage-output.txt'
+    'bun test --coverage --parallel 2>&1 | tee /tmp/coverage-output.txt'
   ),
   'version-sync': mergeGated(
     'Verify package.json / manifest.json / lockfile versions match',

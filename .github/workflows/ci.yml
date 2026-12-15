@@ -190,7 +190,7 @@ jobs:
           # Run coverage: tee shows output in real-time AND saves to file
           set +e
           rm -f /tmp/coverage-output.txt
-          bun test --coverage 2>&1 | tee /tmp/coverage-output.txt
+          bun test --coverage --parallel 2>&1 | tee /tmp/coverage-output.txt
           # PIPESTATUS is bash-specific (requires shell: bash above)
           TEST_EXIT=${PIPESTATUS[0]}
           set -e

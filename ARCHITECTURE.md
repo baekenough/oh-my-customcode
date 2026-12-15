@@ -476,7 +476,7 @@ The task-outcome-recorder hook (wired to SubagentStop only) records each subagen
 
 | Gate | Tool / Script | Threshold |
 |------|---------------|-----------|
-| Code coverage | bun test --coverage | 98% |
+| Code coverage | bun test --coverage --parallel | 98% |
 | Version sync | manifest.json <-> package.json | Exact match |
 | Docs validation | validate-docs.ts | README count consistency |
 | Sauron verification | mgr-sauron (R017) | All 5+3 rounds pass |

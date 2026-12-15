@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { install } from '../../../src/core/installer.js';
 
+// Per-test timeout for tests that run several install()/update() steps (each copies the whole
+// template tree). Alone each takes ~0.3 s, but under `bun test --parallel` the CPU/disk contention
+// pushes them past bun's 5 s default (#2076).
+const SLOW_TEST_MS = 30_000;
+const slowIt = (name: string, fn: () => Promise<void>) => it(name, fn, SLOW_TEST_MS);
+
 describe('init command', () => {
   let tempDir: string;
 
@@ -340,7 +346,7 @@ describe('init command', () => {
       expect(result.skippedComponents).toContain('entry-md');
     });
 
-    it('should install components with force=true even when directories exist', async () => {
+    slowIt('should install components with force=true even when directories exist', async () => {
       // First install creates the directory structure
       await install({ targetDir: tempDir, language: 'en' });
 
