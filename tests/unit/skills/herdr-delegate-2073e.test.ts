@@ -178,6 +178,28 @@ function precheck(lab: Lab, extra: Record<string, string> = {}, timeout = TIMEOU
   );
 }
 
+/** The real embedded python of hd_codex_precheck (hc-lib.sh). */
+function precheckPython(): string {
+  const src = readFileSync(join(SCRIPTS, 'hc-lib.sh'), 'utf8');
+  const m = src.match(/hd_codex_precheck\(\) \{\n {2}python3 -I -c '([^']*)' "\$1" "\$2"/);
+  if (!m?.[1]) throw new Error('hd_codex_precheck python block not found in hc-lib.sh');
+  return m[1];
+}
+
+// Runs the extracted pre-check with a fake `tomllib` in sys.modules whose
+// loads() sleeps 2 s (interruptible by SIGALRM) and then parses JSON.
+const SLOW_TOMLLIB_HARNESS = `import json, sys, time, types
+def loads(s):
+    time.sleep(2)
+    return json.loads(s)
+fake = types.ModuleType("tomllib")
+fake.loads = loads
+sys.modules["tomllib"] = fake
+src = open(sys.argv[1]).read()
+sys.argv = ["-c"] + sys.argv[2:]
+exec(compile(src, "<hd_codex_precheck>", "exec"), {"__name__": "__main__"})
+`;
+
 const QUIET = 'approval_policy = "never"\n[sandbox_workspace_write]\nnetwork_access = true\n';
 const dotted = (n: number) => `${Array(n).fill('a').join('.')}=1\n`;
 
@@ -194,7 +216,33 @@ describe('herdr-delegate #2073 round 5', () => {
       expect(r.stderr).toContain('were not checked');
     }, 10_000);
 
-    test('a slow parse under the size cap stops at the time limit (seam: 1 s)', () => {
+    // Deterministic: the real embedded python of hd_codex_precheck runs with a
+    // fake tomllib whose loads() sleeps 2 s (interruptible by the pre-check's
+    // SIGALRM, like a slow real parse), so the 1 s limit always fires.
+    test('a slow parse under the size cap stops at the time limit (seam: 1 s, fake parse)', () => {
+      const lab = newLab();
+      writeFileSync(join(lab.codex, 'config.toml'), '{}');
+      const code = join(lab.dir, 'precheck.py');
+      const harness = join(lab.dir, 'harness.py');
+      writeFileSync(code, precheckPython());
+      writeFileSync(harness, SLOW_TOMLLIB_HARNESS);
+      const r = spawn(
+        lab,
+        [PYTHON3 ?? 'python3', '-I', harness, code, 'lbl', lab.work],
+        { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' },
+        5000
+      );
+      expect(r.code).toBe(0);
+      expect(r.stderr).toContain('took too long to parse, so the trust, network and approval');
+      expect(r.stderr).toContain('limited to 1 s');
+      expect(r.stdout).not.toContain('codex pre-check (read-only)');
+      expect(r.ms).toBeLessThan(3000);
+    }, 10_000);
+
+    // Robustness with the real tomllib: ~32000 dotted keys are slow on some
+    // pythons (time limit) and raise RecursionError at once on others
+    // (cannot parse). Both must warn, skip the checks and return 0, quickly.
+    test('a deep dotted-key config under the size cap is skipped with a warning (seam: 1 s)', () => {
       const lab = newLab();
       const body = dotted(32_000);
       expect(body.length).toBeLessThanOrEqual(65_536);
@@ -202,7 +250,8 @@ describe('herdr-delegate #2073 round 5', () => {
       const r = precheck(lab, { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' }, 5000);
       expect(r.code).toBe(0);
       expect(r.stdout).toContain('rc=0');
-      expect(r.stderr).toContain('took too long to parse, so the trust, network and approval');
+      expect(r.stderr).toMatch(/took too long to parse|cannot parse/);
+      expect(r.stderr).toContain('settings were not checked');
       expect(r.stdout).not.toContain('codex pre-check (read-only)');
       expect(r.ms).toBeLessThan(3000);
     }, 10_000);

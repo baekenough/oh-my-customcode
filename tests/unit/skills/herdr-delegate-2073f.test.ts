@@ -231,8 +231,40 @@ describe('herdr-delegate #2073 round 6', () => {
       }
       const warnings = r.stderr.split('\n').filter((l) => l.includes('WARNING codex'));
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain(`${d.c}/.codex/config.toml took too long to parse`);
+      // Which guard fires depends on the python: a slow tomllib hits the time
+      // limit, a recursion-limited one raises RecursionError at once. Either
+      // way the nearest config alone is named and the checks are skipped.
+      const nearest = `${d.c}/.codex/config.toml`;
+      expect(
+        warnings[0]?.includes(`${nearest} took too long to parse`) ||
+          warnings[0]?.includes(`cannot parse ${nearest} (RecursionError)`)
+      ).toBe(true);
+      expect(warnings[0]).toContain('settings were not checked');
       expect(r.ms).toBeLessThan(2500);
+    }, 15_000);
+
+    // Deterministic twin of the test above (fake 0.6 s parses, budget 1 s): the
+    // global parse takes 0.6 s, so the nearest project config gets 0.4 s and
+    // times out; the other three levels are never parsed or named.
+    test('reviewer repro, fake slow parses, seam 1 s: only the nearest config times out', () => {
+      const lab = newLab();
+      const d = deepRepo(lab);
+      for (const dir of [d.repo, d.a, d.b, d.c]) projectConfig(dir, '{}');
+      writeFileSync(
+        join(lab.codex, 'config.toml'),
+        JSON.stringify({ projects: { [d.c]: { trust_level: 'trusted' } } })
+      );
+      const r = fakeParsePrecheck(lab, d.c, '1');
+      expect(r.code).toBe(0);
+      expect(r.stderr).toContain('fake-loads=2');
+      for (const dir of [d.repo, d.a, d.b]) {
+        expect(r.stderr).not.toContain(`${dir}/.codex/config.toml`);
+      }
+      const warnings = r.stderr.split('\n').filter((l) => l.includes('WARNING codex'));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`${d.c}/.codex/config.toml took too long to parse`);
+      expect(warnings[0]).toContain('settings were not checked');
+      expect(r.stdout).not.toContain('codex pre-check (read-only)');
     }, 15_000);
 
     test('reviewer repro, default budget: the parse ends within the 3 s budget', () => {
