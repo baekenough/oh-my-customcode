@@ -12,7 +12,8 @@
 # Exit codes (herdr-core issue #2065 proposal, plus 8). See SKILL.md.
 # shellcheck disable=SC2034  # used by the scripts that source this file
 HD_EXIT_OK=0 HD_EXIT_REFUSED=1 HD_EXIT_USAGE=2 HD_EXIT_MAXTIME=3 HD_EXIT_GONE=4 \
-  HD_EXIT_NEEDS_PERSON=5 HD_EXIT_NOT_STARTED=6 HD_EXIT_HC_FAILING=7 HD_EXIT_DISABLED=8
+  HD_EXIT_NEEDS_PERSON=5 HD_EXIT_NOT_STARTED=6 HD_EXIT_HC_FAILING=7 HD_EXIT_DISABLED=8 \
+  HD_EXIT_UNCONFIRMED=9
 
 hd_lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
@@ -231,6 +232,32 @@ hd_task_line() {
   printf 'Read "%s" and carry out the task in it exactly, within its boundaries. Do not start other agents. Write results to the file named in the brief. Write the report in Korean. Report with: %s --token %s "<result file absolute path>" "<short summary>" when done or stuck.' "$1" "$2" "$3"
 }
 
+# hd_task_line_noreport <brief-abs>: the task line of the no-report mode
+# (hc-launch.sh --no-report). It carries NO report command: the child writes
+# the result file(s) named in the brief and stops; the dispatcher judges
+# completion from hc wait state changes plus the result file on disk.
+hd_task_line_noreport() {
+  printf 'Read "%s" and carry out the task in it exactly, within its boundaries. Do not start other agents. Write results to the result file(s) named in the brief, in Korean. Do not run any report command: when done or stuck, write that into the result file and stop.' "$1"
+}
+
+# hd_valid_name <name>: an hc run --name (hc 0.1.23 message: "use 1-32 of
+# a-z 0-9 - _ . starting with a letter or digit, not shaped like an id (t7)"):
+# ^[a-z0-9][a-z0-9._-]{0,31}$ and not t<digits>. Never lowercased for the caller.
+# The letters are listed, not written as a range: in bash 3.2 under a UTF-8
+# locale `[a-z]` also matches upper-case letters (measured: `case B in [a-z])`
+# matches with LC_ALL=en_US.UTF-8).
+hd_valid_name() {
+  local lc='abcdefghijklmnopqrstuvwxyz0123456789'
+  case "$1" in
+    ''|[!$lc]*|*[!$lc._-]*) return 1 ;;
+  esac
+  [ "${#1}" -le 32 ] || return 1
+  case "$1" in
+    t*) case "${1#t}" in ''|*[!0123456789]*) ;; *) return 1 ;; esac ;;
+  esac
+  return 0
+}
+
 # hd_sanitize: stdin -> stdout without ANSI escape sequences or other control
 # characters (tab and newline are kept). Screen text is untrusted data.
 hd_sanitize() {
@@ -346,4 +373,245 @@ hd_is_agy_app() {
     antigravity|agy) return 0 ;;
   esac
   return 1
+}
+
+# hd_make_result_parent <label> <result-file>: creates the parent directory of
+# an absolute result-file path (umask 077: every created level is 0700) so
+# the child does not stop at "create a directory outside Owned". A relative
+# path is skipped with a warning; a failure is a warning. Never fatal.
+# Skipped too (warning, nothing created): a path with a `..` component, and a
+# path whose nearest existing ancestor is not its own physical path (a symlink
+# or `.` component in the existing prefix, e.g. /tmp -> /private/tmp on macOS):
+# mkdir -p would otherwise create directories somewhere the brief does not
+# name. Each created directory is appended to HD_CREATED_DIRS (newline-separated).
+hd_make_result_parent() {
+  local label="$1" f="$2" dir anc real
+  case "$f" in
+    /*) ;;
+    *) echo "$label: WARNING result file is not an absolute path; its parent directory is not created: $f" >&2; return 0 ;;
+  esac
+  case "/$f/" in
+    */../*) echo "$label: WARNING result file path has a '..' component; its parent directory is not created: $f" >&2; return 0 ;;
+  esac
+  dir="$(dirname "$f")"
+  [ -d "$dir" ] && return 0
+  anc="$dir"
+  while [ ! -e "$anc" ] && [ ! -L "$anc" ]; do anc="$(dirname "$anc")"; done
+  if ! real="$(cd "$anc" 2>/dev/null && pwd -P)" || [ "$real" != "$anc" ]; then
+    echo "$label: WARNING the existing part of the result file's directory ($anc) is not a plain directory path (symlink, '.' component or not a directory${real:+; physical path $real}); its parent directory is not created: $dir" >&2
+    return 0
+  fi
+  if ( umask 077 && mkdir -p -- "$dir" ) 2>/dev/null; then
+    echo "$label: created the result file's parent directory (0700): $dir"
+    HD_CREATED_DIRS="${HD_CREATED_DIRS:+$HD_CREATED_DIRS
+}$dir"
+  else
+    echo "$label: WARNING could not create the result file's parent directory: $dir" >&2
+  fi
+  return 0
+}
+
+# hd_brief_result_files <brief-abs>: prints, one per line, the absolute paths
+# of the brief's `Result file: `<path>`` lines (prompt-template.md), outside
+# HTML comments and fenced code blocks. Relative paths are not printed.
+hd_brief_result_files() {
+  # shellcheck disable=SC2016  # backticks are part of the python regex
+  python3 -I -c '
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
+fence = None
+for line in text.split("\n"):
+    m = re.match(r" {0,3}(`{3,}|~{3,})", line)
+    if fence is None:
+        if m:
+            fence = m.group(1)
+            continue
+        r = re.match(r"\s*(?:[-*]\s+)?Result file:\s*`(/[^`]+)`", line)
+        if r:
+            print(r.group(1))
+    elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+        fence = None
+' "$1" 2>/dev/null
+}
+
+# hd_codex_precheck <label> <cwd>: READ-ONLY, advisory. Warns on stderr when
+# a codex child started in <cwd> would stop for a person: the trust dialog,
+# its workspace-write sandbox without network (dependency installs then stop
+# at approval prompts), or an approval policy that asks a person. A minimal
+# check: it reads $CODEX_HOME/config.toml (default ~/.codex) for
+# `[projects."<path>"] trust_level` of <cwd> or its git root and for
+# `sandbox_workspace_write.network_access`, `sandbox_mode`, `approval_policy`
+# and `approvals_reviewer`; only when the project is trusted, it also reads ONE
+# project config, the .codex/config.toml nearest to <cwd> (searched from <cwd>
+# up to the git root, stopping at the first one found), whose values override
+# the global ones. Project configs at other levels are not read (a known
+# limitation), nor are codex profiles or command-line overrides. A config file
+# is opened non-blocking and read only when it is a regular file of at most
+# 64 KiB (a project config is child-writable: a FIFO or a link to /dev/zero
+# would otherwise hang or read without bound); anything else prints one
+# warning and the check stops. Parsing is limited to 3 s in total (deadline
+# set once; each tomllib parse gets only the remaining time via setitimer;
+# opening, reading the files and the .git search are outside this limit):
+# tomllib time grows quadratically with dotted-key/table-header depth, so a
+# crafted config could stall the launch for minutes; when the budget runs out
+# one warning is printed and the check stops (test seam
+# HERDR_DELEGATE_CODEX_PARSE_SECONDS: 1-3, only lowers the budget). Text from a
+# config is never printed as free text: sandbox_mode, approval_policy,
+# approvals_reviewer and trust_level print only as a known value (sandbox_mode:
+# read-only, workspace-write, danger-full-access; approval_policy: untrusted,
+# on-failure, on-request, never; approvals_reviewer: auto_review; trust_level:
+# trusted, untrusted), anything else as `unrecognized(<n> chars)` (a project
+# config is child-writable, so a value could otherwise spoof the summary or a
+# warning); network_access and trust print as on/off and yes/no. All printed
+# text is also sanitized: control, format and line/paragraph separator
+# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs python >= 3.11
+# (tomllib); older python prints one warning and the launch continues. The
+# embedded python must parse on python 3.9 (macOS /usr/bin/python3): no
+# f-string reuses its own quote character. Never writes a config, never
+# blocks: always returns 0. Prints one summary line on stdout.
+hd_codex_precheck() {
+  python3 -I -c '
+import os, signal, stat, sys, time, unicodedata
+label, cwd = sys.argv[1], os.path.realpath(sys.argv[2])
+def clean(s):
+    return "".join("?" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in str(s))
+def warn(m):
+    print(label + ": WARNING codex: " + clean(m), file=sys.stderr)
+try:
+    import tomllib
+except Exception:
+    warn("the codex pre-check needs python >= 3.11 (tomllib); this python3 is %d.%d, so the trust, network and approval settings were not checked" % sys.version_info[:2])
+    sys.exit(0)
+home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+gpath = os.path.join(home, "config.toml")
+CAP = 65536
+sec = os.environ.get("HERDR_DELEGATE_CODEX_PARSE_SECONDS", "")
+BUDGET = min(int(sec), 3) if sec.isdigit() and int(sec) >= 1 else 3
+DEADLINE = time.monotonic() + BUDGET
+class ParseTimeout(Exception):
+    pass
+def on_alarm(signum, frame):
+    raise ParseTimeout()
+signal.signal(signal.SIGALRM, on_alarm)
+def out_of_time(p):
+    warn("%s took too long to parse, so the trust, network and approval settings were not checked (parsing is limited to %d s in total)" % (p, BUDGET))
+    sys.exit(0)
+def skip(p, why):
+    warn("%s %s; it was not read, so the trust, network and approval settings were not checked" % (p, why))
+    sys.exit(0)
+def load(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        skip(p, "cannot be opened (%s)" % type(e).__name__)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            skip(p, "is not a regular file (a FIFO, device or directory)")
+        chunks, size = [], 0
+        while size <= CAP:
+            b = os.read(fd, CAP + 1 - size)
+            if not b:
+                break
+            chunks.append(b)
+            size += len(b)
+        if size > CAP:
+            skip(p, "is larger than 64 KiB")
+        data = b"".join(chunks)
+    except OSError as e:
+        skip(p, "cannot be read (%s)" % type(e).__name__)
+    finally:
+        os.close(fd)
+    left = DEADLINE - time.monotonic()
+    if left <= 0:
+        out_of_time(p)
+    try:
+        try:
+            signal.setitimer(signal.ITIMER_REAL, left)
+            return tomllib.loads(data.decode("utf-8"))
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except ParseTimeout:
+        out_of_time(p)
+    except Exception as e:
+        warn("cannot parse %s (%s); the trust, network and approval settings were not checked" % (p, type(e).__name__))
+        sys.exit(0)
+g = load(gpath)
+root, d = None, cwd
+while True:
+    if os.path.exists(os.path.join(d, ".git")):
+        root = d
+        break
+    up = os.path.dirname(d)
+    if up == d:
+        break
+    d = up
+levels = {}
+projects = g.get("projects")
+if isinstance(projects, dict):
+    for k, v in projects.items():
+        if isinstance(k, str) and isinstance(v, dict):
+            levels[os.path.realpath(os.path.expanduser(k))] = v.get("trust_level")
+level = next((levels[c] for c in [cwd, root] if c and c in levels), None)
+trusted = level == "trusted"
+def net(c):
+    s = c.get("sandbox_workspace_write")
+    return s.get("network_access") if isinstance(s, dict) and isinstance(s.get("network_access"), bool) else None
+def text(c, key):
+    v = c.get(key)
+    return v if isinstance(v, str) and v else None
+eff_net, src = net(g), gpath
+eff = {"sandbox_mode": text(g, "sandbox_mode"), "approval_policy": text(g, "approval_policy"),
+       "approvals_reviewer": text(g, "approvals_reviewer")}
+where = dict((k, gpath) for k in eff if eff[k])
+proj = os.path.join(root or cwd, ".codex", "config.toml")
+if trusted:
+    d = cwd
+    while True:
+        p = os.path.join(d, ".codex", "config.toml")
+        if os.path.lexists(p):
+            proj = p
+            c = load(p)
+            if net(c) is not None:
+                eff_net, src = net(c), p
+            for k in eff:
+                if text(c, k):
+                    eff[k], where[k] = text(c, k), p
+            break
+        up = os.path.dirname(d)
+        if d == (root or cwd) or up == d:
+            break
+        d = up
+KNOWN = {"sandbox_mode": ("read-only", "workspace-write", "danger-full-access"),
+         "approval_policy": ("untrusted", "on-failure", "on-request", "never"),
+         "approvals_reviewer": ("auto_review",), "trust_level": ("trusted", "untrusted")}
+def show(key, v):
+    if v is None:
+        return "default"
+    if isinstance(v, str) and v in KNOWN[key]:
+        return v
+    return "unrecognized(%d chars)" % len(str(v))
+q = chr(34)
+if not trusted:
+    key = "[projects." + q + (root or cwd) + q + "] trust_level = " + q + "trusted" + q
+    warn("%s is not trusted in %s (trust_level: %s): codex shows a trust dialog that a person must answer, and it ignores %s. User choice: add %s to %s." % (cwd, gpath, "none" if level is None else show("trust_level", level), proj, key, gpath))
+if isinstance(g.get("profile"), str):
+    warn(gpath + " selects a profile; profiles are not evaluated by this check")
+eff_mode = eff["sandbox_mode"]
+if eff_mode == "read-only":
+    warn("sandbox_mode is read-only: the child cannot write files or use the network without approval")
+elif eff_mode != "danger-full-access" and eff_net is not True:
+    w = src if eff_net is not None else "default"
+    warn("sandbox_workspace_write.network_access is off (%s): dependency installs (cargo, uv, pnpm) stop at approval prompts. User choice: set [sandbox_workspace_write] network_access = true in %s (recommended; applies only to a trusted project) rather than in %s." % (w, proj, gpath))
+policy, reviewer = eff["approval_policy"], eff["approvals_reviewer"]
+if policy != "never" and reviewer != "auto_review":
+    warn("approval_policy is %s and approvals_reviewer is %s: an approval prompt (Would you like to run the following command?) stops the child until a person answers it in that terminal; the dispatcher must not answer it with hc keys. User choice (codex reads its config only at start: restart the child after a change): keep human approval and answer in the terminal; or approvals_reviewer = %sauto_review%s in %s (requests go to automatic review, the workspace-write sandbox stays; codex-cli 0.177.4 help: Route approval requests through automatic review using the workspace-write sandbox); or approval_policy = %snever%s (no prompts: a command that needs approval fails back to the model)." % (show("approval_policy", policy), show("approvals_reviewer", reviewer), q, q, proj, q, q))
+summary = "trusted=%s sandbox_mode=%s network_access=%s approval_policy=%s approvals_reviewer=%s" % (
+    "yes" if trusted else "no", show("sandbox_mode", eff_mode), "on" if eff_net is True else "off",
+    show("approval_policy", policy), show("approvals_reviewer", reviewer))
+print(label + ": codex pre-check (read-only): " + clean(summary))
+' "$1" "$2" || echo "$1: WARNING codex: the trust, network and approval pre-check failed to run" >&2
+  return 0
 }

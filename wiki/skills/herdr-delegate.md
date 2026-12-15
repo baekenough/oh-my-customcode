@@ -1,7 +1,7 @@
 ---
 title: herdr-delegate
 type: skill
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   - .claude/skills/herdr-delegate/SKILL.md
 related:
@@ -25,7 +25,7 @@ Delegates independent work to coding agents (Codex, Antigravity/agy, claude-code
 
 ## Two modes
 
-- **Mode A, native children (preferred)**: `hc-launch.sh` starts the agent with `hc run --bg` in argv form (no shell), then one background `hc wait --children any` collects the report. Launch accepts only a bare program name from `claude`, `codex`, `gemini`, `agy`, `antigravity` plus an option allowlist: `claude` takes `--model`; `codex` requires `--no-daemon` and may add `--model`/`-m`; `gemini`, `agy` and `antigravity` take `--model`/`-m`. Every other word (any other flag, positional argument, subcommand, `--`, a path in argv[0], wrappers and shells) is refused with exit 1. There is no deny list, because a deny list kept leaking new spellings; the same allowlist applies to every template command, and the template check fails closed. An agent that needs more flags goes through Mode B.
+- **Mode A, native children (preferred)**: `hc-launch.sh` starts the agent with `hc run --bg` in argv form (no shell), then one background `hc wait --children any` collects the report. Launch accepts only a bare program name from `claude`, `codex`, `gemini`, `agy`, `antigravity` plus an option allowlist: `claude` takes `--model`; `codex` requires `--no-daemon` and may add `--model`/`-m`; `gemini`, `agy` and `antigravity` take `--model`/`-m`. Every other word (any other flag, positional argument, subcommand, `--`, a path in argv[0], wrappers and shells) is refused with exit 1. There is no deny list, because a deny list kept leaking new spellings; the same allowlist applies to every template command, and the template check fails closed. An agent that needs more flags goes through Mode B. `--name` must match `^[a-z0-9][a-z0-9._-]{0,31}$` and must not look like an id such as `t7`; other names are refused with exit 2 and never lowercased. `--no-report` launches without a report command, token or mapping file: the child writes the result file(s) named in the brief and stops, the brief needs an absolute `Result file:` line (else exit 2), and completion is judged from `hc wait --children` plus the result file existing and being non-empty (use it for agy). Right before `hc run` the launcher creates the parent directory (0700) of each absolute `Result file:` path, skipping paths with `..` or a symlinked prefix with a warning. For codex it first runs a minimal read-only pre-check of the user's codex config (trust, sandbox, network access, approval policy), which warns but never writes a config or blocks the launch. Delivery is proven from the launched terminal's argv (or the screen for template launches); if `first_message.sent=false` while argv holds the exact task line, or nothing proves delivery, the exit is 9: read the screen, never resend blindly.
 - **Mode B, user-opened terminals**: `hc-dispatch.sh` sends one task line to an idle terminal the user started (for flags the safety classifier blocks from the main session) and then runs the fallback watcher `hc-watch.sh`. It never kills or interrupts those terminals.
 
 ## Report path and trust
@@ -38,14 +38,14 @@ Off by default; `OMCUSTOM_HERDR_AGY_AUTOALLOW=1` turns it on and the choice is t
 
 `hc-watch.sh` (the only script that presses keys) answers a blocked agy terminal only when it is a tool dialog whose tool name exactly matches the list printed by `agy-allow.sh --list-tools`: the defaults `update_steps`, `manage_task`, `ask_question` plus every `--agy-tool` name. settings.json is not read for this. Command dialogs are never auto-answered, read-only commands and the skill's own `hc-report.sh` call included: `hc read --json` strips trailing spaces (measured on hc 0.1.23), so a padded and cut command cannot be told apart from a complete one on screen. In agy a person approves each report call, and the watcher exits 5 so the main session asks the user.
 
-The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PERSIST=1` and only happens when option 3 starts with "Yes" and contains both `'tool:<name>'` and `Persist to settings.json`. The watcher receives `--cwd`; a cwd of `/`, the home directory or an ancestor refuses every auto-answer. `agy-answer.sh` re-reads the screen right before pressing and presses only if the dialog is unchanged, which narrows but does not close the race. The unmeasured residuals are listed in the source; keep it off in repositories that hold secrets.
+The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PERSIST=1` and only happens when option 3 is exactly `Yes, and always allow 'tool:<name>' (Persist to settings.json)`; any other option 3 falls back to the one-time option 1. `--cwd` is required for any agy auto-answer and must be an existing absolute directory; without it, or with `/`, the home directory or an ancestor, every auto-answer is refused and the watch ends with exit 5. `agy-dialog.py` now checks the dialog by structure (one box with matching top and bottom borders at the same column, `Grant requested permission?` once, a contiguous option block, option 1 exactly `Yes` with the cursor on it, no other line-break characters), and refuses anything else. No real agy screen has been recorded yet, so the accepted layout comes from issue #2065 and test fixtures; a real dialog that differs is refused and a person decides. `agy-answer.sh` re-reads the screen right before pressing and presses only if the dialog is unchanged, which narrows but does not close the race. The unmeasured residuals are listed in the source; keep it off in repositories that hold secrets.
 
 ## Key Details
 
-- **Scope**: core; **User-invocable**: no; **Version**: 0.9.0
+- **Scope**: core; **User-invocable**: no; **Version**: 0.10.0
 - **Default roles**: Claude subagents implement, Codex re-verifies in a real environment, agy reviews independently ([[r010]] now asks for a verifier from another model family when one is available)
 - **Hooks**: `herdr-idle-advisor.sh` (PreToolUse Agent/Task) and a note in `claude-md-reinject.sh` surface idle candidates; see [[hook-data-flow]]
-- **Exit codes**: 0 stopped (launcher: launched and task sent), 1 refused, 2 usage, 3 max time, 4 terminal gone, 5 person needed, 6 not started or not confirmed, 7 hc failing, 8 disabled. `hc-report.sh` uses 0 sent, 1 refused or send failed, 2 invalid argument, 8 disabled. Exit 0 means stopped, not succeeded.
+- **Exit codes**: 0 stopped (launcher: launched and task sent), 1 refused, 2 usage, 3 max time, 4 terminal gone, 5 person needed, 6 not started or not confirmed, 7 hc failing, 8 disabled, 9 (launcher) launched but delivery not proven. `hc-report.sh` uses 0 sent, 1 refused or send failed, 2 invalid argument, 8 disabled. Exit 0 means stopped, not succeeded.
 
 ## Relationships
 

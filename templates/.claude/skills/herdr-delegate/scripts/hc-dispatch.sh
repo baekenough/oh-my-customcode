@@ -22,6 +22,12 @@
 # Codex without --no-daemon in its foreground argv: warning (the user opened
 # that terminal; the dispatcher cannot relaunch it). Identify the report by
 # its result path, not by its from= tag.
+# Result files: right before the send, the parent directory of each absolute
+# <result-file> argument is created (0700) so the child does not stop at
+# "create a directory outside Owned"; a relative one is skipped with a warning.
+# Nothing is created when the dispatch is refused before the send. When the
+# send itself fails (status_mismatch or another hc send error) the directories
+# created for it are left in place and named on stderr.
 # Antigravity (app antigravity/agy): with the opt-in
 # OMCUSTOM_HERDR_AGY_AUTOALLOW=1, `agy-allow.sh --check` (read-only) reports
 # missing grants; it never writes while agy runs.
@@ -160,6 +166,10 @@ if ! TOKEN="$(hd_new_report_target "$SELF")" || [ -z "$TOKEN" ]; then
   exit "$HD_EXIT_REFUSED"
 fi
 MSG="$(hd_task_line "$BRIEF_ABS" "$REPORT_SCRIPT" "$TOKEN")"
+HD_CREATED_DIRS=""
+for rf in ${RESULTS[@]+"${RESULTS[@]}"}; do
+  hd_make_result_parent hc-dispatch "$rf"
+done
 echo "hc-dispatch: terminal=$TERMINAL agent=$APP status=$STATUS turn=$TURN brief=$BRIEF_ABS report_to=$SELF"
 # stdout (the send result JSON) is captured; hc's stderr passes through.
 SEND_OUT="$("$HC_BIN" send --json ${IF_ARGS[@]+"${IF_ARGS[@]}"} "$TERMINAL" "$MSG")"
@@ -170,6 +180,11 @@ if [ "$SEND_RC" -ne 0 ]; then
   else
     echo "hc-dispatch: hc send failed (exit $SEND_RC): $(printf '%s' "$SEND_OUT" | hd_sanitize)" >&2
     echo "hc-dispatch: do NOT resend blindly; it may have arrived. Check with: hc read $TERMINAL" >&2
+  fi
+  if [ -n "${HD_CREATED_DIRS:-}" ]; then
+    while IFS= read -r cd_; do
+      [ -n "$cd_" ] && echo "hc-dispatch: the result directory created before the send was left in place: $cd_" >&2
+    done <<<"$HD_CREATED_DIRS"
   fi
   exit "$HD_EXIT_REFUSED"
 fi

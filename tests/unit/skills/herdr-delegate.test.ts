@@ -233,7 +233,7 @@ function lines(text: string): string[] {
 function run(lab: Lab, script: string, args: string[], extra: Record<string, string> = {}) {
   const inherited = defined(
     envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH'],
+      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
       dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
     })
   );
@@ -241,6 +241,7 @@ function run(lab: Lab, script: string, args: string[], extra: Record<string, str
     ...inherited,
     PATH: `${lab.bin}:${BASE_PATH}`,
     HOME: lab.dir,
+    CODEX_HOME: join(lab.dir, 'codex-home'),
     HC: lab.stub,
     STUB_LAB: lab.dir,
     OMCUSTOM_STATE_DIR: lab.state,
@@ -254,6 +255,12 @@ function run(lab: Lab, script: string, args: string[], extra: Record<string, str
     if (v === UNSET) {
       delete env[k];
     }
+  }
+  // Isolation guard: a child that runs the codex pre-check (hc-launch.sh,
+  // hc-detect.sh --codex) must read only a lab config, never ~/.codex.
+  const codexHome = env.CODEX_HOME ?? join(env.HOME ?? '', '.codex');
+  if (!env.HOME?.startsWith(`${root}/`) || !codexHome.startsWith(`${root}/`)) {
+    throw new Error('test isolation: HOME and CODEX_HOME must be lab directories');
   }
   const t0 = Date.now();
   const proc = Bun.spawnSync([join(SCRIPTS, script), ...args], { cwd: lab.work, env });
@@ -1218,7 +1225,9 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         ],
         toolScreen('update_steps')
       );
-      const r = run(lab, 'hc-watch.sh', ['t2'], { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
+      const r = run(lab, 'hc-watch.sh', ['t2', '--cwd', lab.work], {
+        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+      });
       expect(r.code).toBe(0);
       expect(r.stdout).toContain('--- agy auto-answers: 1 ---');
       expect(r.stdout).toContain('tool:update_steps -> option1');

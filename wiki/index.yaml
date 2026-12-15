@@ -311,7 +311,7 @@ pages:
       summary: "Show help information for commands, agents, and skills."
     - file: skills/herdr-delegate.md
       title: "herdr-delegate"
-      summary: "Delegates independent work to Codex, agy and claude-code terminals inside herdr through the hc CLI (native children or user-opened terminals), with token-based reports and an opt-in agy auto-allow; off with OMCUSTOM_HERDR_ORCHESTRATION=off."
+      summary: "Delegates independent work to Codex, agy and claude-code terminals inside herdr through the hc CLI (native children or user-opened terminals), with token-based reports and an opt-in agy auto-allow, a --no-report mode and argv delivery proof; off with OMCUSTOM_HERDR_ORCHESTRATION=off."
     - file: skills/homework.md
       title: "Homework"
       summary: "Session retrospective — analyze current and linked previous sessions, extract mistakes (찐빠), and report them via omcustom-feedback with a confirmation gate."
