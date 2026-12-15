@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agy-answer.sh <terminal> [--skip-signature SIG] [--agy-tool NAME]...
+# agy-answer.sh <terminal> --cwd DIR [--skip-signature SIG] [--agy-tool NAME]...
 #
 # OPT-IN part of herdr-delegate: answers ONE Antigravity (agy) permission
 # dialog. Runs only with OMCUSTOM_HERDR_AGY_AUTOALLOW=1 (off by default).
@@ -12,8 +12,9 @@
 # Command dialogs - read-only commands and this skill's own hc-report.sh call
 # alike - are never answered: measured on hc 0.1.23, `hc read` strips trailing
 # spaces, so a command padded with spaces and cut at the screen edge looks like
-# a complete one. A --cwd of /, $HOME or an ancestor of $HOME refuses every
-# answer. The dialog must be the bottom of the screen, option 1 a plain
+# a complete one. --cwd DIR (the delegation cwd) is required: without it
+# nothing is pressed (exit 5, not answered; checked before hc is called), and a
+# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 a plain
 # one-time Yes under the cursor, and the screen different from
 # --skip-signature (never twice into an unchanged dialog). Just before
 # pressing, the screen is read again and the key is pressed only if the dialog
@@ -34,7 +35,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-lib.sh"
 
 usage() {
-  echo "usage: agy-answer.sh <terminal> [--cwd DIR] [--skip-signature SIG] [--agy-tool NAME]..." >&2
+  echo "usage: agy-answer.sh <terminal> --cwd DIR [--skip-signature SIG] [--agy-tool NAME]..." >&2
   exit "$HD_EXIT_USAGE"
 }
 
@@ -50,12 +51,13 @@ fi
 
 TERMINAL=""
 CWD_ROOT=""
+CWD_GIVEN=0
 SKIP_SIG="-"
 AGY_TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-signature) [ $# -ge 2 ] || usage; SKIP_SIG="$2"; shift 2 ;;
-    --cwd) [ $# -ge 2 ] || usage; CWD_ROOT="$2"; shift 2 ;;
+    --cwd) [ $# -ge 2 ] || usage; CWD_ROOT="$2"; CWD_GIVEN=1; shift 2 ;;
     --agy-tool) [ $# -ge 2 ] || usage; AGY_TOOLS+=("$2"); shift 2 ;;
     -h|--help) usage ;;
     -*) echo "agy-answer: unknown option $1" >&2; usage ;;
@@ -66,6 +68,8 @@ done
 hd_valid_terminal "$TERMINAL" || { echo "agy-answer: invalid terminal name" >&2; usage; }
 
 hd_agy_autoallow_on || not_answered "agy auto-allow is off (opt-in: OMCUSTOM_HERDR_AGY_AUTOALLOW=1)"
+# Fail closed: no --cwd, no answer (agy-dialog.py refuses it as well).
+[ "$CWD_GIVEN" -eq 1 ] || not_answered "no --cwd (the delegation cwd) was given; nothing is auto-answered"
 hd_resolve_hc || { echo "agy-answer: herdr CLI not found" >&2; exit "$HD_EXIT_USAGE"; }
 hd_require_python || { echo "agy-answer: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
 SETTLE="$(hd_seam "${HERDR_DELEGATE_AGY_SETTLE_SECONDS:-}" 5)"
@@ -116,9 +120,9 @@ SIG="$(printf '%s' "$SCREEN" | signature)"
 
 DIALOG_ARGS=()
 if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
-if [ -n "$CWD_ROOT" ]; then
-  DIALOG_ARGS+=(--cwd "$CWD_ROOT")
-fi
+# The --cwd is always passed through, even empty, so agy-dialog.py refuses an
+# empty/relative/nonexistent one.
+DIALOG_ARGS+=(--cwd "$CWD_ROOT")
 VERDICT="$(printf '%s' "$SCREEN" | python3 -I "$HERE/agy-dialog.py" ${DIALOG_ARGS[@]+"${DIALOG_ARGS[@]}"} 2>/dev/null)" || VERDICT="reject screen could not be classified"
 read -r V_KIND V_OPT V_TYPE V_WHAT <<<"$VERDICT"
 [ "$V_KIND" = answer ] || not_answered "not auto-answerable: ${VERDICT#reject }"

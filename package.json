@@ -3,7 +3,7 @@
   "workspaces": [
     "packages/*"
   ],
-  "version": "2.0.38",
+  "version": "2.0.39",
   "description": "Batteries-included agent harness for Claude Code",
   "type": "module",
   "bin": {
@@ -31,7 +31,7 @@
     "test:unit": "bun test tests/unit",
     "test:integration": "bun test tests/integration",
     "test:e2e": "bun test tests/e2e",
-    "test:coverage": "bun test --coverage",
+    "test:coverage": "bun test --coverage --parallel",
     "lint": "biome check src/ tests/ scripts/ && bun run --filter @oh-my-customcode/memory-mcp-server lint && bun run --filter @omcustom/eval-core lint",
     "lint:fix": "biome check --write src/ tests/ scripts/",
     "format": "biome format --write src/ tests/ scripts/",

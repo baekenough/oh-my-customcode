@@ -11,8 +11,11 @@
 # OMCUSTOM_HERDR_AGY_AUTOALLOW=1 (off by default): one-time approvals (tools
 # may be persisted with OMCUSTOM_HERDR_AGY_PERSIST=1 and an exact match;
 # command dialogs, the hc-report.sh call included, never: a person decides).
-# --cwd DIR is the delegation cwd; when it is /, $HOME or an ancestor of $HOME
-# nothing is auto-answered.
+# --cwd DIR is the delegation cwd and is required for any auto-answer: without
+# it agy-answer.sh presses nothing, so a blocked dialog exits 5 (a person
+# decides); when it is /, $HOME or an ancestor of $HOME nothing is auto-answered. A --cwd given on the command line is always passed
+# to agy-answer.sh, even when empty: an empty --cwd is refused (fail closed),
+# never treated as "no --cwd".
 #
 # Each iteration is one `hc wait --timeout S <t>` (killed after S + slack
 # seconds) followed by `hc get --json <t>`, which is the ground truth.
@@ -46,7 +49,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-lib.sh"
 
 usage() {
-  echo "usage: hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S] [--cwd DIR] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N] [<result-file>...]" >&2
+  echo "usage: hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S] [--cwd DIR (required for agy auto-answer)] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N] [<result-file>...]" >&2
   exit "$HD_EXIT_USAGE"
 }
 
@@ -65,13 +68,14 @@ AGY_AUTO=1
 RESULTS=()
 AGY_TOOLS=()
 WATCH_CWD=""
+WATCH_CWD_GIVEN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --since-turn) [ $# -ge 2 ] || usage; SINCE_TURN="$2"; HAS_SINCE=1; shift 2 ;;
     --max-minutes) [ $# -ge 2 ] || usage; MAX_MINUTES="$2"; shift 2 ;;
     --wait-timeout) [ $# -ge 2 ] || usage; WAIT_TIMEOUT="$2"; shift 2 ;;
     --agy-tool) [ $# -ge 2 ] || usage; AGY_TOOLS+=(--agy-tool "$2"); shift 2 ;;
-    --cwd) [ $# -ge 2 ] || usage; WATCH_CWD="$2"; shift 2 ;;
+    --cwd) [ $# -ge 2 ] || usage; WATCH_CWD="$2"; WATCH_CWD_GIVEN=1; shift 2 ;;
     --no-agy-auto) AGY_AUTO=0; shift ;;
     --max-auto-answers) [ $# -ge 2 ] || usage; MAX_AUTO="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -205,7 +209,8 @@ try_agy_answer() {
   hd_is_agy_app "$APP" || return 1
   if [ "$AUTO_N" -ge "$MAX_AUTO" ]; then AGY_NOTE="auto-answer cap ($MAX_AUTO) reached"; return 1; fi
   local cwd_args=()
-  [ -z "$WATCH_CWD" ] || cwd_args=(--cwd "$WATCH_CWD")
+  # Fail closed: a given --cwd is passed through even when empty.
+  [ "$WATCH_CWD_GIVEN" -eq 0 ] || cwd_args=(--cwd "$WATCH_CWD")
   out="$("$HERE/agy-answer.sh" "$TERMINAL" --skip-signature "$LAST_SIG" ${cwd_args[@]+"${cwd_args[@]}"} ${AGY_TOOLS[@]+"${AGY_TOOLS[@]}"} 2>&1)"
   rc=$?
   if [ "$rc" -ne 0 ]; then

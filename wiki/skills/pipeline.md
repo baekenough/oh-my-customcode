@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -131,14 +131,14 @@ Cross-reference: [[fsd]] "Issue Trust Boundary and PR Merge Boundary".
 1. `bun install` — lockfile sync check (halt on drift)
 2. `bun run lint` (if script exists)
 3. `bun run typecheck` (if available)
-4. **동일 상태의 owned `bun test --coverage` 한 실행을 test와 coverage 두 gate에 사용하십시오. 실제 precommit은 별도 필수입니다.**
+4. **동일 상태의 owned `bun test --coverage --parallel` 한 실행을 test와 coverage 두 gate에 사용하십시오. 실제 precommit은 별도 필수입니다.**
    - Baseline: adopt prior version's pass/fail count (dynamic, not hardcoded)
    - Historical note: #1156 documented 86 failures; v0.136.2 resolved them → current baseline = 0
    - If current FAIL count **>** baseline → new regression detected → halt + report failure list
    - If current FAIL count **≤** baseline → continue with advisory `"X failures (baseline {n}, delta {d})"`
 5. Build script (if exists)
 6. **Coverage threshold check (v1.1.81; floor source changed in v2.0.36, #2049)** — the item is now described as the coverage gate of the CI Test job in `.github/workflows/ci.yml`. It exists so that a deferred implement-stage commit (see the `implement` step's required combined-commit ordering below) is coverage-gated at the CI floor before release, even though neither the hook nor CI has run on it yet.
-   - It reuses item 4's same-state standalone `bun test --coverage` result (direct exit code; changed inputs invalidate it) and extracts Function/Line coverage from the "All files" summary line.
+   - It reuses item 4's same-state standalone `bun test --coverage --parallel` result (direct exit code; changed inputs invalidate it) and extracts Function/Line coverage from the "All files" summary line.
    - It reads the CURRENT floor at run time from `.github/workflows/ci.yml` with the `ci-coverage-floor` block, run as written. The block counts every `THRESHOLD=` line in the `Run tests with coverage and check threshold` step of the `test` job. It prints the value only when there is exactly one such line with an all-digit value; otherwise it exits 3 with a HALT line.
    - No threshold number is hardcoded in the workflow, and `.husky/pre-commit`'s new-source-file relaxation is NOT applied, because that relaxation applies only to the local commit hook and the CI Test job has no relaxation branch.
    - If either value is below the floor, the step halts and reports the shortfall. As in the CI comparison, a value equal to the floor passes.
@@ -146,7 +146,7 @@ Cross-reference: [[fsd]] "Issue Trust Boundary and PR Merge Boundary".
 
 **Halt conditions**: lint errors, typecheck errors, NEW test failures (regression from baseline), coverage below the CI Test job floor (the `THRESHOLD=` value in `.github/workflows/ci.yml`, #2049), build failure, lockfile drift.
 
-**What the "All files" row measures (#2050)**: the `.husky/pre-commit` comment states the following for bun 1.3.14, measured at 36678954. Bun reports only the source files the test run loads (directly or via imports). The "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total. A source file no test loads has no row, so it neither raises nor lowers the gate: at 36678954 that was 44 of the 45 `packages/serve/src` `.ts`/`.svelte` files, plus `src/cli/index.ts`, which e2e tests only spawn. The CI Test job reads the "All files" row of its own `bun test --coverage` run. The same comment says the pre-commit relaxation applies only to the local commit check, so coverage between 95% and 98% passes the hook (when its new-source relaxation applies) but still fails both CI and verify-build.
+**What the "All files" row measures (#2050)**: the `.husky/pre-commit` comment states the following for bun 1.3.14, measured at 36678954. Bun reports only the source files the test run loads (directly or via imports). The "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total. A source file no test loads has no row, so it neither raises nor lowers the gate: at 36678954 that was 44 of the 45 `packages/serve/src` `.ts`/`.svelte` files, plus `src/cli/index.ts`, which e2e tests only spawn. The CI Test job reads the "All files" row of its own `bun test --coverage --parallel` run. The same comment says the pre-commit relaxation applies only to the local commit check, so coverage between 95% and 98% passes the hook (when its new-source relaxation applies) but still fails both CI and verify-build.
 
 **Purpose**: Catches unit test regressions that static checks miss. Addresses the v0.133.0 pattern where hook script exit code changes introduced test regressions not detected by lint/typecheck alone.
 
@@ -231,7 +231,7 @@ Commit trailers use only the orchestrator-supplied text. Defer implementation co
 
 ### implement/release commit steps: Bash timeout for pre-commit hook (#1645)
 
-Both the `implement` step's per-issue commit and the `release` step's version-bump commit now carry an explicit warning: the main-worktree `.husky/pre-commit` hook runs typecheck + `bun run lint` + the **full** `bun test --coverage` suite (~165s measured) plus coverage-threshold and CLAUDE.md count checks before the commit lands. The Bash tool's default timeout (120000ms) kills a `git commit` delegation mid-hook with exit 143 (SIGTERM), so both steps now instruct delegating the commit with an explicit `timeout: 400000` (≈6.7 min). `--no-verify` is never an acceptable workaround — it is a standing-prohibition quality-gate bypass per [[r010]]. Git worktrees are unaffected (the pre-commit hook branches on `[ -f .git ]` and runs typecheck only there, exiting 0 — the full suite is CI's job on that path). See [[mgr-gitnerd]] "Commit Timeout Budget" for the full breakdown, and the reminder that exit 143 is not evidence of commit failure — `git log -1` ground-truth is required before retrying.
+Both the `implement` step's per-issue commit and the `release` step's version-bump commit now carry an explicit warning: the main-worktree `.husky/pre-commit` hook runs typecheck + `bun run lint` + the **full** `bun test --coverage --parallel` suite (~110s measured on 10 cores; ~390s sequential; measured 2026-12-15, 10-core Mac, bun 1.4.2) plus coverage-threshold and CLAUDE.md count checks before the commit lands. The Bash tool's default timeout (120000ms) kills a `git commit` delegation mid-hook with exit 143 (SIGTERM), so both steps now instruct delegating the commit with an explicit `timeout: 400000` (≈6.7 min). `--no-verify` is never an acceptable workaround — it is a standing-prohibition quality-gate bypass per [[r010]]. Git worktrees are unaffected (the pre-commit hook branches on `[ -f .git ]` and runs typecheck only there, exiting 0 — the full suite is CI's job on that path). See [[mgr-gitnerd]] "Commit Timeout Budget" for the full breakdown, and the reminder that exit 143 is not evidence of commit failure — `git log -1` ground-truth is required before retrying.
 
 ### ci-check: auto-tag `run.headSha` may lag the PR head (#1655)
 
@@ -389,7 +389,7 @@ Before any release PR or tag push, verify an open target milestone and assignmen
 
 Owned hook-like coverage verification은 이번 변경이 Git 호출·하위 프로세스 실행·`GIT_*` 처리·시험 격리 코드를 건드릴 때만 (A)와 (B)까지 완료합니다(#1910 항목 6). 소스는 "처리·시험 격리 코드를 추가하거나 고칠 때만 완료하십시오"라고 정하고, 그 밖의 릴리즈에는 "해당 호출이 0건임을 보이는 측정 명령과 출력을 생략 사유로 기록하십시오"라고 정합니다. 소스의 0건 예시 명령은 "변경된 코드 파일(`*.sh`·`*.ts`·`*.js`·`*.py`·`.husky/*`)의 추가 줄과 새 untracked"만 읽는 계수이며 문서 변경은 세지 않습니다. 그 diff 부분은 `git diff --no-color --src-prefix=a/ --dst-prefix=b/ HEAD -U0`로 접두사를 고정하고 `command grep '^+' | command grep -vE '^\+\+\+ (b/|/dev/null)'`로 파일 헤더 줄만 걸러내며, 마커 정규식의 `environ`은 `environ[^m]|environ$`입니다. 소스는 "아래 예시이며 저장소에서 측정하기 전에는 확정으로 쓰지 마십시오"라고 덧붙입니다. (A)는 commit-a 전체 coverage 문장 묶음이고 (B)는 corpus Git consumer 전수 조사·caller/env 표를 읽는 일이며, "기존 nonempty/identity/failclosed floor는 조건과 무관하게" 유지합니다. `.claude-*` 상태 파일의 전후 차이는 이제 `/tmp`가 아니라 상태 디렉터리(`d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh")`가 출력하는 절대 경로)에서 끝 슬래시 형태 `find "$d/" -maxdepth 1 -name '.claude-*'`로 세며, 헬퍼가 실패하면 계수를 무효로 보고합니다. 잔여 확인도 같은 디렉터리에서 `find "$d/" -maxdepth 1 -name '<정확한 이름>' | wc -l`로 하고 디렉터리 전체 계수를 잔여 수로 쓰지 않습니다. 아래 `/tmp` 계수 규약은 scratch 파일에만 적용되며, 그 규약은 "`/tmp` 계수 전에 `find /tmp/ -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하고, 0이면"으로 시작하는 문장대로 먼저 "`command ls -ld /tmp`와 find의 stderr를 기록하십시오"라고 정합니다. 소스는 "find가 오류를 냈거나(예: Linux의"로 시작하는 경우와 "`/private/tmp`) 심볼릭 링크 `/tmp`를 끝 슬래시 없이 읽었으면 계수를 무효로 보고 사유를"로 이어지는 경우에 계수를 무효로 보고하게 하고, "심볼릭 링크가 아닌 빈 `/tmp`(Linux 등)는 0을 유효한 값으로" 판정하게 합니다(끝 슬래시 형태를 쓰는 이유는 "macOS의 `/tmp`는 심볼릭 링크라서 끝 슬래시 없는" 형태가 존재하는 파일도 0으로 세기 때문입니다). Halt 목록은 "증명도 생략 기록도 없으면 중단하며, floor·환경·격리 귀속 증거는" 생략 대상이 아니라고 정합니다.
 
-Owned hook-like coverage verification은 관측된 실제 commit-a의 비credential GIT key whitelist를 scratch 값으로 사용하고 inherited GIT 변수를 제거하십시오. normal relative index와 commit-a absolute index를 구별하고 main live index 대신 owned parent bait index의 전후 SHA 불변을 확인하십시오. unsanitized parent-marker 음성 대조와 sanitized intended corpus·nonempty/failclosed floor를 유지하십시오. full coverage는 fake HOME에서 직렬 한 번 실행하고 shared marker/PID·예외·미확정 잔존을 실제로 계수하십시오. 임의 scratch sentinel 하나로 모든 오염 경로의 격리를 보장하지 마십시오.
+Owned hook-like coverage verification은 관측된 실제 commit-a의 비credential GIT key whitelist를 scratch 값으로 사용하고 inherited GIT 변수를 제거하십시오. normal relative index와 commit-a absolute index를 구별하고 main live index 대신 owned parent bait index의 전후 SHA 불변을 확인하십시오. unsanitized parent-marker 음성 대조와 sanitized intended corpus·nonempty/failclosed floor를 유지하십시오. full coverage는 fake HOME에서 `--parallel` 한 번의 실행으로 수행하고 shared marker/PID·예외·미확정 잔존을 실제로 계수하십시오. 임의 scratch sentinel 하나로 모든 오염 경로의 격리를 보장하지 마십시오.
 
 같은 상태 coverage는 test/coverage 두 gate에 재사용하지만 build/test/dependency 입력이 바뀌면 무효화하십시오. 실제 precommit은 별도로 필수입니다. test-isolation 변경도 동일 harness의 target src와 All-files floor를 보존하십시오. 현재 LCOV의 정확한 uncovered line·파일별 FNF/FNH deficit만 증명하고 제공되지 않은 FN/FNDA function identity는 미검증으로 표시하십시오.
 

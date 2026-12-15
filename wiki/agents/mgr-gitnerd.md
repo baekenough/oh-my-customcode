@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-12-08
+updated: 2026-12-15
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -120,7 +120,7 @@ Origin: #1593 (2026-08-15 — undocumented mechanism + observed version-mismatch
 
 ## Commit Timeout Budget (#1645)
 
-`.husky/pre-commit` runs on the **main worktree** only: typecheck + `bun run lint` + the full `bun test --coverage` suite (~165s measured) + coverage-threshold check + CLAUDE.md count verification, all sequentially. The Bash tool's default timeout is 120000ms (2 minutes), so a `git commit` delegation with the default budget is killed mid-hook with **exit 143 (SIGTERM)**.
+`.husky/pre-commit` runs on the **main worktree** only: typecheck + `bun run lint` + the full `bun test --coverage --parallel` suite (~110s measured on 10 cores; ~390s sequential; measured 2026-12-15, 10-core Mac, bun 1.4.2) + coverage-threshold check + CLAUDE.md count verification, all sequentially. The Bash tool's default timeout is 120000ms (2 minutes), so a `git commit` delegation with the default budget is killed mid-hook with **exit 143 (SIGTERM)**.
 
 | Situation | Bash `timeout` |
 |---|---|

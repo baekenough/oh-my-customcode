@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# hc-detect.sh [--cwd DIR] [--all]
+# hc-detect.sh [--cwd DIR] [--all] [--codex]
 #
 # Reports whether herdr orchestration is active for this session and lists
 # the candidate terminals: live terminals other than this session's own whose
-# working directory equals the caller's (or DIR with --cwd; every terminal
-# with --all). Read-only: calls only `hc ls --json` and `hc get --json <t>`.
+# working directory equals DIR (--cwd DIR; DIR defaults to the current
+# directory; every terminal with --all). Read-only: calls only `hc ls --json` and `hc get --json <t>`.
 #
 # Active means: not disabled, inside a herdr terminal (HC_TERMINAL_ID is set;
 # it is printed as "self", the report target for briefs), and the hc CLI was
@@ -18,6 +18,15 @@
 # The cwd of a terminal is its foreground program's cwd (`hc get`
 # .foreground.cwd), else the terminal's .cwd.
 #
+# --codex: also print the read-only codex pre-check for DIR (the current
+#   directory when --cwd is not given; hc-lib.sh
+#   hd_codex_precheck, the same check hc-launch.sh runs before a codex
+#   launch): one stdout line "hc-detect: codex pre-check (read-only):
+#   trusted=... sandbox_mode=... network_access=... approval_policy=...
+#   approvals_reviewer=..." plus WARNING lines on stderr. Printed last, also
+#   when inactive (not when disabled or python3 is missing). Never writes a
+#   config and does not change the exit code. Reads CODEX_HOME (default ~/.codex).
+#
 # Exit codes: 0 active, 1 inactive (not inside herdr, hc or python3 missing,
 #             hc ls failed), 2 usage error, 8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off).
 # Env: HC (hc binary; tests point it at a stub), OMCUSTOM_HERDR_ORCHESTRATION.
@@ -29,16 +38,18 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-lib.sh"
 
 usage() {
-  echo "usage: hc-detect.sh [--cwd DIR] [--all]" >&2
+  echo "usage: hc-detect.sh [--cwd DIR] [--all] [--codex]   (DIR defaults to the current directory)" >&2
   exit "$HD_EXIT_USAGE"
 }
 
 CWD=""
 ALL=0
+CODEX=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --cwd) [ $# -ge 2 ] || usage; CWD="$2"; shift 2 ;;
     --all) ALL=1; shift ;;
+    --codex) CODEX=1; shift ;;
     -h|--help) usage ;;
     *) echo "hc-detect: unknown argument $1" >&2; usage ;;
   esac
@@ -54,13 +65,21 @@ if hd_disabled; then
   echo "herdr-delegate: disabled (OMCUSTOM_HERDR_ORCHESTRATION=off)"
   exit "$HD_EXIT_DISABLED"
 fi
+
+# finish <exit-code>: the --codex summary (when asked and python3 exists), then exit.
+finish() {
+  if [ "$CODEX" -eq 1 ] && hd_require_python; then
+    hd_codex_precheck hc-detect "$CWD"
+  fi
+  exit "$1"
+}
 if ! hd_inside_herdr; then
   echo "herdr-delegate: inactive (not inside a herdr terminal: HC_TERMINAL_ID is not set)"
-  exit "$HD_EXIT_REFUSED"
+  finish "$HD_EXIT_REFUSED"
 fi
 if ! hd_resolve_hc; then
   echo "herdr-delegate: inactive (herdr CLI not found: HC, hc on PATH, ~/.local/bin/herdr-core)"
-  exit "$HD_EXIT_REFUSED"
+  finish "$HD_EXIT_REFUSED"
 fi
 if ! hd_require_python; then
   echo "herdr-delegate: inactive (python3 not found)"
@@ -69,7 +88,7 @@ fi
 
 if ! LS_OUT="$("$HC_BIN" ls --json 2>/dev/null)"; then
   echo "herdr-delegate: inactive (hc ls failed)"
-  exit "$HD_EXIT_REFUSED"
+  finish "$HD_EXIT_REFUSED"
 fi
 
 echo "herdr-delegate: active (hc: $HC_BIN; self: $HC_TERMINAL_ID)"
@@ -138,4 +157,4 @@ for t in terms:
                      "yes" if match else "no", text(tcwd)]))
 print(f"candidates: {n}")
 ' "$HC_BIN" "$CWD" "$ALL"
-exit "$HD_EXIT_OK"
+finish "$HD_EXIT_OK"

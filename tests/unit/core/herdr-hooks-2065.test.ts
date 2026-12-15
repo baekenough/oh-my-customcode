@@ -184,6 +184,30 @@ function advise(extra: Record<string, string> = {}, inside = true, tool = 'Agent
   return run(ADVISOR, hookEnv(extra, inside), agentInput(tool));
 }
 
+// The advisor kills its detector after a hard 2000 ms (herdr_limit_ms in herdr-idle-advisor.sh;
+// OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS can only lower it) and then exits 0 with no output, before the
+// throttle state is read or written. Under `bun test --parallel` (many test files spawning bash/jq/
+// python at once) the stub-hc detector can miss that deadline, so a call that must show the
+// advisory comes back silent after ~2 s (#2076). Only that signature, silent after at least
+// DEADLINE_HIT_MS, is retried; it left no state behind, so a retry is a clean repeat. A silent call
+// that returned quickly, or one that is still silent after the last attempt, is returned as is
+// and fails the assertion.
+const DEADLINE_HIT_MS = 1_900;
+const ADVISE_ATTEMPTS = 3;
+
+/** advise().stdout for calls that must emit the advisory; retries only a detector-deadline miss. */
+function adviseShown(extra: Record<string, string> = {}, inside = true, tool = 'Agent'): string {
+  let r = advise(extra, inside, tool);
+  for (
+    let attempt = 1;
+    attempt < ADVISE_ATTEMPTS && r.exitCode === 0 && r.stdout === '' && r.ms >= DEADLINE_HIT_MS;
+    attempt++
+  ) {
+    r = advise(extra, inside, tool);
+  }
+  return r.stdout;
+}
+
 function contextOf(r: Run, event: string): string {
   const parsed = JSON.parse(r.stdout) as {
     hookSpecificOutput: { hookEventName: string; additionalContext: string };
@@ -310,7 +334,7 @@ describe('#2065 herdr-idle-advisor.sh', () => {
 
   it('throttle: the same set within 10 minutes is suppressed; a changed set is shown again', () => {
     setTerminals(IDLE_SET);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     expectSilent(advise());
     expectSilent(advise());
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
@@ -321,34 +345,36 @@ describe('#2065 herdr-idle-advisor.sh', () => {
 
   it('throttle: an idle -> done status change of the same terminals is not a new set', () => {
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     setTerminals([{ address: 't1', app: 'codex', status: 'done' }]);
     expectSilent(advise());
   });
 
   it('throttle: a set that disappears and comes back is shown again', () => {
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     setTerminals([{ address: 't1', app: 'codex', status: 'working' }]);
     expectSilent(advise());
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
   });
 
   it('throttle: the same set is shown again once the stored time is 600 s or more ago', () => {
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     const now = Math.floor(Date.now() / 1000);
-    writeFileSync(throttleFile(), `${now - 599} t1:codex\n`);
+    // The script reads its own clock after process spawn (~0.1-0.3 s), so stay well clear of the
+    // 600 s boundary instead of testing 599/601 against a second that may tick in between.
+    writeFileSync(throttleFile(), `${now - 590} t1:codex\n`);
     expectSilent(advise());
-    writeFileSync(throttleFile(), `${now - 601} t1:codex\n`);
-    expect(advise().stdout).not.toBe('');
+    writeFileSync(throttleFile(), `${now - 610} t1:codex\n`);
+    expect(adviseShown()).not.toBe('');
     // A stored time in the future (clock skew) does not suppress forever.
     writeFileSync(throttleFile(), `${now + 3600} t1:codex\n`);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     // A malformed state line counts as no state.
     writeFileSync(throttleFile(), 'garbage\n');
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
   });
 
   it('parallel Agent calls of one message: exactly one advisory', async () => {
@@ -387,30 +413,30 @@ describe('#2065 herdr-idle-advisor.sh', () => {
     expectSilent(advise());
     const old = Date.now() / 1000 - 300;
     utimesSync(claim, old, old);
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     expect(existsSync(claim)).toBe(false);
   });
 
   it('an unusable state dir (missing): advisory emitted every time (fail open), nothing created', () => {
     setTerminals(IDLE_SET);
     const missing = join(sb.root, 'no-such-state');
-    expect(advise({ OMCUSTOM_STATE_DIR: missing }).stdout).not.toBe('');
-    expect(advise({ OMCUSTOM_STATE_DIR: missing }).stdout).not.toBe('');
+    expect(adviseShown({ OMCUSTOM_STATE_DIR: missing })).not.toBe('');
+    expect(adviseShown({ OMCUSTOM_STATE_DIR: missing })).not.toBe('');
     expect(existsSync(missing)).toBe(false);
   });
 
   it('the claim name taken by a regular file: advisory emitted every time (fail open)', () => {
     setTerminals(IDLE_SET);
     writeFileSync(`${throttleFile()}.lock`, '');
-    expect(advise().stdout).not.toBe('');
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
+    expect(adviseShown()).not.toBe('');
   });
 
   it('a world-writable state dir fails state_dir_ok: advisory emitted, no state written', () => {
     setTerminals(IDLE_SET);
     chmodSync(sb.state, 0o777);
-    expect(advise().stdout).not.toBe('');
-    expect(advise().stdout).not.toBe('');
+    expect(adviseShown()).not.toBe('');
+    expect(adviseShown()).not.toBe('');
     expect(readdirSync(sb.state)).toEqual([]);
   });
 

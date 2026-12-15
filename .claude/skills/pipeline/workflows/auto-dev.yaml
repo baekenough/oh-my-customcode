@@ -663,7 +663,7 @@ steps:
          07:49:26Z). Close keywords belong ONLY in the release-stage PR body (see release step 3.b) — auto-tag.yml
          greps the PR body, not commit messages, to decide which issues to close.
              ⚠ Bash timeout (#1645): the main-worktree `.husky/pre-commit` runs typecheck + lint +
-             the FULL `bun test --coverage` suite (~165s measured) before the commit lands. The Bash
+             the FULL `bun test --coverage --parallel` suite (~110s measured on 10 cores; ~390s sequential; measured 2026-12-15, 10-core Mac, bun 1.4.2) before the commit lands. The Bash
              tool's default timeout is 120000ms, so a `git commit` delegation with the default budget
              is killed mid-hook with exit 143 (SIGTERM). Delegate `git commit` with an explicit
              `timeout: 400000` (≈6.7 min). Do NOT work around a timeout with `--no-verify` — that
@@ -1639,7 +1639,7 @@ steps:
       2. bun run lint (if package.json has lint script)
       3. bun run typecheck (if available)
       4. bun test — MANDATORY, no silent skip
-         아래 Owned hook-like coverage verification 조건의 `bun test --coverage` 한 직렬 실행을
+         아래 Owned hook-like coverage verification 조건의 `bun test --coverage --parallel` 한 번의 실행을
          이 test gate와 item 6 coverage gate에 함께 사용하십시오. 같은 입력 상태의 전체 suite를
          bun test와 coverage로 중복 실행하지 마십시오. 실제 pre-commit은 별도 필수 실행입니다.
          - Baseline reference: #1156 historically documented 86 failures; v0.136.2 fixes resolved them → current baseline = 0
@@ -1706,7 +1706,7 @@ steps:
 
       조건과 무관하게 항상 완료하는 문장은 세 곳입니다. 아래 `verify-build dispatcher는 QA 한 소유자에게`
       문장부터 `상대 GIT_DIR 주입은 별도 artificial 회귀입니다.` 문장까지(QA 한 소유자의 직렬 실행으로,
-      item 4의 `bun test --coverage` 한 직렬 실행은 이 생략 조건의 대상이 아닙니다. fake HOME/TMPDIR, fingerprint manifest, 상속 `GIT_*` 제거와 whitelist 재구성, 관측 key 목록,
+      item 4의 `bun test --coverage --parallel` 한 번의 실행은 이 생략 조건의 대상이 아닙니다. fake HOME/TMPDIR, fingerprint manifest, 상속 `GIT_*` 제거와 whitelist 재구성, 관측 key 목록,
       일반 상대 index와 commit-a 절대 index의 구별, GIT_DIR/GIT_WORK_TREE 주의),
       `기존 nonempty/identity/failclosed floor는` 문장, `전체 suite가 끝나면` 문장부터 이 절의
       끝까지입니다. 조건부는 (A) `commit-a 전체 coverage는` 문장부터
@@ -1996,7 +1996,7 @@ steps:
               #1778 찐빠 #2; see implement step 5).
               ⚠ Standard delegation-prompt block (implement 단계 Rules): 이 bump 커밋 위임서와, push gate watch를 거친 뒤 따로 발주하는 step h의 push 위임서가 각각 이 블록을 지닙니다. 두 위임은 하나로 합치지 않습니다(#1807 제안 4, 찐빠 #5, #1993).
                ⚠ Bash timeout (#1645): delegate this commit with an explicit `timeout: 400000` — the
-               main-worktree pre-commit hook runs the full test suite (~165s) and the Bash default of
+               main-worktree pre-commit hook runs the full test suite (~110s with --parallel on 10 cores; measured 2026-12-15, 10-core Mac, bun 1.4.2) and the Bash default of
                120000ms kills it with exit 143. `--no-verify` is NOT an acceptable workaround (R010).
                이 bump commit 위임도 verify-build의 Commit hook diagnostics를 읽고 고유 raw
                log·실제 exit/HEAD·각 failure 앞 40줄을 보고하십시오. 자동 수정 델타와 기존

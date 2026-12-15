@@ -2,7 +2,7 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2026-12-14
+updated: 2026-12-15
 sources:
   - .claude/skills/fsd/SKILL.md
 related:
@@ -150,7 +150,7 @@ FSD operates under full project rules without relaxation:
 Two operational warnings were added to the skill body ahead of unattended loop entry:
 
 - **Effective permission mode (#1644, #1828)**: `mode: "bypassPermissions"` is passed on Agent calls for compatibility per [[r010]] "Universal bypassPermissions" — required on CC < 2.1.212 and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). A `bypassPermissions` value in project or local scope `permissions.defaultMode` is **ignored** as of CC v2.1.257, and on CC 2.1.289 a project/local value of another kind was measured to apply instead of the user value — so passing `mode` proves nothing about whether the loop will run unattended. Before entering the loop, FSD reads `permissions.defaultMode` from each of the three scopes (user, project, local), one `jq` command per file. The three values alone do not establish the effective mode; precedence, ignore rules, and the launch-flag and managed-settings checks follow [[r010]] Self-Check 1. If bypass is not confirmed, the loop can stall mid-run on a permission prompt — relaunch with `--permission-mode bypassPermissions` or assume a human is watching. The corresponding [[pipeline]] `auto-dev` wiring is the pre-triage Phase 0.5 advisory (reports the triple, never halts).
-- **Commit delegation timeout (#1645)**: on the main worktree, `.husky/pre-commit` runs the full test suite (~165s measured) plus typecheck, lint, and CLAUDE.md count verification before a commit lands. The Bash tool's default 120000ms timeout kills a `git commit` delegation mid-hook with exit 143 (SIGTERM). FSD-driven commit delegations must specify Bash `timeout: 400000` (≈6.7 min); `--no-verify` is never an acceptable workaround for the timeout (R010 quality-gate bypass prohibition). See [[mgr-gitnerd]] "Commit Timeout Budget" for the full worktree-vs-main-checkout distinction.
+- **Commit delegation timeout (#1645)**: on the main worktree, `.husky/pre-commit` runs the full test suite (`--parallel`, ~110s measured on 10 cores; measured 2026-12-15, 10-core Mac, bun 1.4.2) plus typecheck, lint, and CLAUDE.md count verification before a commit lands. The Bash tool's default 120000ms timeout kills a `git commit` delegation mid-hook with exit 143 (SIGTERM). FSD-driven commit delegations must specify Bash `timeout: 400000` (≈6.7 min); `--no-verify` is never an acceptable workaround for the timeout (R010 quality-gate bypass prohibition). See [[mgr-gitnerd]] "Commit Timeout Budget" for the full worktree-vs-main-checkout distinction.
 
 ### `.claude/hooks/**` Issues — Unattended-Loop Scope Split (v1.1.58)
 

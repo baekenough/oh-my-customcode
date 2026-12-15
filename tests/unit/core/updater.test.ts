@@ -32,6 +32,12 @@ import {
 } from '../../../src/core/updater.js';
 import * as fsUtils from '../../../src/utils/fs.js';
 
+// Per-test timeout for tests that run several install()/update() steps (each copies the whole
+// template tree). Alone each takes ~0.3 s, but under `bun test --parallel` the CPU/disk contention
+// pushes them past bun's 5 s default (#2076).
+const SLOW_TEST_MS = 30_000;
+const slowIt = (name: string, fn: () => Promise<void>) => it(name, fn, SLOW_TEST_MS);
+
 // Read manifest version dynamically to avoid hardcoding
 const MANIFEST_VERSION = JSON.parse(
   readFileSync(pathJoin(import.meta.dir, '../../../templates/manifest.json'), 'utf-8')
@@ -1454,7 +1460,7 @@ describe('updater', () => {
       expect(Array.isArray(result.namespaceSynced)).toBe(true);
     });
 
-    it('should not sync user-modified files (hash differs from lockfile)', async () => {
+    slowIt('should not sync user-modified files (hash differs from lockfile)', async () => {
       await createConfig('0.1.0');
 
       const layout = getProviderLayout();
@@ -1643,29 +1649,32 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
     );
   }
 
-  it('deletes the RTK skill directory and hook script without a backup and keeps other files', async () => {
-    const result = await update({ targetDir: project });
-    expect(result.success).toBe(true);
-    expect(result.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
-    await expectAllGone();
-    expect(await readFile(join(project, '.claude/rules/user-sentinel.md'), 'utf8')).toBe(
-      'non-RTK sentinel'
-    );
-    await expectLockWithoutRtk();
-    await noBackupDirs();
-    expect(result.retiredBackupDir).toBeUndefined();
-    // Unmodified, owned, unpreserved files are deleted without a note.
-    expect(result.warnings.filter((warning) => warning.startsWith('RTK is retired'))).toEqual([
-      retiredNote(extra, MODIFIED_NOTE),
-    ]);
-    expect(codexCheckSpy).toHaveBeenCalledTimes(1);
-    expect(codexInstallSpy).not.toHaveBeenCalled();
+  slowIt(
+    'deletes the RTK skill directory and hook script without a backup and keeps other files',
+    async () => {
+      const result = await update({ targetDir: project });
+      expect(result.success).toBe(true);
+      expect(result.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
+      await expectAllGone();
+      expect(await readFile(join(project, '.claude/rules/user-sentinel.md'), 'utf8')).toBe(
+        'non-RTK sentinel'
+      );
+      await expectLockWithoutRtk();
+      await noBackupDirs();
+      expect(result.retiredBackupDir).toBeUndefined();
+      // Unmodified, owned, unpreserved files are deleted without a note.
+      expect(result.warnings.filter((warning) => warning.startsWith('RTK is retired'))).toEqual([
+        retiredNote(extra, MODIFIED_NOTE),
+      ]);
+      expect(codexCheckSpy).toHaveBeenCalledTimes(1);
+      expect(codexInstallSpy).not.toHaveBeenCalled();
 
-    const repeat = await update({ targetDir: project, force: true });
-    expect(repeat.success).toBe(true);
-    expect(repeat.rtkRetirement?.removed).toEqual([]);
-    expect(repeat.rtkRetirement?.preserved).toEqual([]);
-  });
+      const repeat = await update({ targetDir: project, force: true });
+      expect(repeat.success).toBe(true);
+      expect(repeat.rtkRetirement?.removed).toEqual([]);
+      expect(repeat.rtkRetirement?.preserved).toEqual([]);
+    }
+  );
 
   it('deletes a modified file and says why', async () => {
     await writeFile(join(project, wrapper), 'user-custom wrapper');
@@ -1684,24 +1693,27 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
     await expectAllGone();
   });
 
-  it('deletes with no prior lock, an unreadable lock or a malformed ownership hash', async () => {
-    await rm(join(project, '.omcustom.lock.json'));
-    const unowned = await update({ targetDir: project });
-    expect(unowned.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
-    for (const path of everything) {
-      expect(unowned.warnings).toContain(retiredNote(path, MODIFIED_NOTE));
-    }
-    await expectAllGone();
+  slowIt(
+    'deletes with no prior lock, an unreadable lock or a malformed ownership hash',
+    async () => {
+      await rm(join(project, '.omcustom.lock.json'));
+      const unowned = await update({ targetDir: project });
+      expect(unowned.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
+      for (const path of everything) {
+        expect(unowned.warnings).toContain(retiredNote(path, MODIFIED_NOTE));
+      }
+      await expectAllGone();
 
-    for (const path of everything) {
-      await mkdir(join(project, path, '..'), { recursive: true });
-      await writeFile(join(project, path), owned);
+      for (const path of everything) {
+        await mkdir(join(project, path, '..'), { recursive: true });
+        await writeFile(join(project, path), owned);
+      }
+      await writeFile(join(project, '.omcustom.lock.json'), '{ corrupt');
+      const corrupt = await update({ targetDir: project, force: true });
+      expect(corrupt.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
+      await expectAllGone();
     }
-    await writeFile(join(project, '.omcustom.lock.json'), '{ corrupt');
-    const corrupt = await update({ targetDir: project, force: true });
-    expect(corrupt.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
-    await expectAllGone();
-  });
+  );
 
   for (const options of [
     { force: true },
@@ -1753,179 +1765,193 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
     });
   }
 
-  it('strips only the exact omcustom RTK hook commands, whatever the matcher, and keeps everything else', async () => {
-    const group = (matcher: string, ...commands: string[]) => ({
-      matcher,
-      hooks: commands.map((command) => ({ type: 'command', command })),
-    });
-    const retired = 'bash .claude/hooks/scripts/rtk-intercept.sh';
-    const anchored = `bash "\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/rtk-intercept.sh"`;
-    const userAudit =
-      'bash .claude/hooks/scripts/my-audit.sh; bash .claude/hooks/scripts/rtk-intercept.sh';
-    const userHome = 'bash "$HOME/tools/hooks/scripts/rtk-intercept.sh"';
-    const settings = {
-      hooks: {
-        PreToolUse: [
-          group('Bash', retired, 'echo user-bash-hook'),
-          group('Write', anchored),
-          group('Bash', '/owned/user/rtk-intercept.sh'),
-          group('Bash', userAudit),
-          group('Bash', userHome),
-          group('Bash', `${retired} --user`),
-          group('Bash', `TOKEN=abc123 ${retired}`),
-        ],
-        PostToolUse: [group('Bash', `./.claude/hooks/scripts/rtk-intercept.sh`)],
-        SessionStart: [group('', 'echo hello')],
-      },
-      unrelated: { preserve: true },
-    };
-    await writeFile(join(project, '.claude/settings.json'), JSON.stringify(settings));
-    await writeFile(
-      join(project, '.claude/settings.local.json'),
-      JSON.stringify({ hooks: { PreToolUse: [group('Bash', retired)] }, mine: 1 })
-    );
-
-    const result = await update({ targetDir: project, components: ['agents'] });
-
-    expect(result.success).toBe(true);
-    await expectAllGone();
-    const next = JSON.parse(await readFile(join(project, '.claude/settings.json'), 'utf8'));
-    expect(next.hooks.PreToolUse).toEqual([
-      group('Bash', 'echo user-bash-hook'),
-      group('Bash', '/owned/user/rtk-intercept.sh'),
-      group('Bash', userAudit),
-      group('Bash', userHome),
-      group('Bash', `${retired} --user`),
-      group('Bash', `TOKEN=abc123 ${retired}`),
-    ]);
-    expect(next.hooks.PostToolUse).toEqual([]);
-    expect(next.hooks.SessionStart).toEqual([group('', 'echo hello')]);
-    expect(next.unrelated).toEqual({ preserve: true });
-    const local = JSON.parse(await readFile(join(project, '.claude/settings.local.json'), 'utf8'));
-    expect(local).toEqual({ hooks: { PreToolUse: [] }, mine: 1 });
-    expect(result.rtkRetirement?.settingsChanged.sort()).toEqual([
-      '.claude/settings.json',
-      '.claude/settings.local.json',
-    ]);
-    // Redacted warnings: event, matcher and script path only, split by whether the script is
-    // the deleted project one.
-    const failing = result.warnings.filter((warning) =>
-      warning.includes('RTK retirement kept 3 hook(s) in .claude/settings.json')
-    );
-    expect(failing).toHaveLength(1);
-    expect(failing[0]).toContain('they will fail once the script is deleted');
-    expect(failing[0]).toContain('PreToolUse[Bash] .claude/hooks/scripts/rtk-intercept.sh');
-    const elsewhere = result.warnings.filter((warning) =>
-      warning.includes('use an rtk-intercept.sh at another path')
-    );
-    expect(elsewhere).toHaveLength(1);
-    expect(elsewhere[0]).toContain('PreToolUse[Bash] /owned/user/rtk-intercept.sh');
-    expect(elsewhere[0]).toContain('PreToolUse[Bash] $HOME/tools/hooks/scripts/rtk-intercept.sh');
-    expect(elsewhere[0]).not.toContain('will fail');
-    expect(elsewhere[0]).toContain('that script is not deleted');
-    expect(result.warnings.join('\n')).not.toContain('abc123');
-    expect(result.warnings.join('\n')).not.toContain('TOKEN');
-    expect(result.warnings.join('\n')).not.toContain('my-audit');
-
-    // A second run does not repeat the note about the other-path scripts.
-    const repeat = await update({ targetDir: project, components: ['agents'], force: true });
-    expect(repeat.warnings.some((w) => w.includes('at another path'))).toBe(false);
-    expect(repeat.warnings.some((w) => w.includes('they will fail'))).toBe(true);
-  });
-
-  it('classifies every spelling of the project script: pure forms are stripped, anything else that runs it warns on every run', async () => {
-    const hooksOf = (...commands: string[]) => ({
-      hooks: {
-        PreToolUse: [
-          { matcher: 'Bash', hooks: commands.map((command) => ({ type: 'command', command })) },
-        ],
-      },
-    });
-    const dollarForm = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/scripts/rtk-intercept.sh';
-    const bracedForm = 'bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/scripts/rtk-intercept.sh"';
-    const absoluteForm = `bash ${project}/.claude/hooks/scripts/rtk-intercept.sh`;
-    const orFallback =
-      'bash /opt/rtk/rtk-intercept.sh || bash .claude/hooks/scripts/rtk-intercept.sh';
-    const withSecret = 'API_TOKEN="s3cr3t value" bash .claude/hooks/scripts/rtk-intercept.sh --x';
-    const otherPath = 'bash /opt/rtk/rtk-intercept.sh';
-    const otherProject = 'bash /srv/other/.claude/hooks/scripts/rtk-intercept.sh';
-    const settingsPath = join(project, '.claude/settings.json');
-    await writeFile(
-      settingsPath,
-      JSON.stringify(
-        hooksOf(
-          dollarForm,
-          bracedForm,
-          absoluteForm,
-          orFallback,
-          withSecret,
-          otherPath,
-          otherProject
-        )
-      )
-    );
-
-    const first = await update({ targetDir: project, components: ['agents'] });
-
-    const next = JSON.parse(await readFile(settingsPath, 'utf8'));
-    expect(next.hooks.PreToolUse[0].hooks.map((h: { command: string }) => h.command)).toEqual([
-      orFallback,
-      withSecret,
-      otherPath,
-      otherProject,
-    ]);
-    const failing = first.warnings.filter((warning) => warning.includes('will fail'));
-    expect(failing).toHaveLength(1);
-    expect(failing[0]).toContain('kept 2 hook(s)');
-    expect(first.warnings.join('\n')).not.toContain('s3cr3t');
-    expect(first.warnings.join('\n')).not.toContain('API_TOKEN');
-    // The other-project script and the plain other path get the once-per-change notice.
-    expect(first.warnings.filter((w) => w.includes('at another path'))).toHaveLength(1);
-
-    const second = await update({ targetDir: project, components: ['agents'], force: true });
-    expect(second.warnings.filter((warning) => warning.includes('will fail'))).toHaveLength(1);
-    expect(second.warnings.some((w) => w.includes('at another path'))).toBe(false);
-    expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual(next);
-  });
-
-  it('does not treat look-alike paths as the script and classifies separator-prefixed ones as the project script', async () => {
-    const settingsPath = join(project, '.claude/settings.json');
-    const lookAlikes = [
-      'bash xclaude/hooks/scripts/rtk-intercept.sh',
-      'bash .claude/hooks/scripts/rtk-interceptXsh',
-    ];
-    const separated = [
-      'true&&.claude/hooks/scripts/rtk-intercept.sh',
-      '(.claude/hooks/scripts/rtk-intercept.sh)',
-    ];
-    await writeFile(
-      settingsPath,
-      JSON.stringify({
+  slowIt(
+    'strips only the exact omcustom RTK hook commands, whatever the matcher, and keeps everything else',
+    async () => {
+      const group = (matcher: string, ...commands: string[]) => ({
+        matcher,
+        hooks: commands.map((command) => ({ type: 'command', command })),
+      });
+      const retired = 'bash .claude/hooks/scripts/rtk-intercept.sh';
+      const anchored = `bash "\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/rtk-intercept.sh"`;
+      const userAudit =
+        'bash .claude/hooks/scripts/my-audit.sh; bash .claude/hooks/scripts/rtk-intercept.sh';
+      const userHome = 'bash "$HOME/tools/hooks/scripts/rtk-intercept.sh"';
+      const settings = {
         hooks: {
           PreToolUse: [
-            {
-              matcher: 'Bash',
-              hooks: [...lookAlikes, ...separated].map((command) => ({ type: 'command', command })),
-            },
+            group('Bash', retired, 'echo user-bash-hook'),
+            group('Write', anchored),
+            group('Bash', '/owned/user/rtk-intercept.sh'),
+            group('Bash', userAudit),
+            group('Bash', userHome),
+            group('Bash', `${retired} --user`),
+            group('Bash', `TOKEN=abc123 ${retired}`),
+          ],
+          PostToolUse: [group('Bash', `./.claude/hooks/scripts/rtk-intercept.sh`)],
+          SessionStart: [group('', 'echo hello')],
+        },
+        unrelated: { preserve: true },
+      };
+      await writeFile(join(project, '.claude/settings.json'), JSON.stringify(settings));
+      await writeFile(
+        join(project, '.claude/settings.local.json'),
+        JSON.stringify({ hooks: { PreToolUse: [group('Bash', retired)] }, mine: 1 })
+      );
+
+      const result = await update({ targetDir: project, components: ['agents'] });
+
+      expect(result.success).toBe(true);
+      await expectAllGone();
+      const next = JSON.parse(await readFile(join(project, '.claude/settings.json'), 'utf8'));
+      expect(next.hooks.PreToolUse).toEqual([
+        group('Bash', 'echo user-bash-hook'),
+        group('Bash', '/owned/user/rtk-intercept.sh'),
+        group('Bash', userAudit),
+        group('Bash', userHome),
+        group('Bash', `${retired} --user`),
+        group('Bash', `TOKEN=abc123 ${retired}`),
+      ]);
+      expect(next.hooks.PostToolUse).toEqual([]);
+      expect(next.hooks.SessionStart).toEqual([group('', 'echo hello')]);
+      expect(next.unrelated).toEqual({ preserve: true });
+      const local = JSON.parse(
+        await readFile(join(project, '.claude/settings.local.json'), 'utf8')
+      );
+      expect(local).toEqual({ hooks: { PreToolUse: [] }, mine: 1 });
+      expect(result.rtkRetirement?.settingsChanged.sort()).toEqual([
+        '.claude/settings.json',
+        '.claude/settings.local.json',
+      ]);
+      // Redacted warnings: event, matcher and script path only, split by whether the script is
+      // the deleted project one.
+      const failing = result.warnings.filter((warning) =>
+        warning.includes('RTK retirement kept 3 hook(s) in .claude/settings.json')
+      );
+      expect(failing).toHaveLength(1);
+      expect(failing[0]).toContain('they will fail once the script is deleted');
+      expect(failing[0]).toContain('PreToolUse[Bash] .claude/hooks/scripts/rtk-intercept.sh');
+      const elsewhere = result.warnings.filter((warning) =>
+        warning.includes('use an rtk-intercept.sh at another path')
+      );
+      expect(elsewhere).toHaveLength(1);
+      expect(elsewhere[0]).toContain('PreToolUse[Bash] /owned/user/rtk-intercept.sh');
+      expect(elsewhere[0]).toContain('PreToolUse[Bash] $HOME/tools/hooks/scripts/rtk-intercept.sh');
+      expect(elsewhere[0]).not.toContain('will fail');
+      expect(elsewhere[0]).toContain('that script is not deleted');
+      expect(result.warnings.join('\n')).not.toContain('abc123');
+      expect(result.warnings.join('\n')).not.toContain('TOKEN');
+      expect(result.warnings.join('\n')).not.toContain('my-audit');
+
+      // A second run does not repeat the note about the other-path scripts.
+      const repeat = await update({ targetDir: project, components: ['agents'], force: true });
+      expect(repeat.warnings.some((w) => w.includes('at another path'))).toBe(false);
+      expect(repeat.warnings.some((w) => w.includes('they will fail'))).toBe(true);
+    }
+  );
+
+  slowIt(
+    'classifies every spelling of the project script: pure forms are stripped, anything else that runs it warns on every run',
+    async () => {
+      const hooksOf = (...commands: string[]) => ({
+        hooks: {
+          PreToolUse: [
+            { matcher: 'Bash', hooks: commands.map((command) => ({ type: 'command', command })) },
           ],
         },
-      })
-    );
+      });
+      const dollarForm = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/scripts/rtk-intercept.sh';
+      const bracedForm = 'bash "${CLAUDE_PROJECT_DIR}/.claude/hooks/scripts/rtk-intercept.sh"';
+      const absoluteForm = `bash ${project}/.claude/hooks/scripts/rtk-intercept.sh`;
+      const orFallback =
+        'bash /opt/rtk/rtk-intercept.sh || bash .claude/hooks/scripts/rtk-intercept.sh';
+      const withSecret = 'API_TOKEN="s3cr3t value" bash .claude/hooks/scripts/rtk-intercept.sh --x';
+      const otherPath = 'bash /opt/rtk/rtk-intercept.sh';
+      const otherProject = 'bash /srv/other/.claude/hooks/scripts/rtk-intercept.sh';
+      const settingsPath = join(project, '.claude/settings.json');
+      await writeFile(
+        settingsPath,
+        JSON.stringify(
+          hooksOf(
+            dollarForm,
+            bracedForm,
+            absoluteForm,
+            orFallback,
+            withSecret,
+            otherPath,
+            otherProject
+          )
+        )
+      );
 
-    const first = await update({ targetDir: project, components: ['agents'] });
-    const second = await update({ targetDir: project, components: ['agents'], force: true });
+      const first = await update({ targetDir: project, components: ['agents'] });
 
-    const commands = JSON.parse(await readFile(settingsPath, 'utf8')).hooks.PreToolUse[0].hooks.map(
-      (hook: { command: string }) => hook.command
-    );
-    // Nothing is stripped: look-alikes are not the script, separated ones are not "only the script".
-    expect(commands).toEqual([...lookAlikes, ...separated]);
-    for (const result of [first, second]) {
-      const failing = result.warnings.filter((warning) => warning.includes('will fail'));
+      const next = JSON.parse(await readFile(settingsPath, 'utf8'));
+      expect(next.hooks.PreToolUse[0].hooks.map((h: { command: string }) => h.command)).toEqual([
+        orFallback,
+        withSecret,
+        otherPath,
+        otherProject,
+      ]);
+      const failing = first.warnings.filter((warning) => warning.includes('will fail'));
       expect(failing).toHaveLength(1);
       expect(failing[0]).toContain('kept 2 hook(s)');
+      expect(first.warnings.join('\n')).not.toContain('s3cr3t');
+      expect(first.warnings.join('\n')).not.toContain('API_TOKEN');
+      // The other-project script and the plain other path get the once-per-change notice.
+      expect(first.warnings.filter((w) => w.includes('at another path'))).toHaveLength(1);
+
+      const second = await update({ targetDir: project, components: ['agents'], force: true });
+      expect(second.warnings.filter((warning) => warning.includes('will fail'))).toHaveLength(1);
+      expect(second.warnings.some((w) => w.includes('at another path'))).toBe(false);
+      expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual(next);
     }
-  });
+  );
+
+  slowIt(
+    'does not treat look-alike paths as the script and classifies separator-prefixed ones as the project script',
+    async () => {
+      const settingsPath = join(project, '.claude/settings.json');
+      const lookAlikes = [
+        'bash xclaude/hooks/scripts/rtk-intercept.sh',
+        'bash .claude/hooks/scripts/rtk-interceptXsh',
+      ];
+      const separated = [
+        'true&&.claude/hooks/scripts/rtk-intercept.sh',
+        '(.claude/hooks/scripts/rtk-intercept.sh)',
+      ];
+      await writeFile(
+        settingsPath,
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: 'Bash',
+                hooks: [...lookAlikes, ...separated].map((command) => ({
+                  type: 'command',
+                  command,
+                })),
+              },
+            ],
+          },
+        })
+      );
+
+      const first = await update({ targetDir: project, components: ['agents'] });
+      const second = await update({ targetDir: project, components: ['agents'], force: true });
+
+      const commands = JSON.parse(
+        await readFile(settingsPath, 'utf8')
+      ).hooks.PreToolUse[0].hooks.map((hook: { command: string }) => hook.command);
+      // Nothing is stripped: look-alikes are not the script, separated ones are not "only the script".
+      expect(commands).toEqual([...lookAlikes, ...separated]);
+      for (const result of [first, second]) {
+        const failing = result.warnings.filter((warning) => warning.includes('will fail'));
+        expect(failing).toHaveLength(1);
+        expect(failing[0]).toContain('kept 2 hook(s)');
+      }
+    }
+  );
 
   it('leaves a settings file that only mentions an rtk-intercept.sh elsewhere untouched and silent', async () => {
     const settingsPath = join(project, '.claude/settings.json');
@@ -2036,7 +2062,7 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
     }
   });
 
-  it('warns on a deletion failure, keeps the file and retries on the next run', async () => {
+  slowIt('warns on a deletion failure, keeps the file and retries on the next run', async () => {
     const realRm = fsPromises.rm;
     const rmSpy = spyOn(fsPromises, 'rm').mockImplementation((async (
       target: string,

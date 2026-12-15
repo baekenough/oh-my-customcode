@@ -19,6 +19,12 @@ const OLD_STATUSLINE_COMMAND = '.claude/statusline.sh';
 // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell expansion, not a JS template
 const ANCHORED_STATUSLINE_COMMAND = 'bash "${CLAUDE_PROJECT_DIR:-.}/.claude/statusline.sh"';
 
+// Per-test timeout for tests that run several install()/update() steps (each copies the whole
+// template tree). Alone each takes ~0.3 s, but under `bun test --parallel` the CPU/disk contention
+// pushes them past bun's 5 s default (#2076).
+const SLOW_TEST_MS = 30_000;
+const slowIt = (name: string, fn: () => Promise<void>) => it(name, fn, SLOW_TEST_MS);
+
 describe('installer', () => {
   let tempDir: string;
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -362,7 +368,7 @@ describe('installer', () => {
       expect(result).toBeDefined();
     });
 
-    it('should track installed vs skipped components', async () => {
+    slowIt('should track installed vs skipped components', async () => {
       // First install
       await install({
         targetDir: tempDir,
@@ -390,7 +396,7 @@ describe('installer', () => {
       expect(await fileExists(testsConfigPath)).toBe(true);
     });
 
-    it('should skip tests/tsconfig.json if already exists and no force', async () => {
+    slowIt('should skip tests/tsconfig.json if already exists and no force', async () => {
       // First install
       await install({ targetDir: tempDir, skipConfirm: true });
       const testsConfigPath = join(tempDir, 'tests', 'tsconfig.json');
@@ -407,7 +413,7 @@ describe('installer', () => {
       expect(content).toContain('"custom"');
     });
 
-    it('should overwrite tests/tsconfig.json with force option', async () => {
+    slowIt('should overwrite tests/tsconfig.json with force option', async () => {
       // First install
       await install({ targetDir: tempDir, skipConfirm: true });
       const testsConfigPath = join(tempDir, 'tests', 'tsconfig.json');
@@ -463,7 +469,7 @@ describe('installer', () => {
       expect(stats.mode & 0o111).toBeGreaterThan(0);
     });
 
-    it('should skip statusline.sh if already exists and no force', async () => {
+    slowIt('should skip statusline.sh if already exists and no force', async () => {
       // First install
       await install({ targetDir: tempDir, skipConfirm: true });
       const statuslinePath = join(tempDir, '.claude', 'statusline.sh');
@@ -480,7 +486,7 @@ describe('installer', () => {
       expect(content).toContain('# custom');
     });
 
-    it('should overwrite statusline.sh with force option', async () => {
+    slowIt('should overwrite statusline.sh with force option', async () => {
       // First install
       await install({ targetDir: tempDir, skipConfirm: true });
       const statuslinePath = join(tempDir, '.claude', 'statusline.sh');
@@ -511,7 +517,7 @@ describe('installer', () => {
       expect(installed).toBe(await fs.readFile(templateSchema, 'utf-8'));
     });
 
-    it('should skip schemas/tool-inputs.json if already exists and no force', async () => {
+    slowIt('should skip schemas/tool-inputs.json if already exists and no force', async () => {
       const fs = await import('node:fs/promises');
       await install({ targetDir: tempDir, skipConfirm: true });
       await fs.writeFile(join(tempDir, schemaRel), '{"custom":true}', 'utf-8');
@@ -521,7 +527,7 @@ describe('installer', () => {
       expect(await fs.readFile(join(tempDir, schemaRel), 'utf-8')).toBe('{"custom":true}');
     });
 
-    it('should overwrite schemas/tool-inputs.json with force option', async () => {
+    slowIt('should overwrite schemas/tool-inputs.json with force option', async () => {
       const fs = await import('node:fs/promises');
       await install({ targetDir: tempDir, skipConfirm: true });
       await fs.writeFile(join(tempDir, schemaRel), '{"custom":true}', 'utf-8');
@@ -663,7 +669,7 @@ describe('installer', () => {
       expect(content.statusLine.command).toBe(ANCHORED_STATUSLINE_COMMAND);
     });
 
-    it('should rewrite only the exact old default statusLine command (#1769)', async () => {
+    slowIt('should rewrite only the exact old default statusLine command (#1769)', async () => {
       const settingsPath = join(tempDir, '.claude', 'settings.local.json');
       const fs = await import('node:fs/promises');
       await fs.mkdir(join(tempDir, '.claude'), { recursive: true });
@@ -1045,42 +1051,45 @@ describe('installer', () => {
   });
 
   describe('file preservation during backup', () => {
-    it('should preserve settings.local.json user properties during backup reinstall', async () => {
-      const fs = await import('node:fs/promises');
+    slowIt(
+      'should preserve settings.local.json user properties during backup reinstall',
+      async () => {
+        const fs = await import('node:fs/promises');
 
-      // First install
-      await install({ targetDir: tempDir, skipConfirm: true });
+        // First install
+        await install({ targetDir: tempDir, skipConfirm: true });
 
-      // Add user customizations to settings.local.json
-      const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-      const userSettings = {
-        enableAllProjectMcpServers: true,
-        enabledMcpjsonServers: ['ontology-rag'],
-        statusLine: {
-          type: 'command',
-          command: '.claude/statusline.sh',
-          padding: 0,
-        },
-      };
-      await fs.writeFile(settingsPath, JSON.stringify(userSettings), 'utf-8');
+        // Add user customizations to settings.local.json
+        const settingsPath = join(tempDir, '.claude', 'settings.local.json');
+        const userSettings = {
+          enableAllProjectMcpServers: true,
+          enabledMcpjsonServers: ['ontology-rag'],
+          statusLine: {
+            type: 'command',
+            command: '.claude/statusline.sh',
+            padding: 0,
+          },
+        };
+        await fs.writeFile(settingsPath, JSON.stringify(userSettings), 'utf-8');
 
-      // Re-install with backup (simulates omcustom init on existing project)
-      const result = await install({
-        targetDir: tempDir,
-        backup: true,
-        skipConfirm: true,
-      });
+        // Re-install with backup (simulates omcustom init on existing project)
+        const result = await install({
+          targetDir: tempDir,
+          backup: true,
+          skipConfirm: true,
+        });
 
-      expect(result.success).toBe(true);
+        expect(result.success).toBe(true);
 
-      // Verify user settings are preserved
-      const restored = JSON.parse(await fs.readFile(settingsPath, 'utf-8'));
-      expect(restored.enableAllProjectMcpServers).toBe(true);
-      expect(restored.enabledMcpjsonServers).toEqual(['ontology-rag']);
-      expect(restored.statusLine).toBeDefined();
-      // The restored exact-default command is re-anchored by the backup-path migration (#1769)
-      expect(restored.statusLine.command).toBe(ANCHORED_STATUSLINE_COMMAND);
-    });
+        // Verify user settings are preserved
+        const restored = JSON.parse(await fs.readFile(settingsPath, 'utf-8'));
+        expect(restored.enableAllProjectMcpServers).toBe(true);
+        expect(restored.enabledMcpjsonServers).toEqual(['ontology-rag']);
+        expect(restored.statusLine).toBeDefined();
+        // The restored exact-default command is re-anchored by the backup-path migration (#1769)
+        expect(restored.statusLine.command).toBe(ANCHORED_STATUSLINE_COMMAND);
+      }
+    );
 
     it('should preserve settings.json during backup reinstall', async () => {
       const fs = await import('node:fs/promises');
@@ -1110,7 +1119,7 @@ describe('installer', () => {
       expect(content.projectSetting).toBe('value');
     });
 
-    it('should preserve agent-memory directories during backup reinstall', async () => {
+    slowIt('should preserve agent-memory directories during backup reinstall', async () => {
       const fs = await import('node:fs/promises');
 
       // First install

@@ -65,7 +65,7 @@ fi
 # Run tests with coverage
 echo "Running tests with coverage..."
 # FORCE_COLOR 환경에서 ANSI 이스케이프가 coverage 숫자 파싱을 오염시키는 것 방지 (#1437)
-COVERAGE_OUTPUT=$(env -u FORCE_COLOR NO_COLOR=1 bun test --coverage 2>&1)
+COVERAGE_OUTPUT=$(env -u FORCE_COLOR NO_COLOR=1 bun test --coverage --parallel 2>&1)
 TEST_EXIT_CODE=$?
 echo "$COVERAGE_OUTPUT"
 
@@ -84,7 +84,7 @@ fi
 # A source file that no test loads has no row, so it neither raises nor lowers this
 # gate: at 36678954 that was 44 of the 45 packages/serve/src .ts/.svelte files, and
 # src/cli/index.ts, which e2e tests only spawn. The CI Test job reads the "All files" row of
-# its own `bun test --coverage` run (without this hook's `env -u FORCE_COLOR NO_COLOR=1`).
+# its own `bun test --coverage --parallel` run (without this hook's `env -u FORCE_COLOR NO_COLOR=1`).
 COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep -E "All files.*\|")
 
 if [ -n "$COVERAGE_LINE" ]; then

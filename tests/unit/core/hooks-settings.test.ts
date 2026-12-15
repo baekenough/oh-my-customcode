@@ -59,8 +59,17 @@ function runBashCommand(command: string, stdinInput: string): Promise<ExecResult
     child.on('close', (code) => {
       resolvePromise({ stdout, stderr, exitCode: code ?? -1 });
     });
-    child.stdin.write(stdinInput);
-    child.stdin.end();
+    // A child that exits before reading all of stdin (e.g. a guard that rejects the event)
+    // makes the write fail with EPIPE. That only means "nobody is reading any more"; the exit
+    // code and stdout are still reported by 'close' and asserted by the caller, so only the
+    // stdin stream's own EPIPE/ERR_STREAM_DESTROYED is tolerated and anything else is logged
+    // to stderr so it stays visible in the result.
+    child.stdin.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EPIPE' && err.code !== 'ERR_STREAM_DESTROYED') {
+        stderr += `[runBashCommand stdin error] ${err.message}\n`;
+      }
+    });
+    child.stdin.end(stdinInput);
   });
 }
 

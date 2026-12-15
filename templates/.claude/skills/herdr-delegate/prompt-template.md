@@ -32,7 +32,7 @@ Read first, in this order:
 
 | Kind | Resources |
 |------|-----------|
-| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own}} |
+| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own}}; the result file and its parent directory (create the directory if it is missing) |
 | Read-only | {{paths, clusters, services you may inspect but not change}} |
 | Forbidden | {{everything else: other worktrees, other kube contexts, git state changes (commit, branch, stash, reset, push), publishing, external services}} |
 
@@ -47,13 +47,14 @@ Sibling agents working at the same time (do not touch their resources):
 Concurrent agents: {{N}}. Report only on your own scope; do not attribute a
 failure to a sibling without evidence.
 
-Result file: `{{absolute path}}` (write your results here and nowhere else).
+Result file: `{{absolute path}}` (write your results here and nowhere else; you may create its parent directory. hc-launch.sh (from this line) and hc-dispatch.sh (from its result-file arguments) create the parent directory before sending when the path is a physical absolute path: no `..` and no symlinked existing prefix such as macOS `$TMPDIR`).
 
 ## Constraints
 
 - Do not start other agents or terminals.
 - Never use or add flags that disable approvals or the sandbox. If a permission prompt blocks you, stop and report (see "Stop conditions").
 - Secrets: refer to them by name only. Never print, log, copy or write their values.
+- Sandbox limits (Codex workspace-write): writes are limited to the work folder and temp folders, so `docker build` / `docker compose up` (Buildx writes under ~/.docker) cannot complete here. Container image builds and container start-up are done by the dispatcher on the host. Fetch dependencies and run tests with host tools, not inside containers (container network is separate from the sandbox network allowance).
 - {{task-specific constraints: time box, call budget, platform notes such as macOS bash 3.2}}
 
 ## Deliverables
@@ -71,6 +72,8 @@ Stop and write what you did, what blocked you and the exact decision needed into
 - {{task-specific stop condition, or "none"}}.
 
 ## Report back
+
+If your instruction line carries no report command (`--no-report`), do not run any command to report: write your status and summary into the result file and stop. Everything below applies only when it carries one.
 
 Mandatory last step, when done OR stuck. The one-line instruction you received ends with your report command; run exactly that command, filling in the two quoted parts. It has this form (the token is unique to this task):
 

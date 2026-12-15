@@ -94,7 +94,7 @@ describe('.github/scripts/security-audit.sh', () => {
   });
 
   test('passes the audit level and ignore list to bun audit', () => {
-    const result = runAudit([{ output: 'ok', rc: 0 }]);
+    const result = runAudit([{ output: 'No vulnerabilities found', rc: 0 }]);
     expect(result.bunCalls[0]).toBe(`audit --audit-level=high --ignore=${IGNORE_ID}`);
   });
 
@@ -146,6 +146,38 @@ describe('.github/scripts/security-audit.sh', () => {
     expect(result.stdout).toContain(
       '::error::Security audit did not complete (exit 3); no audit result.'
     );
+  });
+
+  test('exits 0 on the bun 1.4.2 success output', () => {
+    const result = runAudit([
+      {
+        output:
+          'bun audit v1.4.2 (744846f84)\nNo vulnerabilities found (checked 556 packages, 8 below --audit-level=high, 1 ignored) [199.00ms]',
+        rc: 0,
+      },
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.bunCalls).toHaveLength(1);
+  });
+
+  test('bun 1.4.2 "did not answer the audit request; skipped" with rc 0 retries then exits 1', () => {
+    const result = runAudit([
+      {
+        output: 'bun audit v1.4.2\nwarn: registry did not answer the audit request; skipped',
+        rc: 0,
+      },
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(result.bunCalls).toHaveLength(3);
+    expect(result.sleeps).toEqual(['10', '20']);
+    expect(result.stdout).toContain('::error::Audit request failed after 3 attempts');
+  });
+
+  test('exits 1 when rc 0 output has no completion evidence', () => {
+    const result = runAudit([{ output: 'bun audit v1.4.2', rc: 0 }]);
+    expect(result.exitCode).toBe(1);
+    expect(result.bunCalls).toHaveLength(1);
+    expect(result.stdout).toContain('exited 0 without an audit result');
   });
 
   test('the ignore ID appears in the script', () => {
