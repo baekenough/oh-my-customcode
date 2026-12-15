@@ -29,6 +29,11 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // "R3 ..." are the regression tests of the third security review round.
 // ---------------------------------------------------------------------------
 
+// Tests that chain several bash + python3 script flows scale with runner speed (GitHub macOS
+// runners measured 3.7-5.2 s against bun's 5 s default for tests that take ~3 s locally). The
+// assertions are not timing based, so these tests get a generous explicit timeout.
+const SLOW_TEST_MS = 30_000;
+
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SKILL_REL = '.claude/skills/herdr-delegate';
 const SKILL_TREES = [SKILL_REL, `templates/${SKILL_REL}`] as const;
@@ -865,28 +870,32 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(readFileSync(settings, 'utf8')).toBe('{"permissions":{"allow":[]}}\n');
     });
 
-    test('dispatch then watch: exit 0 after the turn advances, summary lists the result file', () => {
-      const lab = newLab();
-      term(
-        lab,
-        't1',
-        [
-          { status: 'idle', turn: 5 },
-          { status: 'idle', turn: 5 },
-          { status: 'working', turn: 5 },
-          { status: 'idle', turn: 6 },
-        ],
-        'line one\n\n   \nfinal line\n'
-      );
-      const result = join(lab.dir, 'result.md');
-      writeFileSync(result, 'hello');
-      const r = run(lab, 'hc-dispatch.sh', ['t1', brief(lab), result], ID);
-      expect(r.code).toBe(0);
-      expect(r.stdout).toContain('turn     : 6 (since-turn 5)');
-      expect(r.stdout).toContain('EXISTS  5 bytes  mtime ');
-      expect(r.stdout).toContain(`  ${result}`);
-      expect(r.stdout).toContain('line one\nfinal line\n');
-    });
+    test(
+      'dispatch then watch: exit 0 after the turn advances, summary lists the result file',
+      () => {
+        const lab = newLab();
+        term(
+          lab,
+          't1',
+          [
+            { status: 'idle', turn: 5 },
+            { status: 'idle', turn: 5 },
+            { status: 'working', turn: 5 },
+            { status: 'idle', turn: 6 },
+          ],
+          'line one\n\n   \nfinal line\n'
+        );
+        const result = join(lab.dir, 'result.md');
+        writeFileSync(result, 'hello');
+        const r = run(lab, 'hc-dispatch.sh', ['t1', brief(lab), result], ID);
+        expect(r.code).toBe(0);
+        expect(r.stdout).toContain('turn     : 6 (since-turn 5)');
+        expect(r.stdout).toContain('EXISTS  5 bytes  mtime ');
+        expect(r.stdout).toContain(`  ${result}`);
+        expect(r.stdout).toContain('line one\nfinal line\n');
+      },
+      SLOW_TEST_MS
+    );
 
     test('send result turn and working status: the watch waits one more turn', () => {
       const lab = newLab();
@@ -1115,15 +1124,19 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(r.stdout).toContain('turn     : 7 (since-turn 5)');
     });
 
-    test('exit 3 when max time is reached while working', () => {
-      const lab = newLab();
-      term(lab, 't1', [{ status: 'working', turn: 1 }]);
-      writeFileSync(join(lab.dir, 'wait.sleep'), '1');
-      const r = run(lab, 'hc-watch.sh', ['t1'], { HERDR_DELEGATE_MAX_SECONDS: '1' });
-      expect(r.code).toBe(3);
-      expect(r.stdout).toContain('result   : max time reached (exit 3)');
-      expect(r.ms).toBeLessThan(8000);
-    });
+    test(
+      'exit 3 when max time is reached while working',
+      () => {
+        const lab = newLab();
+        term(lab, 't1', [{ status: 'working', turn: 1 }]);
+        writeFileSync(join(lab.dir, 'wait.sleep'), '1');
+        const r = run(lab, 'hc-watch.sh', ['t1'], { HERDR_DELEGATE_MAX_SECONDS: '1' });
+        expect(r.code).toBe(3);
+        expect(r.stdout).toContain('result   : max time reached (exit 3)');
+        expect(r.ms).toBeLessThan(8000);
+      },
+      SLOW_TEST_MS
+    );
 
     test('exit 4: unknown terminal, finished terminal, agent exited to the shell', () => {
       const lab = newLab();
@@ -1160,32 +1173,36 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(r.stdout).toContain('task may not have started');
     });
 
-    test('exit 7: hung hc wait, repeated hc wait errors, a spinning hc wait, bad hc get JSON', () => {
-      const lab = newLab();
-      term(lab, 't1', [{ status: 'working' }]);
-      writeFileSync(join(lab.dir, 'wait.sleep'), '30');
-      const hung = run(lab, 'hc-watch.sh', ['t1', '--wait-timeout', '1'], {
-        HERDR_DELEGATE_WAIT_SLACK_SECONDS: '1',
-      });
-      expect(hung.code).toBe(7);
-      expect(hung.stdout).toContain('hc wait did not return');
-      expect(hung.ms).toBeLessThan(10000);
-      writeFileSync(join(lab.dir, 'wait.sleep'), '0');
-      writeFileSync(join(lab.dir, 'wait.rc'), '5');
-      const errs = run(lab, 'hc-watch.sh', ['t1']);
-      expect(errs.code).toBe(7);
-      expect(errs.stdout).toContain('hc wait failed 3 times in a row');
-      writeFileSync(join(lab.dir, 'wait.rc'), '0');
-      const spin = run(lab, 'hc-watch.sh', ['t1']);
-      expect(spin.code).toBe(7);
-      expect(spin.stdout).toContain('keeps returning at once');
-      const d = join(lab.dir, 'term', 'tjunk');
-      mkdirSync(d);
-      writeFileSync(join(d, 'get.1.json'), 'not json');
-      writeFileSync(join(d, 'max'), '1');
-      expect(run(lab, 'hc-watch.sh', ['tjunk']).code).toBe(7);
-      expect(calls(lab).match(/^get --json tjunk/gm)?.length).toBe(3);
-    });
+    test(
+      'exit 7: hung hc wait, repeated hc wait errors, a spinning hc wait, bad hc get JSON',
+      () => {
+        const lab = newLab();
+        term(lab, 't1', [{ status: 'working' }]);
+        writeFileSync(join(lab.dir, 'wait.sleep'), '30');
+        const hung = run(lab, 'hc-watch.sh', ['t1', '--wait-timeout', '1'], {
+          HERDR_DELEGATE_WAIT_SLACK_SECONDS: '1',
+        });
+        expect(hung.code).toBe(7);
+        expect(hung.stdout).toContain('hc wait did not return');
+        expect(hung.ms).toBeLessThan(10000);
+        writeFileSync(join(lab.dir, 'wait.sleep'), '0');
+        writeFileSync(join(lab.dir, 'wait.rc'), '5');
+        const errs = run(lab, 'hc-watch.sh', ['t1']);
+        expect(errs.code).toBe(7);
+        expect(errs.stdout).toContain('hc wait failed 3 times in a row');
+        writeFileSync(join(lab.dir, 'wait.rc'), '0');
+        const spin = run(lab, 'hc-watch.sh', ['t1']);
+        expect(spin.code).toBe(7);
+        expect(spin.stdout).toContain('keeps returning at once');
+        const d = join(lab.dir, 'term', 'tjunk');
+        mkdirSync(d);
+        writeFileSync(join(d, 'get.1.json'), 'not json');
+        writeFileSync(join(d, 'max'), '1');
+        expect(run(lab, 'hc-watch.sh', ['tjunk']).code).toBe(7);
+        expect(calls(lab).match(/^get --json tjunk/gm)?.length).toBe(3);
+      },
+      SLOW_TEST_MS
+    );
 
     test('usage errors exit 2; disabled exits 8', () => {
       const lab = newLab();
@@ -1210,29 +1227,33 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(r.stdout).toContain('(since-turn 8)');
     });
 
-    test('opt-in agy auto-allow: one-time answer, then the watch continues to exit 0', () => {
-      const lab = newLab();
-      const agy = { app: 'antigravity' };
-      term(
-        lab,
-        't2',
-        [
-          { ...agy, status: 'blocked', turn: 0 },
-          { ...agy, status: 'blocked', turn: 0 },
-          { ...agy, status: 'working', turn: 0 },
-          { ...agy, status: 'working', turn: 0 },
-          { ...agy, status: 'idle', turn: 1 },
-        ],
-        toolScreen('update_steps')
-      );
-      const r = run(lab, 'hc-watch.sh', ['t2', '--cwd', lab.work], {
-        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
-      });
-      expect(r.code).toBe(0);
-      expect(r.stdout).toContain('--- agy auto-answers: 1 ---');
-      expect(r.stdout).toContain('tool:update_steps -> option1');
-      expect(lines(labFile(lab, 'keys.txt'))).toEqual(['t2 enter']);
-    });
+    test(
+      'opt-in agy auto-allow: one-time answer, then the watch continues to exit 0',
+      () => {
+        const lab = newLab();
+        const agy = { app: 'antigravity' };
+        term(
+          lab,
+          't2',
+          [
+            { ...agy, status: 'blocked', turn: 0 },
+            { ...agy, status: 'blocked', turn: 0 },
+            { ...agy, status: 'working', turn: 0 },
+            { ...agy, status: 'working', turn: 0 },
+            { ...agy, status: 'idle', turn: 1 },
+          ],
+          toolScreen('update_steps')
+        );
+        const r = run(lab, 'hc-watch.sh', ['t2', '--cwd', lab.work], {
+          OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        });
+        expect(r.code).toBe(0);
+        expect(r.stdout).toContain('--- agy auto-answers: 1 ---');
+        expect(r.stdout).toContain('tool:update_steps -> option1');
+        expect(lines(labFile(lab, 'keys.txt'))).toEqual(['t2 enter']);
+      },
+      SLOW_TEST_MS
+    );
   });
 
   describe('agy-dialog.py classifier', () => {
@@ -1981,15 +2002,19 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(flow(cmd)).toEqual([]);
     });
 
-    test('R7 L1: an ellipsis or a command line reaching the right edge gets no key', () => {
-      expect(flow('cat @CWD@/a.txt …')).toEqual([]);
-      const full = (cwd: string) => {
-        const base = `cat ${cwd}/`;
-        return base + 'a'.repeat(200 - 'Requesting permission for: '.length - base.length);
-      };
-      expect(flow(full)).toEqual([]);
-      expect(dialog(cmdScreen('cat @D@/a.txt …', 'cat'))).toMatch(/^reject /);
-    });
+    test(
+      'R7 L1: an ellipsis or a command line reaching the right edge gets no key',
+      () => {
+        expect(flow('cat @CWD@/a.txt …')).toEqual([]);
+        const full = (cwd: string) => {
+          const base = `cat ${cwd}/`;
+          return base + 'a'.repeat(200 - 'Requesting permission for: '.length - base.length);
+        };
+        expect(flow(full)).toEqual([]);
+        expect(dialog(cmdScreen('cat @D@/a.txt …', 'cat'))).toMatch(/^reject /);
+      },
+      SLOW_TEST_MS
+    );
 
     test.each([
       ['grep pat @CWD@/a.txt -e x'],
@@ -2000,31 +2025,35 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(flow(cmd)).toEqual([]);
     });
 
-    test('R7 L3: a delegation cwd that is /, $HOME or an ancestor of $HOME answers nothing', () => {
-      const lab = newLab();
-      const agy = { app: 'antigravity', fgCwd: realpathSync(lab.work) };
-      const answered = (cwd: string) => {
-        term(
-          lab,
-          't5',
-          [
-            { ...agy, status: 'blocked' },
-            { ...agy, status: 'blocked' },
-            { ...agy, status: 'working' },
-            { ...agy, status: 'idle', turn: 1 },
-          ],
-          toolScreen('update_steps')
-        );
-        rmSync(join(lab.dir, 'keys.txt'), { force: true });
-        run(lab, 'hc-watch.sh', ['t5', '--cwd', cwd], { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
-        return lines(labFile(lab, 'keys.txt'));
-      };
-      expect(answered(lab.dir)).toEqual([]);
-      expect(answered('/')).toEqual([]);
-      expect(answered(root)).toEqual([]);
-      expect(answered(lab.work)).toEqual(['t5 enter']);
-      expect(dialog(toolScreen('update_steps'), false, { cwd: '/' })).toMatch(/^reject .*\$HOME/);
-    });
+    test(
+      'R7 L3: a delegation cwd that is /, $HOME or an ancestor of $HOME answers nothing',
+      () => {
+        const lab = newLab();
+        const agy = { app: 'antigravity', fgCwd: realpathSync(lab.work) };
+        const answered = (cwd: string) => {
+          term(
+            lab,
+            't5',
+            [
+              { ...agy, status: 'blocked' },
+              { ...agy, status: 'blocked' },
+              { ...agy, status: 'working' },
+              { ...agy, status: 'idle', turn: 1 },
+            ],
+            toolScreen('update_steps')
+          );
+          rmSync(join(lab.dir, 'keys.txt'), { force: true });
+          run(lab, 'hc-watch.sh', ['t5', '--cwd', cwd], { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
+          return lines(labFile(lab, 'keys.txt'));
+        };
+        expect(answered(lab.dir)).toEqual([]);
+        expect(answered('/')).toEqual([]);
+        expect(answered(root)).toEqual([]);
+        expect(answered(lab.work)).toEqual(['t5 enter']);
+        expect(dialog(toolScreen('update_steps'), false, { cwd: '/' })).toMatch(/^reject .*\$HOME/);
+      },
+      SLOW_TEST_MS
+    );
 
     test('R7 Info: agy-allow add mode warns about a planted command(...) grant and adds none', () => {
       const lab = newLab();
@@ -2085,9 +2114,13 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       );
     });
 
-    test('R8 M1: the same padded dialog through dispatch -> watch -> answer presses nothing', () => {
-      expect(flow8((cwd) => cutScreen(padded(cwd), 200))).toEqual([]);
-    });
+    test(
+      'R8 M1: the same padded dialog through dispatch -> watch -> answer presses nothing',
+      () => {
+        expect(flow8((cwd) => cutScreen(padded(cwd), 200))).toEqual([]);
+      },
+      SLOW_TEST_MS
+    );
 
     test.each([
       ['double space', 'cat  @D@/a.txt'],
@@ -2099,42 +2132,58 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(dialog(cmdScreen(cmd, 'cat'))).toMatch(/^reject /);
     });
 
-    test('R8 M2: a CJK path cut at the cell width is refused through the flow', () => {
-      // 40 two-cell characters: about 162 code points (under the old 198 limit) but over 200 cells.
-      expect(flow8((cwd) => cmdScreen(`cat ${cwd}/${'가'.repeat(40)}`, 'cat'))).toEqual([]);
-    });
+    test(
+      'R8 M2: a CJK path cut at the cell width is refused through the flow',
+      () => {
+        // 40 two-cell characters: about 162 code points (under the old 198 limit) but over 200 cells.
+        expect(flow8((cwd) => cmdScreen(`cat ${cwd}/${'가'.repeat(40)}`, 'cat'))).toEqual([]);
+      },
+      SLOW_TEST_MS
+    );
 
-    test('R9: with or without .cols no command or report dialog is answered; tool dialogs still are', () => {
-      expect(flow8((cwd) => cmdScreen(`cat ${cwd}/a.txt`, 'cat'), null)).toEqual([]);
-      expect(
-        flow8(() => cmdScreen(`${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md ok`, 'x'), null)
-      ).toEqual([]);
-      expect(flow8(() => toolScreen('update_steps'), null)).toEqual(['t5 enter']);
-      expect(flow8((cwd) => cmdScreen(`cat ${cwd}/a.txt`, 'cat'))).toEqual([]);
-      expect(flow8(() => toolScreen('update_steps'))).toEqual(['t5 enter']);
-    });
+    test(
+      'R9: with or without .cols no command or report dialog is answered; tool dialogs still are',
+      () => {
+        expect(flow8((cwd) => cmdScreen(`cat ${cwd}/a.txt`, 'cat'), null)).toEqual([]);
+        expect(
+          flow8(() => cmdScreen(`${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md ok`, 'x'), null)
+        ).toEqual([]);
+        expect(flow8(() => toolScreen('update_steps'), null)).toEqual(['t5 enter']);
+        expect(flow8((cwd) => cmdScreen(`cat ${cwd}/a.txt`, 'cat'))).toEqual([]);
+        expect(flow8(() => toolScreen('update_steps'))).toEqual(['t5 enter']);
+      },
+      SLOW_TEST_MS
+    );
 
-    test('R8 M2: .cols=100: a space-padded 100-column cut and a short command both get no key', () => {
-      // Command on its own line (header alone above it), cut at 100 columns.
-      const nextLine = (cwd: string) =>
-        cmdScreen('@CMD@', 'cat').replace(
-          `${HEADER}@CMD@`,
-          `Requesting permission for:\n${padded(cwd).slice(0, 100)}`
-        );
-      expect(flow8(nextLine, 100)).toEqual([]);
-      const fits = (cwd: string) =>
-        cmdScreen('@CMD@', 'cat').replace(
-          `${HEADER}@CMD@`,
-          `Requesting permission for:\nls -d ${cwd}`
-        );
-      expect(flow8(fits, 100)).toEqual([]);
-    });
+    test(
+      'R8 M2: .cols=100: a space-padded 100-column cut and a short command both get no key',
+      () => {
+        // Command on its own line (header alone above it), cut at 100 columns.
+        const nextLine = (cwd: string) =>
+          cmdScreen('@CMD@', 'cat').replace(
+            `${HEADER}@CMD@`,
+            `Requesting permission for:\n${padded(cwd).slice(0, 100)}`
+          );
+        expect(flow8(nextLine, 100)).toEqual([]);
+        const fits = (cwd: string) =>
+          cmdScreen('@CMD@', 'cat').replace(
+            `${HEADER}@CMD@`,
+            `Requesting permission for:\nls -d ${cwd}`
+          );
+        expect(flow8(fits, 100)).toEqual([]);
+      },
+      SLOW_TEST_MS
+    );
 
-    test('R8: a report with a non-ASCII summary is not auto-answered (a person answers)', () => {
-      expect(
-        flow8(() => cmdScreen(`${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md "검증 완료"`, 'x'))
-      ).toEqual([]);
-    });
+    test(
+      'R8: a report with a non-ASCII summary is not auto-answered (a person answers)',
+      () => {
+        expect(
+          flow8(() => cmdScreen(`${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md "검증 완료"`, 'x'))
+        ).toEqual([]);
+      },
+      SLOW_TEST_MS
+    );
 
     test.each([
       ['command(hc )'],
@@ -2150,24 +2199,28 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(run(lab, 'agy-allow.sh', [], env).stdout).toContain(`WARNING command grant ${entry}`);
     });
 
-    test('R8 I2: the dialog is re-read right before pressing; a changed screen gets no key', () => {
-      const lab = newLab();
-      const agy = { app: 'antigravity', fgCwd: realpathSync(lab.work) };
-      term(lab, 't2', [
-        { ...agy, status: 'blocked' },
-        { ...agy, status: 'working' },
-      ]);
-      const d = join(lab.dir, 'term', 't2');
-      writeFileSync(join(d, 'screen.1.txt'), toolScreen('update_steps'));
-      writeFileSync(join(d, 'screen.2.txt'), toolScreen('manage_task'));
-      writeFileSync(join(d, 'rmax'), '2');
-      const r = run(lab, 'agy-answer.sh', ['t2', '--cwd', lab.work], {
-        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
-      });
-      expect(r.code).toBe(5);
-      expect(r.stdout).toContain('changed');
-      expect(labFile(lab, 'keys.txt')).toBe('');
-    });
+    test(
+      'R8 I2: the dialog is re-read right before pressing; a changed screen gets no key',
+      () => {
+        const lab = newLab();
+        const agy = { app: 'antigravity', fgCwd: realpathSync(lab.work) };
+        term(lab, 't2', [
+          { ...agy, status: 'blocked' },
+          { ...agy, status: 'working' },
+        ]);
+        const d = join(lab.dir, 'term', 't2');
+        writeFileSync(join(d, 'screen.1.txt'), toolScreen('update_steps'));
+        writeFileSync(join(d, 'screen.2.txt'), toolScreen('manage_task'));
+        writeFileSync(join(d, 'rmax'), '2');
+        const r = run(lab, 'agy-answer.sh', ['t2', '--cwd', lab.work], {
+          OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        });
+        expect(r.code).toBe(5);
+        expect(r.stdout).toContain('changed');
+        expect(labFile(lab, 'keys.txt')).toBe('');
+      },
+      SLOW_TEST_MS
+    );
   });
 
   describe('R9 regressions (only tool dialogs are auto-answered)', () => {
@@ -2220,17 +2273,25 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(r.stdout).toContain('blocked: a person is needed');
     });
 
-    test('R9: an exact hc-report.sh dialog gets no answer (a person approves it), also with persist', () => {
-      const cmd = `${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md done`;
-      expect(flow9(cmdScreen(cmd, cmd), { stuck: true }).keys).toEqual([]);
-      expect(flow9(cmdScreen(cmd, cmd), { stuck: true, persist: true }).keys).toEqual([]);
-    });
+    test(
+      'R9: an exact hc-report.sh dialog gets no answer (a person approves it), also with persist',
+      () => {
+        const cmd = `${REPORT_SCRIPT} --token @TOKEN@ /abs/r.md done`;
+        expect(flow9(cmdScreen(cmd, cmd), { stuck: true }).keys).toEqual([]);
+        expect(flow9(cmdScreen(cmd, cmd), { stuck: true, persist: true }).keys).toEqual([]);
+      },
+      SLOW_TEST_MS
+    );
 
-    test('R9: an allow-listed tool dialog is still answered once through the same flow', () => {
-      const { r, keys } = flow9(toolScreen('update_steps'));
-      expect(keys).toEqual(['t5 enter']);
-      expect(r.code).toBe(0);
-    });
+    test(
+      'R9: an allow-listed tool dialog is still answered once through the same flow',
+      () => {
+        const { r, keys } = flow9(toolScreen('update_steps'));
+        expect(keys).toEqual(['t5 enter']);
+        expect(r.code).toBe(0);
+      },
+      SLOW_TEST_MS
+    );
 
     test('R9: the classifier names the reason for command and report dialogs', () => {
       const reason = /^reject command dialogs are never auto-answered/;

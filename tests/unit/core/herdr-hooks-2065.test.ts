@@ -339,9 +339,11 @@ describe('#2065 herdr-idle-advisor.sh', () => {
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
     expect(advise().stdout).not.toBe('');
     const now = Math.floor(Date.now() / 1000);
-    writeFileSync(throttleFile(), `${now - 599} t1:codex\n`);
+    // The script reads its own clock after process spawn (~0.1-0.3 s), so stay well clear of the
+    // 600 s boundary instead of testing 599/601 against a second that may tick in between.
+    writeFileSync(throttleFile(), `${now - 590} t1:codex\n`);
     expectSilent(advise());
-    writeFileSync(throttleFile(), `${now - 601} t1:codex\n`);
+    writeFileSync(throttleFile(), `${now - 610} t1:codex\n`);
     expect(advise().stdout).not.toBe('');
     // A stored time in the future (clock skew) does not suppress forever.
     writeFileSync(throttleFile(), `${now + 3600} t1:codex\n`);
