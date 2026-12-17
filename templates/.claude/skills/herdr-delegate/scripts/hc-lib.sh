@@ -338,7 +338,14 @@ hd_probe() {
   rc=$?
   [ "$rc" -eq 3 ] && return 3
   [ "$rc" -eq 0 ] || return 2
-  printf '%s' "$out" | python3 -I -c '
+  hd_probe_json "$out"
+}
+
+# hd_probe_json <json>: the parser of hd_probe for an `hc get --json` output
+# already read (hc-launch.sh reuses its post-grace hc get). Same output;
+# returns 0 ok, 2 unparsable.
+hd_probe_json() {
+  printf '%s' "$1" | python3 -I -c '
 import json, os, re, sys
 try:
     d = json.load(sys.stdin)
@@ -411,17 +418,37 @@ hd_make_result_parent() {
   return 0
 }
 
-# hd_brief_result_files <brief-abs>: prints, one per line, the absolute paths
-# of the brief's `Result file: `<path>`` lines (prompt-template.md), outside
-# HTML comments and fenced code blocks. Relative paths are not printed.
+# hd_brief_result_files <brief-abs> [strict]: prints, one per line, the
+# absolute paths of the brief's `Result file: `<path>`` lines
+# (prompt-template.md), outside HTML comments and fenced code blocks, in order.
+# Lenient (default, report mode): other declarations are skipped silently.
+# strict (--no-report, #2077/#2079): any line that declares `Result file:`
+# (optionally as a list item) outside comments and fences but is not exactly
+# that form - no backticks, an unclosed backtick, a relative path - refuses the
+# whole brief: a message on stderr and exit 1, so a later valid line never
+# becomes the primary result file. A failure of the extractor itself also
+# returns non-zero in strict mode.
 hd_brief_result_files() {
   # shellcheck disable=SC2016  # backticks are part of the python regex
-  python3 -I -c '
+  if [ "${2:-}" = strict ]; then
+    python3 -I -c '
 import re, sys
+strict = True
+'"$HD_BRIEF_RESULTS_PY" "$1"
+  else
+    python3 -I -c '
+import re, sys
+strict = False
+'"$HD_BRIEF_RESULTS_PY" "$1" 2>/dev/null
+  fi
+}
+# shellcheck disable=SC2016  # backticks are part of the python regex
+HD_BRIEF_RESULTS_PY='
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 fence = None
-for line in text.split("\n"):
+out = []
+for n, line in enumerate(text.split("\n"), 1):
     m = re.match(r" {0,3}(`{3,}|~{3,})", line)
     if fence is None:
         if m:
@@ -429,10 +456,188 @@ for line in text.split("\n"):
             continue
         r = re.match(r"\s*(?:[-*]\s+)?Result file:\s*`(/[^`]+)`", line)
         if r:
-            print(r.group(1))
+            out.append(r.group(1))
+        elif strict and re.match(r"\s*(?:[-*]\s+)?Result file:", line):
+            shown = "".join(c if c.isprintable() else "?" for c in line.strip())[:200]
+            print("malformed Result file declaration (want: Result file: `/absolute/path`): " + shown, file=sys.stderr)
+            sys.exit(1)
     elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
         fence = None
-' "$1" 2>/dev/null
+for p in out:
+    print(p)
+'
+
+# hd_noreport_results_check <label> [--allow-existing] <path>...: the result
+# paths of a --no-report delegation (#2077/#2079), where completion is judged
+# from these files; the one check of hc-launch.sh and hc-dispatch.sh. Returns 1
+# (a message names the path) when a path is not absolute, has a control
+# character, an empty, `.` or `..` component, repeats an earlier path, has a
+# symlink (or a non-directory) among its existing directory components (e.g.
+# macOS /tmp -> /private/tmp: name the physical path, pwd -P), or already
+# exists. --allow-existing relaxes only the last rule, and only for a regular
+# file owned by this user with one link; a link (dangling too), any other
+# file type, a duplicate or a `..` is refused even then. Read-only.
+hd_noreport_results_check() {
+  local label="$1" allow=0
+  shift
+  if [ "${1:-}" = --allow-existing ]; then allow=1; shift; fi
+  [ $# -gt 0 ] || { echo "$label: no result file" >&2; return 1; }
+  python3 -I -c '
+import os, stat, sys
+label, allow = sys.argv[1], sys.argv[2] == "1"
+seen = set()
+for p in sys.argv[3:]:
+    shown = "".join(c if c.isprintable() else "?" for c in p)
+    def bad(why):
+        print(f"{label}: result file {shown}: {why}", file=sys.stderr)
+        sys.exit(1)
+    if not p.startswith("/"):
+        bad("not an absolute path")
+    if any(not c.isprintable() for c in p):
+        bad("has a control or separator character")
+    parts = p[1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        bad("has an empty, . or .. component")
+    if p in seen:
+        bad("is named twice")
+    seen.add(p)
+    cur = ""
+    for part in parts[:-1]:
+        cur += "/" + part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            break
+        except OSError as e:
+            bad(f"its directory {cur} cannot be checked ({e.strerror})")
+        if stat.S_ISLNK(st.st_mode):
+            bad(f"its directory component {cur} is a symlink; name the physical path (pwd -P)")
+        if not stat.S_ISDIR(st.st_mode):
+            bad(f"its directory component {cur} is not a directory")
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        continue
+    except OSError as e:
+        bad(f"cannot be checked ({e.strerror})")
+    if stat.S_ISLNK(st.st_mode):
+        bad("is a symlink (dangling or not); refused even with --allow-existing-result")
+    if not allow:
+        bad(f"already exists: {shown} - an earlier result would read as this one; bump the name suffix of the brief and its result file (for example -02), or pass --allow-existing-result (hc-launch.sh only) if overwriting is intended")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+        bad("exists and is not a regular file of this user with one link; refused even with --allow-existing-result")
+' "$label" "$allow" "$@"
+}
+
+# hd_results_cmd <path>...: prints the read-only collection command
+# `<this skill>/scripts/hc-watch.sh --results-only <path>...`, every word
+# shell-quoted (printf %q, bash 3.2), ready to copy.
+hd_results_cmd() {
+  local out w
+  out="$(printf '%q' "$HERE/hc-watch.sh") --results-only"
+  for w in "$@"; do out="$out $(printf '%q' "$w")"; done
+  printf '%s' "$out"
+}
+
+# hd_collect_first <label> <address|-> <last status|-> <path>...: the first
+# part of the collection rule printed after a launch or dispatch, in both
+# modes (#2077/#2079), BEFORE the caller's wait line: check every pending
+# result file first, and handle a stop or block already observed at once.
+# A report is not guaranteed to arrive (the target can be blocked by a
+# dialog) nor to reach the main conversation; the result files decide.
+hd_collect_first() {
+  local label="$1" addr="$2" st="$3" rf
+  shift 3
+  if [ $# -gt 0 ]; then
+    echo "$label: result files to check:"
+    for rf in "$@"; do echo "$label:   result file: $rf"; done
+    echo "$label: first, before any wait: check every pending result file now (read-only): $(hd_results_cmd "$@")"
+  fi
+  if [ "$addr" != "-" ]; then
+    case "$st" in
+      blocked|error)
+        echo "$label: last observed status of $addr: $st - handle it now: hc read $addr and ask the user (never answer a dialog by typing); do not wait for news hc already gave" ;;
+      done)
+        echo "$label: last observed status of $addr: done - it already stopped: judge the result files now (finished, or stopped early)" ;;
+      idle)
+        # Right after a launch or send, idle is not completion: the task may
+        # not have started yet (hc counts it as working until its turn
+        # advances past the delivery).
+        echo "$label: last observed status of $addr: idle - the task may not have started yet (idle right after delivery is not completion): check the result files now, then start ONE wait if work remains and no wait runs; never resend the task" ;;
+      working)
+        echo "$label: last observed status of $addr: working" ;;
+      *)
+        echo "$label: last observed status of $addr: unknown ($st) - hc get $addr before waiting" ;;
+    esac
+  fi
+}
+
+# hd_collect_rules <label> <address|-> <path>...: the rest of the collection
+# rule, printed after the caller's wait line.
+hd_collect_rules() {
+  local label="$1" addr="$2"
+  shift 2
+  if [ $# -gt 0 ]; then
+    echo "$label: collect: check them again on EVERY return of the wait or watcher (message, timeout, turn end, blocked, error, exit, another child's news, a late report) and on the first turn after a dialog or question closes, before starting a new wait: $(hd_results_cmd "$@")"
+  fi
+  if [ "$addr" != "-" ]; then
+    echo "$label: note: hc get $addr marks that child's news as seen, so a later hc wait --children any may not return for it: handle a stop or a block that hc get shows right away and check the files again."
+  fi
+  echo "$label: read the primary result file first: a last line HERDR_STATUS=stuck means the child stopped (its blocker and the decision needed are there, even when other result files are missing); HERDR_STATUS=done counts only with every result file complete; MISSING, EMPTY or no status line means not done yet. Paths must be physical (pwd -P): a symlinked directory component is UNSAFE. Verify the content yourself (R020); never resend the task or a report."
+}
+
+# hd_codex_python: sets the array HD_CODEX_PY to the command that runs the
+# codex pre-check's python with a TOML parser (#2096 item 3). Nothing is
+# installed or downloaded. Order, first that can `import tomllib` (or, for
+# python3 only, `import tomli`):
+#   1. python3 (tomllib, then tomli);
+#   2. python3.13, python3.12, python3.11 already on PATH;
+#   3. only when `uv` is on PATH: uv run --quiet --no-project --no-config
+#      --offline --no-python-downloads --python '>=3.11' python (an
+#      interpreter uv already has; flags checked with uv 0.13.10 --help).
+# Empty when none works: the caller runs python3, which prints the warning.
+# The candidate probes are bounded only by the interpreters themselves.
+hd_codex_python() {
+  local c
+  HD_CODEX_PY=()
+  if command -v python3 >/dev/null 2>&1 &&
+    python3 -I -c 'import importlib.util as u, sys
+sys.exit(0 if u.find_spec("tomllib") or u.find_spec("tomli") else 1)
+' >/dev/null 2>&1; then
+    HD_CODEX_PY=(python3)
+    return 0
+  fi
+  for c in python3.13 python3.12 python3.11; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -I -c 'import tomllib' >/dev/null 2>&1; then
+      HD_CODEX_PY=("$c")
+      return 0
+    fi
+  done
+  if command -v uv >/dev/null 2>&1; then
+    c=(uv run --quiet --no-project --no-config --offline --no-python-downloads --python '>=3.11' python)
+    if "${c[@]}" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
+      HD_CODEX_PY=("${c[@]}")
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# hd_codex_check <label> <cwd>: the entry point for the codex pre-check.
+# Runs hd_codex_precheck with the interpreter hd_codex_python picked: in a
+# subshell, `python3` is a function that runs that command, so the embedded
+# python block stays one literal. Same output and guarantees; returns 0.
+hd_codex_check() {
+  hd_codex_python
+  if [ "${#HD_CODEX_PY[@]}" -eq 0 ] || [ "${HD_CODEX_PY[*]}" = python3 ]; then
+    hd_codex_precheck "$1" "$2"
+    return 0
+  fi
+  (
+    python3() { "${HD_CODEX_PY[@]}" "$@"; }
+    hd_codex_precheck "$1" "$2"
+  )
+  return 0
 }
 
 # hd_codex_precheck <label> <cwd>: READ-ONLY, advisory. Warns on stderr when
@@ -465,8 +670,11 @@ for line in text.split("\n"):
 # config is child-writable, so a value could otherwise spoof the summary or a
 # warning); network_access and trust print as on/off and yes/no. All printed
 # text is also sanitized: control, format and line/paragraph separator
-# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs python >= 3.11
-# (tomllib); older python prints one warning and the launch continues. The
+# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs a TOML
+# parser: python >= 3.11 (tomllib) or the tomli module. The interpreter is
+# picked by hd_codex_check (hd_codex_python; nothing is installed or
+# downloaded); when none has a parser, python3 prints one warning and the
+# launch continues. Callers use hd_codex_check, not this function. The
 # embedded python must parse on python 3.9 (macOS /usr/bin/python3): no
 # f-string reuses its own quote character. Never writes a config, never
 # blocks: always returns 0. Prints one summary line on stdout.
@@ -481,6 +689,11 @@ def warn(m):
 try:
     import tomllib
 except Exception:
+    try:
+        import tomli as tomllib
+    except Exception:
+        tomllib = None
+if tomllib is None:
     warn("the codex pre-check needs python >= 3.11 (tomllib); this python3 is %d.%d, so the trust, network and approval settings were not checked" % sys.version_info[:2])
     sys.exit(0)
 home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")

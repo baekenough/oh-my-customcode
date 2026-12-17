@@ -11,6 +11,8 @@ the file that holds it. One goal per brief.
 hc-launch.sh and hc-dispatch.sh refuse a brief without the two headings
 "Resource isolation" and "Report back" (level-2 headings below).
 Store filled briefs under sessions/<task>/briefs/<agent>-<topic>.md.
+Never reuse a brief or result file name within a session: bump the suffix
+(-02, -03) for a re-delegation, so an earlier result never reads as this one.
 -->
 
 ## Goal
@@ -47,7 +49,9 @@ Sibling agents working at the same time (do not touch their resources):
 Concurrent agents: {{N}}. Report only on your own scope; do not attribute a
 failure to a sibling without evidence.
 
-Result file: `{{absolute path}}` (write your results here and nowhere else; you may create its parent directory. hc-launch.sh (from this line) and hc-dispatch.sh (from its result-file arguments) create the parent directory before sending when the path is a physical absolute path: no `..` and no symlinked existing prefix such as macOS `$TMPDIR`).
+Result file: `{{absolute path}}` (write your results here and nowhere else; you may create its parent directory. hc-launch.sh and hc-dispatch.sh create the parent directory before sending when the path is a physical absolute path: no `..` and no symlinked existing prefix such as macOS `$TMPDIR`. They take the path from this line; only hc-dispatch.sh in report mode takes it from its result-file arguments, and with `--no-report` those arguments are only a cross-check against this line).
+
+The first `Result file:` line is the primary result file: it holds the summary and the status. Further `Result file:` lines, if any, name extra files. The dispatcher collects these exact paths; it does not rely on a report message. Every `Result file:` line must have the form shown above (backticks, absolute physical path): with `--no-report` a malformed one refuses the brief.
 
 ## Constraints
 
@@ -61,10 +65,13 @@ Result file: `{{absolute path}}` (write your results here and nowhere else; you 
 
 - Result file (above), structure: {{e.g. "table: item / expected / observed / PASS-FAIL / evidence"}}.
 - At the top of the result file: a 5-10 line summary in Korean (합쇼체): verdict, key counts, and what you could not verify and why. Long answers belong in the result file, never in the report message.
+- Last write: end the primary result file with one status line as its last non-empty line, and write nothing to any result file after it:
+  - `HERDR_STATUS=done` only when finished, after every result file is complete;
+  - `HERDR_STATUS=stuck` when you stopped (see "Stop conditions"): first write the blocker and the decision needed into the primary result file, even when the other result files do not exist.
 
 ## Stop conditions
 
-Stop and write what you did, what blocked you and the exact decision needed into the result file, then report back, when:
+Stop and write what you did, what blocked you and the exact decision needed into the result file, end it with `HERDR_STATUS=stuck`, then follow "Report back", when:
 
 - required access is missing, or a command is denied or blocked by a permission or safety prompt;
 - the next step needs an action outside "Owned" or breaks a constraint;
@@ -75,7 +82,7 @@ Stop and write what you did, what blocked you and the exact decision needed into
 
 If your instruction line carries no report command (`--no-report`), do not run any command to report: write your status and summary into the result file and stop. Everything below applies only when it carries one.
 
-Mandatory last step, when done OR stuck. The one-line instruction you received ends with your report command; run exactly that command, filling in the two quoted parts. It has this form (the token is unique to this task):
+Mandatory last step, when done OR stuck, and only after the primary result file ends with its `HERDR_STATUS=` line. The one-line instruction you received ends with your report command; run exactly that command, filling in the two quoted parts. It has this form (the token is unique to this task):
 
 ```sh
 <skill>/scripts/hc-report.sh --token <token> "<result file absolute path>" "<one-line Korean summary: verdict, key counts, or the blocker>"
@@ -86,3 +93,4 @@ Mandatory last step, when done OR stuck. The one-line instruction you received e
 - Summary: at most 300 characters on one line, no control characters. Long answers belong in the result file.
 - Put the result file's absolute path in the first argument: the dispatcher matches your report to this task by that path.
 - Report once per finished or stopped task, not to acknowledge receipt.
+- If the report command fails (for example "the report target is blocked"), do not run it again and do not try another way to reach the dispatcher: the dispatcher reads the result file.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hc-dispatch.sh [--force] [--no-watch] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]
+# hc-dispatch.sh [--force] [--no-watch] [--no-report] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]
 #
 # Mode B of herdr-delegate: dispatch a brief to a USER-OPENED hc terminal (one
 # with no parent). Sends ONE line: a pointer to the brief plus the mandatory
@@ -28,12 +28,26 @@
 # Nothing is created when the dispatch is refused before the send. When the
 # send itself fails (status_mismatch or another hc send error) the directories
 # created for it are left in place and named on stderr.
+# --no-report (#2077/#2079, the standard call): the line carries NO report
+# command, no token and no mapping file are created, and the child writes the
+# result file(s) and stops; nothing is typed back into this session.
+# HC_TERMINAL_ID is still required (this session's own terminal is refused).
+# The brief is the source of the result paths: its absolute `Result file:`
+# lines (at least one; a malformed declaration refuses the brief); given
+# <result-file> arguments are only a cross-check and must be exactly that
+# list, in order. A
+# path that already exists (a dangling link too), is named twice, has a
+# `.`/`..` component or a symlinked existing prefix, or a list mismatch: exit 2
+# before any hc call, directory or send. The watcher gets every path.
+# Both modes print the result paths and the collection rule (check them with
+# `hc-watch.sh --results-only` on every return and after a dialog closes).
 # Antigravity (app antigravity/agy): with the opt-in
 # OMCUSTOM_HERDR_AGY_AUTOALLOW=1, `agy-allow.sh --check` (read-only) reports
 # missing grants; it never writes while agy runs.
 #
-# Exit codes: 1 refused or send failed (nothing resent), 2 usage error or
-#             HC_TERMINAL_ID unset, 8 disabled; otherwise hc-watch.sh's exit
+# Exit codes: 1 refused or send failed (nothing resent), 2 usage error,
+#             HC_TERMINAL_ID unset, or a --no-report result-file refusal
+#             (nothing sent or created), 8 disabled; otherwise hc-watch.sh's exit
 #             code (0/3/4/5/6/7), or 0 with --no-watch.
 # Env: HC (hc binary; tests point it at a stub), HC_TERMINAL_ID (report
 #      target, required), OMCUSTOM_STATE_DIR, OMCUSTOM_HERDR_ORCHESTRATION,
@@ -46,8 +60,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/hc-lib.sh"
 
 usage() {
-  echo "usage: hc-dispatch.sh [--force] [--no-watch] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]" >&2
-  echo "       requires HC_TERMINAL_ID (this session's hc address, the report target)" >&2
+  echo "usage: hc-dispatch.sh [--force] [--no-watch] [--no-report] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]" >&2
+  echo "       requires HC_TERMINAL_ID (this session's hc address: the report target, and never a dispatch target)" >&2
+  echo "       --no-report: result files from the brief's absolute 'Result file:' lines; none may exist yet (bump the name suffix: -02)" >&2
   exit "$HD_EXIT_USAGE"
 }
 
@@ -58,6 +73,7 @@ fi
 
 FORCE=0
 WATCH=1
+NO_REPORT=0
 MAX_MINUTES=180
 POS=()
 AGY_TOOLS=()
@@ -65,6 +81,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1; shift ;;
     --no-watch) WATCH=0; shift ;;
+    --no-report) NO_REPORT=1; shift ;;
     --max-minutes) [ $# -ge 2 ] || usage; MAX_MINUTES="$2"; shift 2 ;;
     --agy-tool) [ $# -ge 2 ] || usage; AGY_TOOLS+=("$2"); shift 2 ;;
     -h|--help) usage ;;
@@ -96,6 +113,49 @@ fi
 
 hd_resolve_hc || { echo "hc-dispatch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
 hd_require_python || { echo "hc-dispatch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+
+# --no-report: the brief is the source of the result paths, read strictly
+# (a malformed `Result file:` declaration refuses the brief); report mode
+# reads them leniently, for the guidance only.
+if [ "$NO_REPORT" -eq 1 ]; then
+  if ! BRIEF_RESULT_LINES="$(hd_brief_result_files "$BRIEF_ABS" strict)"; then
+    echo "hc-dispatch: --no-report: the brief's Result file lines could not be read (see above); nothing sent" >&2
+    usage
+  fi
+else
+  BRIEF_RESULT_LINES="$(hd_brief_result_files "$BRIEF_ABS")"
+fi
+BRIEF_RESULTS=()
+while IFS= read -r rf; do
+  [ -n "$rf" ] && BRIEF_RESULTS+=("$rf")
+done <<EOF
+$BRIEF_RESULT_LINES
+EOF
+if [ "$NO_REPORT" -eq 1 ]; then
+  # Completion is judged from these files: checked before any hc call.
+  if [ "${#BRIEF_RESULTS[@]}" -eq 0 ]; then
+    echo "hc-dispatch: --no-report needs at least one absolute 'Result file: \`/abs/path\`' line in the brief (outside comments and code blocks). Nothing sent." >&2
+    usage
+  fi
+  if [ "${#RESULTS[@]}" -gt 0 ]; then
+    MISMATCH=0
+    [ "${#RESULTS[@]}" -eq "${#BRIEF_RESULTS[@]}" ] || MISMATCH=1
+    i=0
+    while [ "$MISMATCH" -eq 0 ] && [ "$i" -lt "${#RESULTS[@]}" ]; do
+      [ "${RESULTS[$i]}" = "${BRIEF_RESULTS[$i]}" ] || MISMATCH=1
+      i=$((i + 1))
+    done
+    if [ "$MISMATCH" -eq 1 ]; then
+      echo "hc-dispatch: --no-report: the <result-file> arguments must be exactly the brief's Result file paths, in order (or omit them). Nothing sent." >&2
+      usage
+    fi
+  fi
+  if ! hd_noreport_results_check hc-dispatch "${BRIEF_RESULTS[@]}"; then
+    echo "hc-dispatch: --no-report refused; nothing sent, nothing created" >&2
+    usage
+  fi
+  RESULTS=("${BRIEF_RESULTS[@]}")
+fi
 
 STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"; P_SELF="0"; P_NODAEMON="0"
 read_probe() {
@@ -157,20 +217,31 @@ PRE_STATUS="$STATUS"
 # is /, $HOME or an ancestor of $HOME.
 DISPATCH_CWD="$(pwd -P)"
 
-if ! REPORT_SCRIPT="$(hd_report_script)"; then
-  echo "hc-dispatch: hc-report.sh is missing or its path has unsupported characters; nothing sent" >&2
-  exit "$HD_EXIT_REFUSED"
+TOKEN=""
+if [ "$NO_REPORT" -eq 1 ]; then
+  # No report command, so no report script, token or mapping file.
+  MSG="$(hd_task_line_noreport "$BRIEF_ABS")"
+  REPORT_DESC="none (--no-report)"
+else
+  if ! REPORT_SCRIPT="$(hd_report_script)"; then
+    echo "hc-dispatch: hc-report.sh is missing or its path has unsupported characters; nothing sent" >&2
+    exit "$HD_EXIT_REFUSED"
+  fi
+  if ! TOKEN="$(hd_new_report_target "$SELF")" || [ -z "$TOKEN" ]; then
+    echo "hc-dispatch: could not record the report target in the per-user state directory (omcustom-state-dir.sh); nothing sent" >&2
+    exit "$HD_EXIT_REFUSED"
+  fi
+  MSG="$(hd_task_line "$BRIEF_ABS" "$REPORT_SCRIPT" "$TOKEN")"
+  REPORT_DESC="$SELF"
+  if [ "${#RESULTS[@]}" -eq 0 ] && [ "${#BRIEF_RESULTS[@]}" -eq 0 ]; then
+    echo "hc-dispatch: WARNING no result file is named (no <result-file> argument, no absolute 'Result file:' line in the brief): if the report is lost (a dialog open here, or it lands in another conversation) nothing can be recovered automatically" >&2
+  fi
 fi
-if ! TOKEN="$(hd_new_report_target "$SELF")" || [ -z "$TOKEN" ]; then
-  echo "hc-dispatch: could not record the report target in the per-user state directory (omcustom-state-dir.sh); nothing sent" >&2
-  exit "$HD_EXIT_REFUSED"
-fi
-MSG="$(hd_task_line "$BRIEF_ABS" "$REPORT_SCRIPT" "$TOKEN")"
 HD_CREATED_DIRS=""
 for rf in ${RESULTS[@]+"${RESULTS[@]}"}; do
   hd_make_result_parent hc-dispatch "$rf"
 done
-echo "hc-dispatch: terminal=$TERMINAL agent=$APP status=$STATUS turn=$TURN brief=$BRIEF_ABS report_to=$SELF"
+echo "hc-dispatch: terminal=$TERMINAL agent=$APP status=$STATUS turn=$TURN brief=$BRIEF_ABS report_to=$REPORT_DESC"
 # stdout (the send result JSON) is captured; hc's stderr passes through.
 SEND_OUT="$("$HC_BIN" send --json ${IF_ARGS[@]+"${IF_ARGS[@]}"} "$TERMINAL" "$MSG")"
 SEND_RC=$?
@@ -188,7 +259,11 @@ if [ "$SEND_RC" -ne 0 ]; then
   fi
   exit "$HD_EXIT_REFUSED"
 fi
-echo "hc-dispatch: sent (report token $TOKEN -> $SELF)"
+if [ -n "$TOKEN" ]; then
+  echo "hc-dispatch: sent (report token $TOKEN -> $SELF)"
+else
+  echo "hc-dispatch: sent (no-report mode: no token, no mapping file; no report will come)"
+fi
 
 # The send result carries the turn and the program's status when the text went in.
 SENT_TURN="-"; SENT_STATUS="-"
@@ -216,8 +291,23 @@ if [ "$PRE_STATUS" = working ] || [ "${SENT_STATUS:-}" = working ]; then
   echo "hc-dispatch: WARNING the agent was working when the text went in; watching for one more turn (since-turn $SINCE). hc read $TERMINAL to confirm the task started." >&2
 fi
 
+COLLECT=()
+for rf in ${RESULTS[@]+"${RESULTS[@]}"}; do
+  case "$rf" in /*) COLLECT+=("$rf") ;; esac
+done
+# Report mode without <result-file> arguments: the brief's paths still guide.
+if [ "${#COLLECT[@]}" -eq 0 ] && [ "${#BRIEF_RESULTS[@]}" -gt 0 ]; then
+  COLLECT=("${BRIEF_RESULTS[@]}")
+fi
+hd_collect_first hc-dispatch - - ${COLLECT[@]+"${COLLECT[@]}"}
+echo "hc-dispatch: status of $TERMINAL when the task line went in: ${SENT_STATUS:-$PRE_STATUS}; the watcher is the wait (one at a time): it exits when the agent stops, blocks, errors or exits."
+hd_collect_rules hc-dispatch - ${COLLECT[@]+"${COLLECT[@]}"}
 if [ "$WATCH" -eq 0 ]; then
-  echo "hc-dispatch: --no-watch; start the fallback yourself in background: hc-watch.sh $TERMINAL --since-turn $SINCE --cwd $DISPATCH_CWD${WATCH_AGY_ARGS[*]:+ ${WATCH_AGY_ARGS[*]}}"
+  WCMD="$(printf '%q' "$HERE/hc-watch.sh") $(printf '%q' "$TERMINAL") --since-turn $SINCE --max-minutes $MAX_MINUTES --cwd $(printf '%q' "$DISPATCH_CWD")"
+  for w in ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"}; do
+    WCMD="$WCMD $(printf '%q' "$w")"
+  done
+  echo "hc-dispatch: --no-watch; start the fallback yourself with ONE background Bash call (every word is quoted): $WCMD"
   exit "$HD_EXIT_OK"
 fi
 exec "$HERE/hc-watch.sh" "$TERMINAL" --since-turn "$SINCE" --max-minutes "$MAX_MINUTES" --cwd "$DISPATCH_CWD" ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"}

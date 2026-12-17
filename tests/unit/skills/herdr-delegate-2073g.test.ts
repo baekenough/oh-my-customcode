@@ -190,7 +190,10 @@ function run(lab: Lab, argv: string[], extra: Record<string, string> = {}, timeo
   };
 }
 
-function launch(lab: Lab, brief: string, extraArgs: string[] = [], agent = ['agy']) {
+// The default agent takes the task line as its argv prompt (gemini): these
+// L1/L2/L3 tests are about the argv/screen delivery proofs. agy/antigravity
+// take the idle-then-hc-send path since #2086 (herdr-delegate-2086.test.ts).
+function launch(lab: Lab, brief: string, extraArgs: string[] = [], agent = ['gemini']) {
   return run(
     lab,
     [join(SCRIPTS, 'hc-launch.sh'), '--name', 'v', ...extraArgs, brief, ...agent],

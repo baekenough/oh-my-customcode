@@ -388,7 +388,11 @@ describe('herdr-delegate #2073 round 5', () => {
       const src = readFileSync(join(SKILL, 'prompt-template.md'), 'utf8');
       expect(src).not.toContain('create it before sending when this path is absolute');
       expect(src).toContain(
-        'hc-launch.sh (from this line) and hc-dispatch.sh (from its result-file arguments) create the parent directory before sending when the path is a physical absolute path'
+        'hc-launch.sh and hc-dispatch.sh create the parent directory before sending when the path is a physical absolute path'
+      );
+      // #2077 F7: the brief line is the source; dispatch arguments only in report mode.
+      expect(src).toContain(
+        'only hc-dispatch.sh in report mode takes it from its result-file arguments, and with `--no-report` those arguments are only a cross-check against this line'
       );
     });
   });

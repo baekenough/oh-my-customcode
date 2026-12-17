@@ -223,7 +223,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `OTEL_LOG_TOOL_DETAILS` | Include tool input/output in logs | `false` |
+| `OTEL_LOG_TOOL_DETAILS` | Include tool input/output in logs. Since Claude Code 2.1.348, cost, token and API request data sent while signed in to Claude names third-party plugins and their skills; set `OTEL_LOG_TOOL_DETAILS=0` to keep those names out | `false` |
 | `OTEL_METRICS_INCLUDE_TOOL_NAME` | Include tool name dimension | `true` |
 | `OTEL_METRICS_INCLUDE_MODEL` | Include model dimension | `true` |
 

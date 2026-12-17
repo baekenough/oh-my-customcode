@@ -491,12 +491,55 @@ if [[ -z "$pr_display" ]] && [[ -n "$git_branch" ]] && command -v gh >/dev/null 
     else
         # Cache miss — query gh and update cache
         # Timeout-guarded gh pr view (2 second limit)
+        # Prefer a real timeout binary (GNU `timeout`, or Homebrew coreutils `gtimeout` on macOS).
+        _omc_to=""
         if command -v timeout >/dev/null 2>&1; then
-            pr_number="$(timeout 2 gh pr view --json number -q .number 2>/dev/null || echo "")"
-        else
-            pr_number="$( (gh pr view --json number -q .number 2>/dev/null &
-                _pid=$!; (sleep 2; kill $_pid 2>/dev/null) &; wait $_pid 2>/dev/null) || echo "" )"
+            _omc_to=timeout
+        elif command -v gtimeout >/dev/null 2>&1; then
+            _omc_to=gtimeout
         fi
+        if [[ -n "$_omc_to" ]]; then
+            pr_number="$("$_omc_to" 2 gh pr view --json number -q .number 2>/dev/null || echo "")"
+        elif command -v perl >/dev/null 2>&1; then
+            # No timeout binary (stock macOS): a small perl wrapper (perl ships with macOS; python3
+            # is not used because /usr/bin/python3 can be an install-dialog stub). The wrapper:
+            #  - runs gh in its own process group whose id belongs to a sentinel child that stays
+            #    unreaped until the very end, so every signal to that group is sent while the id
+            #    cannot be recycled, and gh itself is only signalled through the group before reaping;
+            #  - after 2s sends SIGTERM to the group, waits 0.3s, then SIGKILL, so grandchildren that
+            #    hold the $(...) pipe die too (the group is also SIGKILLed when gh exits on its own);
+            #  - stops at once if its caller (this statusline) dies; the sentinel SIGKILLs the group if
+            #    the wrapper itself is killed;
+            #  - exits with gh's status (124 on timeout) so a failure empties pr_number.
+            _omc_perl_to='use POSIX qw(:sys_wait_h :signal_h); use Time::HiRes qw(time sleep);
+my $p = $$; my $pp = getppid();
+my $l = fork; exit 125 unless defined $l;
+if (!$l) { setpgrp(0, 0); open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null";
+  $SIG{$_} = "IGNORE" for qw(TERM INT HUP PIPE);
+  sleep 0.05 while getppid() == $p; kill "KILL", -$$; exit 0 }
+setpgrp($l, $l); my $live = 1;
+$SIG{$_} = sub { kill "KILL", -$l if $live; exit 143 } for qw(TERM INT HUP);
+my $set = POSIX::SigSet->new(SIGTERM, SIGINT, SIGHUP); sigprocmask(SIG_BLOCK, $set);
+my $g = fork; if (!defined $g) { kill "KILL", -$l; waitpid($l, 0); exit 125 }
+if (!$g) { setpgrp(0, $l); $SIG{$_} = "DEFAULT" for qw(TERM INT HUP);
+  sigprocmask(SIG_UNBLOCK, $set); exec { $ARGV[0] } @ARGV; exit 127 }
+setpgrp($g, $l); sigprocmask(SIG_UNBLOCK, $set);
+my ($st, $to, $end) = (undef, 0, time + 2);
+while (1) { my $r = waitpid($g, WNOHANG); if ($r == $g) { $st = $?; last }
+  if ($r < 0) { $st = 127 << 8; last }
+  if (time >= $end || getppid() != $pp) { $to = 1; last } sleep 0.02 }
+if ($to) { kill "TERM", -$l; my $e = time + 0.3;
+  while (time < $e) { if (waitpid($g, WNOHANG) == $g) { $st = $?; last } sleep 0.02 } }
+kill "KILL", -$l; waitpid($g, 0) unless defined $st;
+$SIG{$_} = "IGNORE" for qw(TERM INT HUP); $live = 0; waitpid($l, 0);
+exit 124 if $to; exit($st & 127 ? 128 + ($st & 127) : $st >> 8);'
+            pr_number="$(exec perl -e "$_omc_perl_to" gh pr view --json number -q .number 2>/dev/null)" \
+                || pr_number=""
+        else
+            pr_number=""
+        fi
+        # Only a bare PR number is cached; partial or error output is dropped.
+        [[ "$pr_number" =~ ^[0-9]+$ ]] || pr_number=""
         state_write "$cache_file" "$(printf '%s\t%s' "$git_branch" "$pr_number")"
     fi
 

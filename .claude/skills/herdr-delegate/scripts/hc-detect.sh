@@ -20,11 +20,12 @@
 #
 # --codex: also print the read-only codex pre-check for DIR (the current
 #   directory when --cwd is not given; hc-lib.sh
-#   hd_codex_precheck, the same check hc-launch.sh runs before a codex
+#   hd_codex_check, the same check hc-launch.sh runs before a codex
 #   launch): one stdout line "hc-detect: codex pre-check (read-only):
 #   trusted=... sandbox_mode=... network_access=... approval_policy=...
 #   approvals_reviewer=..." plus WARNING lines on stderr. Printed last, also
-#   when inactive (not when disabled or python3 is missing). Never writes a
+#   when inactive (not when disabled or python3 is missing); python older
+#   than 3.11 falls back as hd_codex_python says. Never writes a
 #   config and does not change the exit code. Reads CODEX_HOME (default ~/.codex).
 #
 # Exit codes: 0 active, 1 inactive (not inside herdr, hc or python3 missing,
@@ -69,7 +70,7 @@ fi
 # finish <exit-code>: the --codex summary (when asked and python3 exists), then exit.
 finish() {
   if [ "$CODEX" -eq 1 ] && hd_require_python; then
-    hd_codex_precheck hc-detect "$CWD"
+    hd_codex_check hc-detect "$CWD"
   fi
   exit "$1"
 }

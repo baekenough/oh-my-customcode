@@ -160,7 +160,7 @@ let root = '';
 let labN = 0;
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'herdr-delegate-'));
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-')));
 });
 
 afterAll(() => {
@@ -447,7 +447,12 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect([...(where.get('keys') ?? [])]).toEqual(['agy-answer.sh']);
       expect([...(where.get('run') ?? [])]).toEqual(['hc-launch.sh']);
       expect([...(where.get('templates') ?? [])]).toEqual(['hc-launch.sh']);
-      expect([...(where.get('send') ?? [])].sort()).toEqual(['hc-dispatch.sh', 'hc-report.sh']);
+      // hc-launch.sh types the task line into agy/antigravity once (#2086).
+      expect([...(where.get('send') ?? [])].sort()).toEqual([
+        'hc-dispatch.sh',
+        'hc-launch.sh',
+        'hc-report.sh',
+      ]);
     });
 
     test('no eval, and hc send is never called with --force', () => {
@@ -1687,21 +1692,60 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       }
     });
 
-    test("static: no kill, hc rm or interrupt call except os.killpg of the watcher's own hc wait child", () => {
+    test("static: no kill, hc rm or interrupt call except os.killpg of the watcher's own hc wait child and of agy-dialog.py's own agy --version child", () => {
       const offenders: string[] = [];
       const forbidden =
         /\bkill(pg)?\b|\binterrupt\b|"\$HC_BIN"\s+(rm|kill|interrupt)\b|\bpkill\b|\bkillall\b/;
-      for (const s of [...SHELL_SCRIPTS, 'agy-dialog.py']) {
-        readFileSync(join(SCRIPTS, s), 'utf8')
+      // Guidance text (#2092: "hc kill <addr>; hc rm <addr>" for the user) is
+      // exempt only as a double-quoted string of an echo/printf line that has
+      // no command substitution in it; everything else on the line is checked.
+      const withoutGuidance = (l: string): string =>
+        /^\s*(echo|printf)\s/.test(l)
+          ? l.replace(/"(?:[^"\\]|\\.)*"/g, (q) => (/\$\(|`/.test(q) ? q : '""'))
+          : l;
+      expect(forbidden.test(withoutGuidance('echo "close it: hc kill $ADDR; hc rm $ADDR"'))).toBe(
+        false
+      );
+      expect(forbidden.test(withoutGuidance('echo "x $(kill -9 1)"'))).toBe(true);
+      expect(forbidden.test(withoutGuidance('echo "x"; kill -9 1'))).toBe(true);
+      expect(forbidden.test(withoutGuidance('"$HC_BIN" kill "$ADDR"'))).toBe(true);
+      // The only exemptions: the exact killpg line of the watcher's own hc
+      // wait child (hc-watch.sh) and of agy-dialog.py's own `agy --version`
+      // child (#2087: its own session, killed before it is reaped).
+      const exempt: Record<string, string> = {
+        'hc-watch.sh': 'os.killpg(p.pid, signal.SIGKILL)',
+        'agy-dialog.py': 'os.killpg(proc.pid, signal.SIGKILL)',
+      };
+      const offending = (s: string, text: string): string[] =>
+        text
           .split('\n')
-          .forEach((l, i) => {
-            const allowed = s === 'hc-watch.sh' && l.trim() === 'os.killpg(p.pid, signal.SIGKILL)';
-            if (!/^\s*#/.test(l) && forbidden.test(l) && !allowed) {
-              offenders.push(`${s}:${i + 1}: ${l.trim()}`);
-            }
-          });
+          .flatMap((l, i) =>
+            !/^\s*#/.test(l) && forbidden.test(withoutGuidance(l)) && l.trim() !== exempt[s]
+              ? [`${s}:${i + 1}: ${l.trim()}`]
+              : []
+          );
+      for (const s of [...SHELL_SCRIPTS, 'agy-dialog.py']) {
+        offenders.push(...offending(s, readFileSync(join(SCRIPTS, s), 'utf8')));
       }
       expect(offenders).toEqual([]);
+      // Self-check: a stray kill in agy-dialog.py still trips the check; the
+      // exemption is that one line of that one file.
+      for (const stray of [
+        'proc.kill()',
+        'os.kill(pid, signal.SIGKILL)',
+        'os.killpg(os.getpgid(pid), signal.SIGKILL)',
+        'os.killpg(proc.pid, signal.SIGTERM)',
+        'os.killpg(proc.pid, signal.SIGKILL); os.kill(1, 9)',
+        'subprocess.run(["pkill", "agy"])',
+      ]) {
+        expect(offending('agy-dialog.py', stray)).toHaveLength(1);
+      }
+      expect(offending('agy-dialog.py', '    os.killpg(proc.pid, signal.SIGKILL)')).toEqual([]);
+      expect(offending('hc-launch.sh', 'os.killpg(proc.pid, signal.SIGKILL)')).toHaveLength(1);
+      expect(offending('hc-watch.sh', 'os.killpg(proc.pid, signal.SIGKILL)')).toHaveLength(1);
+      const dialogSrc = readFileSync(join(SCRIPTS, 'agy-dialog.py'), 'utf8');
+      expect(dialogSrc.match(/os\.killpg\(proc\.pid, signal\.SIGKILL\)/g)?.length).toBe(1);
+      expect(dialogSrc).toContain('start_new_session=True');
       const watch = readFileSync(join(SCRIPTS, 'hc-watch.sh'), 'utf8');
       expect(watch.match(/os\.killpg\(p\.pid, signal\.SIGKILL\)/g)?.length).toBe(1);
       expect(watch).toContain('p = subprocess.Popen(argv, stdin=subprocess.DEVNULL');

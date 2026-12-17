@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -81,7 +82,8 @@ beforeEach(() => {
       '#!/bin/bash',
       'd="$HC_STUB_DIR"',
       'printf "%s\\n" "$*" >> "$d/calls.log"',
-      'mode=$(cat "$d/mode" 2>/dev/null)',
+      // `|| mode=""`: the stub must also run under an inherited errexit (SHELLOPTS tests).
+      'mode=$(cat "$d/mode" 2>/dev/null) || mode=""',
       'case "$mode" in',
       '  fail) exit 1 ;;',
       '  hang) echo $$ > "$d/hang.pid"; exec sleep 30 ;;',
@@ -195,8 +197,8 @@ function advise(extra: Record<string, string> = {}, inside = true, tool = 'Agent
 const DEADLINE_HIT_MS = 1_900;
 const ADVISE_ATTEMPTS = 3;
 
-/** advise().stdout for calls that must emit the advisory; retries only a detector-deadline miss. */
-function adviseShown(extra: Record<string, string> = {}, inside = true, tool = 'Agent'): string {
+/** The final advise() run for calls that must emit; retries only a detector-deadline miss. */
+function adviseShownRun(extra: Record<string, string> = {}, inside = true, tool = 'Agent'): Run {
   let r = advise(extra, inside, tool);
   for (
     let attempt = 1;
@@ -205,6 +207,13 @@ function adviseShown(extra: Record<string, string> = {}, inside = true, tool = '
   ) {
     r = advise(extra, inside, tool);
   }
+  return r;
+}
+
+/** adviseShownRun().stdout after asserting the final run exited 0 with an empty stderr. */
+function adviseShown(extra: Record<string, string> = {}, inside = true, tool = 'Agent'): string {
+  const r = adviseShownRun(extra, inside, tool);
+  expect({ exitCode: r.exitCode, stderr: r.stderr }).toEqual({ exitCode: 0, stderr: '' });
   return r.stdout;
 }
 
@@ -225,6 +234,71 @@ function expectSilent(r: Run): void {
 }
 
 const throttleFile = (): string => join(sb.state, `.claude-herdr-idle-${process.pid}`);
+const lockFile = (): string => `${throttleFile()}.lock`;
+const laneFile = (): string => join(sb.state, `.claude-herdr-lane-${process.pid}`);
+
+/**
+ * Lock-release proof: with the lane stamp expired on the same PPID, the next call must take the
+ * lock and show the lane reminder (the idle set is still inside its window, so lane-only).
+ */
+function expectLockReleased(): void {
+  writeFileSync(laneFile(), `${Math.floor(Date.now() / 1000) - 310}\n`);
+  const r = adviseShownRun();
+  expect({ exitCode: r.exitCode, stderr: r.stderr }).toEqual({ exitCode: 0, stderr: '' });
+  const ctx = contextOf(r, 'PreToolUse');
+  expect(ctx).toContain('re-run hc-detect.sh');
+  expect(ctx).not.toContain('Idle herdr agents');
+  expect(readFileSync(laneFile(), 'utf-8')).toMatch(/^\d+\n$/);
+}
+
+const IDLE_TEXT =
+  'Idle herdr agents in this project directory (#2065): t1 codex (idle), t2 agy (done), t6 claude-code (idle).';
+
+/** Parses one advisory JSON line from stdout and asserts the #2065 idle text for IDLE_SET. */
+function expectIdleAdvisory(stdout: string): void {
+  expect(stdout.trimEnd().split('\n')).toHaveLength(1);
+  const parsed = JSON.parse(stdout) as {
+    hookSpecificOutput: { hookEventName: string; additionalContext: string };
+  };
+  expect(Object.keys(parsed)).toEqual(['hookSpecificOutput']);
+  expect(Object.keys(parsed.hookSpecificOutput).sort()).toEqual([
+    'additionalContext',
+    'hookEventName',
+  ]);
+  expect(parsed.hookSpecificOutput.hookEventName).toBe('PreToolUse');
+  expect(parsed.hookSpecificOutput.additionalContext).toContain(IDLE_TEXT);
+}
+
+interface Out {
+  stdout: string;
+  stderr: string;
+  code: number;
+}
+
+/** Starts `n` advisor processes at once with the same parent (this test process). */
+async function adviseParallel(n: number, tool = 'Agent'): Promise<Out[]> {
+  const env = hookEnv();
+  const input = new TextEncoder().encode(agentInput(tool));
+  const procs = Array.from({ length: n }, () =>
+    Bun.spawn(['bash', ADVISOR], {
+      stdin: input,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env,
+      cwd: sb.work,
+    })
+  );
+  return Promise.all(
+    procs.map(async (p) => {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(p.stdout).text(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ]);
+      return { stdout, stderr, code };
+    })
+  );
+}
 
 const IDLE_SET: Terminal[] = [
   { address: 't1', app: 'codex', status: 'idle' },
@@ -290,9 +364,10 @@ describe('#2065 herdr-idle-advisor.sh', () => {
 
   it('a value that does not disable (on) still advises', () => {
     setTerminals(IDLE_SET);
-    const r = advise({ OMCUSTOM_HERDR_ORCHESTRATION: 'on' });
+    const r = adviseShownRun({ OMCUSTOM_HERDR_ORCHESTRATION: 'on' });
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).not.toBe('');
+    expect(r.stderr).toBe('');
+    expectIdleAdvisory(r.stdout);
   });
 
   it('a non-Agent tool: no output, hc never called', () => {
@@ -323,11 +398,16 @@ describe('#2065 herdr-idle-advisor.sh', () => {
     expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ t1:codex,t2:agy,t6:claude-code\n$/);
   });
 
-  it('no idle/done candidate: no output, the empty set is recorded', () => {
+  it('no idle/done candidate (lane reminder of #2097 not due): no output, the empty set is recorded', () => {
     setTerminals([
       { address: 't1', app: 'codex', status: 'working' },
       { address: 't2', app: 'antigravity', status: 'blocked' },
     ]);
+    // A fresh #2097 lane stamp keeps the lane reminder quiet (covered in herdr-hooks-2097.test.ts).
+    writeFileSync(
+      join(sb.state, `.claude-herdr-lane-${process.pid}`),
+      `${Math.floor(Date.now() / 1000)}\n`
+    );
     expectSilent(advise());
     expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ -\n$/);
   });
@@ -379,64 +459,182 @@ describe('#2065 herdr-idle-advisor.sh', () => {
 
   it('parallel Agent calls of one message: exactly one advisory', async () => {
     setTerminals(IDLE_SET);
-    const env = hookEnv();
-    const input = new TextEncoder().encode(agentInput());
-    const procs = Array.from({ length: 4 }, () =>
-      Bun.spawn(['bash', ADVISOR], {
-        stdin: input,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env,
-        cwd: sb.work,
-      })
-    );
-    const outs = await Promise.all(
-      procs.map(async (p) => {
-        const [stdout, stderr, code] = await Promise.all([
-          new Response(p.stdout).text(),
-          new Response(p.stderr).text(),
-          p.exited,
-        ]);
-        return { stdout, stderr, code };
-      })
-    );
+    const outs = await adviseParallel(4);
     expect(outs.map((o) => o.code)).toEqual([0, 0, 0, 0]);
     expect(outs.map((o) => o.stderr)).toEqual(['', '', '', '']);
-    expect(outs.filter((o) => o.stdout !== '')).toHaveLength(1);
-    expect(existsSync(`${throttleFile()}.lock`)).toBe(false);
+    const shown = outs.filter((o) => o.stdout !== '');
+    expect(shown).toHaveLength(1);
+    expectIdleAdvisory(shown[0]?.stdout ?? '');
+    // The lock is a plain file that stays; flock(2) is dropped when each hook exits.
+    expect(lstatSync(lockFile()).isFile()).toBe(true);
+    expectLockReleased();
   });
 
-  it('a fresh claim dir held by another call suppresses; a stale one (5 min) is taken over', () => {
+  it('stale legacy claim dir + 6 parallel calls: exactly one advisory, no stderr (#2097 re-verification)', async () => {
     setTerminals(IDLE_SET);
-    const claim = `${throttleFile()}.lock`;
-    mkdirSync(claim);
+    mkdirSync(lockFile());
+    const old = Date.now() / 1000 - 300;
+    utimesSync(lockFile(), old, old);
+    const outs = await adviseParallel(6);
+    expect(outs.map((o) => o.code)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(outs.map((o) => o.stderr)).toEqual(['', '', '', '', '', '']);
+    const shown = outs.filter((o) => o.stdout !== '');
+    expect(shown).toHaveLength(1);
+    expectIdleAdvisory(shown[0]?.stdout ?? '');
+    expect(lstatSync(lockFile()).isFile()).toBe(true);
+    expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ t1:codex,t2:agy,t6:claude-code\n$/);
+    expectLockReleased();
+  });
+
+  it('a fresh legacy claim dir suppresses; a stale one (5 min) is replaced by the lock file', () => {
+    setTerminals(IDLE_SET);
+    mkdirSync(lockFile());
     expectSilent(advise());
     const old = Date.now() / 1000 - 300;
-    utimesSync(claim, old, old);
-    expect(adviseShown()).not.toBe('');
-    expect(existsSync(claim)).toBe(false);
+    utimesSync(lockFile(), old, old);
+    expectIdleAdvisory(adviseShown());
+    expect(lstatSync(lockFile()).isFile()).toBe(true);
+  });
+
+  it('a lock held by another process suppresses; once that holder dies the advisory is shown', async () => {
+    setTerminals(IDLE_SET);
+    const ready = join(sb.root, 'holder-ready');
+    const holder = Bun.spawn(
+      [
+        'python3',
+        '-I',
+        '-c',
+        'import fcntl, os, sys, time\n' +
+          'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n' +
+          'fcntl.flock(fd, fcntl.LOCK_EX)\n' +
+          'open(sys.argv[2], "w").close()\n' +
+          'time.sleep(30)\n',
+        lockFile(),
+        ready,
+      ],
+      { stdout: 'ignore', stderr: 'ignore' }
+    );
+    try {
+      for (let i = 0; i < 100 && !existsSync(ready); i++) Bun.sleepSync(50);
+      expect(existsSync(ready)).toBe(true);
+      expectSilent(advise());
+      // Under an inherited errexit (SHELLOPTS) the contention exit (75) still ends in exit 0.
+      expectSilent(advise({ SHELLOPTS: 'errexit' }));
+      expectSilent(advise({ SHELLOPTS: 'errexit:pipefail' }));
+      expect(existsSync(throttleFile())).toBe(false);
+    } finally {
+      holder.kill('SIGKILL');
+      await holder.exited;
+    }
+    // A killed holder leaves nothing stale: the kernel dropped its lock.
+    expectIdleAdvisory(adviseShown());
+  });
+
+  it('under an inherited errexit: advisory shown once, then suppressed; exit 0, no stderr', () => {
+    setTerminals(IDLE_SET);
+    const errexit = { SHELLOPTS: 'errexit' };
+    expectIdleAdvisory(adviseShown(errexit));
+    expectSilent(advise(errexit));
+    writeFileSync(laneFile(), 'garbage\n');
+    expect(contextOf(adviseShownRun(errexit), 'PreToolUse')).toContain('re-run hc-detect.sh');
+    expectIdleAdvisory(adviseShown({ ...errexit, OMCUSTOM_STATE_DIR: join(sb.root, 'missing') }));
+  });
+
+  it('an idle set whose key exceeds 1024 bytes is stored hashed and still throttled', () => {
+    // 20 distinct 64-character addresses: the key is 20 * 76 + 19 = 1539 bytes.
+    const big: Terminal[] = Array.from({ length: 20 }, (_, i) => ({
+      address: `a${String(i).padStart(2, '0')}${'x'.repeat(61)}`,
+      app: 'claude-code',
+      status: 'idle',
+    }));
+    setTerminals(big);
+    const first = adviseShownRun();
+    expect({ exitCode: first.exitCode, stderr: first.stderr }).toEqual({ exitCode: 0, stderr: '' });
+    expect(contextOf(first, 'PreToolUse')).toContain(`${big[0]?.address} claude-code (idle)`);
+    expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ cksum:\d+-1539\n$/);
+    expectSilent(advise());
+    // A different large set (one terminal fewer) is a new key: shown again.
+    setTerminals(big.slice(1));
+    const changed = adviseShownRun();
+    expect(contextOf(changed, 'PreToolUse')).toContain('Idle herdr agents');
+    expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ cksum:\d+-1462\n$/);
+  });
+
+  it('cksum failing for an oversized key: two same-length sets in a row both show (fail open)', () => {
+    const bin = join(sb.root, 'failbin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'cksum'), '#!/bin/sh\nexit 1\n');
+    chmodSync(join(bin, 'cksum'), 0o755);
+    const env = { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}` };
+    const set = (lead: string): Terminal[] =>
+      Array.from({ length: 20 }, (_, i) => ({
+        address: `${i === 0 ? lead : 'a'}${String(i).padStart(2, '0')}${'x'.repeat(61)}`,
+        app: 'claude-code',
+        status: 'idle',
+      }));
+    const first = set('a');
+    const second = set('b'); // same 1539-byte key length, different first address
+    setTerminals(first);
+    const r1 = adviseShownRun(env);
+    expect({ exitCode: r1.exitCode, stderr: r1.stderr }).toEqual({ exitCode: 0, stderr: '' });
+    expect(contextOf(r1, 'PreToolUse')).toContain(`${first[0]?.address} claude-code (idle)`);
+    expect(readFileSync(throttleFile(), 'utf-8')).toMatch(/^\d+ !\n$/);
+    setTerminals(second);
+    const r2 = adviseShownRun(env);
+    expect({ exitCode: r2.exitCode, stderr: r2.stderr }).toEqual({ exitCode: 0, stderr: '' });
+    const ctx = contextOf(r2, 'PreToolUse');
+    expect(ctx).toContain(`${second[0]?.address} claude-code (idle)`);
+    expect(ctx).not.toContain(`${first[0]?.address} `);
+    // The lane reminder keeps its own 300 s throttle: shown on the first call only.
+    expect(ctx).not.toContain('(#2097)');
   });
 
   it('an unusable state dir (missing): advisory emitted every time (fail open), nothing created', () => {
     setTerminals(IDLE_SET);
     const missing = join(sb.root, 'no-such-state');
-    expect(adviseShown({ OMCUSTOM_STATE_DIR: missing })).not.toBe('');
-    expect(adviseShown({ OMCUSTOM_STATE_DIR: missing })).not.toBe('');
+    expectIdleAdvisory(adviseShown({ OMCUSTOM_STATE_DIR: missing }));
+    expectIdleAdvisory(adviseShown({ OMCUSTOM_STATE_DIR: missing }));
     expect(existsSync(missing)).toBe(false);
   });
 
-  it('the claim name taken by a regular file: advisory emitted every time (fail open)', () => {
+  it('the lock name taken by a symlink: advisory every time (fail open), the link target untouched', () => {
     setTerminals(IDLE_SET);
-    writeFileSync(`${throttleFile()}.lock`, '');
-    expect(adviseShown()).not.toBe('');
-    expect(adviseShown()).not.toBe('');
+    const target = join(sb.root, 'link-target');
+    writeFileSync(target, 'keep\n');
+    symlinkSync(target, lockFile());
+    expectIdleAdvisory(adviseShown());
+    expectIdleAdvisory(adviseShown());
+    expect(lstatSync(lockFile()).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, 'utf-8')).toBe('keep\n');
+  });
+
+  it('the lock name taken by a FIFO: advisory every time (fail open), never blocks', () => {
+    setTerminals(IDLE_SET);
+    const mk = Bun.spawnSync(['mkfifo', lockFile()]);
+    expect(mk.exitCode).toBe(0);
+    // Each call is bounded by run()'s 15 s SIGKILL timeout; a blocking open would come back
+    // killed and silent instead of with the advisory.
+    const t0 = performance.now();
+    expectIdleAdvisory(adviseShown());
+    expectIdleAdvisory(adviseShown());
+    expect(performance.now() - t0).toBeLessThan(10_000);
+    expect(lstatSync(lockFile()).isFIFO()).toBe(true);
+  });
+
+  it('the lock name taken by a non-empty directory: advisory every time (fail open)', () => {
+    setTerminals(IDLE_SET);
+    mkdirSync(join(lockFile(), 'inner'), { recursive: true });
+    const old = Date.now() / 1000 - 300;
+    utimesSync(lockFile(), old, old);
+    expectIdleAdvisory(adviseShown());
+    expectIdleAdvisory(adviseShown());
   });
 
   it('a world-writable state dir fails state_dir_ok: advisory emitted, no state written', () => {
     setTerminals(IDLE_SET);
     chmodSync(sb.state, 0o777);
-    expect(adviseShown()).not.toBe('');
-    expect(adviseShown()).not.toBe('');
+    expectIdleAdvisory(adviseShown());
+    expectIdleAdvisory(adviseShown());
     expect(readdirSync(sb.state)).toEqual([]);
   });
 

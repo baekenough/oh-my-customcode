@@ -14,14 +14,26 @@
 # spaces, so a command padded with spaces and cut at the screen edge looks like
 # a complete one. --cwd DIR (the delegation cwd) is required: without it
 # nothing is pressed (exit 5, not answered; checked before hc is called), and a
-# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 a plain
-# one-time Yes under the cursor, and the screen different from
+# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 the
+# one-time option under the cursor (`Yes` in the boxed layout, `Yes, grant
+# permission` in the unboxed agy 1.5.x layout of issue #2087), and the screen different from
 # --skip-signature (never twice into an unchanged dialog). Just before
 # pressing, the screen is read again and the key is pressed only if the dialog
 # signature is unchanged (narrows the read-to-keys window; it cannot close it).
 # After pressing once it waits (bounded, HERDR_DELEGATE_AGY_SETTLE_SECONDS,
 # default 5) until the status leaves `blocked`, the turn changes, or the
 # screen changes.
+# Version gate (issue #2087): the unboxed layout is answered only when the
+# agy running in the terminal reports version 1.5.x. This script passes the
+# terminal's foreground process id from `hc get --json` (.foreground.pid)
+# and, only if AGY_BIN is set (a test seam / explicit choice), AGY_BIN;
+# agy-dialog.py resolves the running executable from the process id (with
+# AGY_BIN it must be the same file), refuses one inside the delegation cwd
+# or replaceable by others (group/world-writable file or directory, other
+# owner), and runs `<executable> --version` only for an unboxed screen that
+# already matches. `agy` on PATH is not used. No process id, an unresolvable
+# one, an untrusted file, unparseable output or another version refuses
+# that layout and the reason names it. The boxed layout is not version-gated.
 #
 # Output (stdout, last line): "answered <sig> option<N> <what>" or
 # "not-answered <reason>".
@@ -74,8 +86,8 @@ hd_resolve_hc || { echo "agy-answer: herdr CLI not found" >&2; exit "$HD_EXIT_US
 hd_require_python || { echo "agy-answer: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
 SETTLE="$(hd_seam "${HERDR_DELEGATE_AGY_SETTLE_SECONDS:-}" 5)"
 
-STATUS="-"; TURN="0"; LIVE="-"; APP="-"
-# probe: one `hc get --json`: status, turn, live state and app.
+STATUS="-"; TURN="0"; LIVE="-"; APP="-"; FG_PID="-"
+# probe: one `hc get --json`: status, turn, live state, app and foreground pid.
 probe() {
   local out rc
   out="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)"
@@ -97,9 +109,11 @@ def f(v):
     return "-" if v is None or v == "" else re.sub(r"\s+", "_", str(v))
 turn = d.get("turn")
 turn = str(turn) if isinstance(turn, int) and turn >= 0 else "0"
-print(f(state), turn, f(d.get("state")), f(app))
+pid = fg.get("pid")
+pid = str(pid) if isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid < 10**9 else "-"
+print(f(state), turn, f(d.get("state")), f(app), pid)
 ')" || return 1
-  read -r STATUS TURN LIVE APP <<<"$out"
+  read -r STATUS TURN LIVE APP FG_PID <<<"$out"
 }
 screen() {
   "$HC_BIN" read --lines 0 "$TERMINAL" 2>/dev/null
@@ -121,8 +135,14 @@ SIG="$(printf '%s' "$SCREEN" | signature)"
 DIALOG_ARGS=()
 if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
 # The --cwd is always passed through, even empty, so agy-dialog.py refuses an
-# empty/relative/nonexistent one.
+# empty/relative/nonexistent one. The foreground pid of the first probe and
+# AGY_BIN (even empty, then refused) feed the unboxed layout's version gate.
 DIALOG_ARGS+=(--cwd "$CWD_ROOT")
+case "$FG_PID" in
+  ''|*[!0-9]*) ;;
+  *) DIALOG_ARGS+=(--agy-pid "$FG_PID") ;;
+esac
+if [ -n "${AGY_BIN+set}" ]; then DIALOG_ARGS+=(--agy-bin "$AGY_BIN"); fi
 VERDICT="$(printf '%s' "$SCREEN" | python3 -I "$HERE/agy-dialog.py" ${DIALOG_ARGS[@]+"${DIALOG_ARGS[@]}"} 2>/dev/null)" || VERDICT="reject screen could not be classified"
 read -r V_KIND V_OPT V_TYPE V_WHAT <<<"$VERDICT"
 [ "$V_KIND" = answer ] || not_answered "not auto-answerable: ${VERDICT#reject }"

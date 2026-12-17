@@ -25,15 +25,39 @@
 # already skips this session's own terminal (HC_TERMINAL_ID).
 #
 # Throttle: the advisory is suppressed while the set of candidates (address + agent) is the same
-# as the one last shown less than 600 seconds ago. State: one line "<epoch> <key>" in
+# as the one last shown less than 600 seconds ago. A key longer than 1024 bytes is stored and
+# compared as "cksum:<crc>-<length>" (POSIX cksum), so the stored line always fits the read limit
+# and a set is compared in the same form it was written; if cksum fails the idle advisory is shown
+# (fail open). State: one line "<epoch> <key>" in
 # ${OMC_STATE_DIR}/.claude-herdr-idle-${PPID} (per-user state directory, #2048), read and replaced
 # through the omcustom-state-io helpers (#2021). A seen-empty set is recorded too, so a set that
-# comes back after a gap is shown again. Parallel Agent calls of one message race for the claim
-# dir ${OMC_STATE_DIR}/.claude-herdr-idle-${PPID}.lock (mkdir is atomic); a call that loses the
-# race stays silent, and a claim dir older than about a minute is treated as stale and removed with
-# rmdir. When the state directory is refused (_omc_state_refused=1), fails state_dir_ok (missing,
-# not ours, world-writable), or the claim name is taken by something that is not a directory, the
-# advisory is emitted without throttling (fail open).
+# comes back after a gap is shown again. Parallel Agent calls of one message serialize on a
+# non-blocking exclusive flock(2) of the lock file ${OMC_STATE_DIR}/.claude-herdr-idle-${PPID}.lock
+# (python3 fcntl on an fd the shell opened, so the lock lives as long as this shell and the kernel
+# drops it when the hook exits or is killed; no `flock` binary is needed and no lock goes stale).
+# A call that finds the lock held stays silent. The lock file is created with O_CREAT|O_EXCL
+# (noclobber, mode 0600), must pass state_ok (regular, ours, one link) and is never removed. A claim directory left at that name by
+# the earlier mkdir-based claim (#2065) is removed with rmdir once it is about a minute old (a
+# younger one means an older hook still holds it: stay silent); rmdir cannot remove the lock file,
+# so racing reclaims cannot drop a lock another call holds (#2097 re-verification). When the state
+# directory is refused (_omc_state_refused=1), fails state_dir_ok (missing, not ours,
+# world-writable), or the lock name is unusable (a symlink, FIFO, foreign or multi-link file, or a
+# directory rmdir cannot remove), the advisory is emitted without throttling (fail open).
+#
+# Lane reminder (#2097): whenever the detector answers "active", the hook also reminds, even with
+# no candidate, to re-run hc-detect.sh at this delegation point, to pick the lane from the skill's
+# Roles table (project overrides in CLAUDE.md or .claude/rules/* win), and that only git, R017
+# verification and memory work stay in-session. It is appended to the idle advisory when both are
+# due. Rate limit: at most once per 300 seconds per session; state is one line "<epoch>" in
+# ${OMC_STATE_DIR}/.claude-herdr-lane-${PPID}, handled under the same lock and with the same
+# fail-open cases as the idle throttle (a stamp in the future counts as none).
+#
+# State parsing: both state files are read through herdr_state_line, which reads at most a fixed
+# number of bytes, turns every non-printable byte (NUL included) into "?" before the shell sees it,
+# and accepts only a whole file that is one line of at most MAX bytes once one trailing newline is
+# dropped (1037 for the idle line: a 12-digit epoch, a space, a key of at most 1024). The lane stamp must
+# then be 1-12 decimal digits. Anything else (extra lines, NUL, overlong content) counts as no
+# stamp: the advisory is due and the stamp is rewritten; exit 0, no stderr.
 #
 # Output: {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"..."}}
 
@@ -315,9 +339,44 @@ done <<EOF
 $idle
 EOF
 [ -n "$key" ] || key="-"
+# The form stored in and compared with the idle state line (see the header): the key itself up to
+# 1024 bytes, else "cksum:<crc>-<length>". If cksum fails the set cannot be compared: the idle
+# advisory is not suppressed on this call and "!" is stored, which no later key can equal (keys use
+# only address characters, ":", "," and "-"). The lock and the lane throttle are unaffected.
+store_key=$key
+herdr_unhashed=0
+if [ "${#key}" -gt 1024 ]; then
+  herdr_ck=$(printf '%s' "$key" | LC_ALL=C command cksum 2>/dev/null) || herdr_ck=""
+  herdr_ck=${herdr_ck%% *}
+  case "$herdr_ck" in
+    '' | *[!0-9]*) store_key="!" herdr_unhashed=1 ;;
+    *) store_key="cksum:$herdr_ck-${#key}" ;;
+  esac
+fi
+
+# herdr_state_line PATH MAX -> prints the content of a usable state file (state_ok) when the whole
+# file is one line of at most MAX bytes after one optional trailing newline is dropped, with every
+# non-printable byte shown as "?"; prints nothing otherwise. Reads at most MAX+2 bytes; rc 0, no
+# stderr.
+herdr_state_line() {
+  local raw tab
+  tab=$(printf '\t')
+  state_ok "$1" || return 0
+  raw=$({ LC_ALL=C command head -c "$(($2 + 2))" < "$1" | LC_ALL=C command tr -c '[:print:]\n' '?' |
+    LC_ALL=C command tr '\n' '\t'; } 2>/dev/null) || return 0
+  raw=${raw%"$tab"}
+  [ "${#raw}" -le "$2" ] || return 0
+  case "$raw" in '' | *"$tab"*) return 0 ;; esac
+  printf '%s\n' "$raw"
+  return 0
+}
 
 THROTTLE_FILE="${OMC_STATE_DIR}/.claude-herdr-idle-${PPID}"
-CLAIM_DIR="${THROTTLE_FILE}.lock"
+LANE_FILE="${OMC_STATE_DIR}/.claude-herdr-lane-${PPID}"
+LOCK_FILE="${THROTTLE_FILE}.lock"
+show_idle=1
+[ "$key" != "-" ] || show_idle=0
+show_lane=1
 throttled=1
 [ "${_omc_state_refused:-0}" = 1 ] && throttled=0
 # An unusable state directory (missing, not ours, world-writable): no throttling, fail open.
@@ -326,33 +385,54 @@ if [ "$throttled" = 1 ] && ! state_dir_ok "$OMC_STATE_DIR"; then
 fi
 
 if [ "$throttled" = 1 ]; then
-  claimed=0
-  for _herdr_try in 1 2 3; do
-    if { command mkdir "$CLAIM_DIR"; } 2>/dev/null; then
-      claimed=1
-      break
-    fi
-    if [ -d "$CLAIM_DIR" ] && [ ! -L "$CLAIM_DIR" ]; then
-      # Another call of this session holds the claim: stay silent. A claim dir older than about a
-      # minute (`find -mmin +1`, one lstat) is a leftover of a killed run: drop it and try again.
-      [ -n "$(command find "$CLAIM_DIR" -prune -type d -mmin +1 2>/dev/null)" ] || exit 0
-      { command rmdir "$CLAIM_DIR"; } 2>/dev/null || true
-    fi
-    # Otherwise the holder released the claim between our mkdir and the check: try again.
-  done
-  # The name stays taken by something that is not a directory: no throttling, fail open.
-  [ "$claimed" = 1 ] || throttled=0
+  if [ -d "$LOCK_FILE" ] && [ ! -L "$LOCK_FILE" ]; then
+    # A claim dir of the earlier mkdir-based claim: a young one is still held, stay silent; one
+    # older than about a minute (`find -mmin +1`, one lstat) is a leftover, drop it. rmdir never
+    # removes the lock file, so a racing call cannot drop a lock another call holds.
+    [ -n "$(command find "$LOCK_FILE" -prune -type d -mmin +1 2>/dev/null)" ] || exit 0
+    { command rmdir "$LOCK_FILE"; } 2>/dev/null || true
+  fi
+  # Not state_create: its link(2) step leaves the name with two links for a moment, and a racing
+  # call would then fail state_ok and fail open. noclobber opens with O_CREAT|O_EXCL, so the name
+  # appears with one link and a planted symlink is never followed; concurrent creators get EEXIST.
+  if [ ! -e "$LOCK_FILE" ] && [ ! -L "$LOCK_FILE" ] && _omc_parent_ok "$LOCK_FILE"; then
+    (umask 077 && set -C && : >"$LOCK_FILE") 2>/dev/null || true
+  fi
+  locked=0
+  # O_RDWR: never blocks, even if a FIFO were swapped in after state_ok (fstat then refuses it).
+  if state_ok "$LOCK_FILE" && { exec 9<>"$LOCK_FILE"; } 2>/dev/null; then
+    # rc collected in the condition: under an inherited errexit (SHELLOPTS) a bare non-zero
+    # exit here would end the hook before the case below maps it.
+    lock_rc=0
+    python3 -I -c '
+import errno, fcntl, os, stat, sys
+try:
+    st = os.fstat(9)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+        sys.exit(1)
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as e:
+    sys.exit(75 if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN) else 1)
+' 2>/dev/null || lock_rc=$?
+    case "$lock_rc" in
+      0) locked=1 ;;
+      75) exit 0 ;; # another call of this session holds the lock: stay silent
+      *) exec 9<&- ;;
+    esac
+  fi
+  # The lock name is unusable: no throttling, fail open.
+  [ "$locked" = 1 ] || throttled=0
 fi
 
 if [ "$throttled" = 1 ]; then
   now=$(command date +%s 2>/dev/null) || now=""
-  case "$now" in '' | *[!0-9]*) { command rmdir "$CLAIM_DIR"; } 2>/dev/null; exit 0 ;; esac
-  prev=$(state_read "$THROTTLE_FILE" | command head -n 1)
+  case "$now" in '' | *[!0-9]*) exit 0 ;; esac
+  prev=$(herdr_state_line "$THROTTLE_FILE" 1037)
   prev_ts=${prev%% *}
   prev_key=${prev#* }
   case "$prev_ts" in '' | *[!0-9]* | ?????????????*) prev_ts="" ;; esac
   suppress=0
-  if [ -n "$prev_ts" ] && [ "$prev_key" = "$key" ]; then
+  if [ -n "$prev_ts" ] && [ "$herdr_unhashed" = 0 ] && [ "$prev_key" = "$store_key" ]; then
     age=$((now - 10#$prev_ts))
     if [ "$age" -ge 0 ] && [ "$age" -lt 600 ]; then
       suppress=1
@@ -363,15 +443,38 @@ if [ "$throttled" = 1 ]; then
     [ "$prev_key" = "-" ] || state_write "$THROTTLE_FILE" "$now -"
     suppress=1
   elif [ "$suppress" = 0 ]; then
-    state_write "$THROTTLE_FILE" "$now $key"
+    state_write "$THROTTLE_FILE" "$now $store_key"
   fi
-  { command rmdir "$CLAIM_DIR"; } 2>/dev/null || true
-  [ "$suppress" = 0 ] || exit 0
+  [ "$suppress" = 0 ] || show_idle=0
+  # Lane reminder (#2097): due when the stored stamp is missing, malformed, in the future or 300 s
+  # or more old.
+  lane_ts=$(herdr_state_line "$LANE_FILE" 12)
+  case "$lane_ts" in '' | *[!0-9]* | ?????????????*) lane_ts="" ;; esac
+  if [ -n "$lane_ts" ]; then
+    lane_age=$((now - 10#$lane_ts))
+    if [ "$lane_age" -ge 0 ] && [ "$lane_age" -lt 300 ]; then
+      show_lane=0
+    fi
+  fi
+  [ "$show_lane" = 0 ] || state_write "$LANE_FILE" "$now"
+  exec 9<&- # release the lock
 fi
-[ "$key" != "-" ] || exit 0
+[ "$show_idle" = 1 ] || [ "$show_lane" = 1 ] || exit 0
+
+lane="[herdr-idle-advisor] herdr-delegate is active (#2097): re-run hc-detect.sh at this delegation point before spawning an in-process Agent.
+Lane: the herdr-delegate Roles table, but project overrides in CLAUDE.md or .claude/rules/* win (read them first); review / re-review -> agy; real-environment repro / re-verification / research -> Codex.
+Stays in-session: git operations, R017 verification (mgr-sauron), memory work; other delegated work goes to an hc child when the roles assign it.
+Advisory only; at most once per 5 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
 
 ctx="[herdr-idle-advisor] Idle herdr agents in this project directory (#2065): ${shown}.
 Before this Agent spawn, check which part of the work fits them and delegate it with the herdr-delegate skill (hc-detect.sh, then hc-dispatch.sh or hc-launch.sh; a subagent writes the brief). Roles: Codex = real-environment repro / re-verification after a fix; agy (Antigravity) = independent review / re-review. Keep the implementer and the verifier or reviewer in different model families: work a Claude subagent implements is verified by Codex or reviewed by agy, not by another Claude agent. Advisory only; shown again when this set changes or after 10 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
+
+if [ "$show_idle" = 0 ]; then
+  ctx=$lane
+elif [ "$show_lane" = 1 ]; then
+  ctx="$ctx
+$lane"
+fi
 
 jq -cn --arg ctx "$ctx" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}' 2>/dev/null || true
 exit 0
