@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, test as bunTest, describe, expect } from 'bun:test';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,12 +21,15 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // rule, `tool:<name>` right BEFORE "Grant requested permission?", six options
 // ("Yes, grant permission" first, cursor `>`), a hint line and an
 // `esc to cancel` status line. agy-dialog.py accepts it as a second, separate
-// "unboxed" layout, only when `<agy> --version` reports 1.5.x; the boxed
-// layout of #2065 is unchanged. Auto-answer presses option 1 (one-time
-// grant); option 3 (persist) only with OMCUSTOM_HERDR_AGY_PERSIST=1 and its
-// exact text. Option 2 ("in this conversation") is never pressed.
-// No real agy or hc is run: agy is a fake script per lab (AGY_BIN or a fake
-// `agy` on PATH), hc is a stub, HOME and CODEX_HOME are lab directories.
+// "unboxed" layout, only when the terminal's foreground program is the
+// PINNED agy (AGY_BIN, else `agy` on PATH; never the terminal's own binary)
+// and `<pinned> --version` reports 1.5.x; the boxed layout of #2065 is
+// unchanged. Auto-answer presses option 1 (one-time grant); option 3
+// (persist) only with OMCUSTOM_HERDR_AGY_PERSIST=1 and its exact text.
+// Option 2 ("in this conversation") is never pressed.
+// No real agy or hc is run: agy is a tiny binary compiled per suite with
+// /usr/bin/cc (a script cannot be "running agy": its executable is the
+// interpreter), hc is a stub, HOME and CODEX_HOME are lab directories.
 // HD_2087_SCRIPTS points the suite at another copy (used to show these tests
 // fail on the version before #2087).
 // ---------------------------------------------------------------------------
@@ -41,6 +45,10 @@ const TIMEOUT_MS = 8000;
 const SLOW_TEST_MS = 30_000;
 const test = (name: string, fn: () => void) => bunTest(name, fn, SLOW_TEST_MS);
 
+// hc stub. get: status blocked (idle once keys.txt exists), foreground pid
+// and argv[0] from fgpid / fgargv0; from the second get on, the files
+// probe2.<status|live|turn|fgpid|fgargv0> override those values (the
+// re-probe agy-answer.sh makes right before pressing, #2087).
 const STUB = `#!/bin/sh
 L="$STUB_LAB"
 printf '%s\\n' "$*" >> "$L/calls.log"
@@ -49,10 +57,21 @@ last=""
 for a in "$@"; do last="$a"; done
 case "$cmd" in
   get)
+    n=$(cat "$L/getn" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$L/getn"
     st=blocked; [ -f "$L/keys.txt" ] && st=idle
     t=0; [ -f "$L/keys.txt" ] && t=1
-    pid=""; [ -f "$L/fgpid" ] && pid=",\\"pid\\":$(cat "$L/fgpid")"
-    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"/x"%s},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$pid" "$st"
+    live=live
+    fp="$L/fgpid"; fa="$L/fgargv0"
+    if [ "$n" -ge 2 ]; then
+      [ -f "$L/probe2.status" ] && st=$(cat "$L/probe2.status")
+      [ -f "$L/probe2.live" ] && live=$(cat "$L/probe2.live")
+      [ -f "$L/probe2.turn" ] && t=$(cat "$L/probe2.turn")
+      [ -f "$L/probe2.fgpid" ] && fp="$L/probe2.fgpid"
+      [ -f "$L/probe2.fgargv0" ] && fa="$L/probe2.fgargv0"
+    fi
+    pid=""; [ -f "$fp" ] && pid=",\\"pid\\":$(cat "$fp")"
+    [ -f "$fa" ] && pid="$pid,\\"argv\\":[\\"$(cat "$fa")\\"]"
+    printf '{"address":"%s","state":"%s","turn":%s,"foreground":{"name":"antigravity","cwd":"/x"%s},"status":{"state":"%s","app":"antigravity"}}' "$last" "$live" "$t" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -136,11 +155,38 @@ interface Lab {
   path: string;
 }
 
+// A tiny compiled fake agy: a shebang script cannot be used, because the
+// executable of a running script is its interpreter. Run without arguments
+// it sleeps (the "running agy" in the terminal); `--version` execs /bin/sh on
+// the sidecar `<argv[0]>.version.sh`, which decides the output.
+const FAKE_AGY_C = `#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+    char script[4096];
+    snprintf(script, sizeof script, "%s.version.sh", argv[0]);
+    execl("/bin/sh", "sh", script, (char *)0);
+    return 127;
+  }
+  sleep(30);
+  return 0;
+}
+`;
+
 let root = '';
 let labN = 0;
+let fakeAgyBinary = '';
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-2087-')));
+  const src = join(root, 'fake-agy.c');
+  fakeAgyBinary = join(root, 'fake-agy');
+  writeFileSync(src, FAKE_AGY_C);
+  const cc = Bun.spawnSync(['/usr/bin/cc', '-o', fakeAgyBinary, src], { stdin: 'ignore' });
+  if (cc.exitCode !== 0) {
+    throw new Error(`the #2087 suite needs /usr/bin/cc for its fake agy: ${cc.stderr.toString()}`);
+  }
 });
 
 afterAll(() => {
@@ -174,17 +220,29 @@ function newLab(screen = RECORDED): Lab {
 }
 
 /**
- * A fake agy at `<lab>/bin/agy` whose `--version` runs `body` (sh); every
- * run is logged to agy-calls.log. Returns its path.
+ * A compiled fake agy at `<dir>/agy` (default `<lab>/bin`) whose `--version`
+ * runs `body` (sh); every --version run is logged to `<lab>/<log>`.
+ * Returns its path.
  */
-function fakeAgy(lab: Lab, body: string): string {
-  const p = join(lab.bin, 'agy');
-  writeFileSync(p, `#!/bin/sh\necho "$*" >> "${lab.dir}/agy-calls.log"\n${body}\n`);
-  chmodSync(p, 0o755);
+function fakeAgy(lab: Lab, body: string, dir = lab.bin, log = 'agy-calls.log'): string {
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, 'agy');
+  if (!existsSync(p)) {
+    copyFileSync(fakeAgyBinary, p);
+    chmodSync(p, 0o755);
+  }
+  writeFileSync(`${p}.version.sh`, `echo --version >> "${join(lab.dir, log)}"\n${body}\n`);
   return p;
 }
 
 const printing = (version: string) => `printf '%s\\n' '${version}'`;
+
+/** Starts `bin` (no arguments: it sleeps) as the terminal's "running agy"; returns its pid and a stop function. */
+function startAgy(bin: string): { pid: number; stop: () => void } {
+  const proc = Bun.spawn([bin], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  // SIGKILL: a stopped (SIGSTOP) process would hold a SIGTERM pending.
+  return { pid: proc.pid, stop: () => proc.kill('SIGKILL') };
+}
 
 function labFile(lab: Lab, name: string): string {
   const p = join(lab.dir, name);
@@ -242,31 +300,65 @@ function spawn(
 
 interface DialogOpts {
   persist?: boolean;
+  /** The pinned agy (--agy-bin); default: the lab's fake agy printing 1.5.31; null: not passed. */
   agyBin?: string | null;
-  agyPid?: string;
+  /** The terminal's foreground program to run during the call (default: the lab's fake agy). */
+  running?: string;
+  /** --agy-pid; default: the pid of `running`; null: not passed. */
+  agyPid?: string | null;
+  /** --agy-argv0; default 'agy'; null: not passed. */
+  argv0?: string | null;
+  /** SIGSTOP the running program before the call. */
+  stopped?: boolean;
   cwd?: string | null;
   env?: Record<string, string>;
 }
 
-/** agy-dialog.py on `screen`; the agy is a fake printing 1.5.31 unless opts.agyBin is given. */
+/**
+ * agy-dialog.py on `screen`. By default the lab's fake agy (printing 1.5.31)
+ * is both pinned and running in the "terminal" for the duration of the call.
+ */
 function dialog(screen: string, opts: DialogOpts = {}, lab = newLab()): string {
   const args: string[] = [];
   if (opts.persist) args.push('--persist');
-  const agyBin = opts.agyBin === undefined ? fakeAgy(lab, printing('1.5.31')) : opts.agyBin;
+  const labAgy = existsSync(join(lab.bin, 'agy'))
+    ? join(lab.bin, 'agy')
+    : fakeAgy(lab, printing('1.5.31'));
+  const agyBin = opts.agyBin === undefined ? labAgy : opts.agyBin;
   if (agyBin !== null) args.push('--agy-bin', agyBin);
-  if (opts.agyPid !== undefined) args.push('--agy-pid', opts.agyPid);
+  const running = opts.agyPid === undefined ? startAgy(opts.running ?? labAgy) : null;
+  if (running && opts.stopped) stopProcess(running.pid);
+  const agyPid = opts.agyPid === undefined ? String(running?.pid) : opts.agyPid;
+  if (agyPid !== null) args.push('--agy-pid', agyPid);
+  const argv0 = opts.argv0 === undefined ? 'agy' : opts.argv0;
+  if (argv0 !== null) args.push('--agy-argv0', argv0);
   const cwd = opts.cwd === undefined ? lab.work : opts.cwd;
   if (cwd !== null) args.push('--cwd', cwd);
-  return spawn(
-    lab,
-    ['/bin/sh', '-c', 'python3 -I "$0" "$@"', join(SCRIPTS, 'agy-dialog.py'), ...args],
-    opts.env,
-    lab.path,
-    screen
-  ).stdout.trim();
+  try {
+    return spawn(
+      lab,
+      ['/bin/sh', '-c', 'python3 -I "$0" "$@"', join(SCRIPTS, 'agy-dialog.py'), ...args],
+      opts.env,
+      lab.path,
+      screen
+    ).stdout.trim();
+  } finally {
+    running?.stop();
+  }
 }
 
 const ON = { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' };
+
+/** SIGSTOP `pid` and wait until ps shows it stopped (T). */
+function stopProcess(pid: number): void {
+  process.kill(pid, 'SIGSTOP');
+  for (let i = 0; i < 40; i += 1) {
+    const st = Bun.spawnSync(['/bin/ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString();
+    if (st.includes('T')) return;
+    Bun.sleepSync(25);
+  }
+  throw new Error(`process ${pid} did not stop`);
+}
 
 /** True while process `pid` exists (signal 0 probes without signalling). */
 function alive(pid: number): boolean {
@@ -281,35 +373,49 @@ function alive(pid: number): boolean {
   return true;
 }
 
-/** Runs `fn` with the pid of a /bin/sleep this suite started (stopped afterwards). */
-function withSleeper(fn: (pid: number) => void): void {
-  const sleeper = Bun.spawn(['/bin/sleep', '30'], {
-    stdin: 'ignore',
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
-  try {
-    fn(sleeper.pid);
-  } finally {
-    sleeper.kill();
-  }
+interface AnswerOpts {
+  /** The terminal's foreground program (started for the call); default: the lab's fake agy; null: none. */
+  running?: string | null;
+  /** The stub's .foreground.argv[0]; default: the running program's path. */
+  argv0?: string;
+  /** The stub's raw .foreground.pid JSON value instead of the running pid. */
+  rawPid?: string;
+  /** SIGSTOP the running program before the call. */
+  stopped?: boolean;
 }
 
+/** agy-answer.sh t2 --cwd <work>; the hc stub reports the running program as the terminal's foreground. */
 function answer(
   lab: Lab,
   args: string[] = [],
   extra: Record<string, string> = {},
-  path = lab.path
+  path = lab.path,
+  opts: AnswerOpts = {}
 ) {
-  return spawn(
-    lab,
-    [join(SCRIPTS, 'agy-answer.sh'), 't2', '--cwd', lab.work, ...args],
-    {
-      ...ON,
-      ...extra,
-    },
-    path
-  );
+  const labAgy = join(lab.bin, 'agy');
+  const bin =
+    opts.running === undefined
+      ? existsSync(labAgy)
+        ? labAgy
+        : fakeAgy(lab, printing('1.5.31'))
+      : opts.running;
+  const running = bin ? startAgy(bin) : null;
+  if (running && opts.stopped) stopProcess(running.pid);
+  for (const f of ['fgpid', 'fgargv0', 'getn']) rmSync(join(lab.dir, f), { force: true });
+  if (opts.rawPid !== undefined) writeFileSync(join(lab.dir, 'fgpid'), opts.rawPid);
+  else if (running) writeFileSync(join(lab.dir, 'fgpid'), String(running.pid));
+  const argv0 = opts.argv0 ?? bin ?? '';
+  if (argv0) writeFileSync(join(lab.dir, 'fgargv0'), argv0);
+  try {
+    return spawn(
+      lab,
+      [join(SCRIPTS, 'agy-answer.sh'), 't2', '--cwd', lab.work, ...args],
+      { ...ON, ...extra },
+      path
+    );
+  } finally {
+    running?.stop();
+  }
 }
 
 describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
@@ -578,20 +684,20 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
     test('positive: any 1.5.x answers, with or without the trailing newline', () => {
       for (const v of ['1.5.0', '1.5.31', '1.5.32', '1.5.999']) {
         const lab = newLab();
-        expect(dialog(RECORDED, { agyBin: fakeAgy(lab, printing(v)) }, lab)).toBe(
-          `answer 1 tool ${TOOL}`
-        );
+        fakeAgy(lab, printing(v));
+        expect(dialog(RECORDED, {}, lab)).toBe(`answer 1 tool ${TOOL}`);
+        expect(labFile(lab, 'agy-calls.log')).toBe('--version\n');
       }
       const lab = newLab();
-      expect(dialog(RECORDED, { agyBin: fakeAgy(lab, "printf '1.5.31'") }, lab)).toBe(
-        `answer 1 tool ${TOOL}`
-      );
+      fakeAgy(lab, "printf '1.5.31'");
+      expect(dialog(RECORDED, {}, lab)).toBe(`answer 1 tool ${TOOL}`);
     });
 
     test('another major or minor is refused and named', () => {
       for (const v of ['1.6.0', '1.4.99', '2.5.31', '0.5.31', '11.5.31', '1.50.1']) {
         const lab = newLab();
-        const out = dialog(RECORDED, { agyBin: fakeAgy(lab, printing(v)) }, lab);
+        fakeAgy(lab, printing(v));
+        const out = dialog(RECORDED, {}, lab);
         expect(out).toStartWith(`reject installed agy is ${v}, not 1.5.x`);
         expect(out).toMatch(off);
       }
@@ -613,84 +719,97 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       ];
       for (const body of outputs) {
         const lab = newLab();
-        expect(dialog(RECORDED, { agyBin: fakeAgy(lab, body) }, lab)).toMatch(printedOther);
+        fakeAgy(lab, body);
+        expect(dialog(RECORDED, {}, lab)).toMatch(printedOther);
       }
     });
 
-    test('not runnable, failing, missing or unknown agy is refused', () => {
+    test('no, a relative, a missing or a failing pinned agy is refused', () => {
       const lab = newLab();
-      expect(dialog(RECORDED, { agyBin: null }, lab)).toMatch(
-        /^reject the installed agy version is unknown \(no terminal process id and no AGY_BIN\)/
-      );
-      expect(dialog(RECORDED, { agyBin: '' }, lab)).toMatch(
-        /^reject AGY_BIN is not an absolute path/
-      );
+      const unpinned =
+        /^reject no pinned agy executable \(AGY_BIN unset and no absolute `agy` on PATH\)/;
+      expect(dialog(RECORDED, { agyBin: null }, lab)).toMatch(unpinned);
+      expect(dialog(RECORDED, { agyBin: '' }, lab)).toMatch(unpinned);
       expect(dialog(RECORDED, { agyBin: 'bin/agy' }, lab)).toMatch(
-        /^reject AGY_BIN is not an absolute path/
+        /^reject the pinned agy executable 'bin\/agy' is not an absolute path/
       );
       expect(dialog(RECORDED, { agyBin: join(lab.dir, 'nope') }, lab)).toMatch(
         /could not be inspected/
       );
       expect(dialog(RECORDED, { agyBin: lab.bin }, lab)).toMatch(/is not a regular file/);
-      const failing = fakeAgy(lab, `${printing('1.5.31')}\nexit 3`);
-      expect(dialog(RECORDED, { agyBin: failing }, lab)).toMatch(
-        /^reject `\/\S+\/agy --version` exited 3/
-      );
-      const plain = join(lab.bin, 'not-exec');
-      writeFileSync(plain, `#!/bin/sh\n${printing('1.5.31')}\n`);
-      chmodSync(plain, 0o644);
-      expect(dialog(RECORDED, { agyBin: plain }, lab)).toMatch(
-        /^reject `\/\S+\/not-exec --version` could not be run/
-      );
+      fakeAgy(lab, `${printing('1.5.31')}\nexit 3`);
+      expect(dialog(RECORDED, {}, lab)).toMatch(/^reject `\/\S+\/agy --version` exited 3/);
     });
 
-    test('an agy inside the delegation cwd or replaceable by others is refused and not run', () => {
+    test('a pinned agy inside the delegation cwd or replaceable by others is refused and not run', () => {
       const lab = newLab();
-      const inWork = join(lab.work, 'agy');
-      writeFileSync(
-        inWork,
-        `#!/bin/sh\necho run >> "${lab.dir}/agy-calls.log"\n${printing('1.5.31')}\n`
-      );
-      chmodSync(inWork, 0o755);
-      expect(dialog(RECORDED, { agyBin: inWork }, lab)).toMatch(
-        /^reject the agy executable \S+ is inside the delegation cwd/
-      );
       const agy = fakeAgy(lab, printing('1.5.31'));
+      const inWork = fakeAgy(lab, printing('1.5.31'), join(lab.work, 'tools'));
+      expect(dialog(RECORDED, { agyBin: inWork, running: inWork }, lab)).toMatch(
+        /^reject the pinned agy executable \S+ is inside the delegation cwd or its git root/
+      );
       chmodSync(agy, 0o775);
-      expect(dialog(RECORDED, { agyBin: agy }, lab)).toMatch(
+      expect(dialog(RECORDED, {}, lab)).toMatch(
         /^reject the agy executable's file is group or world writable/
       );
       chmodSync(agy, 0o757);
-      expect(dialog(RECORDED, { agyBin: agy }, lab)).toMatch(
+      expect(dialog(RECORDED, {}, lab)).toMatch(
         /^reject the agy executable's file is group or world writable/
       );
       chmodSync(agy, 0o755);
       chmodSync(lab.bin, 0o777);
-      expect(dialog(RECORDED, { agyBin: agy }, lab)).toMatch(
+      expect(dialog(RECORDED, {}, lab)).toMatch(
         /^reject the agy executable's directory is group or world writable/
       );
       chmodSync(lab.bin, 0o755);
       expect(labFile(lab, 'agy-calls.log')).toBe('');
-      // A link inside the workspace to a trusted file outside it is checked (and run) as that file.
+      // A link inside the workspace to a trusted file outside it: the path as
+      // given is inside the cwd, so it is refused (a child could retarget it).
       const link = join(lab.work, 'agy-link');
       symlinkSync(agy, link);
-      expect(dialog(RECORDED, { agyBin: link }, lab)).toBe(`answer 1 tool ${TOOL}`);
+      expect(dialog(RECORDED, { agyBin: link }, lab)).toMatch(
+        new RegExp(`^reject the pinned agy executable ${link} is inside the delegation cwd`)
+      );
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
+      expect(dialog(RECORDED, {}, lab)).toBe(`answer 1 tool ${TOOL}`);
       expect(labFile(lab, 'agy-calls.log')).toBe('--version\n');
+    });
+
+    test('containment by inode: a symlinked directory, the git root, another letter case', () => {
+      const lab = newLab();
+      const inWork = fakeAgy(lab, printing('1.5.31'), join(lab.work, 'tools'));
+      // An outside directory symlink pointing into the cwd: the real path is inside.
+      const outsideLink = join(lab.dir, 'linked-tools');
+      symlinkSync(join(lab.work, 'tools'), outsideLink);
+      expect(dialog(RECORDED, { agyBin: join(outsideLink, 'agy'), running: inWork }, lab)).toMatch(
+        /^reject the pinned agy executable \S+ is inside the delegation cwd or its git root/
+      );
+      // The git root of a subdirectory cwd.
+      mkdirSync(join(lab.work, '.git'));
+      mkdirSync(join(lab.work, 'sub'));
+      const sub = join(lab.work, 'sub');
+      expect(dialog(RECORDED, { agyBin: inWork, running: inWork, cwd: sub }, lab)).toMatch(
+        /^reject the pinned agy executable \S+ is inside the delegation cwd or its git root/
+      );
+      // Another letter case of the cwd (a case-insensitive file system resolves it to the same directory).
+      const upper = join(lab.dir, 'WORK');
+      const out = dialog(RECORDED, { agyBin: inWork, running: inWork, cwd: upper }, lab);
+      if (existsSync(upper)) {
+        expect(out).toMatch(
+          /^reject the pinned agy executable \S+ is inside the delegation cwd or its git root/
+        );
+      } else {
+        expect(out).toMatch(/^reject the delegation cwd is not an existing absolute directory/);
+      }
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
 
     test('a hanging agy --version is cut at HERDR_DELEGATE_AGY_VERSION_SECONDS with its whole process group', () => {
       const lab = newLab();
       const childPid = join(lab.dir, 'child.pid');
-      const slow = fakeAgy(
-        lab,
-        `/bin/sleep 30 &\necho $! > "${childPid}"\n/bin/sleep 6\n${printing('1.5.31')}`
-      );
+      fakeAgy(lab, `/bin/sleep 30 &\necho $! > "${childPid}"\n/bin/sleep 6\n${printing('1.5.31')}`);
       const t0 = Date.now();
-      const out = dialog(
-        RECORDED,
-        { agyBin: slow, env: { HERDR_DELEGATE_AGY_VERSION_SECONDS: '1' } },
-        lab
-      );
+      const out = dialog(RECORDED, { env: { HERDR_DELEGATE_AGY_VERSION_SECONDS: '1' } }, lab);
       expect(out).toMatch(/^reject `\/\S+\/agy --version` did not finish in time/);
       expect(Date.now() - t0).toBeLessThan(5000);
       const pid = Number(labFile(lab, 'child.pid').trim());
@@ -698,61 +817,95 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       expect(alive(pid)).toBe(false);
     });
 
-    test('agy --version runs only for an unboxed screen that matched; the boxed layout is unchanged', () => {
+    test('agy --version runs only for an unboxed screen that matched; the boxed layout is not version-gated', () => {
       const lab = newLab();
-      const agy = fakeAgy(lab, printing('9.9.9'));
-      expect(dialog(BOXED_SCREEN, { agyBin: agy }, lab)).toBe('answer 1 tool update_steps');
-      expect(dialog(BOXED_SCREEN, { agyBin: null }, lab)).toBe('answer 1 tool update_steps');
-      expect(dialog(BOXED_SCREEN, { agyBin: agy, persist: true }, lab)).toBe(
-        'answer 3 tool update_steps'
-      );
-      expect(dialog(mutate(I_OPT1, '> 1. Yes'), { agyBin: agy }, lab)).toMatch(/^reject option 1/);
-      expect(dialog(mutate(I_RULE, null), { agyBin: agy }, lab)).toMatch(/^reject /);
+      fakeAgy(lab, printing('9.9.9'));
+      expect(dialog(BOXED_SCREEN, {}, lab)).toBe('answer 1 tool update_steps');
+      expect(dialog(BOXED_SCREEN, { persist: true }, lab)).toBe('answer 3 tool update_steps');
+      expect(dialog(mutate(I_OPT1, '> 1. Yes'), {}, lab)).toMatch(/^reject option 1/);
+      expect(dialog(mutate(I_RULE, null), {}, lab)).toMatch(/^reject /);
       expect(labFile(lab, 'agy-calls.log')).toBe('');
-      expect(dialog(RECORDED, { agyBin: agy }, lab)).toMatch(/^reject installed agy is 9\.9\.9/);
+      expect(dialog(RECORDED, {}, lab)).toMatch(/^reject installed agy is 9\.9\.9/);
       expect(labFile(lab, 'agy-calls.log')).toBe('--version\n');
     });
   });
 
-  describe('agy-dialog.py: the running executable (--agy-pid)', () => {
-    test('the executable of the terminal process is resolved and run (a running /bin/sleep)', () => {
+  describe('agy-dialog.py: the terminal must run the pinned agy (never run the terminal binary)', () => {
+    test('an impostor in the terminal foreground is refused without running either binary', () => {
       const lab = newLab();
-      withSleeper((pid) => {
-        const out = dialog(RECORDED, { agyBin: null, agyPid: String(pid) }, lab);
-        // /bin/sleep --version: macOS exits 1, GNU prints its own banner.
-        expect(out).toMatch(/^reject `\/\S*sleep --version` (exited|printed)/);
-        expect(dialog(RECORDED, { agyBin: '/bin/sleep', agyPid: String(pid) }, lab)).toMatch(
-          /^reject `\/\S*sleep --version` (exited|printed)/
-        );
-      });
+      const pinned = fakeAgy(lab, printing('1.5.31'));
+      const impostor = fakeAgy(
+        lab,
+        `touch "${join(lab.dir, 'impostor-ran')}"\n${printing('1.5.31')}`,
+        join(lab.dir, 'impostor'),
+        'impostor.log'
+      );
+      const out = dialog(RECORDED, { running: impostor }, lab);
+      expect(out).toStartWith(
+        `reject the terminal runs ${impostor}, not the pinned agy executable ${pinned}`
+      );
+      expect(existsSync(join(lab.dir, 'impostor-ran'))).toBe(false);
+      expect(labFile(lab, 'impostor.log')).toBe('');
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
+      // Without any pinned agy the impostor is not run either.
+      expect(dialog(RECORDED, { agyBin: null, running: impostor }, lab)).toMatch(
+        /^reject no pinned agy executable/
+      );
+      expect(existsSync(join(lab.dir, 'impostor-ran'))).toBe(false);
     });
 
-    test('AGY_BIN must be the running executable when a pid is given', () => {
+    test('a running /bin/sleep is not the pinned agy (refused, nothing run)', () => {
       const lab = newLab();
-      const agy = fakeAgy(lab, printing('1.5.31'));
-      withSleeper((pid) => {
-        expect(dialog(RECORDED, { agyBin: agy, agyPid: String(pid) }, lab)).toMatch(
-          /^reject AGY_BIN \S+ is not the running agy executable \/\S*sleep/
-        );
+      fakeAgy(lab, printing('1.5.31'));
+      const sleeper = Bun.spawn(['/bin/sleep', '30'], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
       });
+      try {
+        const out = dialog(RECORDED, { agyPid: String(sleeper.pid) }, lab);
+        expect(out).toMatch(
+          /^reject the terminal runs \/\S*sleep, not the pinned agy executable \//
+        );
+      } finally {
+        sleeper.kill();
+      }
       expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
 
-    test('a malformed or unknown pid is refused', () => {
+    test('the foreground argv[0] basename must be agy or antigravity', () => {
       const lab = newLab();
+      fakeAgy(lab, printing('1.5.31'));
+      for (const argv0 of ['sh', 'python3', 'agy-old', 'Agy', '-', '']) {
+        expect(dialog(RECORDED, { argv0 }, lab)).toMatch(
+          /^reject the terminal's foreground argv\[0\] basename is .*, not agy or antigravity/
+        );
+      }
+      expect(dialog(RECORDED, { argv0: null }, lab)).toMatch(
+        /^reject the terminal's foreground argv\[0\] basename is none/
+      );
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
+      expect(dialog(RECORDED, { argv0: 'antigravity' }, lab)).toBe(`answer 1 tool ${TOOL}`);
+    });
+
+    test('a missing, malformed or unknown pid is refused', () => {
+      const lab = newLab();
+      fakeAgy(lab, printing('1.5.31'));
+      expect(dialog(RECORDED, { agyPid: null }, lab)).toMatch(/^reject no terminal process id/);
       for (const pid of ['abc', '0', '-1', '12a', '1234567890', ' 1']) {
-        expect(dialog(RECORDED, { agyBin: null, agyPid: pid }, lab)).toMatch(
+        expect(dialog(RECORDED, { agyPid: pid }, lab)).toMatch(
           /^reject the terminal's process id .* is not a process id/
         );
       }
-      expect(dialog(RECORDED, { agyBin: null, agyPid: '999999999' }, lab)).toMatch(
+      expect(dialog(RECORDED, { agyPid: '999999999' }, lab)).toMatch(
         /^reject the executable of the terminal's process 999999999 could not be resolved/
       );
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
   });
 
   describe('agy-answer.sh on the unboxed layout (hc stub, fake agy)', () => {
-    test('positive: presses enter (option 1) once and reports it', () => {
+    test('positive: presses enter (option 1) once and reports it (AGY_BIN pinned, the same agy running)', () => {
       const lab = newLab();
       const r = answer(lab, [], { AGY_BIN: fakeAgy(lab, printing('1.5.31')) });
       expect(r.code).toBe(0);
@@ -770,40 +923,64 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       expect(labFile(lab, 'keys.txt')).toBe('t2 down down enter\n');
     });
 
-    test('agy on PATH is not used for the version gate', () => {
+    test('positive: without AGY_BIN the agy on PATH is pinned', () => {
       const lab = newLab();
       fakeAgy(lab, printing('1.5.32'));
       const r = answer(lab, [], {}, `${lab.bin}:${lab.path}`);
-      expect(r.code).toBe(5);
-      expect(r.stdout).toContain(
-        'the installed agy version is unknown (no terminal process id and no AGY_BIN)'
-      );
-      expect(labFile(lab, 'keys.txt')).toBe('');
-      expect(labFile(lab, 'agy-calls.log')).toBe('');
+      expect(r.code).toBe(0);
+      expect(labFile(lab, 'keys.txt')).toBe('t2 enter\n');
     });
 
-    test('the foreground pid from hc get --json gates on the running executable', () => {
+    test('an impostor in the foreground is refused and never run', () => {
+      const lab = newLab();
+      const pinned = fakeAgy(lab, printing('1.5.31'));
+      const impostor = fakeAgy(
+        lab,
+        `touch "${join(lab.dir, 'impostor-ran')}"\n${printing('1.5.31')}`,
+        join(lab.dir, 'impostor'),
+        'impostor.log'
+      );
+      for (const [extra, path] of [
+        [{ AGY_BIN: pinned }, lab.path],
+        [{}, `${lab.bin}:${lab.path}`],
+      ] as Array<[Record<string, string>, string]>) {
+        const r = answer(lab, [], extra, path, { running: impostor });
+        expect(r.code).toBe(5);
+        expect(r.stdout).toContain(
+          `the terminal runs ${impostor}, not the pinned agy executable ${pinned}`
+        );
+      }
+      expect(existsSync(join(lab.dir, 'impostor-ran'))).toBe(false);
+      expect(labFile(lab, 'impostor.log')).toBe('');
+      expect(labFile(lab, 'keys.txt')).toBe('');
+    });
+
+    test('a foreground argv[0] other than agy/antigravity is refused', () => {
       const lab = newLab();
       const agy = fakeAgy(lab, printing('1.5.31'));
-      withSleeper((pid) => {
-        writeFileSync(join(lab.dir, 'fgpid'), String(pid));
-        const r = answer(lab);
+      for (const argv0 of ['/bin/sh', 'node', 'agy-old', '/x/agy.sh']) {
+        const r = answer(lab, [], { AGY_BIN: agy }, lab.path, { argv0 });
         expect(r.code).toBe(5);
-        expect(r.stdout).toMatch(
-          /not-answered not auto-answerable: `\/\S*sleep --version` (exited|printed)/
-        );
-        const mismatch = answer(lab, [], { AGY_BIN: agy });
-        expect(mismatch.code).toBe(5);
-        expect(mismatch.stdout).toMatch(/AGY_BIN \S+ is not the running agy executable/);
-      });
-      for (const bad of ['"7"', '0', '-3', 'true', '1.5']) {
-        writeFileSync(join(lab.dir, 'fgpid'), bad);
-        const r = answer(lab, [], { AGY_BIN: agy });
-        // Not an integer pid: ignored, AGY_BIN alone is checked.
-        expect(r.code).toBe(0);
-        rmSync(join(lab.dir, 'keys.txt'));
+        expect(r.stdout).toContain("the terminal's foreground argv[0] basename is");
       }
+      const ok = answer(lab, [], { AGY_BIN: agy }, lab.path, { argv0: '/opt/x/antigravity' });
+      expect(ok.code).toBe(0);
+      expect(labFile(lab, 'keys.txt')).toBe('t2 enter\n');
+    });
+
+    test('no usable foreground pid: refused', () => {
+      const lab = newLab();
+      const agy = fakeAgy(lab, printing('1.5.31'));
+      for (const rawPid of ['"7"', '0', '-3', 'true', '1.5', 'null']) {
+        const r = answer(lab, [], { AGY_BIN: agy }, lab.path, { rawPid });
+        expect(r.code).toBe(5);
+        expect(r.stdout).toContain('no terminal process id');
+      }
+      const none = answer(lab, [], { AGY_BIN: agy }, lab.path, { running: null, argv0: agy });
+      expect(none.code).toBe(5);
+      expect(none.stdout).toContain('no terminal process id');
       expect(labFile(lab, 'keys.txt')).toBe('');
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
 
     test('version mismatch: exit 5, says so, no keys', () => {
@@ -816,7 +993,7 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       expect(labFile(lab, 'keys.txt')).toBe('');
     });
 
-    test('no agy, an empty AGY_BIN or an unusable AGY_BIN: exit 5, no keys', () => {
+    test('no pinned agy, an empty or an unusable AGY_BIN: exit 5, no keys', () => {
       const lab = newLab();
       const agy = fakeAgy(lab, printing('1.5.31'));
       const plain = join(lab.bin, 'plain');
@@ -832,10 +1009,13 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       for (const [extra, path] of cases) {
         const r = answer(lab, [], extra, path);
         expect(r.code).toBe(5);
-        expect(r.stdout).toContain('auto-answer is off for the unboxed agy layout');
+        expect(r.stdout).toContain(
+          'nothing is auto-answered unless the terminal runs the pinned agy'
+        );
       }
       expect(existsSync(agy)).toBe(true);
       expect(labFile(lab, 'keys.txt')).toBe('');
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
 
     test('a tool outside the auto-allow list is not answered unless named with --agy-tool', () => {
@@ -876,11 +1056,98 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
       expect(labFile(lab, 'agy-calls.log')).toBe('');
     });
 
-    test('boxed layout still answers with no agy on PATH (not version-gated)', () => {
+    test('boxed layout: answered only with the pinned agy running, and without a version run', () => {
       const lab = newLab(BOXED_SCREEN);
-      const r = answer(lab);
+      const agy = fakeAgy(lab, printing('9.9.9'));
+      const none = answer(lab, [], {}, lab.path, { running: null });
+      expect(none.code).toBe(5);
+      expect(none.stdout).toContain('no pinned agy executable');
+      const noPid = answer(lab, [], { AGY_BIN: agy }, lab.path, { running: null, argv0: agy });
+      expect(noPid.code).toBe(5);
+      expect(noPid.stdout).toContain('no terminal process id');
+      expect(labFile(lab, 'keys.txt')).toBe('');
+      const r = answer(lab, [], { AGY_BIN: agy });
       expect(r.code).toBe(0);
       expect(labFile(lab, 'keys.txt')).toBe('t2 enter\n');
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
+    });
+
+    test('boxed layout: an impostor in the foreground gets no key and is never run', () => {
+      const lab = newLab(BOXED_SCREEN);
+      const pinned = fakeAgy(lab, printing('1.5.31'));
+      const impostor = fakeAgy(
+        lab,
+        `touch "${join(lab.dir, 'impostor-ran')}"\n${printing('1.5.31')}`,
+        join(lab.dir, 'impostor'),
+        'impostor.log'
+      );
+      for (const opts of [
+        { running: impostor },
+        { running: impostor, argv0: 'agy' },
+      ] as AnswerOpts[]) {
+        const r = answer(lab, [], { AGY_BIN: pinned }, lab.path, opts);
+        expect(r.code).toBe(5);
+        expect(r.stdout).toContain(
+          `the terminal runs ${impostor}, not the pinned agy executable ${pinned}`
+        );
+      }
+      const sh = answer(lab, [], { AGY_BIN: pinned }, lab.path, { argv0: '/bin/sh' });
+      expect(sh.code).toBe(5);
+      expect(sh.stdout).toContain(
+        "the terminal's foreground argv[0] basename is 'sh', not agy or antigravity"
+      );
+      expect(existsSync(join(lab.dir, 'impostor-ran'))).toBe(false);
+      expect(labFile(lab, 'impostor.log')).toBe('');
+      expect(labFile(lab, 'keys.txt')).toBe('');
+    });
+
+    test('a stopped foreground agy gets no key (boxed and unboxed)', () => {
+      for (const screen of [BOXED_SCREEN, RECORDED]) {
+        const lab = newLab(screen);
+        const agy = fakeAgy(lab, printing('1.5.31'));
+        const r = answer(lab, [], { AGY_BIN: agy }, lab.path, { stopped: true });
+        expect(r.code).toBe(5);
+        expect(r.stdout).toMatch(/the terminal's process \d+ is stopped or traced \(state [^)]*T/);
+        expect(labFile(lab, 'keys.txt')).toBe('');
+        expect(labFile(lab, 'agy-calls.log')).toBe('');
+      }
+      const lab = newLab();
+      expect(dialog(RECORDED, { stopped: true }, lab)).toMatch(
+        /^reject the terminal's process \d+ is stopped or traced/
+      );
+      expect(dialog(BOXED_SCREEN, { stopped: true }, lab)).toMatch(
+        /^reject the terminal's process \d+ is stopped or traced/
+      );
+      expect(labFile(lab, 'agy-calls.log')).toBe('');
+    });
+
+    test('re-probe right before pressing: a changed terminal gets no key', () => {
+      const cases: Array<[string, string, RegExp]> = [
+        ['probe2.status', 'working', /status is 'working' right before pressing, not blocked/],
+        ['probe2.live', 'exited', /terminal is no longer live right before pressing/],
+        ['probe2.turn', '7', /the turn changed between classifying and pressing/],
+        [
+          'probe2.fgpid',
+          '1',
+          /the terminal's foreground process changed between classifying and pressing/,
+        ],
+        [
+          'probe2.fgargv0',
+          '/bin/sh',
+          /the terminal's foreground process changed between classifying and pressing/,
+        ],
+      ];
+      for (const screen of [BOXED_SCREEN, RECORDED]) {
+        for (const [file, value, reason] of cases) {
+          const lab = newLab(screen);
+          const agy = fakeAgy(lab, printing('1.5.31'));
+          writeFileSync(join(lab.dir, file), value);
+          const r = answer(lab, [], { AGY_BIN: agy });
+          expect(r.code).toBe(5);
+          expect(r.stdout).toMatch(reason);
+          expect(labFile(lab, 'keys.txt')).toBe('');
+        }
+      }
     });
   });
 });

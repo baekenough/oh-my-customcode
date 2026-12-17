@@ -21,7 +21,8 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 //   #2096 (1)   a delivery proof (screen match included) counts only while
 //               the child is live with an agent in the foreground;
 //   #2096 (3)   the codex pre-check finds a TOML parser without installing
-//               anything (python3.1x on PATH, uv offline);
+//               anything (python3.1x on PATH; never uv, never an
+//               interpreter inside the cwd or its git root);
 //   #2095       an existing Result file: --no-report refuses, report warns;
 //   #2092       the "next" guidance ends with the hc kill / hc rm step.
 // HC is a stub; HOME and CODEX_HOME are lab directories.
@@ -241,6 +242,72 @@ describe('#2086: agy is launched without the task line, then hc send --if idle o
     expect(r.stderr).toMatch(/exited before the task line was sent: .*exit_code 2/);
   });
 
+  // Measured (agy 1.5.32, hc 0.1.23): right after hc run a live terminal can
+  // have no status and no foreground yet; then blocked (auth, no dialog); then idle.
+  const NOT_READY = {
+    address: 't9',
+    state: 'live',
+    turn: 0,
+    exit_code: null,
+    cwd: '/w',
+    status: null,
+  };
+  const AUTH = {
+    ...LIVE,
+    foreground: { argv: ['agy'], name: 'agy', cwd: '/w', pid: 1 },
+    status: { app: 'antigravity', kind: 'auth', msg: 'Sign in required', state: 'blocked' },
+  };
+
+  test('live with no status/foreground, then blocked(auth), then idle: one send, exit 0', () => {
+    const lab = newLab();
+    term(lab, [NOT_READY, AUTH, { ...LIVE, status: { state: 'idle', app: 'antigravity' } }]);
+    const r = run(
+      lab,
+      'hc-launch.sh',
+      ['--name', 'agy-secreview-01', '--no-report', brief(lab, join(lab.dir, 'o', 'r.md')), 'agy'],
+      {
+        HERDR_DELEGATE_IDLE_SECONDS: '10',
+      }
+    );
+    expect({ code: r.code, err: r.stderr }).toEqual({ code: 0, err: '' });
+    expect(labFile(lab, 'calls.log').match(/^send /gm)?.length).toBe(1);
+    expect(called(lab, /^send --json --if idle t9 /m)).toBe(true);
+    expect(r.stdout).toMatch(/first_message\.sent=send/);
+    expect(r.stdout).not.toMatch(/no longer the foreground program/);
+  });
+
+  test('live with no foreground until the bound: exit 9, nothing sent, not "exited"', () => {
+    const lab = newLab();
+    term(lab, [NOT_READY]);
+    const r = run(
+      lab,
+      'hc-launch.sh',
+      ['--name', 'v', '--no-report', brief(lab, join(lab.dir, 'o', 'r.md')), 'agy'],
+      {
+        HERDR_DELEGATE_IDLE_SECONDS: '2',
+      }
+    );
+    expect(r.code).toBe(9);
+    expect(called(lab, /^send /m)).toBe(false);
+    expect(r.stderr).toMatch(/did not become idle within 2 s/);
+    expect(r.stderr).toMatch(/live but has not reported its agent yet/);
+    expect(r.stderr).not.toMatch(/exited before the task line was sent/);
+  });
+
+  test('a shell foreground after the agent was seen still counts as exited (exit 4)', () => {
+    const lab = newLab();
+    term(lab, [
+      { ...LIVE, status: { state: 'working', app: 'agy' } },
+      { ...LIVE, foreground: { name: 'zsh', cwd: '/w', pid: 2 }, status: null },
+    ]);
+    const r = run(lab, 'hc-launch.sh', ['--name', 'v', brief(lab), 'agy'], {
+      ...ID,
+      HERDR_DELEGATE_IDLE_SECONDS: '10',
+    });
+    expect(r.code).toBe(4);
+    expect(called(lab, /^send /m)).toBe(false);
+  });
+
   test('hc send exit 10 (status changed): exit 6, never resent or forced', () => {
     const lab = newLab();
     term(lab, [LIVE]);
@@ -448,33 +515,91 @@ describe('#2096 item 3: codex pre-check TOML parser fallback', () => {
     expect(r.stdout).toMatch(/codex pre-check \(read-only\): trusted=no/);
   });
 
-  test.skipIf(!oldSys || !newPy)(
-    'python3 3.9 + uv: uv run offline, no downloads, no project',
+  /** A python3.12 wrapper that leaves a marker file, then runs the real interpreter. */
+  function wrapper(dir: string, marker: string): string {
+    mkdirSync(dir, { recursive: true });
+    const p = join(dir, 'python3.12');
+    writeFileSync(p, `#!/bin/sh\n: > "${marker}"\nexec "${realPy}" "$@"\n`);
+    chmodSync(p, 0o755);
+    return p;
+  }
+
+  test.skipIf(!oldSys)(
+    'security: uv and a planted .venv/bin/python in the cwd are never executed',
     () => {
       const lab = newLab();
-      const log = join(lab.dir, 'uv-args.txt');
-      // Stub uv: logs its argv, then runs the given python command with the
-      // real interpreter (everything after the word "python").
-      writeFileSync(
-        join(lab.bin, 'uv'),
-        `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nwhile [ $# -gt 0 ] && [ "$1" != python ]; do shift; done\nshift\nexec "${realPy}" "$@"\n`
-      );
-      chmodSync(join(lab.bin, 'uv'), 0o755);
-      const r = detect(lab, `${lab.bin}:/usr/bin:/bin`);
-      expect(r.stdout).toMatch(/codex pre-check \(read-only\): trusted=no/);
-      const uv = readFileSync(log, 'utf8').split('\n')[0];
-      expect(uv).toMatch(/^run /);
-      for (const f of ['--no-project', '--offline', '--no-python-downloads', '--no-config']) {
-        expect(uv).toContain(f);
+      const marker = join(lab.dir, 'ran.txt');
+      const venv = join(lab.work, '.venv', 'bin');
+      mkdirSync(venv, { recursive: true });
+      for (const n of ['python', 'python3', 'python3.12']) {
+        writeFileSync(join(venv, n), `#!/bin/sh\n: > "${marker}"\nexit 0\n`);
+        chmodSync(join(venv, n), 0o755);
       }
+      writeFileSync(join(lab.bin, 'uv'), `#!/bin/sh\n: > "${marker}"\nexit 0\n`);
+      chmodSync(join(lab.bin, 'uv'), 0o755);
+      const r = run(lab, 'hc-detect.sh', ['--codex', '--cwd', lab.work], {
+        PATH: `${lab.bin}:/usr/bin:/bin`,
+        VIRTUAL_ENV: join(lab.work, '.venv'),
+      });
+      expect(existsSync(marker)).toBe(false);
+      expect(r.stderr).toMatch(/needs python >= 3\.11 \(tomllib\)/);
     }
   );
 
-  test.skipIf(!oldSys)('python3 3.9 + a uv that fails: the existing warning stays', () => {
-    const lab = newLab();
-    writeFileSync(join(lab.bin, 'uv'), '#!/bin/sh\nexit 2\n');
-    chmodSync(join(lab.bin, 'uv'), 0o755);
-    const r = detect(lab, `${lab.bin}:/usr/bin:/bin`);
-    expect(r.stderr).toMatch(/needs python >= 3\.11 \(tomllib\)/);
+  test.skipIf(!oldSys || !newPy)(
+    'security: a python3.12 planted inside the cwd (on PATH, absolute or relative) is never run',
+    () => {
+      const lab = newLab();
+      const marker = join(lab.dir, 'ran.txt');
+      wrapper(join(lab.work, 'bin'), marker);
+      for (const path of [`${lab.work}/bin:/usr/bin:/bin`, 'bin:/usr/bin:/bin']) {
+        const r = run(lab, 'hc-detect.sh', ['--codex', '--cwd', lab.work], { PATH: path });
+        expect({ path, ran: existsSync(marker) }).toEqual({ path, ran: false });
+        expect(r.stderr).toMatch(/needs python >= 3\.11 \(tomllib\)/);
+      }
+      const abs = run(lab, 'hc-detect.sh', ['--codex', '--cwd', lab.work], {
+        PATH: `${lab.work}/bin:/usr/bin:/bin`,
+      });
+      expect(abs.stderr).toMatch(
+        /skipped untrusted interpreter\(s\): python3\.12 \(inside the delegation cwd/
+      );
+      // Inside the git root but outside the cwd: also refused.
+      const repo = join(lab.dir, 'repo');
+      mkdirSync(join(repo, '.git'), { recursive: true });
+      mkdirSync(join(repo, 'sub'));
+      wrapper(join(repo, 'tools'), marker);
+      run(lab, 'hc-detect.sh', ['--codex', '--cwd', join(repo, 'sub')], {
+        PATH: `${join(repo, 'tools')}:/usr/bin:/bin`,
+      });
+      expect(existsSync(marker)).toBe(false);
+    }
+  );
+
+  test.skipIf(!oldSys || !newPy)(
+    'a candidate in a group-writable directory is skipped; the same file in a 0755 one is used',
+    () => {
+      const lab = newLab();
+      const marker = join(lab.dir, 'ran.txt');
+      const gw = join(lab.dir, 'gw-bin');
+      wrapper(gw, marker);
+      chmodSync(gw, 0o775);
+      const r = run(lab, 'hc-detect.sh', ['--codex', '--cwd', lab.work], {
+        PATH: `${gw}:/usr/bin:/bin`,
+      });
+      expect(existsSync(marker)).toBe(false);
+      expect(r.stderr).toMatch(/python3\.12 \(directory is group or world writable\)/);
+      chmodSync(gw, 0o755);
+      const ok = run(lab, 'hc-detect.sh', ['--codex', '--cwd', lab.work], {
+        PATH: `${gw}:/usr/bin:/bin`,
+      });
+      expect(existsSync(marker)).toBe(true);
+      expect(ok.stdout).toMatch(/codex pre-check \(read-only\): trusted=no/);
+    }
+  );
+
+  test('static: hc-lib.sh no longer runs uv for the pre-check', () => {
+    const lib = readFileSync(join(SCRIPTS, 'hc-lib.sh'), 'utf8');
+    const code = lib.split('\n').filter((l) => !/^\s*#/.test(l));
+    expect(code.filter((l) => /\buv\s+run\b|command -v uv/.test(l))).toEqual([]);
   });
 });

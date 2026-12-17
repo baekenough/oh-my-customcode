@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
@@ -54,9 +55,16 @@ interface Lab {
 
 let root = '';
 let labN = 0;
+/** The pinned fake agy that every agy auto-answer requires in the terminal (#2087). */
+let pinnedAgy = '';
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-2073f-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(root),
+    join(root, 'agy-bin'),
+    join(root, 'agy-calls.log')
+  );
 });
 
 afterAll(() => {
@@ -186,13 +194,27 @@ function fakeParsePrecheck(lab: Lab, cwd: string, budget: string) {
 }
 
 function dialog(lab: Lab, screen: string): string {
-  return spawn(
-    lab,
-    ['/bin/sh', '-c', 'python3 -I "$0" --cwd "$1"', join(SCRIPTS, 'agy-dialog.py'), lab.work],
-    {},
-    TIMEOUT_MS,
-    screen
-  ).stdout.trim();
+  // Every answer needs the pinned agy running in the terminal (#2087 identity).
+  const agy = startFakeAgy(pinnedAgy);
+  try {
+    return spawn(
+      lab,
+      [
+        '/bin/sh',
+        '-c',
+        'python3 -I "$0" --cwd "$1" --agy-bin "$2" --agy-pid "$3" --agy-argv0 agy',
+        join(SCRIPTS, 'agy-dialog.py'),
+        lab.work,
+        pinnedAgy,
+        String(agy.pid),
+      ],
+      {},
+      TIMEOUT_MS,
+      screen
+    ).stdout.trim();
+  } finally {
+    agy.stop();
+  }
 }
 
 /** The real screen-search python of hc-launch.sh, run on `screen` for `needle`. */

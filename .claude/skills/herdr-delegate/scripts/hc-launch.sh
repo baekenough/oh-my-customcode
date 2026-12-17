@@ -36,7 +36,10 @@
 # `hc get --json` about once a second until the child is idle, for at most
 # HERDR_DELEGATE_IDLE_SECONDS (default 30) - a blocked status on the way is
 # not final (agy 1.5.32 reported a transient blocked "Sign in required" with no
-# dialog, then idle) - and types the task line ONCE
+# dialog, then idle), and neither is a live terminal with no status or no
+# foreground yet (measured right after hc run); only a finished or missing
+# terminal, status error, or a shell after the agent was seen ends the wait -
+# and types the task line ONCE
 # with `hc send --json --if idle` (never --force). Sent: hc send exit 0 (then
 # the liveness check below). Not idle within the bound (still blocked
 # included): exit 9, nothing sent; the message names the last status, kind
@@ -445,8 +448,13 @@ argv_applies() { [ "$KIND" = agent ] && [ "$SEND_MODE" -eq 0 ]; }
 # (hd_probe), or the given hc get result (reused, no second call). Returns 0
 # when the terminal is live, not in error, with an agent in the foreground;
 # 4 when it finished, is gone, or the agent left the foreground (a shell);
-# 5 status error; 2 hc get unreadable. Sets ALIVE_WHY, ALIVE_ST (the status)
-# and ALIVE_NOTFOUND (1 when hc get said not found).
+# 5 status error; 2 hc get unreadable; 3 live but not reported yet (no agent
+# status and/or no foreground, or a shell foreground before the agent was
+# ever seen: right after hc run, agy 1.5.32 measured "status -, foreground -"
+# while live). A shell foreground after the agent had been seen is 4. Sets
+# ALIVE_WHY, ALIVE_ST (the status), ALIVE_NOTFOUND (1 when hc get said not
+# found) and ALIVE_SEEN_AGENT (1 once a check returned 0).
+ALIVE_SEEN_AGENT=0
 alive_check() {
   local out rc st turn live ec app
   ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0
@@ -467,15 +475,25 @@ alive_check() {
     ALIVE_WHY="terminal $1 has exited (state $live, exit_code $ec)"
     return 4
   fi
+  [ "$st" = error ] && { ALIVE_WHY="terminal $1 reports status error"; return 5; }
+  local shell=0
+  case "$app" in
+    sh|bash|zsh|fish|dash|ksh|tcsh|csh|login) shell=1 ;;
+  esac
+  if [ "$ALIVE_SEEN_AGENT" -eq 0 ] && { [ "$st" = "-" ] || [ "$app" = "-" ] || [ "$shell" -eq 1 ]; }; then
+    ALIVE_WHY="terminal $1 is live but has not reported its agent yet (status $st, foreground $app)"
+    # What a strict caller reports when this does not change in time.
+    ALIVE_STRICT_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"
+    return 3
+  fi
   case "$st" in
-    error) ALIVE_WHY="terminal $1 reports status error"; return 5 ;;
     idle|working|blocked|done) ;;
     *) ALIVE_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"; return 4 ;;
   esac
-  case "$app" in
-    sh|bash|zsh|fish|dash|ksh|tcsh|csh|login)
-      ALIVE_WHY="the agent is no longer the foreground program of $1 (foreground $app)"; return 4 ;;
-  esac
+  if [ "$shell" -eq 1 ]; then
+    ALIVE_WHY="the agent is no longer the foreground program of $1 (foreground $app)"; return 4
+  fi
+  ALIVE_SEEN_AGENT=1
   return 0
 }
 
@@ -624,6 +642,16 @@ case "$SENT" in
         alive_check "$ADDR"
       fi
       ARC=$?
+      # Live but not reported yet: the same tolerance as the startup wait,
+      # only within the launch grace (one fresh hc get a second); still not
+      # reported at its end is treated strictly, as exited (4).
+      NR_START=$SECONDS
+      while [ "$ARC" -eq 3 ] && [ $((SECONDS - NR_START)) -lt "$GRACE" ]; do
+        sleep 1
+        alive_check "$ADDR"
+        ARC=$?
+      done
+      if [ "$ARC" -eq 3 ]; then ARC=4; ALIVE_WHY="$ALIVE_STRICT_WHY"; fi
       # hc's own proofs (first_message.sent=true, the task line in the
       # foreground argv) stand when hc get cannot answer at all; a screen
       # match or an hc send never does.

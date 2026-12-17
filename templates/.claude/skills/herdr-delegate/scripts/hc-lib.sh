@@ -586,55 +586,128 @@ hd_collect_rules() {
   echo "$label: read the primary result file first: a last line HERDR_STATUS=stuck means the child stopped (its blocker and the decision needed are there, even when other result files are missing); HERDR_STATUS=done counts only with every result file complete; MISSING, EMPTY or no status line means not done yet. Paths must be physical (pwd -P): a symlinked directory component is UNSAFE. Verify the content yourself (R020); never resend the task or a report."
 }
 
-# hd_codex_python: sets the array HD_CODEX_PY to the command that runs the
-# codex pre-check's python with a TOML parser (#2096 item 3). Nothing is
-# installed or downloaded. Order, first that can `import tomllib` (or, for
-# python3 only, `import tomli`):
+# hd_codex_python <cwd>: sets the array HD_CODEX_PY to the absolute path of
+# the interpreter that runs the codex pre-check (#2096 item 3), and
+# HD_CODEX_PY3 to the vetted python3 (or empty). Nothing is installed or
+# downloaded, and uv is never used: uv's interpreter discovery can pick a
+# `.venv` or VIRTUAL_ENV inside the delegation cwd, which a sandboxed child can
+# write, and the pre-check runs on the host. Order, first that can
+# `import tomllib` (or, for python3 only, `import tomli`):
 #   1. python3 (tomllib, then tomli);
-#   2. python3.13, python3.12, python3.11 already on PATH;
-#   3. only when `uv` is on PATH: uv run --quiet --no-project --no-config
-#      --offline --no-python-downloads --python '>=3.11' python (an
-#      interpreter uv already has; flags checked with uv 0.13.10 --help).
-# Empty when none works: the caller runs python3, which prints the warning.
-# The candidate probes are bounded only by the interpreters themselves.
+#   2. python3.13, python3.12, python3.11 on PATH.
+# Each name is the first match in the ABSOLUTE PATH entries (relative or empty
+# entries are ignored), resolved to its real path, and used only when that
+# real path is outside <cwd> and its git root, is a regular file, and the
+# file and its directory are owned by root or this user and are not group or
+# world writable (the rule of agy-dialog.py trusted_executable_reason); an
+# untrusted name is skipped, never searched further. Returns 1 (HD_CODEX_PY
+# empty) when none works. The vetting itself runs in the python3 every
+# script of this skill already uses.
 hd_codex_python() {
-  local c
+  local c line name path
   HD_CODEX_PY=()
-  if command -v python3 >/dev/null 2>&1 &&
-    python3 -I -c 'import importlib.util as u, sys
+  HD_CODEX_PY3=""
+  HD_CODEX_SKIPPED=""
+  local vetted
+  vetted="$(python3 -I -c '
+import os, stat, sys
+cwd = os.path.realpath(sys.argv[1] or os.getcwd())
+roots = [cwd]
+d = cwd
+while True:
+    if os.path.lexists(os.path.join(d, ".git")):
+        roots.append(d)
+        break
+    up = os.path.dirname(d)
+    if up == d:
+        break
+    d = up
+def inside(p):
+    return any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots)
+def find(name):
+    for entry in os.environ.get("PATH", "").split(":"):
+        if not entry.startswith("/"):
+            continue
+        p = os.path.join(entry, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+def why_not(real):
+    if inside(real):
+        return "inside the delegation cwd or its git root"
+    try:
+        fst = os.stat(real)
+        dst = os.stat(os.path.dirname(real))
+    except OSError:
+        return "could not be inspected"
+    if not stat.S_ISREG(fst.st_mode):
+        return "not a regular file"
+    for what, st in (("file", fst), ("directory", dst)):
+        if st.st_uid not in (0, os.getuid()):
+            return what + " owned by another user"
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return what + " is group or world writable"
+    return None
+for name in sys.argv[2:]:
+    p = find(name)
+    if p is None:
+        print(name, "-", "-")
+        continue
+    real = os.path.realpath(p)
+    why = why_not(real)
+    if why or any(c in real for c in "\n\t "):
+        print(name, "-", (why or "path has a blank").replace(" ", "_"))
+    else:
+        print(name, real, "ok")
+' "$1" python3 python3.13 python3.12 python3.11 2>/dev/null)" || return 1
+  while read -r name path line; do
+    [ -n "$name" ] || continue
+    if [ "$path" = - ]; then
+      [ "$line" = - ] || HD_CODEX_SKIPPED="${HD_CODEX_SKIPPED:+$HD_CODEX_SKIPPED; }$name (${line//_/ })"
+      continue
+    fi
+    if [ "$name" = python3 ]; then
+      HD_CODEX_PY3="$path"
+      if "$path" -I -c 'import importlib.util as u, sys
 sys.exit(0 if u.find_spec("tomllib") or u.find_spec("tomli") else 1)
-' >/dev/null 2>&1; then
-    HD_CODEX_PY=(python3)
-    return 0
-  fi
-  for c in python3.13 python3.12 python3.11; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -I -c 'import tomllib' >/dev/null 2>&1; then
-      HD_CODEX_PY=("$c")
+' >/dev/null 2>&1 </dev/null; then
+        HD_CODEX_PY=("$path")
+        return 0
+      fi
+    elif "$path" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
+      HD_CODEX_PY=("$path")
       return 0
     fi
-  done
-  if command -v uv >/dev/null 2>&1; then
-    c=(uv run --quiet --no-project --no-config --offline --no-python-downloads --python '>=3.11' python)
-    if "${c[@]}" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
-      HD_CODEX_PY=("${c[@]}")
-      return 0
-    fi
-  fi
+  done <<EOF
+$vetted
+EOF
   return 1
 }
 
 # hd_codex_check <label> <cwd>: the entry point for the codex pre-check.
 # Runs hd_codex_precheck with the interpreter hd_codex_python picked: in a
-# subshell, `python3` is a function that runs that command, so the embedded
-# python block stays one literal. Same output and guarantees; returns 0.
+# subshell, `python3` is a function that runs that absolute path, so the
+# embedded python block stays one literal. With no candidate that has a TOML
+# parser, the vetted python3 runs it (it prints the "needs python >= 3.11"
+# warning); with no vetted python3 at all, one warning and no check. Never
+# blocks; returns 0.
 hd_codex_check() {
-  hd_codex_python
-  if [ "${#HD_CODEX_PY[@]}" -eq 0 ] || [ "${HD_CODEX_PY[*]}" = python3 ]; then
-    hd_codex_precheck "$1" "$2"
+  local py
+  if hd_codex_python "$2"; then
+    py="${HD_CODEX_PY[0]}"
+  else
+    py="$HD_CODEX_PY3"
+  fi
+  if [ -n "${HD_CODEX_SKIPPED:-}" ]; then
+    echo "$1: WARNING codex pre-check: skipped untrusted interpreter(s): $HD_CODEX_SKIPPED" >&2
+  fi
+  if [ -z "$py" ]; then
+    echo "$1: WARNING codex: no trusted python3 for the codex pre-check (outside the delegation cwd, owned by root or you, not group/world writable); the trust, network and approval settings were not checked" >&2
     return 0
   fi
   (
-    python3() { "${HD_CODEX_PY[@]}" "$@"; }
+    HD_CODEX_PY_ABS="$py"
+    python3() { "$HD_CODEX_PY_ABS" "$@"; }
     hd_codex_precheck "$1" "$2"
   )
   return 0

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate agy-dialog.py regressions for issue #2070 (residual items of
@@ -9,6 +10,8 @@ import { dirname, join, resolve } from 'node:path';
 // `python3 -I agy-dialog.py` with PATH limited to python3's directory and
 // /usr/bin:/bin, HOME set to a missing directory inside a mktemp root and the
 // process cwd set to that root. hc, agy and the real ~/.gemini are never used.
+// Every answer needs the pinned agy running in the terminal (#2087 identity):
+// a compiled fake agy (tests/helpers/fake-agy.ts) in its own temp directory.
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
@@ -19,8 +22,16 @@ const BASE_PATH = `${PYTHON3 ? `${dirname(PYTHON3)}:` : ''}/usr/bin:/bin`;
 
 let root = '';
 let cwdDir = '';
+let agyRoot = '';
+let pinnedAgy = '';
 
 beforeAll(() => {
+  agyRoot = realpathSync(mkdtempSync(join(tmpdir(), 'hd-2070-agy-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(agyRoot),
+    join(agyRoot, 'bin'),
+    join(agyRoot, 'calls.log')
+  );
   root = realpathSync(mkdtempSync(join(tmpdir(), 'hd-2070-')));
   cwdDir = join(root, 'work');
   mkdirSync(join(cwdDir, 'src'), { recursive: true });
@@ -29,21 +40,33 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (root) {
-    rmSync(root, { recursive: true, force: true });
+  for (const d of [root, agyRoot]) {
+    if (d) {
+      rmSync(d, { recursive: true, force: true });
+    }
   }
 });
 
 /** Run agy-dialog.py on a screen; `cwd` null passes no --cwd at all. */
 function dialog(screen: string, opts: { persist?: boolean; cwd?: string | null } = {}): string {
   const cwd = opts.cwd === undefined ? cwdDir : opts.cwd;
-  const args = [...(opts.persist ? ['--persist'] : []), ...(cwd === null ? [] : ['--cwd', cwd])];
-  const p = Bun.spawnSync([PY, '-I', DIALOG, ...args], {
-    cwd: root,
-    stdin: Buffer.from(screen),
-    env: { PATH: BASE_PATH, PYTHONDONTWRITEBYTECODE: '1', HOME: join(root, 'no-home') },
-  });
-  return p.stdout.toString().trim();
+  const agy = startFakeAgy(pinnedAgy);
+  const identity = ['--agy-bin', pinnedAgy, '--agy-pid', String(agy.pid), '--agy-argv0', 'agy'];
+  const args = [
+    ...(opts.persist ? ['--persist'] : []),
+    ...(cwd === null ? [] : ['--cwd', cwd]),
+    ...identity,
+  ];
+  try {
+    const p = Bun.spawnSync([PY, '-I', DIALOG, ...args], {
+      cwd: root,
+      stdin: Buffer.from(screen),
+      env: { PATH: BASE_PATH, PYTHONDONTWRITEBYTECODE: '1', HOME: join(root, 'no-home') },
+    });
+    return p.stdout.toString().trim();
+  } finally {
+    agy.stop();
+  }
 }
 
 const PERSIST3 = (tool: string) =>

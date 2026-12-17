@@ -25,7 +25,7 @@
 #   trusted=... sandbox_mode=... network_access=... approval_policy=...
 #   approvals_reviewer=..." plus WARNING lines on stderr. Printed last, also
 #   when inactive (not when disabled or python3 is missing); python older
-#   than 3.11 falls back as hd_codex_python says. Never writes a
+#   than 3.11 falls back as hd_codex_python says (never uv; only vetted interpreters outside the cwd). Never writes a
 #   config and does not change the exit code. Reads CODEX_HOME (default ~/.codex).
 #
 # Exit codes: 0 active, 1 inactive (not inside herdr, hc or python3 missing,
