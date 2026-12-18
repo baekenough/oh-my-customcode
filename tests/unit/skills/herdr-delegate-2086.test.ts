@@ -575,6 +575,48 @@ describe('#2096 item 3: codex pre-check TOML parser fallback', () => {
     }
   );
 
+  const caseInsensitive = (() => {
+    const d = mkdtempSync(join(tmpdir(), 'hd-case-'));
+    try {
+      return existsSync(d.replace(/hd-case-/, 'HD-CASE-'));
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  })();
+
+  test.skipIf(!oldSys || !newPy || !caseInsensitive)(
+    'security: a cwd given in another letter case does not hide a candidate inside it',
+    () => {
+      const lab = newLab();
+      const marker = join(lab.dir, 'ran.txt');
+      wrapper(join(lab.work, 'bin'), marker);
+      const casedCwd = join(lab.dir, 'WORK');
+      const r = run(lab, 'hc-detect.sh', ['--codex', '--cwd', casedCwd], {
+        PATH: `${lab.work}/bin:/usr/bin:/bin`,
+      });
+      expect(existsSync(marker)).toBe(false);
+      expect(r.stderr).toMatch(/python3\.12 \(inside the delegation cwd/);
+    }
+  );
+
+  test.skipIf(!oldSys || !newPy)(
+    'security: an outside symlink into the cwd, or a cwd given through an alias, is refused too',
+    () => {
+      const lab = newLab();
+      const marker = join(lab.dir, 'ran.txt');
+      wrapper(join(lab.work, 'bin'), marker);
+      symlinkSync(join(lab.work, 'bin'), join(lab.dir, 'outside-link'));
+      symlinkSync(lab.work, join(lab.dir, 'work-alias'));
+      for (const [cwd, path] of [
+        [lab.work, `${join(lab.dir, 'outside-link')}:/usr/bin:/bin`],
+        [join(lab.dir, 'work-alias'), `${lab.work}/bin:/usr/bin:/bin`],
+      ] as const) {
+        run(lab, 'hc-detect.sh', ['--codex', '--cwd', cwd], { PATH: path });
+        expect({ cwd, ran: existsSync(marker) }).toEqual({ cwd, ran: false });
+      }
+    }
+  );
+
   test.skipIf(!oldSys || !newPy)(
     'a candidate in a group-writable directory is skipped; the same file in a 0755 one is used',
     () => {

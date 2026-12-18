@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.40",
-  "generatedAt": "2026-12-17T07:23:51.437Z",
+  "generatedAt": "2026-12-18T00:58:22.909Z",
   "templateVersion": "2.0.40",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -895,8 +895,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-lib.sh": {
-      "templateHash": "b37dd9b694dc1161ff8a257e1fe5bc53a77259248173c7ea0cc072f0e888aabd",
-      "size": 38679,
+      "templateHash": "68f90d92dd7e7ede1d52009e237dd39c2282e1eac6bb00bea619660c642fadfc",
+      "size": 39528,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-report.sh": {

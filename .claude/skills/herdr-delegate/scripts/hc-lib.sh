@@ -597,7 +597,9 @@ hd_collect_rules() {
 #   2. python3.13, python3.12, python3.11 on PATH.
 # Each name is the first match in the ABSOLUTE PATH entries (relative or empty
 # entries are ignored), resolved to its real path, and used only when that
-# real path is outside <cwd> and its git root, is a regular file, and the
+# real path is outside <cwd> and its git root (compared by device and inode
+# along every parent of both the PATH-given path and the real path, never by
+# string), is a regular file, and the
 # file and its directory are owned by root or this user and are not group or
 # world writable (the rule of agy-dialog.py trusted_executable_reason); an
 # untrusted name is skipped, never searched further. Returns 1 (HD_CODEX_PY
@@ -622,8 +624,29 @@ while True:
     if up == d:
         break
     d = up
-def inside(p):
-    return any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots)
+def file_id(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+def chain_ids(path):
+    ids, d = [], path
+    while True:
+        ident = file_id(d)
+        if ident is not None:
+            ids.append(ident)
+        up = os.path.dirname(d)
+        if up == d:
+            return ids
+        d = up
+# Containment by (st_dev, st_ino), not by string (agy-dialog.py
+# containment_reason): a different letter case on a case-insensitive file
+# system or a symlinked component cannot hide that a candidate lives in the
+# cwd or its git root. Both the PATH-given path and its real path are walked.
+FORBIDDEN = {file_id(r) for r in roots} - {None}
+def inside(given, real):
+    return any(FORBIDDEN.intersection(chain_ids(x)) for x in (given, real))
 def find(name):
     for entry in os.environ.get("PATH", "").split(":"):
         if not entry.startswith("/"):
@@ -632,8 +655,8 @@ def find(name):
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
-def why_not(real):
-    if inside(real):
+def why_not(given, real):
+    if inside(given, real):
         return "inside the delegation cwd or its git root"
     try:
         fst = os.stat(real)
@@ -654,7 +677,7 @@ for name in sys.argv[2:]:
         print(name, "-", "-")
         continue
     real = os.path.realpath(p)
-    why = why_not(real)
+    why = why_not(p, real)
     if why or any(c in real for c in "\n\t "):
         print(name, "-", (why or "path has a blank").replace(" ", "_"))
     else:
