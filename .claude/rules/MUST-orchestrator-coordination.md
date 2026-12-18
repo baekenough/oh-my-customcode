@@ -101,6 +101,7 @@ The main conversation is the **sole orchestrator**. It uses routing skills to de
 ## Common Violations
 
 파일 쓰기·git 명령·번들 작업은 전문 에이전트에 위임합니다 — "1줄이라서" 예외는 없습니다.
+herdr 자식의 샌드박스 제약으로 남은 호스트 단계(이미지 빌드·컨테이너 기동·서버 기동·테스트·스캔)와 그 실행 스크립트도 서브에이전트에 위임하고, 오케스트레이터는 결과만 읽어 검증합니다(#2089).
 <!-- DETAIL: Common Violations extended code examples
 ```
 ❌ WRONG: Orchestrator writes files directly

@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.40",
-  "generatedAt": "2026-12-18T00:58:22.909Z",
-  "templateVersion": "2.0.40",
+  "generatorVersion": "2.0.41",
+  "generatedAt": "2026-12-18T06:43:18.872Z",
+  "templateVersion": "2.0.41",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "cb72cc65ccd37428033c93ec89bb206f975afbc0e245da1cae08ea1bc3e6a51c",
@@ -545,8 +545,8 @@
       "component": "rules"
     },
     ".claude/rules/MUST-orchestrator-coordination.md": {
-      "templateHash": "a92af01961237cbe919b48f2ec9e0a3758e6bb102569b82c6e4b799027eba8d3",
-      "size": 123637,
+      "templateHash": "85fe263c77bd8507b81ff25cd4e47b9c575f8ce24349a4b3a2162766d95a7095",
+      "size": 123908,
       "component": "rules"
     },
     ".claude/rules/MUST-parallel-execution.md": {
@@ -840,8 +840,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/SKILL.md": {
-      "templateHash": "bed8fc9ae07fa8559bd3eb6cb47a7418c002767eab14552ea857622248b354a8",
-      "size": 42833,
+      "templateHash": "ecb1ed7f32d8cd71385696fb240adaba8f8ce1ab99098a9791b20f40eee3283e",
+      "size": 44027,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/README.md": {
@@ -860,8 +860,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/prompt-template.md": {
-      "templateHash": "b12b8c644ab4cb0c8ff0f1202a9b2076dd4e5ab9f9fb90ebff28d9f576aebd84",
-      "size": 6441,
+      "templateHash": "124aaffbf1b482a5de7ca015d6952fe7be2ca6c50662028e2e5f74907d0a30b4",
+      "size": 7079,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/agy-allow.sh": {
@@ -1550,8 +1550,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "54a5cc646ecc2f8bdd9ee0e2f39d6c465be18e4310ce7cbbee90ae91130fc617",
-      "size": 1237806,
+      "templateHash": "1899a5cdf1ffbd0ea14c478fb0034feedd62560ba2dd2bdacb71c67c1e6d6b55",
+      "size": 1269179,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {

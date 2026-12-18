@@ -4753,6 +4753,170 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 **Action items**: (348) 에이전트 정의와 `CLAUDE.md`를 바꿀 근거는 확인되지 않았습니다. (348) 관리형 환경의 경고·인증·프로세스 종료 재현은 하지 않았습니다. (348)
 
+## v2.1.349 (2026-12-16)
+
+> Issue: #2100 — Claude Code v2.1.349
+> (349) GitHub Release 게시 시각은 `2026-12-16T18:15:07Z`이고, 이 절은 Release 본문의 변경 내역 87건과 독립 Codex 영향 조사를 기준으로 합니다. (349) 이 절의 판단은 릴리스 노트와 `release/v2.0.41` 브랜치 저장소의 정적 대조에 근거하며, 호스트 재현은 포함하지 않습니다. (349)
+
+### 훅 입력과 배경으로 옮겨간 명령 (R021·R020)
+
+- CHANGELOG 원문: "Changed `PostToolUse` hooks to get little or no output from a command with `sleep` that moves to the background; `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` avoids this but turns off all background tasks"
+  (349) `sleep`이 든 명령이 배경으로 옮겨가면 `PostToolUse` 훅은 출력을 거의 또는 전혀 받지 못합니다. (349) `.claude/hooks/scripts/audit-log.sh`(53–66행)는 `tool_response.is_error`·`tool_response.interrupted`·`tool_output.is_error`가 모두 없으면 결과를 `success`로 기록하므로, 이 경우의 성공 기록은 작업 종료를 뜻하지 않습니다. (349) 훅은 바꾸지 않았고 배경 작업 전체를 끄는 설정도 권하지 않으며, 완료 판정은 R020에 따라 실제 산출물로 합니다. (349)
+- CHANGELOG 원문: "Changed commands with a long `sleep` to run instead of being blocked, now on every provider; they move to the background at their timeout, or when you send a message"
+  (349) 긴 `sleep` 명령이 모든 공급자에서 차단되지 않고 실행되며 시간 초과나 새 메시지 때 배경으로 옮겨갑니다. (349) herdr 사용 규칙인 `.claude/skills/herdr-delegate/SKILL.md` 32행 "ONE `hc wait` per tool call: no loops, `sleep` or polling inside your own tool call"은 그대로 유지합니다. (349)
+- CHANGELOG 원문: "Fixed `-p` and SDK sessions losing a tool call when a `PreToolUse` hook deferred several in one response; the first stays deferred, and Claude is told to retry the others"
+  (349) 한 응답에서 여러 호출을 보류한 `PreToolUse` 훅 때문에 `-p`·SDK 세션이 호출을 잃던 문제가 수정되었습니다. (349) `.claude/hooks/scripts/`에서 `defer`는 주석 2건(`cost-cap-advisor.sh` 271행, `stuck-detector.sh` 68행)뿐이고 권한 결정으로 반환하는 훅은 없으므로 이 저장소에는 해당하지 않습니다. (349)
+- CHANGELOG 원문: "Fixed a skill with `context: fork` sometimes returning "Skill execution completed" or "Command completed" instead of its last text in `-p`, SDK, VS Code, desktop app and cloud sessions"
+  (349) `-p`·SDK·VS Code·데스크톱 앱·클라우드 세션에서 `context: fork` 스킬이 간혹 마지막 텍스트 대신 일반 완료 문구를 돌려주던 문제가 수정되었습니다. (349) 이 저장소에서 frontmatter에 `context: fork`를 둔 스킬은 10개입니다(`dag-orchestration`, `de-lead-routing`, `deep-plan`, `dev-lead-routing`, `professor-triage`, `qa-lead-routing`, `roundtable-debate`, `secretary-routing`, `task-decomposition`, `worker-reviewer-pipeline`). (349) 구버전의 위 다섯 환경에서 이 스킬들이 내용 없이 완료만 보고하면 결과 누락으로 보고 다시 확인합니다. (349)
+
+### 서브에이전트와 배경 에이전트 (R009·R010·R020)
+
+- CHANGELOG 원문: "Changed the default limit on subagents running at once in a session from 20 to 64, or 32 with 4 GB of memory or less; set `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` to choose another"
+  (349) 세션의 동시 서브에이전트 기본 상한이 20에서 64(메모리 4GB 이하는 32)로 바뀌었고 `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`로 바꿀 수 있습니다. (349) 플랫폼 상한과 별개로 R009의 "최대 5 동시(기본 4, hard cap 5)"(`.claude/rules/MUST-parallel-execution.md` 227행)는 바꾸지 않습니다. (349)
+- CHANGELOG 원문: "Fixed Ctrl+C at an idle prompt stopping background agents for good: Claude can now resume them when you ask, also after `claude --resume`"
+  (349) 유휴 프롬프트의 Ctrl+C가 배경 에이전트를 영구 정지시키던 문제가 수정되어 요청하면 `claude --resume` 뒤에도 재개할 수 있습니다. (349) CC 내부 배경 에이전트의 재개이며 herdr 자식 터미널의 수명과는 무관합니다. (349)
+- CHANGELOG 원문: "Fixed subagents losing a very large starting prompt to auto-compaction, and a `/login` to another account resetting a 400K auto-compact window to 1M"
+  (349) 아주 큰 시작 프롬프트를 자동 압축으로 잃던 서브에이전트 문제와 다른 계정 `/login` 시 400K 자동 압축 창이 1M으로 초기화되던 문제가 수정되었습니다. (349) 위임서 크기 기준은 바꾸지 않습니다. (349)
+- CHANGELOG 원문: "Fixed subagents being unable to stop the background agents they started"
+  (349) 서브에이전트가 자신이 시작한 배경 에이전트를 멈추지 못하던 문제가 수정되었습니다. (349) R010은 서브에이전트의 서브에이전트 생성을 정책으로 금지하므로 이 수정이 그 금지를 바꾸지 않습니다. (349)
+- CHANGELOG 원문: "Improved auto mode, when connected to Anthropic directly, to also ask you about a command it blocked in a subagent, once the subagent has finished"
+  (349) Anthropic 직접 연결의 auto mode는 서브에이전트 안에서 차단한 명령을 서브에이전트 종료 뒤 사용자에게 물을 수 있습니다. (349) 같은 서브에이전트가 안전 분류기에 2회 걸리면 중단하고 범위를 재설계하는 R010 「Subagent Scope-Creep STOP Protocol」은 그대로입니다. (349)
+- CHANGELOG 원문: "Improved cloud, `-p` and Agent SDK sessions: when a background command reaches its two-hour limit, Claude can now keep waiting for a long job, or resume it"
+  (349) 클라우드·`-p`·Agent SDK 세션에서 배경 명령이 2시간 한도에 닿아도 계속 기다리거나 재개할 수 있습니다. (349) 재개 전에는 기존 작업의 실제 상태를 먼저 확인합니다. (349)
+- CHANGELOG 원문: "Fixed a resumed session sometimes running a command or edit again after Claude Code was killed or crashed in the middle of a reply: Claude is now told that it may have run already"
+  (349) 응답 도중 종료·충돌 후 재개한 세션이 명령·편집을 다시 실행하던 문제가 수정되어 이미 실행됐을 수 있다는 안내를 받습니다. (349) 이 안내가 오면 R020 「Failure/Interrupt Report ≠ Actual Failure」에 따라 파일·프로세스 상태를 먼저 확인한 뒤 재실행 여부를 정합니다. (349)
+
+### 권한과 샌드박스 (R001·R002)
+
+- CHANGELOG 원문: "Fixed Bash commands over 10,000 characters being blocked or asked about because a quoted heredoc, such as a commit message, mentions a command in your `deny` or `ask` rules (regression in 2.1.347)"
+  (349) 1만 자를 넘는 Bash 명령의 인용 heredoc(커밋 메시지 등)이 `deny`·`ask` 규칙의 명령을 언급해 차단·질문되던 2.1.347 회귀가 수정되었습니다. (349) 저장소 자체 `rule-deletion-guard`의 분석 불가 구문 차단(R005)은 별개 검사이므로 그대로입니다. (349)
+- CHANGELOG 원문: "Fixed auto mode and plan mode asking about ordinary shell commands when `permissions.blockReadsOutsideWorkingDirectories` is on. Auto mode's classifier now decides; `Read` still refuses outside files"
+  (349) `permissions.blockReadsOutsideWorkingDirectories`가 켜져 있을 때 auto mode와 plan mode가 일반 셸 명령에 질문하던 문제가 수정되었습니다. (349) auto mode에서는 분류기가 판단하며, `Read`는 계속 외부 파일을 거부합니다. (349) `.claude/settings.json`에는 이 키가 없습니다. (349)
+- CHANGELOG 원문: "Fixed sandboxed Monitor tool commands always asking for permission when `sandbox.autoAllowBashIfSandboxed` is on. They now follow Bash's permission rules, and can still ask in a few cases"
+  (349) 샌드박스 자동 허용 시 Monitor 명령은 Bash 권한 규칙을 따르며 일부 경우 여전히 질문합니다. (349) R002의 Tier 분류는 저장소 정책이므로 바꾸지 않습니다. (349)
+- CHANGELOG 원문: "Changed the sandbox's network prompt: a command to a site you haven't allowed now fails at once; a card asks after the turn. `Ctrl+X O` allows it this session, `Ctrl+X Y` always, and Claude retries"
+  (349) 허용하지 않은 사이트로 가는 샌드박스 명령은 즉시 실패하고 턴 뒤에 승인 카드가 뜹니다. (349) 무인 실행에서는 응답할 사람이 없을 수 있으므로 실패를 다른 경로로 재시도하지 않고 보고합니다(R010 Self-Check 1). (349)
+- CHANGELOG 원문: "Changed sandboxed sessions on macOS and Linux to run shell startup files in an empty folder: project-only aliases and functions don't load, nor variables in Claude Desktop (set `env` in settings)"
+  (349) macOS·Linux 샌드박스 세션은 셸 시작 파일을 빈 폴더에서 실행하므로 프로젝트 전용 별칭·함수가 로드되지 않습니다. (349) R005는 셸 함수 등으로 명령의 실제 구현이 달라질 수 있어 `type <tool>`로 확인하라고 하며(이 저장소 Bash의 `grep`은 셸 함수), 샌드박스 안에서는 그 확인 결과가 달라질 수 있으므로 측정 환경을 함께 적습니다. (349)
+- CHANGELOG 원문: "Changed sandboxed sessions to ask before a Bash command that sets a variable runs outside the sandbox, or refuse it in `claude -p`, if your shell reads a startup file like `.zshenv` for every command"
+  (349) 명령마다 `.zshenv` 같은 시작 파일을 읽는 셸에서는 변수를 설정하는 Bash 명령을 샌드박스 밖에서 실행하기 전에 묻고 `claude -p`에서는 거부합니다. (349) 아래 352의 세션 초기 변수 설정 회귀 수정에는 이 조건의 철회가 명시되지 않았습니다. (352)
+- CHANGELOG 원문: "Changed Claude's `git status`, `diff` and `log` to ask first, except in auto mode, where you trust only a folder inside the repository; trust its top folder, or use `--add-dir ~` if it's your home"
+  (349) 저장소 안의 하위 폴더만 신뢰하면 auto mode 밖에서는 `git status`·`diff`·`log`도 먼저 묻습니다. (349) 프로젝트 allow 규칙만으로 무인 git 조회의 성공을 단정하지 않습니다. (349)
+- CHANGELOG 원문: "Fixed skills and agents not loading from trusted folders listed in `permissions.additionalDirectories` in `.claude/settings.local.json`"
+  (349) `.claude/settings.local.json`의 `permissions.additionalDirectories`에 적은 신뢰 폴더에서 스킬·에이전트가 로드되지 않던 문제가 수정되었습니다. (349) 이 저장소의 `.claude/settings.json`에는 `additionalDirectories`가 없습니다. (349)
+
+### `/goal`, OpenTelemetry, 플러그인, 설정 경로
+
+- CHANGELOG 원문: "Fixed `--fork-session` copies working on the original session's `/goal` while the original is still open; the goal now stays with the original, and you can set one in the copy"
+  (349) 원본이 열려 있는 동안 `--fork-session` 사본이 원본의 `/goal`을 이어받던 문제가 수정되어 목표는 원본에 남고 사본에는 따로 설정할 수 있습니다. (349) `/fsd`의 네이티브 `/goal` 표현(`.claude/skills/fsd/SKILL.md` 16행 `/goal "모든 이슈가 처리될 때까지"`)을 분기 세션에서 이어받는다고 가정하지 않습니다. (349)
+- CHANGELOG 원문: "Fixed OpenTelemetry `api_request` events missing for stopped and retried replies, billed auto mode checks, background requests and startup checks; `request_status` marks a reply that ended early"
+  (349) 중단·재시도 응답, 과금되는 auto mode 검사, 배경·시작 요청의 `api_request` 이벤트가 추가되고 `request_status`가 조기 종료 응답을 표시합니다. (349) `.claude/skills/monitoring-setup/SKILL.md` 180행의 `claude_code.api_request` 행은 이 수정 전후로 이벤트 수가 달라질 수 있습니다. (349)
+- CHANGELOG 원문: "Fixed `cost_usd` on an OpenTelemetry `api_request` event including earlier tries; each try now has its own event, so add up every event for a total"
+  (349) `api_request`의 `cost_usd`가 시도별 이벤트로 나뉘었으므로 총액은 모든 이벤트를 더해 구합니다. (349) 상태줄은 상태줄 입력의 `.cost.total_cost_usd`를 읽으므로(`.claude/statusline.sh` 97행) OTel 이벤트의 이 변경과 무관합니다. (349)
+- CHANGELOG 원문: "Fixed OpenTelemetry metrics leaving out background requests and replies cut off at a Claude apps gateway, and `llm_request` spans leaving out the tokens of retried, failed and stopped replies"
+  (349) 배경 요청과 Claude apps gateway에서 끊긴 응답이 OpenTelemetry 지표에서 빠지던 문제와, 재시도·실패·중단 응답의 토큰이 `llm_request` span에서 빠지던 문제가 수정되었습니다. (349) 이 수정 전후의 OTel 집계값은 같은 기준으로 비교하지 않습니다. (349)
+- CHANGELOG 원문: "Changed interactive sessions to stop loading uninstalled plugins from a project's `enabledPlugins` when its `extraKnownMarketplaces` are set up. Install them, or run `/reload-plugins`"
+  (349) 프로젝트에 `extraKnownMarketplaces`가 있으면 대화형 세션은 프로젝트 `enabledPlugins`의 미설치 플러그인을 로드하지 않습니다. (349) 메모로만 남깁니다. `.claude/skills/profile/SKILL.md` 84행 "IMPORTANT: Restart this Claude Code session for plugin changes to take effect."의 재시작 안내는 설치되지 않은 플러그인을 재시작만으로 활성화하지 못할 수 있으며, 스킬 문구는 바꾸지 않았습니다. (349)
+- CHANGELOG 원문: "Changed startup to stop downloading a plugin from your own `enabledPlugins` when only the project declares its marketplace or the project sets custom environment variables; run `claude plugin install`"
+  (349) 마켓플레이스를 프로젝트만 선언했거나 프로젝트가 사용자 지정 환경 변수를 설정하면 사용자 `enabledPlugins`의 플러그인도 시작 시 내려받지 않으며 `claude plugin install`이 필요합니다. (349) `profile` 스킬은 `~/.claude/settings.json`의 `enabledPlugins`를 편집하므로(73–74행) 이 조건에서는 설치 여부를 따로 확인합니다(메모만, 스킬 변경 없음). (349)
+- CHANGELOG 원문: "[VSCode] Added a one-time notice when `~/.claude/CLAUDE.md` no longer loads because `CLAUDE_CONFIG_DIR` is set"
+  (349) VS Code는 `CLAUDE_CONFIG_DIR` 때문에 `~/.claude/CLAUDE.md`가 로드되지 않을 때 한 번 알립니다. (349) 이 알림은 VS Code에 한정된 안내입니다. (349) `CLAUDE_CONFIG_DIR`을 설정한 환경에서는 사용자 설정 파일의 실제 경로를 따로 확인하며, 그 폴더에 파일이 있는지는 단정하지 않습니다. (349) 관련 판단은 아래 352 절에 함께 적었습니다. (349)
+- CHANGELOG 원문: "Linux: Fixed `pgrep -f X` loops never ending, and `kill $(pgrep -f X)` ending Claude Code, in `claude -p "Run X"`, on systems whose `pgrep` has `--ignore-ancestors`"
+  (349) `pgrep`에 `--ignore-ancestors`가 있는 Linux의 `claude -p`에서 `pgrep -f` 루프가 끝나지 않거나 `kill $(pgrep -f X)`가 Claude Code를 끝내던 문제가 수정되었습니다. (349) 348의 `pgrep -f` 자기 매칭 수정과 별개이며, 잔여 프로세스를 `pgrep -f <패턴> | wc -l`로 세는 절차(R011 Session-End Self-Check)는 그대로입니다. (349)
+
+### 기타 항목
+
+- (349) 변경 내역 87건 중 이 절이 인용한 것은 위 27건입니다. (349) 나머지 60건에는 MCP 서버 이벤트 구독, 샌드박스에서 큰따옴표 별칭의 `$PWD` 처리, `claude plugin test`·`claude plugin validate` 검사, 훅이 보류한 호출의 `claude -p --resume` 처리, 샌드박스 `allowRead`·`allowWrite` 경로 끝 공백 처리와 화면·입력, IDE·VS Code, 공급자별 모델, 클라우드·웹, Remote Control, Design, 자체 호스팅 러너, Windows 항목 등이 포함됩니다. (349) 이 절은 이 항목들에서 저장소 구현을 바꿀 근거를 확인하지 않았습니다. (349)
+
+**Action items**: (349) 349 대응으로 추가 변경한 에이전트 정의, 규칙, 훅, `CLAUDE.md`는 없습니다. (349) 같은 저장소 릴리스(`release/v2.0.41`)의 R010 「Common Violations」 호스트 단계 위임 문장(#2089)과 herdr-delegate 스킬 변경(SKILL.md: #2089·#2083·#2102, 프롬프트 템플릿: #2089·#2102)은 이 CC 릴리스와 무관한 별도 작업입니다. (349) 배경 전환 시 `PostToolUse` 입력과 샌드박스 셸 동작에 대한 판단은 릴리스 노트와 정적 대조에 한정되며 호스트 재현은 포함하지 않습니다. (349)
+
+## v2.1.350–v2.1.351 (2026-12-16)
+
+> Issues: #2099 — Claude Code v2.1.350, #2098 — Claude Code v2.1.351
+> (350) 2.1.350의 GitHub Release 게시 시각은 `2026-12-16T19:45:09Z`, (351) 2.1.351은 `2026-12-16T23:15:14Z`입니다. (351)
+
+- CHANGELOG 원문: "Bug fixes and reliability improvements"
+  (350) 2.1.350과 (351) 2.1.351의 변경 내역은 위 한 줄뿐이고 구체적인 변경이 적혀 있지 않습니다. (351) 따라서 이 저장소에 대한 영향은 기록하지 않습니다. (350)(351)
+
+## v2.1.352 (2026-12-17)
+
+> (352) GitHub Release 게시 시각은 `2026-12-17T18:35:15Z`이고, 이 절은 Release 본문의 변경 내역 112건과 독립 Codex 영향 조사를 기준으로 합니다. (352) 이 절의 판단은 릴리스 노트와 `release/v2.0.41` 브랜치 저장소의 정적 대조에 근거하며, 호스트 재현은 포함하지 않습니다. (352)
+
+### 사용자 설정 경로 `CLAUDE_CONFIG_DIR` (R010)
+
+- CHANGELOG 원문: "Added a warning at startup when `CLAUDE_CONFIG_DIR` starts with `~`: it isn't expanded, so each project gets its own config folder"
+  (352) `CLAUDE_CONFIG_DIR`이 `~`로 시작하면 확장되지 않아 프로젝트마다 설정 폴더가 생기므로 시작 시 경고가 추가되었습니다. (352) R010 Self-Check 1은 사용자 설정을 `jq -r '.permissions.defaultMode // "unset"' ~/.claude/settings.json .claude/settings.json .claude/settings.local.json`으로 측정하며(`.claude/rules/MUST-orchestrator-coordination.md` 600행), 이 릴리스 대응으로 그 측정 명령은 변경하지 않았습니다. (352) `CLAUDE_CONFIG_DIR`이 지정되어 있으면 측정할 때 실제 적용되는 사용자 설정 경로를 함께 확인합니다. (352) 선두 `~`는 자동 확장되지 않습니다. (352) 352가 추가한 것은 선두 `~`에 대한 경고뿐입니다. (352)
+
+### `claude -p` 결과와 브라우저 출력 압축 훅
+
+- CHANGELOG 원문: "Fixed `claude -p` results holding only the last part of Claude's answer, or nothing when the reply ends in thinking (anthropics/claude-code#117290, anthropics/claude-code#117229)"
+  (352) `claude -p` 결과에 답의 마지막 부분만 담기거나 thinking으로 끝나면 비던 문제가 수정되었습니다. (352) `.claude/hooks/scripts/playwright-compress.sh`는 출력이 3,000자 미만이면 원본을 그대로 돌려주고(43–48행), 3,000자 이상이면 54행에서 `claude -p --model haiku`로 요약을 시도해 호출이 실패할 때 원본을 돌려줍니다(54–58행). (352) 구버전에서 호출이 성공 종료와 함께 빈 요약을 내면, 보존할 `ref=` 값이 있을 때는 빠진 참조 목록만 붙고(60–75행) 없을 때는 빈 값이 그대로 압축 결과로 전달될 수 있었습니다(77–81행). (352) 훅 변경은 별도 사용자 승인이 필요하므로 이 릴리스 대응으로 훅은 바꾸지 않았습니다. (352)
+
+### 훅 입력과 배경으로 옮겨간 명령 (R021·R020)
+
+- CHANGELOG 원문: "Changed commands over a minute old to move to the background when a subagent has a message, on Bedrock, Vertex and Foundry, or with telemetry off (not in `claude -p` or on self-hosted runners)"
+  (352) Bedrock·Vertex·Foundry 또는 텔레메트리를 끈 환경에서는 서브에이전트에 메시지가 오면 1분 넘은 명령이 배경으로 옮겨가며, `claude -p`와 자체 호스팅 러너는 제외됩니다. (352)
+- CHANGELOG 원문: "Changed `PostToolUse` hooks to see an empty success, with no output, for a command moved this way; `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` avoids this but turns off all background tasks"
+  (352) 이렇게 옮겨간 명령에 대해 `PostToolUse` 훅은 출력 없는 성공을 받습니다. (352) 349의 `sleep` 배경 전환과 같이 `audit-log.sh`의 `success` 기록을 작업 종료로 읽지 않으며 훅은 바꾸지 않았습니다. (352)
+- CHANGELOG 원문: "Fixed built-in tool calls being refused when a `PreToolUse` hook in managed settings returned `updatedInput` with a field the tool doesn't have"
+  (352) 관리형 설정의 `PreToolUse` 훅이 도구에 없는 필드를 `updatedInput`으로 돌려줄 때 내장 도구 호출이 거부되던 문제가 수정되었습니다. (352) `.claude/hooks/`와 `.claude/settings.json`에는 `updatedInput`이 없으므로 이 저장소 훅에는 해당하지 않습니다. (352)
+
+### 권한 규칙과 셸 (R001·R002)
+
+- CHANGELOG 원문: "Added support in settings files for deny and ask rules on one parameter of an MCP tool, such as `mcp__github__create_pull_request(repo:acme*)`"
+  (352) 설정 파일에서 MCP 도구의 매개변수 하나에 deny·ask 규칙을 걸 수 있습니다. (352) 원문은 deny·ask만 말하므로 allow 규칙에도 적용된다고 쓰지 않습니다. (352)
+- CHANGELOG 원문: "Changed auto mode to block a recursive delete that its safety check flags even if an ask rule covers it, where you can allow a blocked command; the rule's prompt opens once you allow a retry"
+  (352) 차단된 명령을 사용자가 허용할 수 있는 환경에서 auto mode는 안전 검사가 표시한 재귀 삭제를 ask 규칙이 있어도 먼저 차단하고, 사용자가 재시도를 허용한 뒤에 ask 규칙의 질문을 엽니다. (352) 승인된 비가역 삭제가 1회 차단되면 다른 경로로 재시도하지 않고 `!` 명령을 제시하는 R001 절차는 그대로입니다. (352)
+- CHANGELOG 원문: "Fixed Claude not seeing why a command was flagged after you answer No to a dangerous `rm`, or to auto mode's prompt after repeated blocks, on Opus 5.5 and later models"
+  (352) Opus 5.5 이상 모델에서, 위험한 `rm` 질문이나 auto mode의 반복 차단 뒤 질문에 No로 답한 다음 Claude가 그 명령이 위험으로 표시된 이유를 보지 못하던 문제가 수정되었습니다. (352) 차단 대응 기준은 바꾸지 않습니다. (352)
+- CHANGELOG 원문: "Fixed Bash commands that set a shell variable, such as `X=1; ls`, briefly asking for permission (or being refused with `-p`) early in a session (regression in 2.1.333)"
+  (352) 세션 초기에 `X=1; ls` 같은 변수 설정 명령이 잠시 승인을 묻거나 `-p`에서 거부되던 2.1.333 회귀가 수정되었습니다. (352) 349의 `.zshenv` 조건 질문은 이 수정과 조건이 다르며, 352 원문에는 그 조건의 철회가 언급되지 않았습니다. (352)
+- CHANGELOG 원문: "Fixed git commands asking every time below a home folder that is a git repository: the prompt now names a command that lets you trust that repository and end the questions (regression in 2.1.349)"
+  (352) 홈 폴더가 git 저장소일 때 그 아래의 git 명령이 매번 묻던 349 회귀가 수정되어 프롬프트가 저장소를 신뢰하는 명령을 알려 줍니다. (352) 신뢰를 자동으로 부여하지 않습니다. (352)
+- CHANGELOG 원문: "Added `sandbox.network.allowLocalPorts` to let sandboxed commands on macOS connect to specific localhost ports"
+  (352) macOS 샌드박스 명령이 특정 localhost 포트에 연결하도록 `sandbox.network.allowLocalPorts`가 추가되었습니다. (352) `.claude/settings.json`에는 `sandbox` 설정이 없으며 포트를 일괄 허용하지 않습니다. (352)
+
+### 서브에이전트, 배경 에이전트, Workflow (R009·R010·R020)
+
+- CHANGELOG 원문: "Fixed background subagents in the desktop app, VS Code, `claude -p` and the SDK not resuming, after their command or Monitor finished, until the main conversation's first turn ended"
+  (352) 데스크톱 앱·VS Code·`claude -p`·SDK에서 명령이나 Monitor가 끝난 배경 서브에이전트가 메인 대화의 첫 턴이 끝날 때까지 재개되지 않던 문제가 수정되었습니다. (352) 완료 알림에 본문이 없으면 한 턴 기다린 뒤 산출물을 실측하는 R009 「Result Aggregation」은 그대로입니다. (352)
+- CHANGELOG 원문: "Fixed a subagent refusing to continue after Claude stopped it, because it was told you had rejected its command"
+  (352) Claude가 멈춘 서브에이전트가 사용자가 명령을 거절했다고 안내받아 계속을 거부하던 문제가 수정되었습니다. (352) 정책상 STOP한 에이전트를 다시 돌릴 근거로 쓰지 않습니다(R010). (352)
+- CHANGELOG 원문: "Fixed programs started by a stopped subagent staying alive, and a subagent's result getting lost after another agent messaged it, on Bedrock, Vertex and Foundry, or with telemetry off"
+  (352) Bedrock·Vertex·Foundry 또는 텔레메트리를 끈 환경에서 멈춘 서브에이전트가 띄운 프로그램이 남거나 다른 에이전트의 메시지 뒤 결과가 사라지던 문제가 수정되었습니다. (352) 잔여 프로세스와 산출물은 계속 직접 확인합니다. (352)
+- CHANGELOG 원문: "Fixed a stopped teammate still running its queued tool calls"
+  (352) 멈춘 팀원이 대기 중인 도구 호출을 계속 실행하던 문제가 수정되었습니다. (352) 현행 환경에서 R018은 비활성이므로 기록만 합니다. (352)
+- CHANGELOG 원문: "Improved auto mode on Bedrock, Vertex, Foundry and gateways: the safety check of a subagent's actions now reads your recent messages"
+  (352) Bedrock·Vertex·Foundry·게이트웨이의 auto mode는 서브에이전트 동작의 안전 검사에 최근 사용자 메시지를 반영합니다. (352) 위임서의 허용·금지 작업 명시(R010 「Pre-Delegation Privileged-Scope Boundary」)는 그대로입니다. (352)
+- CHANGELOG 원문: "Fixed workflow agents starting over from the beginning after a usage limit reset, or when you resumed the workflow; they can now continue from where they stopped"
+  (352) 사용 한도 초기화나 재개 뒤 workflow 에이전트가 처음부터 다시 시작하던 문제가 수정되었습니다. (352) 재개된 단계가 이미 한 작업은 산출물로 확인합니다. (352)
+- CHANGELOG 원문: "Fixed Claude being told that a command or edit was rejected when you pressed Esc after it had started, which could make it do the work twice"
+  (352) 시작된 명령·편집 뒤 Esc를 누르면 거절된 것으로 안내되어 작업이 두 번 실행될 수 있던 문제가 수정되었습니다. (352) 인터럽트 뒤에는 R020에 따라 이미 실행된 결과를 먼저 확인합니다. (352)
+- CHANGELOG 원문: "Fixed headless, SDK and cloud sessions losing their earlier conversation on resume, for example after an empty message or a background job's report"
+  (352) 빈 메시지나 배경 작업 보고 뒤 재개한 헤드리스·SDK·클라우드 세션이 이전 대화를 잃던 문제가 수정되었습니다. (352) 압축 뒤 지침 재주입(`SessionStart` compact)과는 별개입니다. (352)
+
+### `/goal`·`/loop`와 plan mode
+
+- CHANGELOG 원문: "Fixed `/goal` running past a turn limit such as "or stop after 20 turns", or stopping short of it"
+  (352) `/goal`이 "or stop after 20 turns" 같은 턴 한도를 넘기거나 못 미쳐 멈추던 문제가 수정되었습니다. (352) 20턴은 원문의 예시이며 `/fsd`의 `/goal` 표현(`.claude/skills/fsd/SKILL.md` 16행)에는 턴 한도가 없습니다. (352)
+- CHANGELOG 원문: "Fixed wake-ups that Claude schedules for itself often running as a `/loop` that nobody started"
+  (352) Claude가 스스로 예약한 wake-up이 아무도 시작하지 않은 `/loop`로 실행되던 문제가 수정되었습니다. (352) `/fsd`는 `/goal`·`/loop`(ScheduleWakeup)를 선택적 표현으로 두고 인라인 실행도 허용하므로(`.claude/skills/fsd/SKILL.md` 166행) 스킬은 바꾸지 않습니다. (352)
+- CHANGELOG 원문: "Fixed the first turn after `/goal`, a `!` command or an MCP prompt starting without plan mode's instructions"
+  (352) `/goal`, `!` 명령, MCP 프롬프트 다음 첫 턴이 plan mode 지시 없이 시작되던 문제가 수정되었습니다. (352)
+
+### OpenTelemetry와 자동 메모리 (R011)
+
+- CHANGELOG 원문: "Added `OTEL_LOG_TOOL_NAMES` to log MCP, skill and plugin names, without tool inputs, in OpenTelemetry's tool, `skill_activated` and `plugin_loaded` events"
+  (352) `OTEL_LOG_TOOL_NAMES`로 도구·`skill_activated`·`plugin_loaded` 이벤트에 입력 없이 MCP·스킬·플러그인 이름을 남길 수 있습니다. (352) `.claude/skills/monitoring-setup/SKILL.md` 226행의 `OTEL_LOG_TOOL_DETAILS`(348)와는 다른 변수이며 스킬의 기본값은 바꾸지 않았습니다. (352)
+- CHANGELOG 원문: "Fixed Claude still saving memories in a conversation resumed with auto-memory turned off by `CLAUDE_CODE_DISABLE_AUTO_MEMORY` or `--safe-mode`"
+  (352) `CLAUDE_CODE_DISABLE_AUTO_MEMORY`나 `--safe-mode`로 자동 메모리를 끈 대화를 재개하면 메모리가 계속 저장되던 문제가 수정되었습니다. (352) 이 저장소의 에이전트 `memory:` 스코프 설정은 바꾸지 않습니다. (352)
+
+### 기타 항목
+
+- (352) 변경 내역 112건 중 이 절이 인용한 것은 위 24건입니다. (352) 나머지 88건에는 Linux·WSL에서 워크트리를 제거할 때 그 안에 마운트된 디스크·폴더의 파일이 지워지던 문제의 수정, `/mcp`의 승인 대기·거부된 `.mcp.json` 서버 표시, macOS·Linux 샌드박스에서 Node `fetch`·`https`의 `NODE_USE_ENV_PROXY=1` 재시도 안내, 실험적 `CLAUDE_CODE_ENABLE_XAA` 로그인 제거와 화면·입력, IDE·VS Code, 인증·계정, 공급자·게이트웨이 모델, 클라우드·웹, Remote Control, Claude Tag, 자체 호스팅 러너, Windows 항목 등이 포함됩니다. (352) 워크트리 제거 항목은 `.claude/skills/omcustom-auto-improve/SKILL.md` 84행의 `ExitWorktree(remove)` 경로와 접점이 있으나, 수정 대상이 Linux·WSL이고 접점이 곧 필수 변경은 아니므로 스킬 변경 근거로 보지 않습니다. (352) 이 절은 나머지 항목에서도 저장소 구현을 바꿀 근거를 확인하지 않았습니다. (352)
+
+**Action items**: (352) 352 대응으로 추가 변경한 에이전트 정의, 규칙, 훅, 스킬, `CLAUDE.md`는 없습니다. (352) 같은 작업 트리의 R010 「Common Violations」 호스트 단계 위임 문장(#2089)과 herdr-delegate 스킬 변경(SKILL.md: #2089·#2083·#2102, 프롬프트 템플릿: #2089·#2102)은 이 CC 릴리스와 무관한 별도 작업입니다. (352) `CLAUDE_CONFIG_DIR` 설정 환경과 `claude -p` 빈 응답에 대한 판단은 릴리스 노트와 정적 대조에 한정되며 호스트 재현은 포함하지 않습니다. (352)
+
 ## 규칙 본문에서 이전한 버전 서사 (v2.0.26)
 
 이 절은 v2.0.26에서 규칙 본문(세션에 자동 주입되는 파일)에서 빼낸 Claude Code 버전 서사를 규칙별로 보존한 것이며, 규칙에는 현행 규범만 남았습니다. 일부 버전 노트는 규칙 파일 안의 HTML 주석(DETAIL/ARCHIVED)에 그대로 남아 있으므로 이 절에 없는 노트가 있을 수 있습니다. 서사는 기록 시점의 관측이며, 그 안의 줄 번호 앵커(HEAD L...)는 기록 시점 기준(commit-pinned)입니다.
