@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.40",
-  "generatedAt": "2026-12-18T06:29:20.012Z",
-  "templateVersion": "2.0.40",
+  "generatorVersion": "2.0.41",
+  "generatedAt": "2026-12-18T06:43:18.872Z",
+  "templateVersion": "2.0.41",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "cb72cc65ccd37428033c93ec89bb206f975afbc0e245da1cae08ea1bc3e6a51c",
