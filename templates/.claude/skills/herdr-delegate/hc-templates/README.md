@@ -12,6 +12,7 @@
 
 - Template names are role names (`codex-verifier`, `agy-reviewer`), never an executable name: when `hc run`'s first word names a template, hc starts the template and sends the rest of argv as the first message, so a template called `codex` would turn `hc run ... codex --no-daemon` into a message.
 - Frontmatter: `name`, `description`, `command` (the full launch line, including the model). The body is the instructions; `hc run <name> "<task>"` sends body + task as the first message once the agent is ready.
+- The body reports only when the instruction line carries a report command: the standard call is `hc-launch.sh --no-report`, whose line carries none, so the child writes its result file (ending with `HERDR_STATUS=done` or `HERDR_STATUS=stuck`) and stops. A copy installed from an older version (one that always reports with hc-report.sh) is not replaced automatically: copy the new file yourself.
 
 ## Rules for these files
 

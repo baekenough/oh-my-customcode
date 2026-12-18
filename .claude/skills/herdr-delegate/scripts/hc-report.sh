@@ -28,6 +28,10 @@
 # user (it could plant a mapping or set OMCUSTOM_STATE_DIR/HC). Verifying the
 # result files (R020) stays the safeguard.
 #
+# hc send refused because the target is blocked (exit 9, empty stdout, one
+# JSON object with error.kind "blocked" on stderr): exit 1 with a fixed
+# "target blocked, nothing typed" message. Never retried, never --force.
+#
 # Exit codes: 0 sent; 1 refused (no valid mapping) or hc send failed;
 #             2 usage or invalid argument, hc/python3 missing;
 #             8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off).
@@ -111,8 +115,46 @@ hd_valid_terminal "$TARGET" || { echo "hc-report: invalid report target; nothing
 
 hd_resolve_hc || { echo "hc-report: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
 
-if ! "$HC_BIN" send "$TARGET" "[herdr-delegate report] $RESULT - $SUMMARY"; then
-  echo "hc-report: hc send failed; do not resend blindly (it may have arrived)" >&2
+# ONE send, never retried, never forced. hc's stdout and stderr are captured
+# separately (argv list, no shell) so a refusal can be told apart (#2077):
+# only exit 9 with an empty stdout (zero bytes; whitespace is not empty) and a stderr that is one JSON object with
+# .error.kind == "blocked" (hc 0.1.23, measured: nothing was typed) prints the
+# "blocked" diagnostic. Every other failure keeps "it may have arrived". hc's
+# raw stderr is never printed; on success its stdout is passed through.
+python3 -I -c '
+import json, subprocess, sys
+hc, target, payload = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    p = subprocess.run([hc, "send", target, payload], stdin=subprocess.DEVNULL, capture_output=True)
+except OSError:
+    print("hc-report: hc send could not be started; nothing sent. Do not resend: the dispatcher checks the result file.", file=sys.stderr)
+    sys.exit(1)
+if p.returncode == 0:
+    sys.stdout.buffer.write(p.stdout)
+    sys.exit(0)
+blocked = False
+if p.returncode == 9 and p.stdout == b"":
+    try:
+        def pairs(kv):
+            keys = [k for k, _ in kv]
+            if len(keys) != len(set(keys)):
+                raise ValueError("duplicate key")
+            return dict(kv)
+        def no_const(c):
+            raise ValueError("non-standard number " + c)
+        err = json.loads(p.stderr.decode("utf-8", "strict"), object_pairs_hook=pairs, parse_constant=no_const)
+    except Exception:
+        err = None
+    blocked = (isinstance(err, dict) and isinstance(err.get("error"), dict)
+               and err["error"].get("kind") == "blocked")
+if blocked:
+    print("hc-report: the report target is blocked (a dialog or question is open there); hc typed nothing. Do not resend and do not force it: the dispatcher checks the result file when it resumes. Stop here.", file=sys.stderr)
+else:
+    print("hc-report: hc send failed (exit %d); do not resend blindly (it may have arrived). The dispatcher checks the result file." % p.returncode, file=sys.stderr)
+sys.exit(1)
+' "$HC_BIN" "$TARGET" "[herdr-delegate report] $RESULT - $SUMMARY"
+SEND_RC=$?
+if [ "$SEND_RC" -ne 0 ]; then
   exit "$HD_EXIT_REFUSED"
 fi
 exit "$HD_EXIT_OK"

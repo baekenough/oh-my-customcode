@@ -1,7 +1,7 @@
 ---
 title: Monitoring Setup
 type: skill
-updated: 2026-09-27
+updated: 2026-12-17
 sources:
   - .claude/skills/monitoring-setup/SKILL.md
 related:
@@ -31,6 +31,8 @@ Below 2.1.282, the skill configures `.claude/settings.local.json`. **CC 2.1.282+
 - **Used by agents**: orchestrator
 - **Related skills**: [[status]]
 - **See also**: `.claude/settings.local.json` (below 2.1.282), `~/.claude/settings.json` (2.1.282+)
+
+Since Claude Code 2.1.348, cost, token and API request data sent while signed in to Claude names third-party plugins and their skills; `OTEL_LOG_TOOL_DETAILS=0` keeps those names out.
 
 ## Sources
 

@@ -338,7 +338,14 @@ hd_probe() {
   rc=$?
   [ "$rc" -eq 3 ] && return 3
   [ "$rc" -eq 0 ] || return 2
-  printf '%s' "$out" | python3 -I -c '
+  hd_probe_json "$out"
+}
+
+# hd_probe_json <json>: the parser of hd_probe for an `hc get --json` output
+# already read (hc-launch.sh reuses its post-grace hc get). Same output;
+# returns 0 ok, 2 unparsable.
+hd_probe_json() {
+  printf '%s' "$1" | python3 -I -c '
 import json, os, re, sys
 try:
     d = json.load(sys.stdin)
@@ -411,17 +418,37 @@ hd_make_result_parent() {
   return 0
 }
 
-# hd_brief_result_files <brief-abs>: prints, one per line, the absolute paths
-# of the brief's `Result file: `<path>`` lines (prompt-template.md), outside
-# HTML comments and fenced code blocks. Relative paths are not printed.
+# hd_brief_result_files <brief-abs> [strict]: prints, one per line, the
+# absolute paths of the brief's `Result file: `<path>`` lines
+# (prompt-template.md), outside HTML comments and fenced code blocks, in order.
+# Lenient (default, report mode): other declarations are skipped silently.
+# strict (--no-report, #2077/#2079): any line that declares `Result file:`
+# (optionally as a list item) outside comments and fences but is not exactly
+# that form - no backticks, an unclosed backtick, a relative path - refuses the
+# whole brief: a message on stderr and exit 1, so a later valid line never
+# becomes the primary result file. A failure of the extractor itself also
+# returns non-zero in strict mode.
 hd_brief_result_files() {
   # shellcheck disable=SC2016  # backticks are part of the python regex
-  python3 -I -c '
+  if [ "${2:-}" = strict ]; then
+    python3 -I -c '
 import re, sys
+strict = True
+'"$HD_BRIEF_RESULTS_PY" "$1"
+  else
+    python3 -I -c '
+import re, sys
+strict = False
+'"$HD_BRIEF_RESULTS_PY" "$1" 2>/dev/null
+  fi
+}
+# shellcheck disable=SC2016  # backticks are part of the python regex
+HD_BRIEF_RESULTS_PY='
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 fence = None
-for line in text.split("\n"):
+out = []
+for n, line in enumerate(text.split("\n"), 1):
     m = re.match(r" {0,3}(`{3,}|~{3,})", line)
     if fence is None:
         if m:
@@ -429,10 +456,284 @@ for line in text.split("\n"):
             continue
         r = re.match(r"\s*(?:[-*]\s+)?Result file:\s*`(/[^`]+)`", line)
         if r:
-            print(r.group(1))
+            out.append(r.group(1))
+        elif strict and re.match(r"\s*(?:[-*]\s+)?Result file:", line):
+            shown = "".join(c if c.isprintable() else "?" for c in line.strip())[:200]
+            print("malformed Result file declaration (want: Result file: `/absolute/path`): " + shown, file=sys.stderr)
+            sys.exit(1)
     elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
         fence = None
-' "$1" 2>/dev/null
+for p in out:
+    print(p)
+'
+
+# hd_noreport_results_check <label> [--allow-existing] <path>...: the result
+# paths of a --no-report delegation (#2077/#2079), where completion is judged
+# from these files; the one check of hc-launch.sh and hc-dispatch.sh. Returns 1
+# (a message names the path) when a path is not absolute, has a control
+# character, an empty, `.` or `..` component, repeats an earlier path, has a
+# symlink (or a non-directory) among its existing directory components (e.g.
+# macOS /tmp -> /private/tmp: name the physical path, pwd -P), or already
+# exists. --allow-existing relaxes only the last rule, and only for a regular
+# file owned by this user with one link; a link (dangling too), any other
+# file type, a duplicate or a `..` is refused even then. Read-only.
+hd_noreport_results_check() {
+  local label="$1" allow=0
+  shift
+  if [ "${1:-}" = --allow-existing ]; then allow=1; shift; fi
+  [ $# -gt 0 ] || { echo "$label: no result file" >&2; return 1; }
+  python3 -I -c '
+import os, stat, sys
+label, allow = sys.argv[1], sys.argv[2] == "1"
+seen = set()
+for p in sys.argv[3:]:
+    shown = "".join(c if c.isprintable() else "?" for c in p)
+    def bad(why):
+        print(f"{label}: result file {shown}: {why}", file=sys.stderr)
+        sys.exit(1)
+    if not p.startswith("/"):
+        bad("not an absolute path")
+    if any(not c.isprintable() for c in p):
+        bad("has a control or separator character")
+    parts = p[1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        bad("has an empty, . or .. component")
+    if p in seen:
+        bad("is named twice")
+    seen.add(p)
+    cur = ""
+    for part in parts[:-1]:
+        cur += "/" + part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            break
+        except OSError as e:
+            bad(f"its directory {cur} cannot be checked ({e.strerror})")
+        if stat.S_ISLNK(st.st_mode):
+            bad(f"its directory component {cur} is a symlink; name the physical path (pwd -P)")
+        if not stat.S_ISDIR(st.st_mode):
+            bad(f"its directory component {cur} is not a directory")
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        continue
+    except OSError as e:
+        bad(f"cannot be checked ({e.strerror})")
+    if stat.S_ISLNK(st.st_mode):
+        bad("is a symlink (dangling or not); refused even with --allow-existing-result")
+    if not allow:
+        bad(f"already exists: {shown} - an earlier result would read as this one; bump the name suffix of the brief and its result file (for example -02), or pass --allow-existing-result (hc-launch.sh only) if overwriting is intended")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+        bad("exists and is not a regular file of this user with one link; refused even with --allow-existing-result")
+' "$label" "$allow" "$@"
+}
+
+# hd_results_cmd <path>...: prints the read-only collection command
+# `<this skill>/scripts/hc-watch.sh --results-only <path>...`, every word
+# shell-quoted (printf %q, bash 3.2), ready to copy.
+hd_results_cmd() {
+  local out w
+  out="$(printf '%q' "$HERE/hc-watch.sh") --results-only"
+  for w in "$@"; do out="$out $(printf '%q' "$w")"; done
+  printf '%s' "$out"
+}
+
+# hd_collect_first <label> <address|-> <last status|-> <path>...: the first
+# part of the collection rule printed after a launch or dispatch, in both
+# modes (#2077/#2079), BEFORE the caller's wait line: check every pending
+# result file first, and handle a stop or block already observed at once.
+# A report is not guaranteed to arrive (the target can be blocked by a
+# dialog) nor to reach the main conversation; the result files decide.
+hd_collect_first() {
+  local label="$1" addr="$2" st="$3" rf
+  shift 3
+  if [ $# -gt 0 ]; then
+    echo "$label: result files to check:"
+    for rf in "$@"; do echo "$label:   result file: $rf"; done
+    echo "$label: first, before any wait: check every pending result file now (read-only): $(hd_results_cmd "$@")"
+  fi
+  if [ "$addr" != "-" ]; then
+    case "$st" in
+      blocked|error)
+        echo "$label: last observed status of $addr: $st - handle it now: hc read $addr and ask the user (never answer a dialog by typing); do not wait for news hc already gave" ;;
+      done)
+        echo "$label: last observed status of $addr: done - it already stopped: judge the result files now (finished, or stopped early)" ;;
+      idle)
+        # Right after a launch or send, idle is not completion: the task may
+        # not have started yet (hc counts it as working until its turn
+        # advances past the delivery).
+        echo "$label: last observed status of $addr: idle - the task may not have started yet (idle right after delivery is not completion): check the result files now, then start ONE wait if work remains and no wait runs; never resend the task" ;;
+      working)
+        echo "$label: last observed status of $addr: working" ;;
+      *)
+        echo "$label: last observed status of $addr: unknown ($st) - hc get $addr before waiting" ;;
+    esac
+  fi
+}
+
+# hd_collect_rules <label> <address|-> <path>...: the rest of the collection
+# rule, printed after the caller's wait line.
+hd_collect_rules() {
+  local label="$1" addr="$2"
+  shift 2
+  if [ $# -gt 0 ]; then
+    echo "$label: collect: check them again on EVERY return of the wait or watcher (message, timeout, turn end, blocked, error, exit, another child's news, a late report) and on the first turn after a dialog or question closes, before starting a new wait: $(hd_results_cmd "$@")"
+  fi
+  if [ "$addr" != "-" ]; then
+    echo "$label: note: hc get $addr marks that child's news as seen, so a later hc wait --children any may not return for it: handle a stop or a block that hc get shows right away and check the files again."
+  fi
+  echo "$label: read the primary result file first: a last line HERDR_STATUS=stuck means the child stopped (its blocker and the decision needed are there, even when other result files are missing); HERDR_STATUS=done counts only with every result file complete; MISSING, EMPTY or no status line means not done yet. Paths must be physical (pwd -P): a symlinked directory component is UNSAFE. Verify the content yourself (R020); never resend the task or a report."
+}
+
+# hd_codex_python <cwd>: sets the array HD_CODEX_PY to the absolute path of
+# the interpreter that runs the codex pre-check (#2096 item 3), and
+# HD_CODEX_PY3 to the vetted python3 (or empty). Nothing is installed or
+# downloaded, and uv is never used: uv's interpreter discovery can pick a
+# `.venv` or VIRTUAL_ENV inside the delegation cwd, which a sandboxed child can
+# write, and the pre-check runs on the host. Order, first that can
+# `import tomllib` (or, for python3 only, `import tomli`):
+#   1. python3 (tomllib, then tomli);
+#   2. python3.13, python3.12, python3.11 on PATH.
+# Each name is the first match in the ABSOLUTE PATH entries (relative or empty
+# entries are ignored), resolved to its real path, and used only when that
+# real path is outside <cwd> and its git root (compared by device and inode
+# along every parent of both the PATH-given path and the real path, never by
+# string), is a regular file, and the
+# file and its directory are owned by root or this user and are not group or
+# world writable (the rule of agy-dialog.py trusted_executable_reason); an
+# untrusted name is skipped, never searched further. Returns 1 (HD_CODEX_PY
+# empty) when none works. The vetting itself runs in the python3 every
+# script of this skill already uses.
+hd_codex_python() {
+  local c line name path
+  HD_CODEX_PY=()
+  HD_CODEX_PY3=""
+  HD_CODEX_SKIPPED=""
+  local vetted
+  vetted="$(python3 -I -c '
+import os, stat, sys
+cwd = os.path.realpath(sys.argv[1] or os.getcwd())
+roots = [cwd]
+d = cwd
+while True:
+    if os.path.lexists(os.path.join(d, ".git")):
+        roots.append(d)
+        break
+    up = os.path.dirname(d)
+    if up == d:
+        break
+    d = up
+def file_id(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+def chain_ids(path):
+    ids, d = [], path
+    while True:
+        ident = file_id(d)
+        if ident is not None:
+            ids.append(ident)
+        up = os.path.dirname(d)
+        if up == d:
+            return ids
+        d = up
+# Containment by (st_dev, st_ino), not by string (agy-dialog.py
+# containment_reason): a different letter case on a case-insensitive file
+# system or a symlinked component cannot hide that a candidate lives in the
+# cwd or its git root. Both the PATH-given path and its real path are walked.
+FORBIDDEN = {file_id(r) for r in roots} - {None}
+def inside(given, real):
+    return any(FORBIDDEN.intersection(chain_ids(x)) for x in (given, real))
+def find(name):
+    for entry in os.environ.get("PATH", "").split(":"):
+        if not entry.startswith("/"):
+            continue
+        p = os.path.join(entry, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+def why_not(given, real):
+    if inside(given, real):
+        return "inside the delegation cwd or its git root"
+    try:
+        fst = os.stat(real)
+        dst = os.stat(os.path.dirname(real))
+    except OSError:
+        return "could not be inspected"
+    if not stat.S_ISREG(fst.st_mode):
+        return "not a regular file"
+    for what, st in (("file", fst), ("directory", dst)):
+        if st.st_uid not in (0, os.getuid()):
+            return what + " owned by another user"
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return what + " is group or world writable"
+    return None
+for name in sys.argv[2:]:
+    p = find(name)
+    if p is None:
+        print(name, "-", "-")
+        continue
+    real = os.path.realpath(p)
+    why = why_not(p, real)
+    if why or any(c in real for c in "\n\t "):
+        print(name, "-", (why or "path has a blank").replace(" ", "_"))
+    else:
+        print(name, real, "ok")
+' "$1" python3 python3.13 python3.12 python3.11 2>/dev/null)" || return 1
+  while read -r name path line; do
+    [ -n "$name" ] || continue
+    if [ "$path" = - ]; then
+      [ "$line" = - ] || HD_CODEX_SKIPPED="${HD_CODEX_SKIPPED:+$HD_CODEX_SKIPPED; }$name (${line//_/ })"
+      continue
+    fi
+    if [ "$name" = python3 ]; then
+      HD_CODEX_PY3="$path"
+      if "$path" -I -c 'import importlib.util as u, sys
+sys.exit(0 if u.find_spec("tomllib") or u.find_spec("tomli") else 1)
+' >/dev/null 2>&1 </dev/null; then
+        HD_CODEX_PY=("$path")
+        return 0
+      fi
+    elif "$path" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
+      HD_CODEX_PY=("$path")
+      return 0
+    fi
+  done <<EOF
+$vetted
+EOF
+  return 1
+}
+
+# hd_codex_check <label> <cwd>: the entry point for the codex pre-check.
+# Runs hd_codex_precheck with the interpreter hd_codex_python picked: in a
+# subshell, `python3` is a function that runs that absolute path, so the
+# embedded python block stays one literal. With no candidate that has a TOML
+# parser, the vetted python3 runs it (it prints the "needs python >= 3.11"
+# warning); with no vetted python3 at all, one warning and no check. Never
+# blocks; returns 0.
+hd_codex_check() {
+  local py
+  if hd_codex_python "$2"; then
+    py="${HD_CODEX_PY[0]}"
+  else
+    py="$HD_CODEX_PY3"
+  fi
+  if [ -n "${HD_CODEX_SKIPPED:-}" ]; then
+    echo "$1: WARNING codex pre-check: skipped untrusted interpreter(s): $HD_CODEX_SKIPPED" >&2
+  fi
+  if [ -z "$py" ]; then
+    echo "$1: WARNING codex: no trusted python3 for the codex pre-check (outside the delegation cwd, owned by root or you, not group/world writable); the trust, network and approval settings were not checked" >&2
+    return 0
+  fi
+  (
+    HD_CODEX_PY_ABS="$py"
+    python3() { "$HD_CODEX_PY_ABS" "$@"; }
+    hd_codex_precheck "$1" "$2"
+  )
+  return 0
 }
 
 # hd_codex_precheck <label> <cwd>: READ-ONLY, advisory. Warns on stderr when
@@ -465,8 +766,11 @@ for line in text.split("\n"):
 # config is child-writable, so a value could otherwise spoof the summary or a
 # warning); network_access and trust print as on/off and yes/no. All printed
 # text is also sanitized: control, format and line/paragraph separator
-# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs python >= 3.11
-# (tomllib); older python prints one warning and the launch continues. The
+# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs a TOML
+# parser: python >= 3.11 (tomllib) or the tomli module. The interpreter is
+# picked by hd_codex_check (hd_codex_python; nothing is installed or
+# downloaded); when none has a parser, python3 prints one warning and the
+# launch continues. Callers use hd_codex_check, not this function. The
 # embedded python must parse on python 3.9 (macOS /usr/bin/python3): no
 # f-string reuses its own quote character. Never writes a config, never
 # blocks: always returns 0. Prints one summary line on stdout.
@@ -481,6 +785,11 @@ def warn(m):
 try:
     import tomllib
 except Exception:
+    try:
+        import tomli as tomllib
+    except Exception:
+        tomllib = None
+if tomllib is None:
     warn("the codex pre-check needs python >= 3.11 (tomllib); this python3 is %d.%d, so the trust, network and approval settings were not checked" % sys.version_info[:2])
     sys.exit(0)
 home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")

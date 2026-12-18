@@ -4691,6 +4691,68 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 **Action items**: (346) 이슈 #2064의 체크리스트 4항목 처분입니다. (346) "영향도 관점에서 릴리즈 노트 검토"는 이 절로 끝냈습니다. (346) "에이전트 정의 갱신"은 해당 없음입니다(에이전트 frontmatter를 바꿔야 하는 항목이 이 절의 관측 범위에서 확인되지 않았습니다). (346) "현재 버전과의 호환성 테스트"는 이 절에서 하지 않았고 설치된 CLI가 2.1.346인 환경의 릴리즈 검증 단계(전체 `bun test`)가 맡습니다. (346) "CLAUDE.md 갱신"은 해당 없음입니다(CLAUDE.md가 다루는 명령·구조에 닿는 항목이 이 절의 관측 범위에서 확인되지 않았습니다). (346) [가설]로 남긴 항목은 판정 기준을 관측했을 때만 재판정합니다. (346)
 
+## v2.1.347 (2026-12-14)
+
+> Issue: #2074 — Claude Code v2.1.347
+> (347) 이슈 #2074의 게시 시각은 `2026-12-14T19:55:28Z`이고, 이 절은 저장한 이슈 본문의 변경 내역 109건과 사전 분석을 기준으로 합니다. (347)
+> (347) 서브에이전트 Markdown 쓰기는 CC 2.1.351에서 2026-12-17에 직접 측정했고, 나머지 저장소 인용은 사전 분석(`69569ada` 기준)을 따릅니다. (347)
+
+### 서브에이전트의 Markdown 결과 파일 (측정 완료)
+
+- CHANGELOG 원문: "Fixed subagents being unable to write `.md` files whose names start with report, summary, findings or analysis (anthropics/claude-code#44657, anthropics/claude-code#81475)"
+  (347) 이름이 report, summary, findings, analysis로 시작하는 `.md` 파일을 서브에이전트가 쓰지 못하던 문제가 수정되었습니다. (347) 2026-12-17에 CC 2.1.351에서 서브에이전트의 Write 도구로 `report-probe.md`, `summary-probe.md`, `findings-probe.md`, `analysis-probe.md`를 만들었고 네 쓰기가 모두 성공했으며 `ls -la`로 각각 6바이트를 확인했습니다. (347) 따라서 #1858(CC 2.1.296/2.1.310)의 거부는 2.1.347+에서 해소된 것으로 보며, R006 「Artifact Output Convention」과 `contexts/delegation.md`의 텍스트 반환 안내는 구버전 전용 폴백으로 고쳤습니다(#1858 이력 참조는 유지). (347) 오케스트레이터가 파일 산출물을 자체 `ls -la`로 확인하는 절차는 그대로입니다. (347)
+
+### Bash 허용 규칙과 삭제 검사
+
+- CHANGELOG 원문: "Changed (breaking) Bash allow rules such as `Bash(rm *)` and `Bash(sed *)` to no longer cover those commands when `xargs` runs them: they now ask, or are refused in `claude -p`"
+  (347) `xargs`가 실행하는 프로그램에는 그 프로그램의 Bash 허용 규칙이 적용되지 않아 승인을 묻거나 `claude -p`에서 거부됩니다. (347) 이 저장소는 `Bash(rm:*)`과 `Bash(sed:*)` 허용을 두지만 `xargs`로 rm/sed를 실행하는 훅·스킬 스크립트 패턴은 사전 분석에서 0건이었습니다. (347) 허용 규칙의 범위를 넓히지 않습니다. (347)
+- CHANGELOG 원문: "Added a check on macOS, Linux and WSL that refuses to `rm` your home folder, the whole disk or a top-level system folder, even in a script; not on self-hosted runners or with a temporary config folder"
+  (347) 홈, 디스크 전체, 최상위 시스템 폴더에 대한 `rm`을 스크립트 안에서도 거부하는 검사가 추가되었고 자체 호스팅 러너와 임시 설정 폴더 사용 시에는 적용되지 않습니다. (347) R001의 광범위한 삭제 금지와 첫 차단 시 중단 절차를 유지합니다. (347)
+
+### 스킬·명령의 위치 인자와 압축 직후 지시
+
+- CHANGELOG 원문: "Fixed prices such as `$20` in skills and commands being overwritten by arguments; `$N` is now one digit, so use `$ARGUMENTS[10]` for later ones (anthropics/claude-code#87109)"
+  (347) `$N`은 한 자리만 치환하므로 `$20` 같은 가격이 인자로 바뀌지 않으며, 두 자리 이상은 `$ARGUMENTS[10]`처럼 씁니다. (347)
+- CHANGELOG 원문: "Changed a `$N` written after one or two capitals, such as `ID$1`, to stay as written in skills and commands; use `$ARGUMENTS[1]` instead"
+  (347) 대문자 한두 자 바로 뒤의 `$N`은 그대로 남습니다. (347) 스킬 셸 코드가 쓰는 `${1}` 형태가 이 변경 뒤에도 유지되는지는 실행 검증하지 않았습니다 [가설]. (347)
+- CHANGELOG 원문: "Fixed Claude being told to carry on with its last task and ask you nothing after `/compact`, or when a compaction runs just before your new prompt"
+  (347) 압축 직후 질문 없이 이전 작업을 계속하라고 지시하던 문제가 수정되었습니다. (347) 압축 뒤 `CLAUDE.md` 재확인과 `SessionStart(compact)` 재주입은 유지하며 불명확한 요청은 R003에 따라 처리합니다. (347)
+
+### 기타 항목
+
+- (347) 이 절이 인용한 6건 외 변경 내역의 판정은 #2074 사전 분석을 따르며, 코드 변경이 필요한 항목은 위 Markdown 쓰기 문구 정정뿐이었습니다. (347)
+
+**Action items**: (347) 에이전트 정의와 `CLAUDE.md`를 바꿀 근거는 확인되지 않았습니다. (347) 호환성 테스트와 셸 인자 `$N` 재측정은 이 절에서 하지 않았습니다. (347)
+
+## v2.1.348 (2026-12-15)
+
+> Issue: #2088 — Claude Code v2.1.348
+> (348) 이슈 #2088의 게시 시각은 `2026-12-15T20:07:02Z`이고, 이 절은 저장한 이슈 본문의 변경 내역 104건을 기준으로 합니다. (348)
+
+### 훅 입력과 관측
+
+- CHANGELOG 원문: "Added `attachments` to the input of `UserPromptSubmit` hooks: the images and documents sent with the prompt, with a file path for each image"
+  (348) `UserPromptSubmit` 훅 입력에 프롬프트와 함께 보낸 이미지·문서가 `attachments`로 추가되며 이미지마다 파일 경로가 제공됩니다. (348) R006의 훅 입력 참조표에는 `user_input`만 있었으므로 이 저장소 전처리기가 먼저 읽는 `prompt`, 대체 키 `user_input`, 새 필드 `attachments`(2.1.348+)를 함께 적었습니다(문서 변경만). (348) 첨부 경로가 훅 출력에 그대로 노출되지 않는지는 별도 확인 대상입니다. (348)
+- CHANGELOG 원문: "Added a warning on stderr when `claude -p` continues although a managed hook couldn't run, timed out or returned invalid JSON (on Windows, only with text output in a terminal)"
+  (348) 관리형 훅의 실행 실패·시간 초과·잘못된 JSON에도 `claude -p`가 계속되면 stderr에 경고합니다. (348) 하위 호출의 stderr를 버리고 실패 시 원본을 돌려주는 브라우저 출력 압축 훅처럼 경고와 성공이 함께 올 수 있는 경로는 별도로 검증합니다. (348)
+- CHANGELOG 원문: "Changed OpenTelemetry cost, token and API request data, when you're signed in to Claude, to name third-party plugins and their skills; to keep those names out, set `OTEL_LOG_TOOL_DETAILS=0`"
+  (348) Claude에 로그인한 경우 비용·토큰·API 요청 데이터에 외부 플러그인과 그 스킬 이름이 포함되며, 제외하려면 `OTEL_LOG_TOOL_DETAILS=0`을 설정합니다. (348) `monitoring-setup` 스킬의 `OTEL_LOG_TOOL_DETAILS` 설명에 이 동작과 해제 방법을 한 문장으로 추가했고 기본값은 바꾸지 않았습니다. (348)
+
+### 상태줄의 프로세스 정리와 `gh` 호출
+
+- CHANGELOG 원문: "Fixed stopping a status line, hook, or shell command on macOS and Linux sometimes terminating an unrelated process that had been given the same process ID"
+  (348) macOS·Linux에서 상태줄·훅·셸 명령을 중단할 때 같은 PID를 재할당받은 무관한 프로세스를 종료하던 문제가 수정되었습니다. (348) 이 저장소의 `.claude/statusline.sh`의 `timeout` 부재 폴백도 같은 위험을 안고 있었습니다. 폴백에는 bash 3.2 런타임 문법 오류(`&;`)와 취소되지 않는 PID 감시 타이머가 있었고, v2.0.40에서 프로세스 그룹 단위 perl 래퍼로 교체했습니다. (348) 따라서 이 릴리즈의 플랫폼 수정과 저장소 자체 폴백 수정은 별개이며 서로를 대체하지 않습니다. (348)
+- CHANGELOG 원문: "Fixed Claude Code signing you out of the GitHub CLI (`gh` 2.103+) by stopping a `gh` call while it renewed your token; with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on Linux, also update to `gh` 2.104+"
+  (348) 토큰 갱신 중인 `gh` 2.103+ 호출을 Claude Code가 중단해 로그아웃시키던 문제가 수정되었으며, Linux에서 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`을 쓰면 `gh`도 2.104+로 갱신해야 합니다. (348) 이 저장소의 상태줄은 현재 브랜치의 PR 캐시가 빗나가면 `gh pr view`를 호출하고 2초 뒤 SIGTERM, 0.3초 유예 뒤 SIGKILL로 중단합니다. (348) 이 중단이 토큰 갱신을 끊을 수 있는지는 측정하지 않았습니다 [가설 — 판정 기준: 갱신 중인 `gh`에 대역으로 같은 중단을 가했을 때의 인증 상태]. (348)
+- CHANGELOG 원문: "Linux: Fixed `pkill -f` ending the Bash command that ran it, and `pgrep -f` finding that command's own shell"
+  (348) Linux에서 `pgrep -f`가 호출 셸을 세거나 `pkill -f`가 호출 명령을 끝내던 문제가 수정되었습니다. (348) 잔여 프로세스 수를 `pgrep -f <패턴> | wc -l`로 확인하는 기존 절차는 유지합니다. (348)
+
+### 기타 항목
+
+- (348) 변경 내역 104건 중 이 절이 인용한 것은 위 5건이며, 나머지는 입력·화면, 게이트웨이, 자체 호스팅 러너, VS Code, 웹, Remote Control, Claude Tag 항목으로 저장소 구현을 바꿀 근거를 확인하지 않았습니다. (348)
+
+**Action items**: (348) 에이전트 정의와 `CLAUDE.md`를 바꿀 근거는 확인되지 않았습니다. (348) 관리형 환경의 경고·인증·프로세스 종료 재현은 하지 않았습니다. (348)
+
 ## 규칙 본문에서 이전한 버전 서사 (v2.0.26)
 
 이 절은 v2.0.26에서 규칙 본문(세션에 자동 주입되는 파일)에서 빼낸 Claude Code 버전 서사를 규칙별로 보존한 것이며, 규칙에는 현행 규범만 남았습니다. 일부 버전 노트는 규칙 파일 안의 HTML 주석(DETAIL/ARCHIVED)에 그대로 남아 있으므로 이 절에 없는 노트가 있을 수 있습니다. 서사는 기록 시점의 관측이며, 그 안의 줄 번호 앵커(HEAD L...)는 기록 시점 기준(commit-pinned)입니다.

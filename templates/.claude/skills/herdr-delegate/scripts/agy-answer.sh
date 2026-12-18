@@ -14,14 +14,31 @@
 # spaces, so a command padded with spaces and cut at the screen edge looks like
 # a complete one. --cwd DIR (the delegation cwd) is required: without it
 # nothing is pressed (exit 5, not answered; checked before hc is called), and a
-# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 a plain
-# one-time Yes under the cursor, and the screen different from
+# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 the
+# one-time option under the cursor (`Yes` in the boxed layout, `Yes, grant
+# permission` in the unboxed agy 1.5.x layout of issue #2087), and the screen different from
 # --skip-signature (never twice into an unchanged dialog). Just before
-# pressing, the screen is read again and the key is pressed only if the dialog
-# signature is unchanged (narrows the read-to-keys window; it cannot close it).
+# pressing, the screen is read again and the terminal probed again: the key
+# is pressed only if the dialog signature is unchanged and the terminal is
+# still live, blocked, on the same turn, with the same foreground pid and
+# argv[0] (narrows the read-to-keys window; it cannot close it).
 # After pressing once it waits (bounded, HERDR_DELEGATE_AGY_SETTLE_SECONDS,
 # default 5) until the status leaves `blocked`, the turn changes, or the
 # screen changes.
+# Identity (issue #2087, every answer, boxed and unboxed): nothing is pressed
+# unless the terminal runs the PINNED agy. The pinned agy is AGY_BIN if set,
+# else `agy` resolved from PATH (absolute only); it is never taken from the
+# terminal, because the foreground program reports its own status (hc
+# derives `blocked` from it) and so could be any binary. This script passes
+# the pinned path, the terminal's foreground pid and the basename of its
+# argv[0] from `hc get --json`; agy-dialog.py refuses a pinned path (as given
+# or real) inside the delegation cwd or its git root (by inode), a pinned
+# file replaceable by others (group/world-writable file or directory, other
+# owner), an argv[0] other than agy/antigravity, a foreground executable
+# whose real path is not the pinned real path, and a stopped or traced
+# foreground process. Version gate (unboxed layout only, after that): it
+# runs `<pinned> --version`, never the foreground binary, and requires 1.5.x.
+# Any failure refuses and the reason names it.
 #
 # Output (stdout, last line): "answered <sig> option<N> <what>" or
 # "not-answered <reason>".
@@ -74,8 +91,9 @@ hd_resolve_hc || { echo "agy-answer: herdr CLI not found" >&2; exit "$HD_EXIT_US
 hd_require_python || { echo "agy-answer: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
 SETTLE="$(hd_seam "${HERDR_DELEGATE_AGY_SETTLE_SECONDS:-}" 5)"
 
-STATUS="-"; TURN="0"; LIVE="-"; APP="-"
-# probe: one `hc get --json`: status, turn, live state and app.
+STATUS="-"; TURN="0"; LIVE="-"; APP="-"; FG_PID="-"; FG_ARGV0="-"
+# probe: one `hc get --json`: status, turn, live state, app, foreground pid
+# and the basename of the foreground argv[0].
 probe() {
   local out rc
   out="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)"
@@ -97,9 +115,25 @@ def f(v):
     return "-" if v is None or v == "" else re.sub(r"\s+", "_", str(v))
 turn = d.get("turn")
 turn = str(turn) if isinstance(turn, int) and turn >= 0 else "0"
-print(f(state), turn, f(d.get("state")), f(app))
+pid = fg.get("pid")
+pid = str(pid) if isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid < 10**9 else "-"
+argv = fg.get("argv")
+arg0 = argv[0] if isinstance(argv, list) and argv and isinstance(argv[0], str) else ""
+print(f(state), turn, f(d.get("state")), f(app), pid, f(arg0.rsplit("/", 1)[-1]))
 ')" || return 1
-  read -r STATUS TURN LIVE APP <<<"$out"
+  read -r STATUS TURN LIVE APP FG_PID FG_ARGV0 <<<"$out"
+}
+# pinned_agy: AGY_BIN if set (even empty), else the absolute `agy` on PATH.
+pinned_agy() {
+  local p
+  if [ -n "${AGY_BIN+set}" ]; then
+    printf '%s' "$AGY_BIN"
+    return
+  fi
+  p="$(command -v agy 2>/dev/null)" || p=""
+  case "$p" in
+    /*) printf '%s' "$p" ;;
+  esac
 }
 screen() {
   "$HC_BIN" read --lines 0 "$TERMINAL" 2>/dev/null
@@ -121,8 +155,14 @@ SIG="$(printf '%s' "$SCREEN" | signature)"
 DIALOG_ARGS=()
 if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
 # The --cwd is always passed through, even empty, so agy-dialog.py refuses an
-# empty/relative/nonexistent one.
-DIALOG_ARGS+=(--cwd "$CWD_ROOT")
+# empty/relative/nonexistent one. The pinned agy (even empty, then refused),
+# the foreground pid of the first probe and its argv[0] basename feed the
+# unboxed layout's version gate.
+DIALOG_ARGS+=(--cwd "$CWD_ROOT" --agy-bin "$(pinned_agy)" --agy-argv0 "$FG_ARGV0")
+case "$FG_PID" in
+  ''|*[!0-9]*) ;;
+  *) DIALOG_ARGS+=(--agy-pid "$FG_PID") ;;
+esac
 VERDICT="$(printf '%s' "$SCREEN" | python3 -I "$HERE/agy-dialog.py" ${DIALOG_ARGS[@]+"${DIALOG_ARGS[@]}"} 2>/dev/null)" || VERDICT="reject screen could not be classified"
 read -r V_KIND V_OPT V_TYPE V_WHAT <<<"$VERDICT"
 [ "$V_KIND" = answer ] || not_answered "not auto-answerable: ${VERDICT#reject }"
@@ -140,10 +180,19 @@ case "$V_OPT" in
 esac
 
 T0="$TURN"
-# Re-read right before pressing: the dialog must still be the one classified.
+P_PID="$FG_PID"
+P_ARGV0="$FG_ARGV0"
+# Re-read right before pressing: the dialog must still be the one classified,
+# and the terminal still the one identified (same foreground process).
 NOW_SCREEN="$(screen)"
 NOW_SIG="$(printf '%s' "$NOW_SCREEN" | signature)"
 [ "$NOW_SIG" = "$SIG" ] || not_answered "the dialog changed between classifying and pressing; not pressing"
+probe || not_answered "hc get failed right before pressing; not pressing"
+[ "$LIVE" = live ] || not_answered "terminal is no longer live right before pressing; not pressing"
+[ "$STATUS" = blocked ] || not_answered "status is '$STATUS' right before pressing, not blocked; not pressing"
+[ "$TURN" = "$T0" ] || not_answered "the turn changed between classifying and pressing; not pressing"
+[ "$FG_PID" = "$P_PID" ] && [ "$FG_ARGV0" = "$P_ARGV0" ] ||
+  not_answered "the terminal's foreground process changed between classifying and pressing; not pressing"
 "$HC_BIN" keys "$TERMINAL" "${KEYS[@]}" >/dev/null 2>&1 || not_answered "hc keys failed for $WHAT"
 
 i=0

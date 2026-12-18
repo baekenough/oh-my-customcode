@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
@@ -63,7 +64,8 @@ const TOKEN_RE = /--token ([0-9a-f]{32}) /;
 //   calls.log              one line per call (all argv)
 //   ls.json                `hc ls` output
 //   templates.json/.rc     `hc templates` output and exit code
-//   term/<t>/get.<n>.json  n-th `hc get` reply (the last one repeats); no dir = not found (exit 3)
+//   term/<t>/get.<n>.json  n-th `hc get` reply (the last one repeats); no dir = not found (exit 3);
+//                          @AGYPID@ = the pid in agy.pid (the running fake agy of run(), else null)
 //   term/<t>/screen.txt    `hc read` output (screen.tpl: same, with @TOKEN@ = the token in sent.txt;
 //                          screen.<n>.txt + rmax: the n-th read, the last one repeats)
 //   send.rc / send.json    `hc send` exit code and stdout; sent.txt = text, send-args.txt = argv
@@ -86,7 +88,7 @@ case "$cmd" in
     [ -d "$d" ] || { echo '{"error":{"kind":"not_found"}}' >&2; exit 3; }
     n=$(cat "$d/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$d/n"
     max=$(cat "$d/max"); [ "$n" -gt "$max" ] && n="$max"
-    cat "$d/get.$n.json"; exit 0 ;;
+    sed "s/@AGYPID@/$(cat "$L/agy.pid" 2>/dev/null || echo null)/g" "$d/get.$n.json"; exit 0 ;;
   send)
     printf '%s' "$last" > "$L/sent.txt"
     for a in "$@"; do printf '%s\\n' "$a"; done > "$L/send-args.txt"
@@ -143,6 +145,8 @@ function getJson(t: Term): string {
       name: t.app ?? 'codex',
       cwd: t.fgCwd ?? t.cwd ?? '/somewhere',
       argv: t.argv ?? [t.app ?? 'codex'],
+      // An agy terminal's foreground pid is the fake agy run() starts (#2087 identity).
+      ...(AGY_APPS.includes(t.app ?? '') ? { pid: AGY_PID } : {}),
     },
     ...t.extra,
   };
@@ -153,14 +157,24 @@ function getJson(t: Term): string {
   if (t.status !== null) {
     body.status = { state: t.status ?? 'idle', app: t.app ?? 'codex' };
   }
-  return JSON.stringify(body);
+  return JSON.stringify(body).replaceAll(`"${AGY_PID}"`, AGY_PID);
 }
+
+const AGY_APPS = ['antigravity', 'agy'];
+const AGY_PID = '@AGYPID@';
 
 let root = '';
 let labN = 0;
+/** The pinned fake agy (AGY_BIN) that agy auto-answer requires in the terminal (#2087). */
+let pinnedAgy = '';
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'herdr-delegate-'));
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(root),
+    join(root, 'agy-bin'),
+    join(root, 'agy-calls.log')
+  );
 });
 
 afterAll(() => {
@@ -267,14 +281,25 @@ function run(lab: Lab, script: string, args: string[], extra: Record<string, str
   if (!env.HOME?.startsWith(`${root}/`) || !codexHome.startsWith(`${root}/`)) {
     throw new Error('test isolation: HOME and CODEX_HOME must be lab directories');
   }
+  // With the agy auto-allow on, the terminal runs the pinned fake agy (its pid
+  // fills @AGYPID@ in the hc get replies), as agy-answer.sh requires (#2087).
+  const agy = env.OMCUSTOM_HERDR_AGY_AUTOALLOW ? startFakeAgy(pinnedAgy) : null;
+  if (agy) {
+    writeFileSync(join(lab.dir, 'agy.pid'), String(agy.pid));
+    env.AGY_BIN ??= pinnedAgy;
+  }
   const t0 = Date.now();
-  const proc = Bun.spawnSync([join(SCRIPTS, script), ...args], { cwd: lab.work, env });
-  return {
-    code: proc.exitCode,
-    stdout: proc.stdout.toString(),
-    stderr: proc.stderr.toString(),
-    ms: Date.now() - t0,
-  };
+  try {
+    const proc = Bun.spawnSync([join(SCRIPTS, script), ...args], { cwd: lab.work, env });
+    return {
+      code: proc.exitCode,
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+      ms: Date.now() - t0,
+    };
+  } finally {
+    agy?.stop();
+  }
 }
 
 /** Run `hd_argv_denied` from hc-lib.sh under /bin/bash; true when denied. */
@@ -315,12 +340,19 @@ function dialog(
   const screen = rawScreen.replaceAll('@D@', dialogCwd());
   const cwd = ctx.cwd === undefined ? dialogCwd() : ctx.cwd;
   const where = cwd === null ? [] : ['--cwd', cwd];
-  const args = [...(persist ? ['--persist'] : []), ...where, ...(ctx.extra ?? [])];
-  const p = Bun.spawnSync([PY, '-I', DIALOG, ...args], {
-    stdin: Buffer.from(screen),
-    env: { PATH: BASE_PATH, PYTHONDONTWRITEBYTECODE: '1', HOME: join(root, 'no-home') },
-  });
-  return p.stdout.toString().trim();
+  // Every answer needs the pinned agy running in the terminal (#2087 identity).
+  const agy = startFakeAgy(pinnedAgy);
+  const identity = ['--agy-bin', pinnedAgy, '--agy-pid', String(agy.pid), '--agy-argv0', 'agy'];
+  const args = [...(persist ? ['--persist'] : []), ...where, ...identity, ...(ctx.extra ?? [])];
+  try {
+    const p = Bun.spawnSync([PY, '-I', DIALOG, ...args], {
+      stdin: Buffer.from(screen),
+      env: { PATH: BASE_PATH, PYTHONDONTWRITEBYTECODE: '1', HOME: join(root, 'no-home') },
+    });
+    return p.stdout.toString().trim();
+  } finally {
+    agy.stop();
+  }
 }
 
 function dialogSig(screen: string): string {
@@ -447,7 +479,12 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect([...(where.get('keys') ?? [])]).toEqual(['agy-answer.sh']);
       expect([...(where.get('run') ?? [])]).toEqual(['hc-launch.sh']);
       expect([...(where.get('templates') ?? [])]).toEqual(['hc-launch.sh']);
-      expect([...(where.get('send') ?? [])].sort()).toEqual(['hc-dispatch.sh', 'hc-report.sh']);
+      // hc-launch.sh types the task line into agy/antigravity once (#2086).
+      expect([...(where.get('send') ?? [])].sort()).toEqual([
+        'hc-dispatch.sh',
+        'hc-launch.sh',
+        'hc-report.sh',
+      ]);
     });
 
     test('no eval, and hc send is never called with --force', () => {
@@ -1238,6 +1275,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
           [
             { ...agy, status: 'blocked', turn: 0 },
             { ...agy, status: 'blocked', turn: 0 },
+            // agy-answer.sh probes again right before pressing (#2087).
+            { ...agy, status: 'blocked', turn: 0 },
             { ...agy, status: 'working', turn: 0 },
             { ...agy, status: 'working', turn: 0 },
             { ...agy, status: 'idle', turn: 1 },
@@ -1385,6 +1424,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         lab,
         't2',
         [
+          { ...agy, status: 'blocked' },
+          // agy-answer.sh probes again right before pressing (#2087).
           { ...agy, status: 'blocked' },
           { ...agy, ...after },
         ],
@@ -1687,21 +1728,60 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       }
     });
 
-    test("static: no kill, hc rm or interrupt call except os.killpg of the watcher's own hc wait child", () => {
+    test("static: no kill, hc rm or interrupt call except os.killpg of the watcher's own hc wait child and of agy-dialog.py's own agy --version child", () => {
       const offenders: string[] = [];
       const forbidden =
         /\bkill(pg)?\b|\binterrupt\b|"\$HC_BIN"\s+(rm|kill|interrupt)\b|\bpkill\b|\bkillall\b/;
-      for (const s of [...SHELL_SCRIPTS, 'agy-dialog.py']) {
-        readFileSync(join(SCRIPTS, s), 'utf8')
+      // Guidance text (#2092: "hc kill <addr>; hc rm <addr>" for the user) is
+      // exempt only as a double-quoted string of an echo/printf line that has
+      // no command substitution in it; everything else on the line is checked.
+      const withoutGuidance = (l: string): string =>
+        /^\s*(echo|printf)\s/.test(l)
+          ? l.replace(/"(?:[^"\\]|\\.)*"/g, (q) => (/\$\(|`/.test(q) ? q : '""'))
+          : l;
+      expect(forbidden.test(withoutGuidance('echo "close it: hc kill $ADDR; hc rm $ADDR"'))).toBe(
+        false
+      );
+      expect(forbidden.test(withoutGuidance('echo "x $(kill -9 1)"'))).toBe(true);
+      expect(forbidden.test(withoutGuidance('echo "x"; kill -9 1'))).toBe(true);
+      expect(forbidden.test(withoutGuidance('"$HC_BIN" kill "$ADDR"'))).toBe(true);
+      // The only exemptions: the exact killpg line of the watcher's own hc
+      // wait child (hc-watch.sh) and of agy-dialog.py's own `agy --version`
+      // child (#2087: its own session, killed before it is reaped).
+      const exempt: Record<string, string> = {
+        'hc-watch.sh': 'os.killpg(p.pid, signal.SIGKILL)',
+        'agy-dialog.py': 'os.killpg(proc.pid, signal.SIGKILL)',
+      };
+      const offending = (s: string, text: string): string[] =>
+        text
           .split('\n')
-          .forEach((l, i) => {
-            const allowed = s === 'hc-watch.sh' && l.trim() === 'os.killpg(p.pid, signal.SIGKILL)';
-            if (!/^\s*#/.test(l) && forbidden.test(l) && !allowed) {
-              offenders.push(`${s}:${i + 1}: ${l.trim()}`);
-            }
-          });
+          .flatMap((l, i) =>
+            !/^\s*#/.test(l) && forbidden.test(withoutGuidance(l)) && l.trim() !== exempt[s]
+              ? [`${s}:${i + 1}: ${l.trim()}`]
+              : []
+          );
+      for (const s of [...SHELL_SCRIPTS, 'agy-dialog.py']) {
+        offenders.push(...offending(s, readFileSync(join(SCRIPTS, s), 'utf8')));
       }
       expect(offenders).toEqual([]);
+      // Self-check: a stray kill in agy-dialog.py still trips the check; the
+      // exemption is that one line of that one file.
+      for (const stray of [
+        'proc.kill()',
+        'os.kill(pid, signal.SIGKILL)',
+        'os.killpg(os.getpgid(pid), signal.SIGKILL)',
+        'os.killpg(proc.pid, signal.SIGTERM)',
+        'os.killpg(proc.pid, signal.SIGKILL); os.kill(1, 9)',
+        'subprocess.run(["pkill", "agy"])',
+      ]) {
+        expect(offending('agy-dialog.py', stray)).toHaveLength(1);
+      }
+      expect(offending('agy-dialog.py', '    os.killpg(proc.pid, signal.SIGKILL)')).toEqual([]);
+      expect(offending('hc-launch.sh', 'os.killpg(proc.pid, signal.SIGKILL)')).toHaveLength(1);
+      expect(offending('hc-watch.sh', 'os.killpg(proc.pid, signal.SIGKILL)')).toHaveLength(1);
+      const dialogSrc = readFileSync(join(SCRIPTS, 'agy-dialog.py'), 'utf8');
+      expect(dialogSrc.match(/os\.killpg\(proc\.pid, signal\.SIGKILL\)/g)?.length).toBe(1);
+      expect(dialogSrc).toContain('start_new_session=True');
       const watch = readFileSync(join(SCRIPTS, 'hc-watch.sh'), 'utf8');
       expect(watch.match(/os\.killpg\(p\.pid, signal\.SIGKILL\)/g)?.length).toBe(1);
       expect(watch).toContain('p = subprocess.Popen(argv, stdin=subprocess.DEVNULL');
@@ -1844,6 +1924,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         { ...agy, status: 'idle', turn: 5 },
         { ...agy, status: 'blocked', turn: 5 },
         { ...agy, status: 'blocked', turn: 5 },
+        // agy-answer.sh probes again right before pressing (#2087).
+        { ...agy, status: 'blocked', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
         { ...agy, status: 'idle', turn: 6 },
@@ -1953,6 +2035,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         [
           { ...agy, status: 'blocked' },
           { ...agy, status: 'blocked' },
+          // agy-answer.sh probes again right before pressing (#2087).
+          { ...agy, status: 'blocked' },
           { ...agy, status: 'working' },
           { ...agy, status: 'idle', turn: 1 },
         ],
@@ -1978,6 +2062,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       term(lab, 't5', [
         { ...agy, status: 'idle', turn: 5 },
         { ...agy, status: 'blocked', turn: 5 },
+        { ...agy, status: 'blocked', turn: 5 },
+        // agy-answer.sh probes again right before pressing (#2087).
         { ...agy, status: 'blocked', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
@@ -2037,6 +2123,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
             [
               { ...agy, status: 'blocked' },
               { ...agy, status: 'blocked' },
+              // agy-answer.sh probes again right before pressing (#2087).
+              { ...agy, status: 'blocked' },
               { ...agy, status: 'working' },
               { ...agy, status: 'idle', turn: 1 },
             ],
@@ -2086,6 +2174,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       term(lab, 't5', [
         { ...agy, status: 'idle', turn: 5 },
         { ...agy, status: 'blocked', turn: 5 },
+        { ...agy, status: 'blocked', turn: 5 },
+        // agy-answer.sh probes again right before pressing (#2087).
         { ...agy, status: 'blocked', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
         { ...agy, status: 'working', turn: 5 },
@@ -2238,6 +2328,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       const after: Term[] = opts.stuck
         ? [{ ...agy, status: 'blocked', turn: 5 }]
         : [
+            { ...agy, status: 'blocked', turn: 5 },
+            // agy-answer.sh probes again right before pressing (#2087).
             { ...agy, status: 'blocked', turn: 5 },
             { ...agy, status: 'working', turn: 5 },
             { ...agy, status: 'working', turn: 5 },

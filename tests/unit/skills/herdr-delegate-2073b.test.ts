@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // #2073 L6: `agy-answer.sh --cwd ""` must fail closed (agy-dialog.py refuses an
@@ -18,6 +19,8 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // missing --cwd presses no key either (fail closed). A stub `hc` in a
 // mktemp lab stands in for herdr; no real agent or terminal is touched.
 // H2073B_SCRIPTS (test-only) points at another copy of the scripts directory.
+// Every answer needs the pinned agy running in the terminal (#2087 identity):
+// a compiled fake agy (tests/helpers/fake-agy.ts) whose pid the stub reports.
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPTS =
@@ -31,7 +34,8 @@ cmd="$1"; shift
 case "$cmd" in
   get)
     st=blocked; [ -f "$L/keys.txt" ] && st=working
-    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity"},"status":{"state":"%s","app":"antigravity"}}' "$st"
+    pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
+    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -52,13 +56,23 @@ const SCREEN = [
 
 let root = '';
 let n = 0;
+let agyRoot = '';
+let pinnedAgy = '';
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'herdr-2073b-'));
+  agyRoot = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-2073b-agy-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(agyRoot),
+    join(agyRoot, 'bin'),
+    join(agyRoot, 'calls.log')
+  );
 });
 afterAll(() => {
-  if (root) {
-    rmSync(root, { recursive: true, force: true });
+  for (const d of [root, agyRoot]) {
+    if (d) {
+      rmSync(d, { recursive: true, force: true });
+    }
   }
 });
 
@@ -84,23 +98,31 @@ function answer(l: ReturnType<typeof lab>, args: string[]) {
       dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
     })
   );
-  const proc = Bun.spawnSync([join(SCRIPTS, 'agy-answer.sh'), 't2', ...args], {
-    cwd: l.work,
-    env: {
-      ...inherited,
-      PATH: BASE_PATH,
-      HOME: l.dir,
-      HC: l.stub,
-      STUB_LAB: l.dir,
-      OMCUSTOM_STATE_DIR: l.state,
-      OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
-      HERDR_DELEGATE_AGY_SETTLE_SECONDS: '0',
-    },
-  });
+  const agy = startFakeAgy(pinnedAgy);
+  writeFileSync(join(l.dir, 'agy.pid'), String(agy.pid));
+  let proc: ReturnType<typeof Bun.spawnSync>;
+  try {
+    proc = Bun.spawnSync([join(SCRIPTS, 'agy-answer.sh'), 't2', ...args], {
+      cwd: l.work,
+      env: {
+        ...inherited,
+        PATH: BASE_PATH,
+        HOME: l.dir,
+        HC: l.stub,
+        STUB_LAB: l.dir,
+        OMCUSTOM_STATE_DIR: l.state,
+        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        HERDR_DELEGATE_AGY_SETTLE_SECONDS: '0',
+        AGY_BIN: pinnedAgy,
+      },
+    });
+  } finally {
+    agy.stop();
+  }
   const keysFile = join(l.dir, 'keys.txt');
   return {
     code: proc.exitCode,
-    stdout: proc.stdout.toString(),
+    stdout: proc.stdout?.toString() ?? '',
     keys: existsSync(keysFile) ? readFileSync(keysFile, 'utf8').trim() : '',
   };
 }

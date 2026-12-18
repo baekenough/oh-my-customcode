@@ -272,7 +272,7 @@ Hook JSON output `terminalSequence` field for desktop notifications, window titl
 | `SessionEnd` | Session fully closes | — | command | v2.1.76+ |
 | `SubagentStart` | Subagent spawned | agent_type, model, description | command | v2.1.63+ |
 | `SubagentStop` | Subagent completed | agent_type, model, result | command, prompt | v2.1.63+ |
-| `UserPromptSubmit` | User submits prompt | user_input | command, prompt | v2.1.76+ |
+| `UserPromptSubmit` | User submits prompt | prompt (read first by the repo preprocessor), user_input (fallback), attachments (v2.1.348+: images and documents sent with the prompt, a file path for each image) | command, prompt | v2.1.76+ |
 | `Notification` | Long-running op completes | message | command | v2.1.76+ |
 | `CwdChanged` | Working directory changes | old_cwd, new_cwd | command | v2.1.83+ |
 | `FileChanged` | External file modification | file_path, change_type | command | v2.1.83+ |
@@ -422,7 +422,7 @@ Model escalation is not configured via agent frontmatter; thresholds are hard-co
 
 ## Artifact Output Convention
 
-Output goes to `.claude/outputs/sessions/{YYYY-MM-DD}/{skill-name}-{HHmmss}.md` (opt-in, git-untracked, final subagent writes — R010). A report-named subagent Write may be refused (#1858): return the content as text; the orchestrator confirms every file deliverable with its own `ls -la`.
+Output goes to `.claude/outputs/sessions/{YYYY-MM-DD}/{skill-name}-{HHmmss}.md` (opt-in, git-untracked, final subagent writes — R010). A report-named subagent Write was refused before Claude Code 2.1.347 (#1858; fixed in 2.1.347+, measured on 2.1.351, 2026-12-17); on older versions return the content as text; the orchestrator confirms every file deliverable with its own `ls -la`.
 
 <!-- DETAIL: #1858 measurement (CC 2.1.310, 2026-10-25, mgr-updater subagent, scratchpad dir): Write `report-probe.md` → refused "Subagents should return findings as text, not write report files. Include this content in your final response instead."; `homework-probe.md` and `result-probe.md` → created; `ls -la` showed only the latter two. Trigger observed for a report-named file; whether filename, path, or content decides is unmeasured [가설]. 2.1.296 also saw a subagent falsely report a refused write as success, hence the orchestrator `ls -la` check. -->
 

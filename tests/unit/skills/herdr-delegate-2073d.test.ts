@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
@@ -47,7 +48,8 @@ const TIMEOUT_MS = 4000;
 // Stub hc. State in $STUB_LAB: calls.log; term/<t>/get.<n>.json (the last one
 // repeats; no dir = not found; term/<t>/after.json replaces them once hc keys
 // was called); term/<t>/screen.txt (hc read); send.rc /
-// send.json; keys.txt (hc keys argv, one call per line).
+// send.json; keys.txt (hc keys argv, one call per line). @AGYPID@ in a reply
+// is the pid in agy.pid (the running fake agy of spawn(), #2087 identity).
 const STUB = `#!/bin/sh
 L="$STUB_LAB"
 printf '%s\\n' "$*" >> "$L/calls.log"
@@ -58,10 +60,11 @@ case "$cmd" in
   get)
     d="$L/term/$last"
     [ -d "$d" ] || { echo '{"error":{"kind":"not_found"}}' >&2; exit 3; }
-    if [ -f "$L/keys.txt" ] && [ -f "$d/after.json" ]; then cat "$d/after.json"; exit 0; fi
+    pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
+    if [ -f "$L/keys.txt" ] && [ -f "$d/after.json" ]; then sed "s/@AGYPID@/$pid/g" "$d/after.json"; exit 0; fi
     n=$(cat "$d/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$d/n"
     max=$(cat "$d/max"); [ "$n" -gt "$max" ] && n="$max"
-    cat "$d/get.$n.json"; exit 0 ;;
+    sed "s/@AGYPID@/$pid/g" "$d/get.$n.json"; exit 0 ;;
   send)
     printf '%s' "$last" > "$L/sent.txt"
     [ -f "$L/send.json" ] && cat "$L/send.json"
@@ -84,9 +87,16 @@ interface Lab {
 
 let root = '';
 let labN = 0;
+/** The pinned fake agy (AGY_BIN) that agy auto-answer requires in the terminal (#2087). */
+let pinnedAgy = '';
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-2073d-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(root),
+    join(root, 'agy-bin'),
+    join(root, 'agy-calls.log')
+  );
 });
 
 afterAll(() => {
@@ -133,11 +143,19 @@ function term(lab: Lab, name: string, gets: Record<string, unknown>[], screen?: 
       cwd: fgCwd,
       cols: 200,
       rows: 120,
-      foreground: { name: app, cwd: fgCwd, argv: [app] },
+      foreground: {
+        name: app,
+        cwd: fgCwd,
+        argv: [app],
+        ...(app === 'antigravity' || app === 'agy' ? { pid: '@AGYPID@' } : {}),
+      },
       status: { state: status, app },
       ...rest,
     };
-    writeFileSync(join(d, `get.${i + 1}.json`), JSON.stringify(body));
+    writeFileSync(
+      join(d, `get.${i + 1}.json`),
+      JSON.stringify(body).replaceAll('"@AGYPID@"', '@AGYPID@')
+    );
   });
   writeFileSync(join(d, 'max'), String(gets.length));
   writeFileSync(join(d, 'n'), '0');
@@ -181,14 +199,24 @@ function spawn(lab: Lab, argv: string[], extra: Record<string, string> = {}) {
     ...extra,
   };
   assertIsolated(env);
+  // With the agy auto-allow on, the terminal runs the pinned fake agy (#2087).
+  const agy = env.OMCUSTOM_HERDR_AGY_AUTOALLOW ? startFakeAgy(pinnedAgy) : null;
+  if (agy) {
+    writeFileSync(join(lab.dir, 'agy.pid'), String(agy.pid));
+    env.AGY_BIN ??= pinnedAgy;
+  }
   const t0 = Date.now();
-  const proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout: TIMEOUT_MS });
-  return {
-    code: proc.exitCode,
-    stdout: proc.stdout.toString(),
-    stderr: proc.stderr.toString(),
-    ms: Date.now() - t0,
-  };
+  try {
+    const proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout: TIMEOUT_MS });
+    return {
+      code: proc.exitCode,
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+      ms: Date.now() - t0,
+    };
+  } finally {
+    agy?.stop();
+  }
 }
 
 /** hd_codex_precheck from hc-lib.sh for the lab's work dir. */

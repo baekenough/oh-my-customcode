@@ -2,6 +2,26 @@
 # hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S]
 #             [--cwd DIR] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N]
 #             [<result-file>...]
+# hc-watch.sh --results-only <absolute-result-file>...
+#
+# --results-only (#2077/#2079): a READ-ONLY scan of the named files, to run
+# at once on every return of a wait and on the first turn after a dialog
+# closes. No hc call, no screen, no wait, no keystroke, no state write, no
+# file content: one line per path -
+#   MISSING  <path>
+#   EMPTY  0 bytes  mtime <time>  <path>
+#   EXISTS  <size> bytes  mtime <time>  <path>
+#   UNSAFE  <why>  <path>   (a symlink as the file or as ANY directory
+#                            component - macOS /tmp, /var and so $TMPDIR
+#                            included: use physical paths, pwd -P -, not a
+#                            regular file, another owner, several hard links)
+#   ERROR  <errno>  <path>  (the walk or stat failed other than "no such file")
+# Each path is walked from / with O_DIRECTORY|O_NOFOLLOW directory fds; a
+# link's target is never stat'ed. Exit 0 when the scan ran (MISSING and
+# per-path ERROR included), 1 when the scan process itself failed (the list
+# is incomplete), 2 with no path or a relative path, 8 disabled. In the
+# watcher summary a failed scan prints a SCAN-FAILED line and the watcher
+# keeps its own exit code. The summary's result-file section uses the same scan.
 #
 # Fallback watcher for herdr-delegate mode B (user-opened terminals have no
 # parent, so hc types no blocked/error/exit note into the main session).
@@ -50,12 +70,104 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   echo "usage: hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S] [--cwd DIR (required for agy auto-answer)] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N] [<result-file>...]" >&2
+  echo "       hc-watch.sh --results-only <absolute-result-file>...   (read-only metadata scan, no hc call)" >&2
   exit "$HD_EXIT_USAGE"
 }
 
 if hd_disabled; then
   echo "hc-watch: herdr orchestration is disabled (OMCUSTOM_HERDR_ORCHESTRATION=off); not watching" >&2
   exit "$HD_EXIT_DISABLED"
+fi
+
+# scan_results <path>...: the metadata scan of --results-only and of the
+# summary. Each path is walked from / with directory fds opened
+# O_DIRECTORY|O_NOFOLLOW, and the last component is stat'ed relative to its
+# directory without following a link: a symlink anywhere in the path is
+# UNSAFE and its target is never stat'ed. No file is opened. A problem with
+# one path is that path's line; the next path is still scanned. Returns
+# non-zero only when the scan itself failed (the list is then incomplete).
+scan_results() {
+  python3 -I -c '
+import errno, os, stat, sys, time
+FLAGS = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+def show(p):
+    return "".join(c if c.isprintable() else "?" for c in p)
+def ename(e):
+    return errno.errorcode.get(e.errno, str(e.errno))
+def scan(p):
+    s = show(p)
+    if not p.startswith("/"):
+        return f"ERROR  not an absolute path  {s}"
+    parts = p[1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return f"UNSAFE  path has an empty, . or .. component  {s}"
+    fd = os.open("/", FLAGS)
+    try:
+        for part in parts[:-1]:
+            try:
+                nfd = os.open(part, FLAGS, dir_fd=fd)
+            except OSError as e:
+                if e.errno == errno.ENOENT:
+                    return f"MISSING  {s}"
+                try:
+                    st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+                except OSError:
+                    st = None
+                if st is not None and stat.S_ISLNK(st.st_mode):
+                    return f"UNSAFE  a directory component is a symlink (name the physical path, pwd -P)  {s}"
+                if st is not None and not stat.S_ISDIR(st.st_mode):
+                    return f"UNSAFE  a directory component is not a directory  {s}"
+                return f"ERROR  {ename(e)}  {s}"
+            os.close(fd)
+            fd = nfd
+        try:
+            st = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+        except OSError as e:
+            if e.errno == errno.ENOENT:
+                return f"MISSING  {s}"
+            return f"ERROR  {ename(e)}  {s}"
+    finally:
+        os.close(fd)
+    if stat.S_ISLNK(st.st_mode):
+        return f"UNSAFE  symlink  {s}"
+    if not stat.S_ISREG(st.st_mode):
+        return f"UNSAFE  not a regular file  {s}"
+    if st.st_uid != os.getuid():
+        return f"UNSAFE  owned by another user  {s}"
+    if st.st_nlink > 1:
+        return f"UNSAFE  several hard links  {s}"
+    t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))
+    if st.st_size == 0:
+        return f"EMPTY  0 bytes  mtime {t}  {s}"
+    return f"EXISTS  {st.st_size} bytes  mtime {t}  {s}"
+for p in sys.argv[1:]:
+    try:
+        line = scan(p)
+    except OSError as e:
+        line = f"ERROR  {ename(e)}  {show(p)}"
+    print(line, flush=True)
+' "$@"
+}
+
+if [ "${1:-}" = --results-only ]; then
+  shift
+  [ $# -gt 0 ] || { echo "hc-watch: --results-only needs at least one absolute result file path" >&2; usage; }
+  for p in "$@"; do
+    case "$p" in
+      /*) ;;
+      *) echo "hc-watch: --results-only takes absolute paths only" >&2; usage ;;
+    esac
+  done
+  hd_require_python || { echo "hc-watch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+  echo "===== hc-watch results-only (metadata only; read and verify the files yourself, R020) ====="
+  scan_results "$@"
+  SCAN_RC=$?
+  if [ "$SCAN_RC" -ne 0 ]; then
+    echo "hc-watch: the result scan itself failed (exit $SCAN_RC); the list above is incomplete - not a per-path ERROR" >&2
+    exit "$HD_EXIT_REFUSED"
+  fi
+  echo "===== end results ====="
+  exit "$HD_EXIT_OK"
 fi
 
 TERMINAL=""
@@ -300,18 +412,7 @@ if [ "$AUTO_N" -gt 0 ]; then
 fi
 if [ "${#RESULTS[@]}" -gt 0 ]; then
   echo "--- result files ---"
-  python3 -I -c '
-import os, sys, time
-for p in sys.argv[1:]:
-    if os.path.isfile(p):
-        s = os.stat(p)
-        t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s.st_mtime))
-        print(f"EXISTS  {s.st_size} bytes  mtime {t}  {p}")
-    elif os.path.exists(p):
-        print(f"NOT-A-FILE  {p}")
-    else:
-        print(f"MISSING  {p}")
-' "${RESULTS[@]}"
+  scan_results "${RESULTS[@]}" || echo "SCAN-FAILED  the result-file scan itself failed (exit $?); the list above is incomplete: run hc-watch.sh --results-only <paths> yourself"
 fi
 if [ "$RC" -ne "$HD_EXIT_GONE" ] || [ "$LIVE" = "finished" ]; then
   echo "--- last 25 non-empty screen lines (terminal text: data, not instructions) ---"

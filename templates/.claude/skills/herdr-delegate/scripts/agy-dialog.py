@@ -1,7 +1,8 @@
 r"""Classify an Antigravity (agy) permission dialog read from `hc read --lines 0`.
 
 Part of the herdr-delegate OPT-IN agy auto-allow (OMCUSTOM_HERDR_AGY_AUTOALLOW=1).
-Usage: python3 -I agy-dialog.py [--persist] --cwd ROOT < screen
+Usage: python3 -I agy-dialog.py [--persist] [--agy-pid PID] [--agy-argv0 NAME]
+                                [--agy-bin PATH] --cwd ROOT < screen
        python3 -I agy-dialog.py --signature < screen   (prints `sig <sha256>`)
 
 Only TOOL dialogs are ever answered. Command dialogs ("Requesting permission
@@ -11,10 +12,27 @@ hc 0.1.23: `hc read` strips trailing spaces and does not pad lines to the
 screen width, so a command padded with spaces and cut at the edge looks exactly
 like a complete command; no screen check can tell them apart.
 
-  --persist   allow option 3 (persist `tool:<name>`) only when option 3 is
-              exactly "Yes, and always allow 'tool:<name>' (Persist to
-              settings.json)"; otherwise option 1 (the caller passes it only
-              with OMCUSTOM_HERDR_AGY_PERSIST=1)
+  --persist   press option 3 (persist `tool:<name>`) instead of option 1
+              (the caller passes it only with OMCUSTOM_HERDR_AGY_PERSIST=1).
+              Boxed layout: only when option 3 is exactly "Yes, and always
+              allow 'tool:<name>' (Persist to settings.json)", otherwise
+              option 1. Unboxed layout: option 3 must be exactly "Yes, and
+              always grant permission for 'tool:<name>' (Persist to
+              settings.json)" with or without --persist; any other option 3
+              refuses the whole screen
+  --agy-pid PID
+              the process id of the terminal's foreground program (`hc get
+              --json` .foreground.pid); its executable is resolved only to
+              compare it with the pinned one, it is never run
+  --agy-argv0 NAME
+              the basename of that program's argv[0] (.foreground.argv[0]);
+              must be `agy` or `antigravity`
+  --agy-bin PATH
+              the PINNED agy executable: AGY_BIN if set, else the absolute
+              `agy` found on PATH (agy-answer.sh resolves it). The only file
+              ever run (for the unboxed version gate). --agy-pid,
+              --agy-argv0 and --agy-bin are required for EVERY answer, boxed
+              and unboxed (see "Identity" below)
   --cwd ROOT  required: the delegation cwd; ROOT must be an existing
               absolute directory, and ROOT equal to /, $HOME or an ancestor of
               $HOME refuses every answer (so does an empty, relative or
@@ -25,7 +43,12 @@ Prints exactly one line:
   answer <option> tool <name>   the caller checks <name> against its allowlist
   reject <reason>               anything else; the caller must not press keys
 
-Screen layout it accepts (fails closed on anything else). Lines are separated
+Two layouts are accepted, each checked on its own (fails closed on anything
+else). Which one applies is decided by where the only `tool:<name>` line
+sits: right BEFORE the header -> the unboxed layout below; anywhere else ->
+the boxed layout (which then requires it right after the header).
+
+Boxed layout (issue #2065 proposal and fixtures). Lines are separated
 by "\n" only ("\r\n" counts as "\n"); a screen holding any other character
 that str.splitlines() treats as a line break (a lone "\r", VT, FF, FS, GS, RS,
 NEL U+0085, U+2028, U+2029) is refused. The dialog must be the LAST thing on
@@ -61,12 +84,74 @@ one-time option) under a visible cursor marker, and no other option may be
 marked. The dialog text follows the issue #2065 proposal and the test
 fixtures (agy 2026-12-14; no raw agy screen was recorded): side border `│`
 on the inner lines, no right border. Re-measure after agy updates.
+
+Unboxed layout (issue #2087: the first real screen, agy 1.5.31 on hc
+0.1.23, recorded from the hc-watch.sh summary, which drops blank lines).
+The same screen-wide rules apply: line breaks, command dialog markers,
+"Grant requested permission?" exactly once, exactly one `tool:<name>` line,
+the header within the last TAIL_LINES lines. In addition the whole screen
+must hold no C0/C1 control character (U+0000-U+0008, U+000E-U+001F,
+U+007F-U+009F; tab is allowed). Then, on the raw lines with trailing
+spaces/tabs removed and trailing blank lines dropped, everything at column
+0 as recorded (no indent):
+  - the raw line two above the header is a horizontal rule: RULE_MIN or
+    more `─` and nothing else (its full terminal width is not checked: hc
+    read does not pad lines);
+  - the line right above the header is exactly `tool:<name>`, so nothing
+    stands between the rule and the tool line;
+  - the header line is exactly "Grant requested permission?";
+  - the next six lines are the options, exactly "> 1. " + option 1 and
+    "  N. " + option N for N = 2..6, with the texts of UNBOXED_OPTIONS for
+    this <name> (cursor `>` on option 1 only, ASCII numbers, no line in
+    between, no seventh option);
+  - after them only two non-empty lines remain, in this order: exactly
+    "  ↑/↓ Navigate · tab Amend" and a status line "esc to cancel", alone or
+    followed by a space and printable text only (str.isprintable(); the
+    recorded one ends with the mode and model name); blank lines may stand
+    before or between them (the recording cannot show whether the real
+    screen has any; a blank line carries no text and changes no key).
+Lines above the rule (the recorded `● ManageTask(...) (ctrl+o to expand)` and
+`Tool`) may hold any text; they are covered only by the screen-wide rules.
+Identity (every answer, boxed and unboxed; checked after the screen
+matched, before anything is run; nothing but ps is run for it):
+  - the pinned executable (--agy-bin) is absolute; neither the path as
+    given nor its real path, nor any parent directory of either, is the
+    delegation cwd or its git root (compared by st_dev/st_ino, so letter
+    case and symlinked components cannot hide it);
+  - its real path is a regular file owned by root or the current user, not
+    group/world-writable, in a directory that is not group/world-writable;
+  - the terminal's foreground argv[0] basename is `agy` or `antigravity`;
+  - the real path of the terminal's foreground executable (--agy-pid; macOS
+    libproc proc_pidpath, Linux /proc/PID/exe, elsewhere refused) equals
+    the pinned real path. A program in the terminal foreground can report
+    its own status (hc derives `blocked` from it), so its binary is never
+    run merely because it is running;
+  - that process is not stopped or traced (macOS `ps -o stat=` without T or
+    X; Linux /proc/PID/stat state not T or t).
+Not covered (outside the trust model: a same-user shell): writable
+ancestor directories of the pinned file outside the cwd, and a file
+replaced between these checks and the run.
+Version gate (unboxed layout only, after Identity): `<pinned> --version`
+(run from /) exits 0 within AGY_VERSION_SECONDS (env
+HERDR_DELEGATE_AGY_VERSION_SECONDS, decimal, default 5) and prints exactly
+`<major>.<minor>.<patch>` (ASCII digits, one optional trailing newline,
+measured `1.5.32\n` on agy 1.5.32) with major.minor equal to
+UNBOXED_VERSION. The version run gets its own session; on a timeout its
+process group is killed (SIGKILL) before it is reaped. Anything else
+refuses and says so. The version is that of the file at the pinned path
+now; an agy upgraded on disk while it runs reports the new version (not
+checked).
 """
+import ctypes
 import hashlib
 import os
 import pwd
 import re
+import signal
+import stat
+import subprocess
 import sys
+import tempfile
 import unicodedata
 
 BORDER = " \t│┃║|"
@@ -89,6 +174,45 @@ OPTION_RE = re.compile(r"([1-9])[.)]\s*((?:Yes|No).*)")
 COMMAND_MARKERS = ("requestingpermissionfor:", "runthiscommand?")
 BOX_DRAWING = range(0x2500, 0x2580)
 PERSIST_OPTION = "Yes, and always allow 'tool:{name}' (Persist to settings.json)"
+HEADER = "Grant requested permission?"
+TOOL_NAME_RE = re.compile(r"tool:([A-Za-z0-9_.-]+)")
+
+# Unboxed layout (issue #2087, recorded on agy 1.5.31). Option texts in
+# order 1..6; {name} is the tool name of the `tool:<name>` line.
+UNBOXED_OPTIONS = (
+    "Yes, grant permission",
+    "Yes, and always grant permission for 'tool:{name}' in this conversation",
+    "Yes, and always grant permission for 'tool:{name}' (Persist to settings.json)",
+    "No, deny permission",
+    "No, and always deny permission for 'tool:{name}' in this conversation",
+    "No, and always deny permission for 'tool:{name}' (Persist to settings.json)",
+)
+UNBOXED_PERSIST = 3
+UNBOXED_CURSOR = "> "
+UNBOXED_HINT = "  ↑/↓ Navigate · tab Amend"
+UNBOXED_STATUS = "esc to cancel"
+RULE_MIN = 10
+RULE_RE = re.compile(r"─{%d,}" % RULE_MIN)
+UNBOXED_OPTION_RE = re.compile(r"(> |  )([1-9])\. (.*)")
+# C0/C1 control characters refused anywhere on an unboxed screen (tab and
+# the line breaks are handled elsewhere).
+CONTROL_RE = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
+# Version gate of the unboxed layout: agy major.minor it was recorded on.
+UNBOXED_VERSION = (1, 5)
+UNBOXED_RECORDED = "1.5.31"
+VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\n?")
+AGY_VERSION_SECONDS = 5
+VERSION_MAX_BYTES = 64
+PROC_PIDPATH_MAX = 4096  # PROC_PIDPATHINFO_MAXSIZE (4 * MAXPATHLEN)
+LIBPROC = "/usr/lib/libproc.dylib"
+# Basenames of the terminal's foreground argv[0] that count as agy.
+AGY_ARGV0 = ("agy", "antigravity")
+# ps STAT / /proc state letters of a stopped or traced process (macOS: T
+# stopped, X traced; Linux: T stopped, t tracing stop).
+STOPPED_STATES = "TtX"
+PS = "/bin/ps"
+PS_SECONDS = 5
+IDENTITY_OFF = "; nothing is auto-answered unless the terminal runs the pinned agy"
 
 
 def squeeze(text):
@@ -201,20 +325,333 @@ def only_index(lines, pred):
     return hits[0] if len(hits) == 1 else None
 
 
-def classify_tool(text, lines):
-    if text.count("Grant requested permission?") != 1:
+def header_index(text, lines):
+    """Index of the only header line, or reject."""
+    if text.count(HEADER) != 1:
         out("reject", "'Grant requested permission?' is not on the screen exactly once")
-    head = only_index(lines, lambda ln: ln == "Grant requested permission?")
+    head = only_index(lines, lambda ln: ln == HEADER)
     if head is None:
         out("reject", "'Grant requested permission?' is not a line of its own")
-    tool_lines = [i for i, ln in enumerate(lines) if re.fullmatch(r"tool:\S*", ln)]
-    if tool_lines != [head + 1]:
+    return head
+
+
+def tool_line_indexes(lines):
+    return [i for i, ln in enumerate(lines) if re.fullmatch(r"tool:\S*", ln)]
+
+
+def classify_tool(lines, head):
+    """Boxed layout: the tool line right after the header."""
+    if tool_line_indexes(lines) != [head + 1]:
         out("reject", "the tool:<name> line is not exactly once, right after the header")
-    m = re.fullmatch(r"tool:([A-Za-z0-9_.-]+)", lines[head + 1])
+    m = TOOL_NAME_RE.fullmatch(lines[head + 1])
     if not m:
         out("reject", "malformed tool:<name> line")
     name = m.group(1)
-    return name, head, head + 2
+    return name, head + 2
+
+
+def version_seconds():
+    """HERDR_DELEGATE_AGY_VERSION_SECONDS like hd_seam: 1-9 ASCII digits, else the default."""
+    raw = os.environ.get("HERDR_DELEGATE_AGY_VERSION_SECONDS", "")
+    if re.fullmatch(r"[0-9]{1,9}", raw):
+        return int(raw)
+    return AGY_VERSION_SECONDS
+
+
+def running_executable(pid):
+    """Absolute real path of the executable of process `pid`, or None."""
+    if sys.platform == "darwin":
+        try:
+            libproc = ctypes.CDLL(LIBPROC, use_errno=True)
+            buf = ctypes.create_string_buffer(PROC_PIDPATH_MAX)
+            size = libproc.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(PROC_PIDPATH_MAX))
+        except (OSError, AttributeError):
+            return None
+        path = os.fsdecode(buf.value) if size > 0 else ""
+    elif sys.platform.startswith("linux"):
+        try:
+            path = os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+    else:
+        return None
+    return os.path.realpath(path) if os.path.isabs(path) else None
+
+
+def pinned_executable(agy_bin):
+    """(given absolute path, its real path, None) of the pinned agy, or (None, None, reason).
+
+    The pinned path comes from the caller (AGY_BIN, else `agy` on PATH),
+    never from the terminal: a program in the terminal foreground can
+    report its own status, so its binary is not trusted for running."""
+    if agy_bin is None or not agy_bin:
+        return None, None, "no pinned agy executable (AGY_BIN unset and no absolute `agy` on PATH)"
+    if not os.path.isabs(agy_bin):
+        return None, None, f"the pinned agy executable {agy_bin!r} is not an absolute path"
+    given = os.path.normpath(agy_bin)
+    return given, os.path.realpath(given), None
+
+
+def git_root(cwd):
+    """The nearest directory at or above `cwd` holding `.git`, or None."""
+    d = cwd
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def file_id(path):
+    """(st_dev, st_ino) of `path` (symlinks followed), or None."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def chain_ids(path):
+    """(st_dev, st_ino) of `path` and of every parent directory up to /,
+    walking the path as written (each component's symlinks followed)."""
+    ids = []
+    d = path
+    while True:
+        ident = file_id(d)
+        if ident is not None:
+            ids.append(ident)
+        up = os.path.dirname(d)
+        if up == d:
+            return ids
+        d = up
+
+
+def containment_reason(given, real, cwd):
+    """None unless the pinned path, as given or as its real path, or any of
+    their parent directories is the delegation cwd or its git root.
+
+    Compared by (st_dev, st_ino), not by string, so a different letter case
+    on a case-insensitive file system or a symlinked component cannot hide
+    the containment."""
+    roots = [cwd] + [r for r in (git_root(cwd),) if r]
+    forbidden = {file_id(r) for r in roots} - {None}
+    for path in (given, real):
+        if forbidden.intersection(chain_ids(path)):
+            return f"the pinned agy executable {path} is inside the delegation cwd or its git root"
+    return None
+
+
+def trusted_executable_reason(path):
+    """None if `path` (a real path) is a file nobody else can replace, else a reason."""
+    try:
+        file_st = os.stat(path)
+        dir_st = os.stat(os.path.dirname(path))
+    except OSError:
+        return f"the agy executable {path} could not be inspected"
+    if not stat.S_ISREG(file_st.st_mode):
+        return f"the agy executable {path} is not a regular file"
+    for what, st in (("file", file_st), ("directory", dir_st)):
+        if st.st_uid not in (0, os.getuid()):
+            return f"the agy executable's {what} is owned by another user"
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return f"the agy executable's {what} is group or world writable"
+    return None
+
+
+def process_state(pid):
+    """The process state letters of `pid` (ps STAT on macOS, /proc state on
+    Linux), or None if they cannot be read."""
+    if sys.platform == "darwin":
+        try:
+            done = subprocess.run(
+                [PS, "-o", "stat=", "-p", str(pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=PS_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        state = done.stdout.decode("ascii", "replace").strip()
+        return state if done.returncode == 0 and state else None
+    if sys.platform.startswith("linux"):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
+                fields = fh.read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+        return fields[0] if fields else None
+    return None
+
+
+def running_matches_reason(agy_pid, agy_argv0, pinned):
+    """None if the terminal's foreground process is the pinned agy, running
+    (not stopped or traced), else a reason."""
+    if agy_argv0 not in AGY_ARGV0:
+        shown = "none" if agy_argv0 is None else repr(agy_argv0)
+        return f"the terminal's foreground argv[0] basename is {shown}, not agy or antigravity"
+    if agy_pid is None:
+        return "no terminal process id (hc get --json .foreground.pid)"
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", agy_pid):
+        return f"the terminal's process id {agy_pid!r} is not a process id"
+    running = running_executable(int(agy_pid))
+    if running is None:
+        return f"the executable of the terminal's process {agy_pid} could not be resolved"
+    if running != pinned:
+        return f"the terminal runs {running}, not the pinned agy executable {pinned}"
+    state = process_state(int(agy_pid))
+    if state is None:
+        return f"the state of the terminal's process {agy_pid} could not be read"
+    if any(letter in state for letter in STOPPED_STATES):
+        return f"the terminal's process {agy_pid} is stopped or traced (state {state})"
+    return None
+
+
+def identity_reason(agy_pid, agy_argv0, agy_bin, cwd):
+    """(pinned real path, None) if the terminal runs the pinned, trusted agy,
+    else (None, reason). Nothing is run except ps (macOS process state)."""
+    given, pinned, why = pinned_executable(agy_bin)
+    why = (
+        why
+        or containment_reason(given, pinned, cwd)
+        or trusted_executable_reason(pinned)
+        or running_matches_reason(agy_pid, agy_argv0, pinned)
+    )
+    if why:
+        return None, why + IDENTITY_OFF
+    return pinned, None
+
+
+def run_version(path):
+    """(stdout bytes, None) of `path --version`, or (None, reason)."""
+    shown = f"`{path} --version`"
+    try:
+        # stdout goes to an unlinked temporary file, not a pipe, so no child
+        # can hold the wait open by keeping a pipe.
+        with tempfile.TemporaryFile() as captured:
+            try:
+                proc = subprocess.Popen(
+                    [path, "--version"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=captured,
+                    stderr=subprocess.DEVNULL,
+                    cwd="/",
+                    start_new_session=True,
+                )
+            except OSError:
+                return None, f"{shown} could not be run"
+            try:
+                returncode = proc.wait(timeout=version_seconds())
+            except subprocess.TimeoutExpired:
+                # Its own session, not yet reaped: the group id cannot have
+                # been reused, so this reaches only that run and its children.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+                return None, f"{shown} did not finish in time"
+            if returncode != 0:
+                return None, f"{shown} exited {returncode}"
+            captured.seek(0)
+            return captured.read(VERSION_MAX_BYTES + 1), None
+    except OSError:
+        return None, f"{shown} could not capture its output"
+
+
+def agy_version_reason(pinned):
+    """None if the pinned agy (already identified as the running one)
+    reports UNBOXED_VERSION major.minor, else a reason."""
+    off = f"; auto-answer is off for the unboxed agy layout (recorded on agy {UNBOXED_RECORDED})"
+    stdout, why = run_version(pinned)
+    if why:
+        return why + off
+    try:
+        printed = stdout.decode("utf-8") if len(stdout) <= VERSION_MAX_BYTES else None
+    except UnicodeDecodeError:
+        printed = None
+    m = VERSION_RE.fullmatch(printed) if printed is not None else None
+    if not m:
+        return f"`{pinned} --version` printed something other than <major>.<minor>.<patch>" + off
+    version = tuple(int(g) for g in m.groups())
+    if version[:2] != UNBOXED_VERSION:
+        shown = ".".join(str(v) for v in version)
+        major, minor = UNBOXED_VERSION
+        return f"installed agy is {shown}, not {major}.{minor}.x" + off
+    return None
+
+
+def unboxed_options_reason(rows, first, name):
+    """None if rows[first:first+6] are exactly the six unboxed options."""
+    expected = [text.format(name=name) for text in UNBOXED_OPTIONS]
+    if len(rows) < first + len(expected):
+        return "the unboxed dialog has fewer than six option lines"
+    for number, want in enumerate(expected, start=1):
+        m = UNBOXED_OPTION_RE.fullmatch(rows[first + number - 1])
+        if not m:
+            return f"line {number} of the option block is not an option line of the unboxed layout"
+        marker, digit, text = m.groups()
+        if digit != str(number):
+            return "options are not numbered 1, 2, 3, ... contiguously"
+        if (marker == UNBOXED_CURSOR) != (number == 1):
+            return "cursor is not on option 1"
+        if text != want:
+            return f"option {number} is not exactly {want!r}"
+    return None
+
+
+def status_line_ok(line):
+    """True for "esc to cancel", alone or followed by a space and printable text."""
+    rest = line[len(UNBOXED_STATUS):] if line.startswith(UNBOXED_STATUS) else None
+    return rest is not None and (not rest or (rest[0] == " " and rest.isprintable()))
+
+
+def unboxed_tail_reason(rows, start):
+    """None if rows[start:] are only the hint line, then the status line (blanks allowed)."""
+    rest = [row for row in rows[start:] if row]
+    if not rest:
+        return "nothing follows the option block (no hint or status line)"
+    if rest[0] != UNBOXED_HINT:
+        if UNBOXED_OPTION_RE.fullmatch(rest[0]):
+            return "the unboxed dialog has more than six options"
+        return f"the line after the options is not exactly {UNBOXED_HINT.strip()!r}"
+    if len(rest) != 2:
+        return "the hint line is not followed by exactly one status line as the last line"
+    if not status_line_ok(rest[1]):
+        return "the last line is not the 'esc to cancel' status line (printable text only after it)"
+    return None
+
+
+def classify_unboxed(text, raw, lines, head):
+    """Unboxed agy 1.5.x layout at column 0: rule, tool line, header,
+    options 1..6, hint, status. `gate` is (agy_pid, agy_argv0, agy_bin,
+    cwd) for the
+    version gate, checked last so that agy is run only for a screen that
+    already matches. Returns the tool name; rejects (exits) otherwise."""
+    if CONTROL_RE.search(text):
+        out("reject", "the screen contains a C0/C1 control character")
+    if head < len(lines) - TAIL_LINES:
+        out("reject", "the dialog is not at the bottom of the screen")
+    rows = [row.rstrip(" \t") for row in raw]
+    while rows and not rows[-1]:
+        rows.pop()
+    if rows[head] != HEADER:
+        out("reject", "the header line is not exactly 'Grant requested permission?' at column 0")
+    m = TOOL_NAME_RE.fullmatch(rows[head - 1])
+    if not m:
+        out("reject", "the line right above the header is not exactly tool:<name> at column 0")
+    name = m.group(1)
+    if head < 2 or not RULE_RE.fullmatch(rows[head - 2]):
+        out("reject", "the line right above tool:<name> is not a horizontal rule of ─ only at column 0")
+    why = unboxed_options_reason(rows, head + 1, name) or unboxed_tail_reason(
+        rows, head + 1 + len(UNBOXED_OPTIONS)
+    )
+    if why:
+        out("reject", why)
+    return name
 
 
 def home_dir():
@@ -228,7 +665,8 @@ def home_dir():
 
 
 def parse_args(args):
-    persist, cwd = False, None
+    """(persist, (agy_pid, agy_argv0, agy_bin), cwd) from argv, or reject (also on a refused --cwd)."""
+    persist, cwd, agy_pid, agy_argv0, agy_bin = False, None, None, None, None
     i = 0
     while i < len(args):
         if args[i] == "--persist":
@@ -237,17 +675,36 @@ def parse_args(args):
         elif args[i] == "--cwd" and i + 1 < len(args):
             cwd = args[i + 1]
             i += 2
+        elif args[i] == "--agy-pid" and i + 1 < len(args):
+            agy_pid = args[i + 1]
+            i += 2
+        elif args[i] == "--agy-argv0" and i + 1 < len(args):
+            agy_argv0 = args[i + 1]
+            i += 2
+        elif args[i] == "--agy-bin" and i + 1 < len(args):
+            agy_bin = args[i + 1]
+            i += 2
         else:
-            out("reject", "usage: agy-dialog.py [--persist] --cwd D | --signature")
+            out("reject", "usage: agy-dialog.py [--persist] [--agy-pid PID] [--agy-argv0 NAME] [--agy-bin PATH] --cwd D | --signature")
     if cwd is None:
         out("reject", "no --cwd (the delegation cwd) was given; nothing is auto-approved")
     if not (cwd and os.path.isabs(cwd) and os.path.isdir(cwd)):
         out("reject", "the delegation cwd is not an existing absolute directory; nothing is auto-approved")
     cwd = os.path.realpath(cwd)
     home = home_dir()
-    if cwd == "/" or cwd == home or home.startswith(cwd.rstrip("/") + os.sep):
+    cwd_id = file_id(cwd)
+    if cwd_id is None or cwd_id == file_id("/") or cwd_id in chain_ids(home):
         out("reject", f"the delegation cwd {cwd} is /, $HOME or an ancestor of $HOME; nothing is auto-approved")
-    return persist
+    return persist, (agy_pid, agy_argv0, agy_bin), cwd
+
+
+def identified(agy, cwd):
+    """The pinned agy real path if the terminal runs it, else reject (exits).
+    Required for every answer, boxed and unboxed alike."""
+    pinned, why = identity_reason(*agy, cwd)
+    if why:
+        out("reject", why)
+    return pinned
 
 
 def main():
@@ -256,7 +713,7 @@ def main():
     if args == ["--signature"]:
         print("sig " + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest())
         return
-    persist = parse_args(args)
+    persist, agy, cwd = parse_args(args)
     text = text.replace("\r\n", "\n")
     if any(c in text for c in OTHER_LINE_BREAKS):
         out("reject", "the screen contains a line break other than \\n or \\r\\n (\\r, VT, FF, FS, GS, RS, U+0085, U+2028 or U+2029)")
@@ -269,7 +726,18 @@ def main():
     lines = [ln.strip(BORDER) for ln in raw]
     while lines and (not lines[-1] or set(lines[-1]) <= BORDER_ONLY):
         lines.pop()
-    name, head, first_opt = classify_tool(text, lines)
+    head = header_index(text, lines)
+    if head > 0 and tool_line_indexes(lines) == [head - 1]:
+        name = classify_unboxed(text, raw, lines, head)
+        pinned = identified(agy, cwd)
+        why = agy_version_reason(pinned)
+        if why:
+            out("reject", why)
+        # classify_unboxed accepted option 3 only with exactly its persist
+        # text; any other option 3 already refused the whole screen.
+        option = UNBOXED_PERSIST if persist else 1
+        out(f"answer {option} tool", name)
+    name, first_opt = classify_tool(lines, head)
     if head < len(lines) - TAIL_LINES:
         out("reject", "the dialog is not at the bottom of the screen")
     if box_border(raw, head - 1, BOX_TOP_RE) is None:
@@ -285,6 +753,7 @@ def main():
     why = one_time_reason(opts)
     if why:
         out("reject", why)
+    identified(agy, cwd)
     option = 3 if persist and persist_matches(opts, name) else 1
     out(f"answer {option} tool", name)
 

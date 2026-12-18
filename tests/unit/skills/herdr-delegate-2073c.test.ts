@@ -504,15 +504,19 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
     });
 
     test('--no-report without an absolute Result file line: exit 2, nothing launched', () => {
-      for (const body of [
-        GOOD_BRIEF,
-        `${GOOD_BRIEF}\nResult file: \`rel/r.md\`\n`,
-        `${GOOD_BRIEF}\n\`\`\`\nResult file: \`/abs/r.md\`\n\`\`\`\n`,
-      ]) {
+      // #2077 F3: a relative declaration is malformed and refuses the brief outright.
+      for (const [body, why] of [
+        [GOOD_BRIEF, '--no-report needs at least one absolute'],
+        [`${GOOD_BRIEF}\nResult file: \`rel/r.md\`\n`, 'malformed Result file declaration'],
+        [
+          `${GOOD_BRIEF}\n\`\`\`\nResult file: \`/abs/r.md\`\n\`\`\`\n`,
+          '--no-report needs at least one absolute',
+        ],
+      ] as const) {
         const lab = noFieldLab();
         const r = launch(lab, brief(lab, body), ['--no-report']);
         expect(r.code).toBe(2);
-        expect(r.stderr).toContain('--no-report needs at least one absolute');
+        expect(r.stderr).toContain(why);
         expect(labFile(lab, 'calls.log')).not.toMatch(/^run /m);
         expect(reportFiles(lab)).toEqual([]);
       }

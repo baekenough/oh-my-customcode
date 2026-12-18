@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
@@ -47,7 +48,8 @@ case "$cmd" in
   get)
     st=blocked; [ -f "$L/keys.txt" ] && st=idle
     t=0; [ -f "$L/keys.txt" ] && t=1
-    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"/x"},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$st"
+    pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
+    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"/x","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -78,9 +80,16 @@ interface Lab {
 
 let root = '';
 let labN = 0;
+/** The pinned fake agy (AGY_BIN) that agy auto-answer requires in the terminal (#2087). */
+let pinnedAgy = '';
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-2073e-')));
+  pinnedAgy = installFakeAgy(
+    buildFakeAgy(root),
+    join(root, 'agy-bin'),
+    join(root, 'agy-calls.log')
+  );
 });
 
 afterAll(() => {
@@ -151,14 +160,25 @@ function spawn(
     ...extra,
   };
   assertIsolated(env);
+  // With the agy auto-allow on, the terminal runs the pinned fake agy (#2087).
+  const agy = env.OMCUSTOM_HERDR_AGY_AUTOALLOW ? startFakeAgy(pinnedAgy) : null;
+  if (agy) {
+    writeFileSync(join(lab.dir, 'agy.pid'), String(agy.pid));
+    env.AGY_BIN ??= pinnedAgy;
+  }
   const t0 = Date.now();
-  const proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout });
+  let proc: ReturnType<typeof Bun.spawnSync>;
+  try {
+    proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout });
+  } finally {
+    agy?.stop();
+  }
   const ms = Date.now() - t0;
   stopLeftovers(lab.dir);
   return {
     code: proc.exitCode,
-    stdout: proc.stdout.toString(),
-    stderr: proc.stderr.toString(),
+    stdout: proc.stdout?.toString() ?? '',
+    stderr: proc.stderr?.toString() ?? '',
     ms,
   };
 }
@@ -319,7 +339,21 @@ describe('herdr-delegate #2073 round 5', () => {
 
     test('negative: agy-dialog.py with a valid --cwd answers', () => {
       const lab = newLab();
-      expect(dialog(lab, ['--cwd', lab.work])).toBe('answer 1 tool update_steps');
+      // Every answer needs the pinned agy running in the terminal (#2087 identity).
+      const agy = startFakeAgy(pinnedAgy);
+      try {
+        const identity = [
+          '--agy-bin',
+          pinnedAgy,
+          '--agy-pid',
+          String(agy.pid),
+          '--agy-argv0',
+          'agy',
+        ];
+        expect(dialog(lab, ['--cwd', lab.work, ...identity])).toBe('answer 1 tool update_steps');
+      } finally {
+        agy.stop();
+      }
     });
 
     test('agy-answer.sh without --cwd: exit 5, no keys, hc never called', () => {
@@ -388,7 +422,11 @@ describe('herdr-delegate #2073 round 5', () => {
       const src = readFileSync(join(SKILL, 'prompt-template.md'), 'utf8');
       expect(src).not.toContain('create it before sending when this path is absolute');
       expect(src).toContain(
-        'hc-launch.sh (from this line) and hc-dispatch.sh (from its result-file arguments) create the parent directory before sending when the path is a physical absolute path'
+        'hc-launch.sh and hc-dispatch.sh create the parent directory before sending when the path is a physical absolute path'
+      );
+      // #2077 F7: the brief line is the source; dispatch arguments only in report mode.
+      expect(src).toContain(
+        'only hc-dispatch.sh in report mode takes it from its result-file arguments, and with `--no-report` those arguments are only a cross-check against this line'
       );
     });
   });
