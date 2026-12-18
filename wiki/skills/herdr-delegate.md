@@ -1,7 +1,7 @@
 ---
 title: herdr-delegate
 type: skill
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
   - .claude/skills/herdr-delegate/SKILL.md
 related:
@@ -42,9 +42,13 @@ The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PE
 
 ## Key Details
 
-- **Scope**: core; **User-invocable**: no; **Version**: 0.11.0
+- **Scope**: core; **User-invocable**: no; **Version**: 0.12.0
 - **Default roles**: Claude subagents implement, Codex re-verifies in a real environment, agy reviews independently ([[r010]] now asks for a verifier from another model family when one is available)
 - **Hooks**: `herdr-idle-advisor.sh` (PreToolUse Agent/Task) and a note in `claude-md-reinject.sh` surface idle candidates; see [[hook-data-flow]]
+- **Sandbox-limited host steps (0.12.0, #2089)**: image builds, container start-up, servers and tests or scans a Codex child cannot run in its workspace-write sandbox are run on the host by a verification subagent that the main session delegates to (for example infra-docker-expert or qa-engineer), never by the main session itself ([[r010]]); the main session only reads the results. `prompt-template.md` tells the child not to attempt them.
+- **Idle slots (0.12.0, #2083)**: while one lane waits for another, free slots are filled right away with independent follow-up work (cross-model review, cleanup, doc fixes, memory saves as in-session work), not only after a stall. Per-CLI concurrency caps are the user's choice; heavy work goes to the CLI with the most free capacity within the Roles table, the in-session-only list and R010's cross-model review rule.
+- **Trust contract (0.12.0)**: a review of security-boundary code passes in-scope, out-of-scope and cost-of-a-miss inputs for the optional `## Trust contract (security reviews)` section of `prompt-template.md` (see [[r020]]).
+- **Safety (0.12.0, #2102)**: a change to how the skill judges a child's state (idle, live, working, blocked, done, error, exited) is verified with one real child launch on the host, not only stub tests; the observed start sequence is recorded.
 - **Exit codes**: 0 stopped (launcher: launched and task sent), 1 refused, 2 usage, 3 max time, 4 terminal gone (launcher: child exited within the launch grace), 5 person needed (launcher: child status error), 6 not started or not confirmed, 7 hc failing, 8 disabled, 9 (launcher) launched but delivery not proven. `hc-report.sh` uses 0 sent, 1 refused or send failed, 2 invalid argument, 8 disabled. Exit 0 means stopped, not succeeded.
 
 ## Relationships
@@ -55,4 +59,5 @@ The default answer is option 1 (one-time). Option 3 needs `OMCUSTOM_HERDR_AGY_PE
 ## Sources
 
 - `.claude/skills/herdr-delegate/SKILL.md` — skill definition (scripts, templates and `prompt-template.md` live beside it)
+- Content-drift resync 2026-12-18 (v2.0.41, #2089 #2083 #2102): SKILL version 0.12.0; sandbox-limited host steps go to a host-side verification subagent, idle slots are filled while waiting, optional trust-contract section in the brief template, and state-judgment changes need one real child launch.
 - Content-drift resync 2026-12-17 (v2.0.40): SKILL version 0.11.0; `--no-report` is now the standard call (result files decide completion), the token-based report mode is legacy and optional; templates and hc scripts follow. Security fixes: every agy auto-answer requires an identity check of the foreground process (pinned agy, `proc_pidpath` match, re-probe before keys), and the codex pre-check no longer uses `uv run`.

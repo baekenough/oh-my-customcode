@@ -53,12 +53,20 @@ Result file: `{{absolute path}}` (write your results here and nowhere else; you 
 
 The first `Result file:` line is the primary result file: it holds the summary and the status. Further `Result file:` lines, if any, name extra files. The dispatcher collects these exact paths; it does not rely on a report message. Every `Result file:` line must have the form shown above (backticks, absolute physical path): with `--no-report` a malformed one refuses the brief.
 
+## Trust contract (security reviews)
+
+<!-- Optional. Fill this section only for a review of security-boundary code, then delete this comment; otherwise delete the whole section. -->
+
+- In scope (attacker capabilities the code must withstand): {{e.g. "the child can write files in its work folder"}}
+- Out of scope (capabilities not defended against): {{e.g. "a process that already has a shell as this user"}}
+- Cost of a miss: {{what breaks if a finding in scope is missed}}
+
 ## Constraints
 
 - Do not start other agents or terminals.
 - Never use or add flags that disable approvals or the sandbox. If a permission prompt blocks you, stop and report (see "Stop conditions").
 - Secrets: refer to them by name only. Never print, log, copy or write their values.
-- Sandbox limits (Codex workspace-write): writes are limited to the work folder and temp folders, so `docker build` / `docker compose up` (Buildx writes under ~/.docker) cannot complete here. Container image builds and container start-up are done by the dispatcher on the host. Fetch dependencies and run tests with host tools, not inside containers (container network is separate from the sandbox network allowance).
+- Sandbox limits (Codex workspace-write): writes are limited to the work folder and temp folders, so `docker build` / `docker compose up` (Buildx writes under ~/.docker) cannot complete here. Container image builds, container start-up, local servers (local port binding fails in this sandbox) and tests or scans that need host access are not your job: the dispatching session has a subagent run them on the host. Do not try them yourself. Fetch dependencies and run tests with host tools, not inside containers (container network is separate from the sandbox network allowance).
 - {{task-specific constraints: time box, call budget, platform notes such as macOS bash 3.2}}
 
 ## Deliverables
