@@ -1,7 +1,7 @@
 ---
 name: arch-speckit-agent
 description: Use for spec-driven development, turning requirements into executable specs, defining project constitution, technical plans, and TDD task lists
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: high

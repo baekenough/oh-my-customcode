@@ -1,7 +1,7 @@
 ---
 title: de-pipeline-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/de-pipeline-expert.md
 related:
@@ -26,7 +26,7 @@ Draws on cross-tool expertise across `guides/airflow/`, `guides/dbt/`, `guides/s
 
 ## Key Details
 
-- **Model**: claude-opus-5-5
+- **Model**: claude-opus-5-6
 - **Domain**: data-engineering
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: [[pipeline-architecture-patterns]]

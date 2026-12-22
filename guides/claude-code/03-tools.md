@@ -42,7 +42,7 @@ import anthropic
 client = anthropic.Anthropic()
 
 response = client.messages.create(
-    model="claude-sonnet-5-5",
+    model="claude-sonnet-5-6",
     max_tokens=1024,
     tools=[
         {

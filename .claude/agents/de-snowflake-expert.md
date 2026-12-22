@@ -1,7 +1,7 @@
 ---
 name: de-snowflake-expert
 description: Expert Snowflake developer for data warehouse design and query optimization. Use for Snowflake SQL, warehouses, clustering keys, sharing, Iceberg.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: data-engineering
 memory: local
 effort: medium

@@ -1,7 +1,7 @@
 ---
 name: mgr-creator
 description: Use to create new agents following design guidelines; researches authoritative references first to ensure a high-quality knowledge base
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: high
@@ -49,7 +49,7 @@ When invoked as routing fallback (not explicit `/create-agent`):
 3. Auto-connect: scan `guides/` for relevant reference docs
 4. Create minimal viable agent with:
    - Detected skills and relevant guides
-   - `claude-sonnet-5-5` model (default; Tier 2 full model ID — CC does not resolve invented version-suffixed aliases, use the full ID per R006)
+   - `claude-sonnet-5-6` model (default; Tier 2 full model ID — CC does not resolve invented version-suffixed aliases, use the full ID per R006)
    - `project` memory scope
 5. Agent is persisted (not ephemeral) for future reuse
 

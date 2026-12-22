@@ -1,7 +1,7 @@
 ---
 title: de-spark-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/de-spark-expert.md
 related:
@@ -24,7 +24,7 @@ Uses `spark-best-practices` skill and `guides/spark/` for reference.
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: data-engineering
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `spark-best-practices`

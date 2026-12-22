@@ -1,7 +1,7 @@
 ---
 title: infra-aws-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/infra-aws-expert.md
 related:
@@ -23,7 +23,7 @@ Uses `aws-best-practices` skill (offline Well-Architected patterns) and `guides/
 
 ## Key Details
 
-- **Model**: claude-opus-5-5
+- **Model**: claude-opus-5-6
 - **Domain**: devops
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `aws-best-practices`

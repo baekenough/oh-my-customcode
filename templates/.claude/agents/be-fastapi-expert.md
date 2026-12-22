@@ -1,7 +1,7 @@
 ---
 name: be-fastapi-expert
 description: Expert FastAPI developer for high-performance async Python APIs. Use for FastAPI projects, async/await, Pydantic models, API design, performance.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

@@ -113,15 +113,22 @@ const LANG_RULES: Array<{ keywords: string[]; prefix: string; domain: string }> 
 // ---------------------------------------------------------------------------
 
 const MODEL_RULES: Array<{ model: string; keywords: string[] }> = [
-	// NOTE: 5.5 규칙은 이전 세대(5) 규칙보다 반드시 앞에 둔다 — 'opus 5'는
-	// 'opus 5.5'/'opus-5-5'의 부분 문자열이므로 순서가 바뀌면 5.5 요청이 조용히
-	// 이전 세대 ID로 떨어진다. 이 두 규칙 그룹은 또한 일반 'opus' 규칙보다 앞에 둔다
-	// ('opus5'도 'opus'를 포함하기 때문).
+	// NOTE: 순서가 중요하다. 'opus 5'/'opus-5'/'opus5'는 'opus 5.6'·'opus-5-5' 같은
+	// 5.x 표현의 부분 문자열이므로 5.6·5.5 규칙을 세대 5 규칙보다 앞에 둔다. 순서가
+	// 바뀌면 5.6·5.5 요청이 조용히 세대 5 ID로 떨어진다. 버전 규칙은 모두 일반 'opus'
+	// 규칙보다 앞에 둔다('opus5'도 'opus'를 포함하기 때문).
 	// emit 값은 frontmatter 전용 Tier 2 전체 모델 ID이다 — 'opus5'/'sonnet5' 같은
 	// 짧은 별칭은 CC가 해석하지 않는다.
-	// CC v2.1.284에서 claude-sonnet-5-5/claude-opus-5-5가 새 기본 세대로 추가됐다.
-	// 명시적 5.5 표현만 5.5 ID로, 이전 세대 표현(opus 5, claude-opus-5 등)은
-	// claude-cli.ts와 동일하게 이전 세대 ID(claude-opus-5/claude-sonnet-5)로 유지한다.
+	// CC v2.1.354 기준 현행 세대는 5.6이고, 5.5와 5는 선택 가능한 이전 세대다.
+	// 이전 세대를 명시한 표현은 claude-cli.ts와 동일하게 그 세대의 ID로 유지한다.
+	{
+		model: 'claude-opus-5-6',
+		keywords: ['claude-opus-5-6', 'opus 5.6', 'opus-5-6', 'opus5.6', 'opus-5.6']
+	},
+	{
+		model: 'claude-sonnet-5-6',
+		keywords: ['claude-sonnet-5-6', 'sonnet 5.6', 'sonnet-5-6', 'sonnet5.6', 'sonnet-5.6']
+	},
 	{
 		model: 'claude-opus-5-5',
 		keywords: ['claude-opus-5-5', 'opus 5.5', 'opus-5-5', 'opus5.5', 'opus-5.5']

@@ -20,7 +20,7 @@
 
 ## Native Auto Memory
 
-`memory: project|user|local`이면 MEMORY.md 첫 200줄이 프롬프트에 로드됩니다(`autoMemoryDirectory`로 경로 변경 가능).
+`memory: project|user|local`이면 MEMORY.md 첫 200줄이 프롬프트에 로드되며(`autoMemoryDirectory`로 경로 변경 가능), 자동 메모리에는 25KB 한도도 있습니다(에이전트 스코프는 미측정).
 
 `user`는 `~/.claude/agent-memory/<name>/`, `project`는 `.claude/agent-memory/<name>/`(git 추적), `local`은 `.claude/agent-memory-local/<name>/`입니다.
 
@@ -67,7 +67,7 @@ Check for nested `.claude/agent-memory/` (e.g., `find . -path '*/src/*/.claude' 
 
 ## Best Practices
 
-작업 전 메모리를 참조하고, MEMORY.md는 200줄 이하로 유지하며, 민감 데이터와 CLAUDE.md 중복은 저장하지 않습니다.
+작업 전 메모리를 참조하고, MEMORY.md는 200줄·25KB 이하로 유지하며, 민감 데이터와 CLAUDE.md 중복은 저장하지 않습니다.
 
 <!-- DETAIL: Confidence-Tracked Memory (sys-memory-keeper reference)
 
@@ -318,7 +318,7 @@ User Model data feeds into intent-detection (R015) and routing skill confidence 
 
 ## Attention-Weight Memory Tiering
 
-confidence·attention weight 두 축, Hot/Warm/Cold/Archived 4-tier로 200줄 예산을 배분합니다.
+confidence·attention weight 두 축, Hot/Warm/Cold/Archived 4-tier로 200줄·25KB 예산을 배분합니다.
 
 <!-- DETAIL: Attention-Weight Memory Tiering full detail (Origin #1279 through delegation-prompt rationale)
 > Origin: #1279 (Dual-Brain scout:internalize 부분 내재화 — attention-weight tiering만)

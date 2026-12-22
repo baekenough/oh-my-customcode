@@ -49,11 +49,11 @@ Model values resolve differently depending on WHERE they are written. Mixing tie
 
 #### Tier 2 — Full model IDs (frontmatter `model:` ONLY — recommended for stability)
 
-`claude-haiku-4-5`, `claude-haiku-5-5`, `claude-sonnet-5`, `claude-sonnet-5-5`, `claude-opus-4-6`, `claude-opus-4-8` (supports xhigh effort), `claude-opus-5`, `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2` (Fable: tier above Opus).
+`claude-haiku-4-5`, `claude-haiku-5-5`, `claude-sonnet-5`, `claude-sonnet-5-5`, `claude-sonnet-5-6`, `claude-opus-4-6`, `claude-opus-4-8` (supports xhigh effort), `claude-opus-5`, `claude-opus-5-5`, `claude-opus-5-6`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2` (Fable 5: tier above Opus 4.8 at GA; order against Opus 5 and later unconfirmed).
 
 Full IDs are valid ONLY in agent frontmatter — the Agent tool's `model:` spawn parameter does NOT accept them (see Tier 3). Suffix `[1m]` (e.g., `claude-opus-4-6[1m]`) enables the 1M token context window.
 
-<!-- DETAIL: opt-in advice (non-normative): This is the recommended way to opt into Haiku 5.5 / Sonnet 5.5 / Opus 5.5 / Fable 5 / 5.1 / 5.2 explicitly rather than riding CC's Tier-1 default resolution. -->
+<!-- DETAIL: opt-in advice (non-normative): This is the recommended way to opt into Haiku 5.5 / Sonnet 5.6 / Opus 5.6 / Fable 5 / 5.1 / 5.2 explicitly rather than riding CC's Tier-1 default resolution. -->
 
 #### Tier 3 — Agent tool `model` parameter (spawn-time override, enum of exactly 4 values)
 
@@ -72,7 +72,7 @@ Fable 5: `xhigh` only for capability-sensitive work (R005).
 
 > **v2.1.233+**: print 모드(`-p`) 진단이 추가되어, Claude Code가 **인식하지 못하는 model ID**로 요청이 나가면 stderr에 `[claude-code:unrecognized_model]` 라인이 기록됩니다(`modelOverrides`로 매핑하면 억제). 구버전에서는 오타·폐기된 full ID가 **무음으로 fallback 해석**되어 "frontmatter에 적힌 모델 = 실제 실행 모델"이라는 전제가 검증 불가능했습니다 — 위 v2.1.223 강등 경고와 같은 계열의 **관측성 보강**이며, 이 저장소는 다수 에이전트가 Tier-2 full ID를 쓰므로 `-p` 실행 시 이 라인 유무가 model ID 유효성의 결정론적 증거입니다(R020 "attempt ≠ outcome"). 무인 루프(`/fsd`)의 stderr를 버리면 이 신호도 함께 사라집니다.
 
-> **v2.1.223+**: `CLAUDE_CODE_DISABLE_1M_CONTEXT`가 **native 1M 창을 가진 모든 Claude 모델**을 auto-compaction으로 200K에 유지하도록 확대되었습니다(이전에는 고정 모델 목록). 미인식 model ID도 가정 컨텍스트 창 내로 유지되며 `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1`로 복원할 수 있습니다. 위 Tier-2 표의 `claude-sonnet-5`/`claude-opus-5`/`claude-sonnet-5-5`/`claude-opus-5-5`(native 1M)와 `[1m]` 접미사는 이 env가 설정된 환경에서 **실효 200K로 동작**하므로, 1M 전제의 대용량 컨텍스트 위임 전에 env 설정 여부를 확인합니다(cross-ref R013 context budget).
+> **v2.1.223+**: `CLAUDE_CODE_DISABLE_1M_CONTEXT`가 **native 1M 창을 가진 모든 Claude 모델**을 auto-compaction으로 200K에 유지하도록 확대되었습니다(이전에는 고정 모델 목록). 미인식 model ID도 가정 컨텍스트 창 내로 유지되며 `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1`로 복원할 수 있습니다. 위 Tier-2 표의 `claude-sonnet-5`/`claude-opus-5`/`claude-sonnet-5-5`/`claude-opus-5-5`/`claude-sonnet-5-6`/`claude-opus-5-6`(native 1M)와 `[1m]` 접미사는 이 env가 설정된 환경에서 **실효 200K로 동작**하므로, 1M 전제의 대용량 컨텍스트 위임 전에 env 설정 여부를 확인합니다(cross-ref R013 context budget).
 
 > **v2.1.251+**: `CLAUDE_CODE_SUBAGENT_MODEL`이 이제 "모든 것을 override"가 아니라 **기본 subagent 모델만 설정**합니다 — 에이전트 정의의 `model:`(Tier 1/2)과 spawn 시점 명시적 `model`(Tier 3)이 이 env보다 **우선**합니다. 이 저장소는 다수 에이전트가 Tier-2 full ID로 model을 pin하므로, v2.1.251부터는 이 env var가 project의 model pin을 더 이상 깨뜨릴 수 없습니다(단, 이전 버전에서 실행된 세션은 여전히 영향받았을 수 있습니다).
 
@@ -156,7 +156,7 @@ This is a settings-level resilience mechanism, distinct from the per-agent `mode
 <!-- ARCHIVED CC version notes (historical):
 > **v2.1.172+**: `availableModels` restrictions now apply to subagent `model:` overrides, the agent dispatch model picker, and the advisor model. `availableModels` allowlists using version-specific IDs (e.g. `claude-opus-4-8`) no longer hide the Opus/Sonnet 1M picker rows, and model IDs no longer receive a doubled 1M suffix (`[1M][1m]`) when `ANTHROPIC_DEFAULT_OPUS_MODEL` already includes one. Relevant when restricting per-agent model overrides via `availableModels`.
 
-> **v2.1.175+**: The `enforceAvailableModels` managed setting — when enabled, the `availableModels` allowlist also constrains the **Default** model: a Default that would resolve to a disallowed model now falls back to the first allowed model, and user or project settings can no longer widen a managed `availableModels` list. Extends the v2.1.172 `availableModels` scope (subagent `model:` overrides, dispatch picker, advisor model) to the Default model itself. Relevant when an enterprise/managed config pins the allowed model set — per-agent `model:` overrides AND the resolved Default both honor it.
+> **v2.1.175+**: The `enforceAvailableModels` managed setting — when enabled, the `availableModels` allowlist also constrains the **Default** model: a Default that would resolve to a disallowed model now falls back to the first allowed model (v2.1.354+: the previous default model is kept instead when the list allows it but not the new one), and user or project settings can no longer widen a managed `availableModels` list. Extends the v2.1.172 `availableModels` scope (subagent `model:` overrides, dispatch picker, advisor model) to the Default model itself. Relevant when an enterprise/managed config pins the allowed model set — per-agent `model:` overrides AND the resolved Default both honor it.
 -->
 
 ### Optional Frontmatter
@@ -263,15 +263,15 @@ Hook JSON output `terminalSequence` field for desktop notifications, window titl
 
 | Event | Trigger | Data Available | Handler Types | CC Version |
 |-------|---------|---------------|---------------|------------|
-| `PreToolUse` | Before tool execution | tool, tool_input | command, prompt | v2.1.63+ |
-| `PostToolUse` | After tool execution | tool, tool_input, tool_output | command, prompt | v2.1.63+ |
+| `PreToolUse` | Before tool execution | tool_name, tool_input | command, prompt | v2.1.63+ |
+| `PostToolUse` | After tool execution | tool_name, tool_input, tool_response | command, prompt | v2.1.63+ |
 | `PreCompact` | Before context compaction | trigger | command, prompt | v2.1.76+ |
 | `PostCompact` | After context compaction | trigger, compact_summary | command, prompt | v2.1.76+ |
 | `Stop` | Session ending | — | command, prompt | v2.1.63+ |
 | `SessionStart` | Session begins | — | command | v2.1.63+ |
 | `SessionEnd` | Session fully closes | — | command | v2.1.76+ |
 | `SubagentStart` | Subagent spawned | agent_type, model, description | command | v2.1.63+ |
-| `SubagentStop` | Subagent completed | agent_type, model, result | command, prompt | v2.1.63+ |
+| `SubagentStop` | Subagent completed | agent_type, agent_id, last_assistant_message (optional); no model, description or error signal | command, prompt | v2.1.63+ |
 | `UserPromptSubmit` | User submits prompt | prompt (read first by the repo preprocessor), user_input (fallback), attachments (v2.1.348+: images and documents sent with the prompt, a file path for each image) | command, prompt | v2.1.76+ |
 | `Notification` | Long-running op completes | message | command | v2.1.76+ |
 | `CwdChanged` | Working directory changes | old_cwd, new_cwd | command | v2.1.83+ |
@@ -487,12 +487,12 @@ Current CC behavior: under `bypassPermissions`, all `.claude/**` paths (includin
 
 ## Fast Mode
 
-Fast Mode keeps the configured model (does NOT switch models): ~2.5x faster output, reduced reasoning depth.
+Fast Mode normally keeps the configured model: ~2.5x faster output, reduced reasoning depth. From v2.1.354 the model can differ by provider: check `guides/multi-model-routing/README.md` 「Fast Mode Interaction」 before enabling it.
 
 <!-- DETAIL: former table
 | Aspect | Normal | Fast Mode |
 |--------|--------|-----------|
-| Model | As configured | Same model |
+| Model | As configured | Same model (v2.1.354+: exceptions by provider, see above) |
 | Output speed | Standard | ~2.5x faster |
 | Reasoning depth | Full | Reduced | -->
 
@@ -511,7 +511,7 @@ When Fast Mode is active, it reduces effective reasoning depth but does NOT over
 
 Starting with Claude Code v2.1.94, the default effort level changed from `medium` to `high` for API-key, Bedrock/Vertex/Foundry, Team, and Enterprise users. Console (free-tier) users retain `medium` as the default.
 
-This means agents WITHOUT an explicit `effort` field now run at `high` effort by default on paid tiers. To maintain previous behavior, set `effort: medium` explicitly in agent frontmatter.
+For models before the 5.6 generation, this means agents WITHOUT an explicit `effort` field run at `high` effort by default on paid tiers; to maintain previous behavior, set `effort: medium` explicitly in agent frontmatter. On Opus 5.6 and Sonnet 5.6, effort starts at `medium` (v2.1.354+), and a level saved for Opus 5.5 or Sonnet 5.5 does not carry over.
 -->
 
 ## Skill Frontmatter

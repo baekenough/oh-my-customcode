@@ -1,7 +1,7 @@
 ---
 title: lang-typescript-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/lang-typescript-expert.md
 related:
@@ -28,7 +28,7 @@ Uses `typescript-best-practices` skill and `guides/typescript/`.
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: backend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `typescript-best-practices`

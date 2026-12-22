@@ -1,7 +1,7 @@
 ---
 name: be-django-expert
 description: Expert Django developer for production Python web apps. Use for Django projects, models/views/templates, Django REST Framework, auth, admin.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

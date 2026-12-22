@@ -1,7 +1,7 @@
 ---
 name: de-kafka-expert
 description: Expert Apache Kafka developer for event streaming and topic design. Use for Kafka configs, producer-consumer patterns, event-driven design.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: data-engineering
 memory: local
 effort: high

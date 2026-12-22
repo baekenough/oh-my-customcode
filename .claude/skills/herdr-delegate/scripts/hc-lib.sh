@@ -422,22 +422,29 @@ hd_make_result_parent() {
 # absolute paths of the brief's `Result file: `<path>`` lines
 # (prompt-template.md), outside HTML comments and fenced code blocks, in order.
 # Lenient (default, report mode): other declarations are skipped silently.
-# strict (--no-report, #2077/#2079): any line that declares `Result file:`
+# strict (--no-report, #2077/#2079): a line that starts with `Result file:`
 # (optionally as a list item) outside comments and fences but is not exactly
-# that form - no backticks, an unclosed backtick, a relative path - refuses the
-# whole brief: a message on stderr and exit 1, so a later valid line never
-# becomes the primary result file. A failure of the extractor itself also
-# returns non-zero in strict mode.
+# that form refuses the whole brief: a message on stderr and exit 1, so a
+# mistyped path is never dropped and a later valid line never becomes the
+# primary result file. The one exception (#2110): when the brief has at least
+# one valid line, a further line that is CLEARLY prose is ignored with a
+# warning. Clearly prose, judged on the raw text after the colon split at any
+# Unicode whitespace: at least 3 words, the first one purely letters (any
+# script), and every word plain - only letters, digits and punctuation, with no
+# `/`, `\`, `~`, `$` and no `.` except at its end. Only and/or, n/a, e.g, i.e
+# and numbers such as v1.2 are exempt. This is an allowlist: anything else, and
+# so any path shape not thought of here, refuses. A failure of the extractor
+# itself also returns non-zero in strict mode.
 hd_brief_result_files() {
   # shellcheck disable=SC2016  # backticks are part of the python regex
   if [ "${2:-}" = strict ]; then
     python3 -I -c '
-import re, sys
+import re, sys, unicodedata
 strict = True
 '"$HD_BRIEF_RESULTS_PY" "$1"
   else
     python3 -I -c '
-import re, sys
+import re, sys, unicodedata
 strict = False
 '"$HD_BRIEF_RESULTS_PY" "$1" 2>/dev/null
   fi
@@ -447,7 +454,24 @@ HD_BRIEF_RESULTS_PY='
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
 fence = None
-out = []
+out, bad = [], []
+KNOWN = re.compile(r"and/or|n/a|e\.g|i\.e|v?\d+(\.\d+)+", re.I)
+def plain_char(c):
+    return c.isalnum() or c in "=+|<>`" or (unicodedata.category(c)[0] in "MP" and c not in "/\\.")
+def plain(word):
+    lead, core, tail = re.fullmatch(r"(\W*)(.*?)(\W*)", word, re.S).groups()
+    if core:  # a sentence may end in dots; a word of dots only is no sentence
+        tail = tail.replace(".", "")
+    if KNOWN.fullmatch(core):
+        core = ""
+    return all(plain_char(c) for c in lead + core + tail)
+def clearly_prose(line):
+    words = unicodedata.normalize("NFKC", line.split("Result file:", 1)[1]).split()
+    if sum(any(c.isalnum() for c in w) for w in words) < 3:
+        return False
+    first = re.sub(r"\W+$", "", words[0])
+    letters = all(c.isalpha() or unicodedata.category(c)[0] == "M" for c in first)
+    return bool(first) and letters and all(plain(w) for w in words)
 for n, line in enumerate(text.split("\n"), 1):
     m = re.match(r" {0,3}(`{3,}|~{3,})", line)
     if fence is None:
@@ -458,14 +482,59 @@ for n, line in enumerate(text.split("\n"), 1):
         if r:
             out.append(r.group(1))
         elif strict and re.match(r"\s*(?:[-*]\s+)?Result file:", line):
-            shown = "".join(c if c.isprintable() else "?" for c in line.strip())[:200]
-            print("malformed Result file declaration (want: Result file: `/absolute/path`): " + shown, file=sys.stderr)
-            sys.exit(1)
+            bad.append(line)  # raw: judged before it is sanitized for printing
     elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
         fence = None
+def shown(line):
+    return "".join(c if c.isprintable() else "?" for c in line.strip())[:200]
+refused = [b for b in bad if not out or not clearly_prose(b)]
+if refused:
+    print("malformed Result file declaration (want: Result file: `/absolute/path`; anything else is accepted only as a plain sentence next to a valid line, so reword a sentence that names a file or holds a slash): " + shown(refused[0]), file=sys.stderr)
+    sys.exit(1)
+for b in bad:
+    print("WARNING ignored a line that starts with Result file: but names no path (prose?): " + shown(b), file=sys.stderr)
 for p in out:
     print(p)
 '
+
+# hd_trust_contract_warn <label> <brief-abs>: advisory (#2102). When the brief
+# has the exact heading "## Trust contract (security reviews)" outside HTML
+# comments and fenced code blocks, but its section (up to the next level 1-2
+# heading) has no text or still holds `{{` outside a fence, prints one WARNING
+# on stderr naming what is missing. No heading: nothing. Whether a filled
+# section makes sense is not checked. Sets HD_CONTRACT_OPEN to the number of
+# `{{` lines it warned about (hc-dispatch.sh does not warn twice about them).
+# Never blocks: always returns 0.
+hd_trust_contract_warn() {
+  HD_CONTRACT_OPEN="$(python3 -I -c '
+import re, sys
+label, path = sys.argv[1:3]
+text = open(path, encoding="utf-8", errors="replace").read()
+text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
+fence, inside, found, filled, todo = None, False, False, False, []
+for line in text.split("\n"):
+    m = re.match(r" {0,3}(`{3,}|~{3,})", line)
+    if fence is None and m:
+        fence = m.group(1)
+    elif fence is not None:
+        if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+            fence = None
+    elif re.match(r"#{1,2}\s", line):
+        inside = re.fullmatch(r"## Trust contract \(security reviews\)\s*", line) is not None
+        found = found or inside
+        continue
+    elif inside and "{{" in line:
+        name = re.sub(r"^\s*[-*]\s+", "", line).split("{{")[0].split("(")[0].strip(" :")
+        todo.append("".join(c for c in name if c.isprintable())[:60] or "a placeholder line")
+    if inside and line.strip():
+        filled = True
+if found and (todo or not filled):
+    why = ("still holds {{...}} placeholders: " + ", ".join(todo)) if todo else "is empty: in scope, out of scope, cost of a miss and release criterion are missing"
+    print(f"{label}: WARNING the trust contract section of the brief {why}. A security review without them has no agreed threat model; fill the section, or delete it if this is not a security review.", file=sys.stderr)
+print(len(todo))
+' "$1" "$2")" || HD_CONTRACT_OPEN=0
+  return 0
+}
 
 # hd_noreport_results_check <label> [--allow-existing] <path>...: the result
 # paths of a --no-report delegation (#2077/#2079), where completion is judged
@@ -529,14 +598,22 @@ for p in sys.argv[3:]:
 ' "$label" "$allow" "$@"
 }
 
-# hd_results_cmd <path>...: prints the read-only collection command
-# `<this skill>/scripts/hc-watch.sh --results-only <path>...`, every word
-# shell-quoted (printf %q, bash 3.2), ready to copy.
-hd_results_cmd() {
-  local out w
-  out="$(printf '%q' "$HERE/hc-watch.sh") --results-only"
-  for w in "$@"; do out="$out $(printf '%q' "$w")"; done
+# hd_quote_cmd <word>...: prints a command to copy, every word shell-quoted
+# (printf %q) and separated by one space; every command these scripts print for
+# copying with a path or free text in it goes through here. ASCII only
+# (LC_ALL=C, in a subshell): under a UTF-8 locale bash 3.2 %q prints part of a
+# multibyte character raw, which breaks when the command is copied.
+hd_quote_cmd() (
+  LC_ALL=C
+  out=""
+  for w in ${@+"$@"}; do out="$out${out:+ }$(printf '%q' "$w")"; done
   printf '%s' "$out"
+)
+
+# hd_results_cmd <path>...: prints the read-only collection command
+# `<this skill>/scripts/hc-watch.sh --results-only <path>...`, ready to copy.
+hd_results_cmd() {
+  hd_quote_cmd "$HERE/hc-watch.sh" --results-only ${@+"$@"}
 }
 
 # hd_collect_first <label> <address|-> <last status|-> <path>...: the first

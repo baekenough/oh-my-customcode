@@ -1,7 +1,7 @@
 ---
 name: sys-memory-keeper
 description: Use for session memory persistence via native auto-memory (save before compaction, restore on session start, summaries, session-end ops).
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: medium

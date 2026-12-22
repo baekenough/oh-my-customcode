@@ -1,7 +1,7 @@
 ---
 name: fe-vuejs-agent
 description: Use for Vue 3 Composition API development, single-file components, Pinia state management, and Vue Router navigation
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: frontend
 memory: local
 effort: medium

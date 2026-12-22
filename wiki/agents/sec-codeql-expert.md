@@ -1,7 +1,7 @@
 ---
 title: sec-codeql-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/sec-codeql-expert.md
 related:
@@ -21,7 +21,7 @@ Runs in a **sandbox** isolation mode for safety.
 
 ## Key Details
 
-- **Model**: claude-opus-5-5
+- **Model**: claude-opus-5-6
 - **Domain**: devops
 - **Tools**: Read, Write, Grep, Bash
 - **Skills**: `cve-triage`, `adversarial-review`

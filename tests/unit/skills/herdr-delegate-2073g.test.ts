@@ -335,6 +335,9 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
       const result = join(lab.dir, 'out', 'r.md');
       const body = tpl
         .replace(/<!--[\s\S]*?-->\n*/, '')
+        // Not a security review: the template says to delete the section, and an
+        // unfilled one now warns (#2102).
+        .replace(/## Trust contract[\s\S]*?(?=## Constraints\n)/, '')
         .replace('Result file: `{{absolute path}}`', `Result file: \`${result}\``);
       const p = join(lab.dir, 'brief-from-template.md');
       writeFileSync(p, body);

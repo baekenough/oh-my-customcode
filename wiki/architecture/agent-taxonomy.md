@@ -1,7 +1,7 @@
 ---
 title: Agent Taxonomy
 type: architecture
-updated: 2026-12-14
+updated: 2026-12-22
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -39,12 +39,12 @@ Framework specialists that compose language skills with framework-specific patte
 
 | Agent | Framework | Typical Model |
 |-------|-----------|--------------|
-| [[wiki/agents/be-fastapi-expert]] | FastAPI | claude-sonnet-5-5 |
-| [[wiki/agents/be-springboot-expert]] | Spring Boot | claude-sonnet-5-5 |
-| [[wiki/agents/be-go-backend-expert]] | Go backend | claude-sonnet-5-5 |
-| [[wiki/agents/be-express-expert]] | Express.js | claude-sonnet-5-5 |
-| [[wiki/agents/be-nestjs-expert]] | NestJS | claude-sonnet-5-5 |
-| [[wiki/agents/be-django-expert]] | Django | claude-sonnet-5-5 |
+| [[wiki/agents/be-fastapi-expert]] | FastAPI | claude-sonnet-5-6 |
+| [[wiki/agents/be-springboot-expert]] | Spring Boot | claude-sonnet-5-6 |
+| [[wiki/agents/be-go-backend-expert]] | Go backend | claude-sonnet-5-6 |
+| [[wiki/agents/be-express-expert]] | Express.js | claude-sonnet-5-6 |
+| [[wiki/agents/be-nestjs-expert]] | NestJS | claude-sonnet-5-6 |
+| [[wiki/agents/be-django-expert]] | Django | claude-sonnet-5-6 |
 
 ### Frontend Experts (5)
 UI and client-side specialists.
@@ -99,11 +99,11 @@ Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specificati
 | Frontmatter value (Tier 1 or Tier 2) | Use Case | Example Agents |
 |-------------------------------------|----------|---------------|
 | `haiku` (Tier-1 alias) | Fast, cheap: search, simple edits | mgr-supplier, sys-naggy, tracker-checkpoint (3 of 49) |
-| `sonnet` (Tier-1 alias, CC-resolved — not pinned by this project) | General code generation, legacy usage | None currently — project agents migrated to `claude-sonnet-5-5` |
-| `claude-sonnet-5-5` | General code generation | Most language/backend/manager agents (41 of 49) |
-| `opus` (Tier-1 alias, CC-resolved — not pinned by this project) | Complex reasoning, legacy usage | None currently — elevated agents migrated to `claude-opus-5-5` |
-| `claude-opus-5-5` | Complex reasoning, elevated structural verification (CC default Opus, v2.1.280+) | mgr-sauron, sec-codeql-expert, db-alembic-expert, de-pipeline-expert, infra-aws-expert (5 of 49) |
-| `opusplan` | Architecture planning with approval gates | None currently assigned — 0 project agents use `opusplan` (arch-speckit-agent runs `claude-sonnet-5-5`) |
+| `sonnet` (Tier-1 alias, CC-resolved — not pinned by this project) | General code generation, legacy usage | None currently — project agents migrated to `claude-sonnet-5-6` |
+| `claude-sonnet-5-6` | General code generation | Most language/backend/manager agents (41 of 49) |
+| `opus` (Tier-1 alias, CC-resolved — not pinned by this project) | Complex reasoning, legacy usage | None currently — elevated agents migrated to `claude-opus-5-6` |
+| `claude-opus-5-6` | Complex reasoning, elevated structural verification (default Opus on most plans and providers, v2.1.354+) | mgr-sauron, sec-codeql-expert, db-alembic-expert, de-pipeline-expert, infra-aws-expert (5 of 49) |
+| `opusplan` | Architecture planning with approval gates | None currently assigned — 0 project agents use `opusplan` (arch-speckit-agent runs `claude-sonnet-5-6`) |
 
 ## Cross-Category Relationships
 
@@ -120,3 +120,4 @@ Backend agents depend on their corresponding language agent's skills. The manage
 - `CLAUDE.md` — agent summary table with counts and names
 - `.claude/rules/MUST-agent-design.md` — R006 frontmatter and model alias table
 - Content-drift resync 2026-12-14: the `agora` skill and its `agora-runner` agent were deleted, so the Agora category is gone (49 agents, 12 categories) and the frontmatter model counts are 46 Tier-2 agents (41 `claude-sonnet-5-5`, 5 `claude-opus-5-5`) plus 3 `haiku`, measured with `grep -h '^model:' .claude/agents/*.md`.
+- Content-drift resync 2026-12-22 (v2.0.42): agent model pins moved to 41 `claude-sonnet-5-6` and 5 `claude-opus-5-6` (plus 3 `haiku`), measured from `.claude/agents/*.md` frontmatter.

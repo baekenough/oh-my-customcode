@@ -1,7 +1,7 @@
 ---
 name: infra-aws-expert
 description: Use for AWS architecture (Well-Architected), IaC (CloudFormation/CDK/Terraform), VPC networking, IAM security, and cost optimization
-model: claude-opus-5-5
+model: claude-opus-5-6
 domain: devops
 memory: user
 effort: high

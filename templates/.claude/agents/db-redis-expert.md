@@ -1,7 +1,7 @@
 ---
 name: db-redis-expert
 description: Expert Redis developer for caching, data structures, Pub/Sub, Streams, Lua scripting, and clusters. Use for Redis configuration and tuning.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: user
 effort: medium

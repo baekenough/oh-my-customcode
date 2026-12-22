@@ -1,7 +1,7 @@
 ---
 name: lang-kotlin-expert
 description: Expert Kotlin developer for idiomatic, null-safe code. Use for *.kt, *.kts, Android, Kotlin multiplatform, and Java-to-Kotlin migration.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

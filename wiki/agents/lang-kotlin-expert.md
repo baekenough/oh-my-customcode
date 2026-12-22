@@ -1,7 +1,7 @@
 ---
 title: lang-kotlin-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/lang-kotlin-expert.md
 related:
@@ -26,7 +26,7 @@ Uses `kotlin-best-practices` skill and `guides/kotlin/`.
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: backend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `kotlin-best-practices`

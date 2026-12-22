@@ -1,7 +1,7 @@
 ---
 name: sec-codeql-expert
 description: Expert security analyst using CodeQL for vulnerability detection, call graphs, SARIF output. Use for security audits, CVE triage, pattern analysis.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 domain: devops
 memory: local

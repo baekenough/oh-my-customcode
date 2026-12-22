@@ -1,7 +1,7 @@
 ---
 name: mgr-sauron
 description: Use for automated R017 verification (5 manager + 3 deep review rounds; rounds 3-4 skipped if rounds 1-2 find 0 issues) before commits and every push
-model: claude-opus-5-5
+model: claude-opus-5-6
 domain: universal
 memory: local
 effort: medium

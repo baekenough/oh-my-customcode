@@ -1,7 +1,7 @@
 ---
 title: tool-optimizer
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/tool-optimizer.md
 related:
@@ -23,7 +23,7 @@ Uses three skills: `optimize-analyze`, `optimize-bundle`, and `optimize-report`.
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: universal
 - **Tools**: Read, Grep, Glob, Bash (read-only operations only)
 - **Skills**: `optimize-analyze`, `optimize-bundle`, `optimize-report`

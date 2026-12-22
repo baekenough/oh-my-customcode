@@ -1,7 +1,7 @@
 ---
 name: lang-rust-expert
 description: Expert Rust developer for safe, performant code. Use for *.rs, Cargo.toml, ownership/lifetime debugging, safe APIs, high-performance systems.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

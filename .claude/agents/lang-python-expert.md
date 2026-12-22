@@ -1,7 +1,7 @@
 ---
 name: lang-python-expert
 description: Expert Python developer for Pythonic, PEP 8 code. Use for *.py, requirements.txt, pyproject.toml, Python API design, code review, and optimization.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

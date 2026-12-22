@@ -1,7 +1,7 @@
 ---
 name: be-express-expert
 description: Expert Express.js developer for secure production Node.js APIs. Use for Express APIs, REST, middleware chains, authentication, security hardening.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

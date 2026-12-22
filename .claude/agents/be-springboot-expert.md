@@ -1,7 +1,7 @@
 ---
 name: be-springboot-expert
 description: Expert Spring Boot 4.0 developer for Java 25 apps. Use for Spring Boot projects, REST APIs, microservices, Spring Data, security, native images.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

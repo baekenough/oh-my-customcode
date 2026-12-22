@@ -15,7 +15,7 @@
 
 > **Note (ontology-rag 제거, #1960 — v2.0.24)**: oh-my-customcode v2.0.24에서 ontology-rag(패키지, MCP 서버, `.claude/ontology` 데이터, R019 Layer 1)가 제거되었습니다. 이 가이드 아래에 날짜가 기록된 ontology-rag 언급은 당시의 역사적 기록입니다.
 
-oh-my-customcode v1.1.9 targets Claude Code v2.1.201+ (v2.1.197부터 Sonnet 5가 CC 기본 Sonnet 모델이었고, v2.1.284부터 Anthropic API의 기본 Sonnet 모델은 Sonnet 5.5). 이 파일에 정리된 v2.1.117-160 항목은 하위호환이며 config 변경이 불필요합니다.
+oh-my-customcode v1.1.9 targets Claude Code v2.1.201+ (v2.1.197부터 Sonnet 5가 CC 기본 Sonnet 모델이었고, v2.1.284부터 Anthropic API의 기본 Sonnet 모델은 Sonnet 5.5였으며, v2.1.354부터 대부분의 요금제와 공급자에서 기본 Sonnet 모델은 Sonnet 5.6). 이 파일에 정리된 v2.1.117-160 항목은 하위호환이며 config 변경이 불필요합니다.
 
 ## v2.1.117 (2026-04-22)
 
@@ -4840,6 +4840,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 ## v2.1.352 (2026-12-17)
 
+> Issue: #2105 — Claude Code v2.1.352
 > (352) GitHub Release 게시 시각은 `2026-12-17T18:35:15Z`이고, 이 절은 Release 본문의 변경 내역 112건과 독립 Codex 영향 조사를 기준으로 합니다. (352) 이 절의 판단은 릴리스 노트와 `release/v2.0.41` 브랜치 저장소의 정적 대조에 근거하며, 호스트 재현은 포함하지 않습니다. (352)
 
 ### 사용자 설정 경로 `CLAUDE_CONFIG_DIR` (R010)
@@ -4917,6 +4918,205 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 **Action items**: (352) 352 대응으로 추가 변경한 에이전트 정의, 규칙, 훅, 스킬, `CLAUDE.md`는 없습니다. (352) 같은 작업 트리의 R010 「Common Violations」 호스트 단계 위임 문장(#2089)과 herdr-delegate 스킬 변경(SKILL.md: #2089·#2083·#2102, 프롬프트 템플릿: #2089·#2102)은 이 CC 릴리스와 무관한 별도 작업입니다. (352) `CLAUDE_CONFIG_DIR` 설정 환경과 `claude -p` 빈 응답에 대한 판단은 릴리스 노트와 정적 대조에 한정되며 호스트 재현은 포함하지 않습니다. (352)
 
+## v2.1.353 (2026-12-18)
+
+> Issue: #2107 — Claude Code v2.1.353
+> (353) 게시 시각은 `2026-12-18T20:34:55Z`이고, 이 절은 CHANGELOG의 변경 내역 137건과 독립 Codex 영향 조사를 기준으로 합니다. (353) 이 절의 판단은 릴리스 노트와 `release/v2.0.42` 브랜치 저장소의 정적 대조에 근거하며, 호스트 재현은 포함하지 않습니다. (353) 354가 되돌리거나 바꾼 항목은 해당 설명의 마지막 문장에 밝혔고, 현행 동작은 아래 v2.1.354 절의 「되돌림·회귀 짝」을 따릅니다. (354)
+
+### 훅 (R006·R021)
+
+- CHANGELOG 원문: "Fixed `SubagentStop` hooks being unable to block a subagent that reports through `SubagentHandback` (up to `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` times); `last_assistant_message` now holds that report"
+  (353) `SubagentHandback`으로 보고하는 서브에이전트를 `SubagentStop` 훅이 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` 횟수까지 차단할 수 있게 되었고, `last_assistant_message`에 그 보고가 담깁니다. (353) 이 저장소의 `SubagentStop` 훅 네 개(`.claude/settings.json` 336–359행)는 차단하지 않는 advisory이며, `last_assistant_message`를 읽는 것은 `.claude/hooks/scripts/task-outcome-recorder.sh`(66행, 93행)뿐입니다. (353) 이 훅은 오류 신호가 없으면 결과를 `success`로 기록하므로(117–118행) 보고 본문이 들어와도 작업 성공의 근거가 되지 않습니다. (353) 구조화 출력에 대한 부분은 354에서 변경되었습니다. (354)
+- CHANGELOG 원문: "Fixed `FileChanged` hooks no longer firing for their `matcher` files after a Bash command ended in a folder outside the project"
+  (353) Bash 명령이 프로젝트 밖 폴더에서 끝난 뒤 `FileChanged` 훅이 `matcher` 파일에 대해 발화하지 않던 문제가 수정되었습니다. (353) 이 저장소는 `CLAUDE.md`와 lock 파일을 `FileChanged`로 감시하므로(`.claude/settings.json` 372–380행) 구버전에서는 그 조건 뒤 경고가 없었다는 사실을 변경이 없었다는 근거로 쓰지 않습니다. (353)
+- CHANGELOG 원문: "Changed `disableAllHooks`, `disableSkillShellExecution` and `"skipWebFetchPreflight": false` in user settings to win over a project's `.claude/settings.json`, but not over `settings.local.json`"
+  (353) 사용자 설정의 `disableAllHooks`, `disableSkillShellExecution`, `"skipWebFetchPreflight": false`는 프로젝트 `.claude/settings.json`보다 우선하지만 `settings.local.json`보다는 우선하지 않습니다. (353) 이 저장소의 `.claude/settings.json`에는 세 키가 없습니다. (353) 이 세 키에 한정된 변경이므로 R010 Self-Check 1의 `permissions.defaultMode` 우선순위(local > project > user)는 바꾸지 않습니다. (353)
+- CHANGELOG 원문: "Changed `mcp_tool` hooks to block the action they guard in some cases when their server's connection or session is lost; set `"onFailure": "continue"` on the hook to let the action go ahead"
+  (353) `mcp_tool` 훅은 서버의 연결이나 세션이 끊긴 일부 경우에 보호 대상 동작을 차단하며, `"onFailure": "continue"`를 설정하면 통과시킵니다. (353) 이 저장소의 `.claude/settings.json`에는 `mcp_tool` 훅이 없습니다. (353) 이 동작은 354에서 변경되었습니다. (354)
+
+### `claude -p`와 SDK 결과
+
+- CHANGELOG 원문: "Added `earlier_results` to `claude -p --output-format json`: the answers of earlier turns, when background work starts another turn"
+  (353) 배경 작업이 새 턴을 시작하면 `claude -p --output-format json` 출력의 `earlier_results`에 앞선 턴의 답이 담깁니다. (353) 이 저장소가 `claude -p`를 호출하는 `packages/serve/src/lib/server/claude-cli.ts`(40·86·117·174행)와 `.claude/hooks/scripts/playwright-compress.sh`(54행)는 이 출력 형식을 지정하지 않으므로 바꾸지 않습니다. (353)
+- CHANGELOG 원문: "Fixed `claude -p` and the SDK returning an empty result when a reply switched to a fallback model partway through"
+  (353) 응답 도중 대체 모델로 바뀐 경우 `claude -p`와 SDK가 빈 결과를 돌려주던 문제가 수정되었습니다. (353) 위 두 호출부는 텍스트 결과를 쓰므로 구버전에서는 이 조건의 빈 결과를 정상 답으로 읽지 않습니다. (353)
+- CHANGELOG 원문: "Fixed `structured_output` missing from `claude -p --output-format json --json-schema` when background work or another session's message started a later turn"
+  (353) 배경 작업이나 다른 세션의 메시지가 뒤 턴을 시작했을 때 `claude -p --output-format json --json-schema` 결과에서 `structured_output`이 빠지던 문제가 수정되었습니다. (353) `.claude`, `.github`, `packages`, `src`, `scripts`의 코드·설정에서 `--json-schema`를 쓰는 호출부는 찾지 못했습니다. (353)
+
+### 서브에이전트와 배경 작업 (R009·R010·R018·R020)
+
+- CHANGELOG 원문: "Fixed subagents starting in an empty folder after the folder Claude Code was started in is renamed or removed (regression in 2.1.348)"
+  (353) Claude Code를 시작한 폴더의 이름이 바뀌거나 삭제된 뒤 서브에이전트가 빈 폴더에서 시작하던 2.1.348 회귀가 수정되었습니다. (353) 348–352에서 이 조건의 "파일이 없다"는 서브에이전트 보고는 실제 경로를 확인한 뒤 판정합니다. (353)
+- CHANGELOG 원문: "Fixed Claude missing finished background commands and agent results when you stop background agents with Ctrl+X Ctrl+K"
+  (353) Ctrl+X Ctrl+K로 배경 에이전트를 멈출 때 이미 끝난 배경 명령과 에이전트 결과를 Claude가 놓치던 문제가 수정되었습니다. (353) 정지 뒤에는 R020에 따라 산출물을 직접 확인합니다. (353)
+- CHANGELOG 원문: "Fixed Claude being told you refused every queued tool call when you said No to one, and, in the desktop app and VS Code, that you refused a running call when you denied another"
+  (353) 대기 중인 도구 호출 하나에 No로 답하면 모든 대기 호출을 거부했다고 Claude에 전달되던 문제가 수정되었습니다. (353) 데스크톱 앱과 VS Code에서는 다른 호출을 거부했을 때 실행 중인 호출까지 거부했다고 전달되던 문제도 함께 수정되었습니다. (353)
+- CHANGELOG 원문: "Agent teams: Fixed `TaskUpdate` not warning when an agent claims a task that is still blocked (anthropics/claude-code#101029)"
+  (353) Agent Teams에서 아직 차단된 작업을 에이전트가 맡을 때 `TaskUpdate`가 경고하지 않던 문제가 수정되었습니다. (353) 현행 환경에서 R018은 비활성이므로 기록만 합니다. (353)
+- CHANGELOG 원문: "Fixed a queued message, a background task's report or an active `/goal` restarting work you had stopped, on Bedrock, Vertex and Foundry, or with telemetry off"
+  (353) Bedrock·Vertex·Foundry 또는 텔레메트리를 끈 환경에서 대기 메시지, 배경 작업 보고, 활성 `/goal`이 사용자가 멈춘 작업을 다시 시작하던 문제가 수정되었습니다. (353) `/fsd`는 `/goal` 표현을 담고 있으므로(`.claude/skills/fsd/SKILL.md` 16행) 구버전의 해당 환경에서는 중지 뒤 상태를 확인합니다. (353)
+
+### worktree와 메모리 (R011)
+
+- CHANGELOG 원문: "Fixed a subagent with `memory` and `isolation: worktree` leaving an empty memory folder in the parent session's directory (anthropics/claude-code#103308)"
+  (353) `memory`와 `isolation: worktree`를 함께 쓰는 서브에이전트가 부모 세션 디렉터리에 빈 메모리 폴더를 남기던 문제가 수정되었습니다. (353) 이 저장소의 에이전트 중 `isolation`을 선언한 것은 `isolation: sandbox`인 `sec-codeql-expert`(8행)뿐이므로 이 조합에 해당하는 에이전트는 없습니다. (353)
+- CHANGELOG 원문: "Fixed background sessions being unable to edit files in a git repository with no commits; they now edit the folder directly until the first commit"
+  (353) 커밋이 없는 git 저장소에서 배경 세션이 파일을 편집하지 못하던 문제가 수정되어, 첫 커밋 전까지는 폴더를 직접 편집합니다. (353) 새 저장소의 배경 세션은 첫 커밋 전에는 worktree로 격리된다고 가정하지 않습니다. (353)
+- CHANGELOG 원문: "Fixed `claude purge` deleting memory and other files shared with a similarly named project (it now leaves and lists them), and skipping some subfolders' sessions"
+  (353) `claude purge`가 이름이 비슷한 프로젝트와 공유하는 메모리 등의 파일을 지우던 문제와 일부 하위 폴더의 세션을 건너뛰던 문제가 수정되었습니다. (353) 이제 공유 파일은 남기고 목록으로 보여 줍니다. (353)
+
+### 권한과 auto mode (R001·R002)
+
+- CHANGELOG 원문: "Fixed `find` commands in the Bash tool that use both `-prune` and `-delete` deleting files in the pruned folder (macOS and Linux); such commands are now refused"
+  (353) macOS·Linux의 Bash 도구에서 `-prune`과 `-delete`를 함께 쓴 `find` 명령이 제외하려던 폴더의 파일까지 지우던 문제가 수정되어, 이런 명령은 이제 거부됩니다. (353) `.claude`, `.github`, `packages`, `src`, `scripts`에서 `-prune` 뒤에 `-delete`를 같은 줄에 쓴 명령은 찾지 못했습니다. (353)
+- CHANGELOG 원문: "Improved the prompt after auto mode blocks a command: it shows Claude's description of the command, and comes up only when auto mode gives a reason for the block"
+  (353) auto mode가 명령을 차단한 뒤의 질문은 Claude의 명령 설명을 보여 주며, auto mode가 차단 이유를 제시할 때만 나타납니다. (353) 질문이 뜨지 않았다는 사실을 차단이 없었다는 근거로 쓰지 않습니다. (353)
+- CHANGELOG 원문: "Changed auto mode to show Claude the block rules from your settings (`permissions.deny`, `autoMode.soft_deny`, `autoMode.hard_deny`), on every provider, so it runs into them less often"
+  (353) auto mode는 모든 공급자에서 설정의 차단 규칙(`permissions.deny`, `autoMode.soft_deny`, `autoMode.hard_deny`)을 Claude에게 보여 줍니다. (353) 이 저장소의 `.claude/settings.json`에는 `permissions.deny`와 `autoMode`가 없습니다. (353)
+- CHANGELOG 원문: "Changed MCP sign-ins from a link that Claude gives you: after you finish in your browser, Claude Code asks you to confirm, with No selected; sessions that can't ask are sent to `/mcp`"
+  (353) Claude가 준 링크로 MCP에 로그인하면 브라우저에서 마친 뒤 Claude Code가 No가 선택된 상태로 확인을 묻고, 질문할 수 없는 세션은 `/mcp`로 안내합니다. (353) 두 번째 질문은 354에서 없어졌습니다. (354)
+
+### 컨텍스트·압축 (R013)
+
+- CHANGELOG 원문: "Fixed idle compaction repeating after every pause, while freeing almost nothing, in sessions with many tools or large instruction files"
+  (353) 도구가 많거나 지시 파일이 큰 세션에서 유휴 압축이 멈출 때마다 반복되면서 거의 아무것도 비우지 못하던 문제가 수정되었습니다. (353) 이 저장소는 상시 로드 규칙이 15개이지만 이 조건에 해당했는지는 측정하지 않았습니다. (353)
+- CHANGELOG 원문: "Improved auto-compact on Bedrock, Vertex and Foundry, and with telemetry off: it no longer starts too late with code or non-English text, and Claude reads messages sent during it right after"
+  (353) Bedrock·Vertex·Foundry와 텔레메트리를 끈 환경에서 자동 압축이 코드나 비영어 텍스트에 대해 너무 늦게 시작하지 않고, 압축 중 보낸 메시지를 직후에 읽습니다. (353) R013의 작업 유형별 임계값은 바꾸지 않습니다. (353)
+
+### 도구 동작과 검증 (R017·R020)
+
+- CHANGELOG 원문: "Fixed tool calls that Claude put after a short `sleep` or Playwright's `browser_wait_for` running before the wait ended, which could show Claude a stale page or file"
+  (353) 짧은 `sleep`이나 Playwright의 `browser_wait_for` 뒤에 둔 도구 호출이 대기가 끝나기 전에 실행되어 Claude가 오래된 페이지나 파일을 볼 수 있던 문제가 수정되었습니다. (353) 구버전에서 이런 대기 직후 읽은 결과로 완료를 판정했다면 다시 읽습니다. (353)
+- CHANGELOG 원문: "Fixed Grep and Glob answering "No files found" when the session's folder, or a network or WSL folder given as `path`, doesn't exist"
+  (353) 세션 폴더가 없거나 `path`로 준 네트워크·WSL 폴더가 없을 때 Grep과 Glob이 "No files found"로 답하던 문제가 수정되었습니다. (353) 구버전에서 이 조건의 0건은 부재의 증거로 쓰지 않습니다. (353)
+- CHANGELOG 원문: "Changed web fetches to show as a single tool call, without a subagent row under the prompt or a separate "Message from @web-fetch" line"
+  (353) 웹 가져오기가 서브에이전트 행이나 별도의 "Message from @web-fetch" 줄 없이 도구 호출 하나로 표시됩니다. (353) 화면 표시의 변경이며 `/research`의 출처 태깅 절차(`.claude/skills/research/SKILL.md` 205행)는 그대로입니다. (353)
+- CHANGELOG 원문: "Fixed `claude plugin validate --strict` passing a `commands`, `outputStyles` or `workflows` file in `plugin.json` that never loads because of its extension (anthropics/claude-code#114158)"
+  (353) `plugin.json`의 `commands`, `outputStyles`, `workflows` 파일이 확장자 때문에 로드되지 않는데도 `claude plugin validate --strict`가 통과시키던 문제가 수정되었습니다. (353) R017이 요구하는 `claude plugin validate`는 스킬 frontmatter 파싱 게이트이므로 절차를 바꾸지 않습니다. (353)
+
+### 자체 호스팅 러너
+
+- CHANGELOG 원문: "Self-hosted runner: Changed (breaking) git reads without workspace trust to fail on a split index, which `git update-index --no-split-index` undoes, and to refuse to search submodules"
+  (353) 자체 호스팅 러너에서 워크스페이스 신뢰가 없으면 split index의 git 읽기가 실패하고 서브모듈 검색을 거부합니다. (353) `git update-index --no-split-index`로 split index를 해제할 수 있습니다. (353) 이 중 git 읽기 실패는 354에서 변경되었습니다. (354)
+
+### 기타 항목
+
+- (353) 변경 내역 137건 중 이 절이 인용한 것은 위 26건입니다. (353) 나머지 111건에는 MCP 서버 스킬의 정식 제공, HTTP MCP 서버 재연결과 중복 호출 수정, `/rewind` 복원 수정, 샌드박스 네트워크 질문의 표시와 규칙 삭제 반영, 관리형 `sandbox` 값 오류의 macOS 회귀(2.1.352) 수정, `ANTHROPIC_AUTH_TOKEN`과 사용자 지정 `ANTHROPIC_BASE_URL`을 함께 쓸 때의 `x-api-key` 변경, 화면·입력, 접근성, 플러그인, 인증·계정, VS Code, 웹, Remote Control, Code Review, Windows 항목 등이 포함됩니다. (353) 이 절은 이 항목들에서 저장소 구현을 바꿀 근거를 확인하지 않았습니다. (353)
+
+**Action items**: (353) 353 대응으로 변경한 에이전트 정의, 훅, 스킬, `CLAUDE.md`는 없습니다. (353) R006의 훅 이벤트 참조표(HTML 주석)에서 세 행을 이 저장소의 훅 스크립트와 테스트에 기록된 입력 필드에 맞게 고쳤습니다. (353) `SubagentStop`은 `model`·`result`를 빼고 `agent_id`·`last_assistant_message`(선택)를 적었고, `PostToolUse`는 `tool`·`tool_output`을 `tool_name`·`tool_response`로, `PreToolUse`는 `tool`을 `tool_name`으로 바꿨습니다. (353) 이는 353이 만든 차이가 아니라 이전부터 있던 불일치입니다. (353) 호스트 재현은 하지 않았습니다. (353)
+
+## v2.1.354 (2026-12-21)
+
+> (354) GitHub Release 게시 시각은 `2026-12-21T19:35:06Z`이고, 이 절은 CHANGELOG의 변경 내역 160건과 독립 Codex 영향 조사를 기준으로 합니다. (354) 작성 시점에 대응 이슈는 없습니다. (354) 이 절의 판단은 릴리스 노트와 `release/v2.0.42` 브랜치 저장소의 정적 대조에 근거하며, 호스트 재현은 포함하지 않습니다. (354)
+
+### Opus 5.6·Sonnet 5.6과 모델 선택 (R006)
+
+(354) Enterprise, Bedrock Mantle, EU·일본·호주의 Bedrock, Claude apps gateway, Microsoft Foundry, 데이터 보존에 관한 제한과 5.5로 되돌리는 방법은 `guides/multi-model-routing/README.md`의 "Claude 5.6 Availability and Rollback"에 있으므로 여기서 반복하지 않습니다. (354) 그 절에 없는 두 제한(`CLAUDE_CODE_EXTRA_BODY`의 thinking 값, 할당량 부재)은 아래에 적습니다. (354)
+
+- CHANGELOG 원문: "Added Claude Opus 5.6 (`claude-opus-5-6`), now the default Opus model on most plans and providers — 1M context, $4/$20 per Mtok"
+  (354) Claude Opus 5.6(`claude-opus-5-6`)이 추가되어 대부분의 요금제와 공급자에서 기본 Opus 모델이 되었습니다. (354) 컨텍스트는 1M, 가격은 Mtok당 $4/$20입니다. (354)
+- CHANGELOG 원문: "Added Claude Sonnet 5.6 (`claude-sonnet-5-6`), now the default Sonnet model on most plans and providers — 1M context, $2/$10 per Mtok"
+  (354) Claude Sonnet 5.6(`claude-sonnet-5-6`)이 추가되어 대부분의 요금제와 공급자에서 기본 Sonnet 모델이 되었습니다. (354) 컨텍스트는 1M, 가격은 Mtok당 $2/$10입니다. (354)
+- CHANGELOG 원문: "Changed Opus 5.5 and Sonnet 5.5 picks saved to your account to move to 5.6 (on Enterprise, once an admin allows it); model IDs in settings stay. To go back, use `/model claude-opus-5-5`"
+  (354) 계정에 저장한 Opus 5.5·Sonnet 5.5 선택은 5.6으로 옮겨지고(Enterprise는 관리자가 허용한 뒤), 설정에 적은 모델 ID는 그대로입니다. (354) Opus를 되돌리려면 `/model claude-opus-5-5`를 씁니다. (354) 이 저장소의 에이전트 49개 중 Sonnet·Opus를 쓰는 46개는 frontmatter에 전체 ID를 적으므로 자동 이전에 기대지 않고 핀을 직접 바꿨습니다. (354)
+- CHANGELOG 원문: "Changed effort to start at medium on Opus 5.6 and Sonnet 5.6: a level or auto-compact window you saved for Opus 5.5 or Sonnet 5.5 doesn't carry over. Set it again with `/effort` or `/autocompact`"
+  (354) Opus 5.6과 Sonnet 5.6의 effort는 medium에서 시작하고, Opus 5.5·Sonnet 5.5용으로 저장한 effort나 자동 압축 창은 이어지지 않으므로 `/effort`나 `/autocompact`로 다시 설정합니다. (354) 이 저장소의 에이전트 49개는 모두 frontmatter에 `effort`를 선언합니다. (354) 선언한 값이 5.6에서 어떻게 적용되는지는 원문에 없고 측정하지 않았습니다. (354)
+- CHANGELOG 원문: "Changed (breaking) `sonnet`: Sonnet 5.6 gives an error if `CLAUDE_CODE_EXTRA_BODY` sets thinking to `disabled` or `between_tools`; drop that setting, or pin Sonnet 5.5, which accepts `between_tools`"
+  (354) `CLAUDE_CODE_EXTRA_BODY`가 thinking을 `disabled`나 `between_tools`로 설정하면 Sonnet 5.6은 오류를 냅니다(breaking). (354) 그 설정을 빼거나 `between_tools`를 받는 Sonnet 5.5로 고정합니다. (354) 이 저장소의 설정·코드에서 `CLAUDE_CODE_EXTRA_BODY`는 찾지 못했지만, 사용자 환경에 이 값이 있으면 Sonnet 5.6으로 고정한 에이전트 41개가 영향을 받을 수 있습니다. (354)
+- CHANGELOG 원문: "Changed Opus and Sonnet to 5.6 on Google Cloud's Agent Platform and most Bedrock regions. With no quota, requests fail or hang: set `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL`"
+  (354) Google Cloud의 Agent Platform과 대부분의 Bedrock 리전에서 Opus와 Sonnet이 5.6으로 바뀌었고, 할당량이 없으면 요청이 실패하거나 멈춥니다. (354) 원문의 대처는 `ANTHROPIC_DEFAULT_OPUS_MODEL`과 `ANTHROPIC_DEFAULT_SONNET_MODEL` 설정이며, 자체 호스팅 러너 밖에서 이 변수가 전체 ID로 고정한 에이전트에도 적용되는지는 원문에 없습니다. (354)
+- CHANGELOG 원문: "Self-hosted runner: Those two variables don't cover a session sent `claude-opus-5-6` by name. If your gateway lacks it, add it, or set `"fallbackModel": ["claude-opus-5-5"]` in the runner's settings"
+  (354) 자체 호스팅 러너에서 `ANTHROPIC_DEFAULT_OPUS_MODEL`과 `ANTHROPIC_DEFAULT_SONNET_MODEL`은 `claude-opus-5-6`을 이름으로 지정해 보낸 세션에는 적용되지 않습니다. (354) 게이트웨이에 이 모델이 없으면 추가하거나 러너 설정에 `"fallbackModel": ["claude-opus-5-5"]`를 둡니다. (354) 원문은 자체 호스팅 러너의 세션만 말하므로 다른 환경이나 서브에이전트의 frontmatter 핀으로 넓혀 읽지 않습니다. (354)
+- CHANGELOG 원문: "Changed `sonnet` and `opusplan` to Sonnet 5.6 in most Bedrock regions (was 4.5) and on Claude Platform on AWS (was 4.6), which turns the to-do list off; `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` keeps it"
+  (354) `sonnet`과 `opusplan`은 대부분의 Bedrock 리전(이전 4.5)과 Claude Platform on AWS(이전 4.6)에서 Sonnet 5.6이 되며, 이에 따라 할 일 목록이 꺼집니다. (354) `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`로 유지할 수 있지만 R002 「Todo/Task 도구 기본 제거」는 이 설정을 전제하지 않으므로 규칙은 그대로입니다. (354)
+- CHANGELOG 원문: "Changed terminal and VS Code sessions moved to Sonnet 5.6 on Amazon Bedrock to start in auto mode if no mode is set; set `disableAutoMode` to `"disable"` to stop it"
+  (354) Amazon Bedrock에서 Sonnet 5.6으로 옮겨진 터미널·VS Code 세션은 모드가 설정되어 있지 않으면 auto mode로 시작하며, `disableAutoMode`를 `"disable"`로 설정하면 막을 수 있습니다. (354) R010 Self-Check 1의 유효 모드 실측은 그대로 필요합니다. (354)
+- CHANGELOG 원문: "Changed `enforceAvailableModels` to keep the previous default model when the list allows it but not the new one, instead of taking the first entry"
+  (354) `enforceAvailableModels`는 허용 목록이 새 기본 모델은 허용하지 않고 이전 기본 모델은 허용할 때, 목록의 첫 항목이 아니라 이전 기본 모델을 유지합니다. (354) 첫 허용 모델로 돌아간다고만 적었던 R006의 v2.1.175 노트(HTML 주석)에 이 예외를 추가했습니다. (354)
+
+### fast mode (R006)
+
+- CHANGELOG 원문: "Changed new sessions with fast mode on, in the terminal and VS Code, to stay on Opus 5.5 where Opus 5.6 can't run fast; pick Opus 5.6 in the model menu to switch"
+  (354) 터미널과 VS Code에서 fast mode를 켠 새 세션은 Opus 5.6을 빠르게 실행할 수 없는 곳에서는 Opus 5.5에 머물며, 모델 메뉴에서 Opus 5.6을 골라 바꿀 수 있습니다. (354)
+- CHANGELOG 원문: "Changed `/fast` in the terminal on Google Cloud's Agent Platform to switch to Opus 5.6 where it can run fast"
+  (354) Google Cloud의 Agent Platform에서 터미널의 `/fast`는 Opus 5.6을 빠르게 실행할 수 있는 곳이면 Opus 5.6으로 전환합니다. (354)
+- CHANGELOG 원문: "Changed `"fastMode": true` in `--settings`, which Opus 5.5 ignored on Google Cloud's Agent Platform, to run Opus 5.6 fast there at double the price (`global`, `us` and `eu` regions; no notice in `-p`)"
+  (354) Google Cloud의 Agent Platform에서 Opus 5.5가 무시하던 `--settings`의 `"fastMode": true`는 이제 `global`·`us`·`eu` 리전에서 Opus 5.6을 두 배 가격으로 빠르게 실행하며, `-p`에서는 알림이 없습니다. (354) 위 세 항목 때문에 fast mode가 모델을 바꾸지 않는다고 단정한 `guides/multi-model-routing/README.md` 「Fast Mode Interaction」과 R006 「Fast Mode」를 고쳤습니다. (354) 이 저장소의 `.claude/settings.json`에는 `fastMode`가 없습니다. (354)
+- CHANGELOG 원문: "Fixed fast mode staying on for the rest of the turn and in subagents after it was switched off"
+  (354) fast mode를 끈 뒤에도 그 턴의 나머지와 서브에이전트에서 켜져 있던 문제가 수정되었습니다. (354)
+
+### 훅 (R006·R021)
+
+- CHANGELOG 원문: "Changed managed `PostToolUse` hooks: a failed tool call now stays an error when they rewrite its output, so they can't turn it into a success"
+  (354) 관리형 `PostToolUse` 훅이 실패한 도구 호출의 출력을 다시 써도 그 호출은 오류로 남습니다. (354) 이 저장소에서 출력을 다시 쓰는 `.claude/hooks/scripts/playwright-compress.sh`(80–81행)는 프로젝트 설정의 훅이므로 원문이 말하는 관리형 훅이 아닙니다. (354)
+- CHANGELOG 원문: "Fixed SessionStart, Setup, CwdChanged and FileChanged hooks being skipped when the config folder is read-only"
+  (354) 설정 폴더가 읽기 전용일 때 SessionStart, Setup, CwdChanged, FileChanged 훅이 건너뛰어지던 문제가 수정되었습니다. (354) 이 저장소는 그중 `SessionStart`(195행), `CwdChanged`(360행), `FileChanged`(372행)를 `.claude/settings.json`에 배선하며 압축 뒤 규칙 재주입도 `SessionStart`에 의존합니다(R021). (354) 구버전을 읽기 전용 설정 폴더로 실행한 환경에서는 이 재주입을 전제하지 않습니다. (354)
+- CHANGELOG 원문: "Fixed prompt hooks giving no verdict behind a gateway that doesn't serve the default model yet: they now also try the older model that the conversation falls back to"
+  (354) 기본 모델을 아직 제공하지 않는 게이트웨이 뒤에서 prompt 훅이 판정을 내지 못하던 문제가 수정되어, 대화가 대체로 쓰는 이전 모델도 시도합니다. (354) 이 저장소의 prompt 유형 훅은 `PostCompact` 하나입니다(`.claude/settings.json` 444–448행). (354)
+
+### 되돌림·회귀 짝 (v2.1.353 – v2.1.354)
+
+(354) 현행 동작은 모두 354 쪽입니다. (354) 아래 여섯 항목 중 `mcp_tool` 훅의 재시도, MCP 로그인, split index는 바뀌기 전 동작을 적은 353 원문을 위 v2.1.353 절에 인용했습니다. (354) 나머지 셋은 직접 대응하는 353 항목이 없습니다: `SubagentStop`의 구조화 출력(353 원문은 `SubagentHandback` 보고만 말합니다), `mcp_tool` 훅의 건너뜀 수정, `--json-schema`의 콘텐츠 필터 회귀입니다. (354)
+
+- CHANGELOG 원문: "Reverted letting `SubagentStop` hooks block structured output or read it in `last_assistant_message` (added in 2.1.353); use a `PreToolUse` hook on `StructuredOutput`"
+  (354) `SubagentStop` 훅이 구조화 출력을 차단하거나 `last_assistant_message`에서 읽게 한 353의 변경이 되돌려졌고, 대신 `StructuredOutput`에 대한 `PreToolUse` 훅을 쓰라고 안내합니다. (354) 되돌림은 구조화 출력에 관한 것이며, 353이 추가한 `SubagentHandback` 보고의 차단·열람까지 철회한다는 문구는 없습니다. (354) 이 저장소의 `SubagentStop` 훅은 차단하지 않고 `StructuredOutput`을 다루는 훅도 없으므로 바꾸지 않습니다. (354)
+- CHANGELOG 원문: "Changed `mcp_tool` hooks to retry, so they may run twice, instead of blocking when their server restarts or its connection keeps dropping; set `"onFailure": "block"` to block if the retry fails"
+  (354) 서버가 재시작하거나 연결이 계속 끊길 때 `mcp_tool` 훅은 353처럼 차단하는 대신 재시도하므로 두 번 실행될 수 있고, 재시도까지 실패했을 때 차단하려면 `"onFailure": "block"`을 설정합니다. (354)
+- CHANGELOG 원문: "Fixed `mcp_tool` hooks sometimes being skipped just after their MCP server's session expired, mainly in `claude -p` and the SDK, and staying off after a remote HTTPS server had refused connections; set `"onFailure": "block"` to block the action when the hook gives no answer"
+  (354) MCP 서버 세션이 만료된 직후 `mcp_tool` 훅이 때때로 건너뛰어지던 문제(주로 `claude -p`와 SDK)와 원격 HTTPS 서버가 연결을 거부한 뒤 계속 꺼져 있던 문제가 수정되었습니다. (354) 훅이 답을 주지 않을 때 동작을 차단하려면 `"onFailure": "block"`을 설정합니다. (354) 이 저장소에는 `mcp_tool` 훅이 없지만, 도입한다면 두 번 실행되어도 안전한 도구만 쓰고 `onFailure`를 명시합니다. (354)
+- CHANGELOG 원문: "Changed MCP sign-ins that Claude starts to finish from your browser again, without the second question in Claude Code that 2.1.353 added"
+  (354) Claude가 시작한 MCP 로그인은 353이 추가한 Claude Code의 두 번째 질문 없이 다시 브라우저에서 끝납니다. (354)
+- CHANGELOG 원문: "Fixed `claude -p --json-schema` and workflow agents with a schema reporting success when the content filter stopped the reply (regression in 2.1.353)"
+  (354) 콘텐츠 필터가 응답을 멈췄을 때 `claude -p --json-schema`와 스키마를 쓰는 workflow 에이전트가 성공으로 보고하던 2.1.353 회귀가 수정되었습니다. (354) 353에는 대응하는 변경 항목이 없습니다. (354) 353에서 이 조합의 성공 보고는 결과 내용까지 확인합니다. (354)
+- CHANGELOG 원문: "Self-hosted runner: Fixed `git status`, `git diff` and other git reads failing without workspace trust on a split index, unless `index.sparse` is in use too (regression in 2.1.353)"
+  (354) 자체 호스팅 러너에서 워크스페이스 신뢰가 없을 때 split index의 `git status`·`git diff` 등 git 읽기가 실패하던 2.1.353 회귀가 수정되었으며, `index.sparse`도 함께 쓰는 경우는 제외됩니다. (354) 353의 서브모듈 검색 거부를 되돌렸다는 문구는 없습니다. (354)
+
+### 서브에이전트와 worktree (R009·R010)
+
+- CHANGELOG 원문: "Fixed subagents limited to Read, Grep and Glob receiving your recent messages in auto mode (regression in 2.1.347)"
+  (354) auto mode에서 도구가 Read·Grep·Glob으로 제한된 서브에이전트가 사용자의 최근 메시지를 받던 2.1.347 회귀가 수정되었습니다. (354) 이 저장소에서는 `mgr-supplier`(`.claude/agents/mgr-supplier.md` 14–17행)가 이 도구 구성입니다. (354) 352의 안전 검사가 최근 메시지를 읽는 변경과는 다른 항목입니다. (354)
+- CHANGELOG 원문: "Fixed a background subagent with its own worktree editing your main checkout if it had changed nothing yet and was resumed after a usage limit or its turn limit"
+  (354) 자체 worktree를 가진 배경 서브에이전트가 아직 아무것도 바꾸지 않은 상태에서 사용 한도나 턴 한도 뒤 재개되면 메인 체크아웃을 편집하던 문제가 수정되었습니다. (354) 구버전에서 이렇게 재개한 뒤에는 메인 체크아웃의 `git status`를 확인합니다. (354)
+- CHANGELOG 원문: "Fixed worktrees and branches of finished agents sometimes being left behind when several agents end at the same time"
+  (354) 여러 에이전트가 동시에 끝날 때 끝난 에이전트의 worktree와 브랜치가 때때로 남던 문제가 수정되었습니다. (354) `guides/git-worktree-workflow/README.md` 98행의 자동 정리 설명은 구버전의 이 조건에서 보장되지 않습니다. (354)
+- CHANGELOG 원문: "Improved subagents resumed after your plan's usage limit: they're now told that files may have changed, so they're less likely to overwrite edits you made during the wait"
+  (354) 요금제 사용 한도 뒤 재개된 서브에이전트는 파일이 바뀌었을 수 있다는 안내를 받아, 대기 중 사용자가 한 편집을 덮어쓸 가능성이 줄었습니다. (354) 가능성을 줄이는 개선이므로 재개 뒤 변경 내용은 계속 직접 확인합니다. (354)
+- CHANGELOG 원문: "Fixed Claude asking you to approve entering a worktree, then failing with "Cannot enter an existing worktree", in sessions that started outside a git repository"
+  (354) git 저장소 밖에서 시작한 세션에서 worktree 진입 승인을 받은 뒤 "Cannot enter an existing worktree"로 실패하던 문제가 수정되었습니다. (354) `omcustom-auto-improve`는 `EnterWorktree` 실패 시 보고하고 끝내므로(`.claude/skills/omcustom-auto-improve/SKILL.md` 117행) 절차는 그대로입니다. (354)
+
+### `claude -p`와 `/goal`·`/loop`
+
+- CHANGELOG 원문: "Fixed `claude -p` sometimes exiting before a background subagent reported back, when its Monitor or background command ended or it got a message just as it finished"
+  (354) 배경 서브에이전트의 Monitor나 배경 명령이 끝나거나 서브에이전트가 끝나는 순간 메시지를 받았을 때, 그 보고 전에 `claude -p`가 때때로 종료되던 문제가 수정되었습니다. (354) `/fsd`는 `claude -p` 무인 실행을 지원하므로(`.claude/skills/fsd/SKILL.md` 177행) 구버전에서는 종료 자체를 위임 완료로 읽지 않습니다. (354)
+- CHANGELOG 원문: "Fixed `claude -p` exiting 1 with "No messages returned from query" when a usage-limit update arrived after the result (anthropics/claude-code#103253)"
+  (354) 결과 뒤에 사용 한도 갱신이 도착하면 `claude -p`가 "No messages returned from query"와 함께 종료 코드 1로 끝나던 문제가 수정되었습니다. (354) 구버전에서 이 문구의 종료 코드 1은 결과가 이미 나왔는지 확인한 뒤 판정합니다. (354)
+- CHANGELOG 원문: "Fixed `claude -p --json-schema` returning no structured output when `--agent` names an agent with a `tools` list"
+  (354) `--agent`가 `tools` 목록이 있는 에이전트를 가리킬 때 `claude -p --json-schema`가 구조화 출력을 돌려주지 않던 문제가 수정되었습니다. (354)
+- CHANGELOG 원문: "Fixed reminders and `/loop` running twice when a session is open in two windows: they now run once, in the window you last wrote in"
+  (354) 세션을 두 창에서 열었을 때 알림과 `/loop`가 두 번 실행되던 문제가 수정되어, 마지막으로 입력한 창에서 한 번만 실행됩니다. (354)
+- CHANGELOG 원문: "Fixed Claude sometimes starting again by itself while a `/goal` is active: within a minute after you press Esc, or at a check-in after a usage limit resets when you've turned off auto-continue"
+  (354) `/goal`이 활성인 동안 Esc를 누른 뒤 1분 안에, 또는 자동 계속을 끈 상태에서 사용 한도가 초기화된 뒤의 점검 때 Claude가 때때로 스스로 다시 시작하던 문제가 수정되었습니다. (354)
+- CHANGELOG 원문: "Improved `/goal`: it takes up to 8,000 characters, up from 4,000, Claude stops sooner once the goal is met, and it says when only a limit such as "or stop after 20 turns" ended the goal"
+  (354) `/goal`은 최대 8,000자(이전 4,000자)를 받고, 목표를 이루면 더 빨리 멈추며, "or stop after 20 turns" 같은 한도만으로 끝났을 때 그 사실을 알립니다. (354) 한도로 끝난 것은 목표 달성이 아니며, `/fsd`의 `/goal` 표현(`.claude/skills/fsd/SKILL.md` 16행)은 바꾸지 않습니다. (354)
+
+### 자동 메모리 (R011)
+
+- CHANGELOG 원문: "Added a start-up warning and a `/status` line when auto memory's `MEMORY.md` is over its 200-line or 25KB load limit"
+  (354) 자동 메모리의 `MEMORY.md`가 200줄 또는 25KB 로드 한도를 넘으면 시작 경고와 `/status` 줄이 표시됩니다. (354) 새로 생긴 것은 경고와 표시이며, 원문은 한도 자체가 이 버전에서 생겼다고 말하지 않습니다. (354) 200줄만 적었던 R011의 로드 문장과 `guides/middleware-patterns/README.md`의 표 한 칸에 자동 메모리의 25KB 한도를 추가했고, R011의 유지 목표와 예산도 200줄·25KB로 맞췄습니다. (354) 에이전트 `memory:` 스코프의 `MEMORY.md`에도 25KB 한도가 적용되는지는 측정하지 않았습니다. (354)
+
+### 기타 항목
+
+- (354) 변경 내역 160건 중 이 절이 인용한 것은 위 35건입니다. (354) 나머지 125건에는 위에서 가이드로 안내한 5.6 제한, Google Cloud Agent Platform의 5.6 리전 설정, 클라우드 공급자에서 스킬·명령의 모델 별칭 해석, Linux·macOS에서 홈 폴더 경로에 백슬래시가 있을 때 npm 업데이트가 실패하던 2.1.353 회귀 수정, `/code-review --base <branch>`의 2.1.349 회귀 수정, `sandbox.filesystem.ask` 추가, 상세 베타 추적의 `OTEL_LOG_ASSISTANT_RESPONSES=0` 동작 변경, `/usage` Stats 집계 수정, `/doctor prompt-audit`의 저장 메모리 검사와 화면·입력, 인증·계정, 커넥터 파일 전송, Remote Control, 자체 호스팅 러너, VS Code, Windows 항목 등이 포함됩니다. (354) 이 절은 이 항목들에서 저장소 구현을 바꿀 근거를 확인하지 않았습니다. (354)
+
+**Action items**: (354) 354 대응으로 이 릴리스(`release/v2.0.42`)에서 바꾼 것은 다음과 같습니다. (354)
+
+- (354) 에이전트 핀: 49개 중 46개를 5.6으로 옮겼습니다(Sonnet 41개, Opus 5개, templates 미러 포함). (354) 나머지 3개는 `haiku` 별칭이라 바꾸지 않았습니다. (354)
+- (354) 코드의 모델 ID: `.github/scripts/validate-docs.ts`의 기본 모델과 `packages/serve`의 에이전트 생성기·생성 프롬프트·에이전트 화면에 5.6을 반영했습니다. (354)
+- (354) 문서의 모델 ID: `mgr-creator`의 새 에이전트 기본값, R006의 Tier 2 목록, R013의 자동 압축 창 주석, `guides/multi-model-routing/README.md`, `guides/claude-code/`의 03·06·13·16번 문서와 이 문서의 도입부 및 R006 이전 서사 표를 갱신했습니다. (354)
+- (354) 규칙 정정: R011의 `MEMORY.md` 한도, R006의 fast mode·기본 effort·`enforceAvailableModels` 설명을 고쳤습니다. (354)
+- (354) 같은 릴리스의 herdr-delegate 변경(#2110, #2102)은 이 CC 릴리스와 무관한 별도 작업입니다. (354) 훅과 `CLAUDE.md`는 354 대응으로 바꾸지 않았습니다. (354)
+- (354) 5.6 모델의 실제 가용성, 할당량, effort 적용은 호스트에서 재현하지 않았습니다. (354)
+
 ## 규칙 본문에서 이전한 버전 서사 (v2.0.26)
 
 이 절은 v2.0.26에서 규칙 본문(세션에 자동 주입되는 파일)에서 빼낸 Claude Code 버전 서사를 규칙별로 보존한 것이며, 규칙에는 현행 규범만 남았습니다. 일부 버전 노트는 규칙 파일 안의 HTML 주석(DETAIL/ARCHIVED)에 그대로 남아 있으므로 이 절에 없는 노트가 있을 수 있습니다. 서사는 기록 시점의 관측이며, 그 안의 줄 번호 앵커(HEAD L...)는 기록 시점 기준(commit-pinned)입니다.
@@ -4960,13 +5160,15 @@ R003=스타일 선택 기준(prompt-based, advisory), R013 Ecomode=컨텍스트 
 - Tier-2 table rows (R006 「Model Specification — 3 Tiers」):
   - `claude-haiku-4-5` Haiku, previous generation; fast, cheap tasks
   - `claude-haiku-5-5` Default Haiku model on the Anthropic API (v2.1.293+); 1M context
-  - `claude-sonnet-5` Native 1M context; previous-generation Sonnet (v2.1.197+; on the Anthropic API, `claude-sonnet-5-5` is now the default Sonnet model, v2.1.284+)
-  - `claude-sonnet-5-5` Now the default Sonnet model on the Anthropic API (v2.1.284+); 1M context, $2/$10 per Mtok, $0.10/Mtok cache reads in CC cost figures (v2.1.296; was $0.20)
+  - `claude-sonnet-5` Native 1M context; previous-generation Sonnet (v2.1.197+; on the Anthropic API, `claude-sonnet-5-5` replaced it as the default Sonnet model, v2.1.284+)
+  - `claude-sonnet-5-5` Previous-generation Sonnet (default Sonnet model on the Anthropic API from v2.1.284 until Sonnet 5.6); 1M context, $2/$10 per Mtok, $0.10/Mtok cache reads in CC cost figures (v2.1.296; was $0.20)
+  - `claude-sonnet-5-6` Default Sonnet model on most plans and providers (v2.1.354+); 1M context, $2/$10 per Mtok; effort starts at medium
   - `claude-opus-4-6` Opus, previous generation
   - `claude-opus-4-8` Opus, previous generation; supports xhigh effort
   - `claude-opus-5` Opus, previous generation (GA); native 1M context, fast mode at $10/$50 per Mtok
-  - `claude-opus-5-5` Latest Opus (GA), default Opus model (v2.1.280+); 1M context, $4/$20 per Mtok, $0.20/Mtok cache reads
-  - `claude-fable-5` Mythos-class; tier above Opus (access via CC v2.1.170+)
+  - `claude-opus-5-5` Opus, previous generation (GA; default Opus model from v2.1.280 until Opus 5.6; still the default on Enterprise plans for now, per v2.1.354); 1M context, $4/$20 per Mtok, $0.20/Mtok cache reads
+  - `claude-opus-5-6` Default Opus model on most plans and providers (v2.1.354+); 1M context, $4/$20 per Mtok; effort starts at medium
+  - `claude-fable-5` Mythos-class; tier above Opus 4.8 at GA (access via CC v2.1.170+)
   - `claude-fable-5-1` Mythos-class; Fable 5.1, previous generation; 1M context
   - `claude-fable-5-2` Mythos-class; Fable 5.2, now the default Fable model (v2.1.321+); 1M context, $8/$40 per Mtok with $0.20/Mtok cache reads
 - Full IDs ... Writing the full ID directly pins the agent regardless of future CC default changes. (R006 「Model Specification — 3 Tiers」)

@@ -1,7 +1,7 @@
 ---
 name: db-supabase-expert
 description: Supabase and PostgreSQL expert. Use for Supabase projects, .sql files, schema design, Row-Level Security (RLS), Postgres tuning, connection pooling.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: user
 effort: high
