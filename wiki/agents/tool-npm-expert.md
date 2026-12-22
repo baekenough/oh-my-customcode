@@ -1,7 +1,7 @@
 ---
 title: tool-npm-expert
 type: agent
-updated: 2026-11-23
+updated: 2026-12-22
 sources:
   - .claude/agents/tool-npm-expert.md
 related:
@@ -23,7 +23,7 @@ The agent declares no `skills:` frontmatter. The related skills [[skills/npm-aud
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: universal
 - **Tools**: Read, Write, Edit, Grep, Bash
 - **Memory**: local (`.claude/agent-memory-local/tool-npm-expert/`, git-untracked)

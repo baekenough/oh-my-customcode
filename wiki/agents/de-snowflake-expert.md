@@ -1,7 +1,7 @@
 ---
 title: de-snowflake-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/de-snowflake-expert.md
 related:
@@ -22,7 +22,7 @@ Uses `snowflake-best-practices` skill and consults `guides/snowflake/` and `guid
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: data-engineering
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `snowflake-best-practices`

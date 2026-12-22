@@ -1,7 +1,7 @@
 ---
 name: be-nestjs-expert
 description: Expert NestJS developer for scalable TypeScript Node.js apps. Use for NestJS projects, @Injectable/@Module/@Controller, guards, DTO validation.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

@@ -1,7 +1,7 @@
 ---
 name: lang-golang-expert
 description: Expert Go developer for idiomatic, performant code. Use for *.go, go.mod, go.sum, concurrent systems, Go code review, and optimization.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

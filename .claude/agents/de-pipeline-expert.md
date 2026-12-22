@@ -1,7 +1,7 @@
 ---
 name: de-pipeline-expert
 description: Expert data pipeline architect for ETL/ELT, orchestration, and data quality. Use for pipeline architecture, lineage tracking, tool integration.
-model: claude-opus-5-5
+model: claude-opus-5-6
 domain: data-engineering
 memory: local
 effort: high

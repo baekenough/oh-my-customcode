@@ -1,7 +1,7 @@
 ---
 name: arch-documenter
 description: Use for architecture docs, OpenAPI specs, Architecture Decision Records (ADRs), Mermaid/PlantUML diagrams, and README maintenance
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: medium

@@ -1,7 +1,7 @@
 ---
 name: mgr-claude-code-bible
 description: Fetches Claude Code official docs from code.claude.com and verifies agents/skills against the spec. Use to check official docs or frontmatter fields.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: medium

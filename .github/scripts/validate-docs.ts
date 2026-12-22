@@ -1022,7 +1022,7 @@ async function main() {
 
     const client = new Anthropic();
     const message = await client.messages.create({
-      model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
+      model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-6',
       max_tokens: 8192,
       messages: [
         {

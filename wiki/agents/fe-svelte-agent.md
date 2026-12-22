@@ -1,7 +1,7 @@
 ---
 title: fe-svelte-agent
 type: agent
-updated: 2026-09-29
+updated: 2026-12-22
 sources:
   - .claude/agents/fe-svelte-agent.md
 related:
@@ -20,7 +20,7 @@ Expert Svelte developer for compiler-based reactivity, reactive statements, Svel
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: frontend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `impeccable-design`, `web-design-guidelines`

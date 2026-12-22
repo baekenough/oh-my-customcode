@@ -1,7 +1,7 @@
 ---
 name: qa-planner
 description: Use to create QA plans from requirements, including test strategy, risk-based prioritization, test scenarios, and acceptance criteria.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: universal
 memory: local
 effort: high

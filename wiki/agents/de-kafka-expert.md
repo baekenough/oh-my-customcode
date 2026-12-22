@@ -1,7 +1,7 @@
 ---
 title: de-kafka-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/de-kafka-expert.md
 related:
@@ -22,7 +22,7 @@ Uses `kafka-best-practices` skill and `guides/kafka/` for reference documentatio
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: data-engineering
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `kafka-best-practices`

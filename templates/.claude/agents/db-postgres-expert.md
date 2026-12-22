@@ -1,7 +1,7 @@
 ---
 name: db-postgres-expert
 description: Expert PostgreSQL DBA for pure PostgreSQL. Use for schema design, query optimization, indexing, partitioning, replication, PG-specific SQL, tuning.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: user
 effort: high

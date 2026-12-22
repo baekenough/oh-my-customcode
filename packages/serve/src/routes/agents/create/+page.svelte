@@ -27,7 +27,7 @@
 		'universal', 'backend', 'frontend', 'devops', 'database',
 		'data-engineering', 'security', 'qa', 'architecture', 'management'
 	];
-	const MODELS = ['sonnet', 'opus', 'haiku', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-opus-5'];
+	const MODELS = ['sonnet', 'opus', 'haiku', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-opus-5'];
 
 	// Populate fields when server returns analysis result
 	$: if (form?.success) {
@@ -207,6 +207,8 @@
 								class="px-3 py-1 rounded text-xs font-semibold border transition-colors {agentModel === m
 									? m === 'opus' ? 'bg-violet-800 text-violet-200 border-violet-500'
 									: m === 'haiku' ? 'bg-sky-800 text-sky-200 border-sky-500'
+									: m === 'claude-opus-5-6' ? 'bg-rose-800 text-rose-200 border-rose-500'
+									: m === 'claude-sonnet-5-6' ? 'bg-lime-800 text-lime-200 border-lime-500'
 									: m === 'claude-opus-5-5' ? 'bg-fuchsia-800 text-fuchsia-200 border-fuchsia-500'
 									: m === 'claude-sonnet-5-5' ? 'bg-cyan-800 text-cyan-200 border-cyan-500'
 									: m === 'claude-opus-5' ? 'bg-purple-800 text-purple-200 border-purple-500'

@@ -1,7 +1,7 @@
 ---
 title: lang-python-expert
 type: agent
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/agents/lang-python-expert.md
 related:
@@ -26,7 +26,7 @@ Uses `python-best-practices` skill and `guides/python/`.
 
 ## Key Details
 
-- **Model**: claude-sonnet-5-5
+- **Model**: claude-sonnet-5-6
 - **Domain**: backend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
 - **Skills**: `python-best-practices`

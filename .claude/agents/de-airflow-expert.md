@@ -1,7 +1,7 @@
 ---
 name: de-airflow-expert
 description: Expert Apache Airflow developer for DAG authoring, testing, debugging. Use for DAG files (*.py in dags/), airflow.cfg, scheduling, orchestration.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: data-engineering
 memory: local
 effort: high

@@ -1,7 +1,7 @@
 ---
 name: fe-svelte-agent
 description: Use for Svelte compiler-based reactivity, reactive statements ($:), Svelte stores, and SvelteKit full-stack development with SSR
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: frontend
 memory: local
 effort: medium

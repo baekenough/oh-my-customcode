@@ -1,7 +1,7 @@
 ---
 name: lang-java-expert
 description: Expert Java 25 developer (Virtual Threads, Pattern Matching, Records). Use for *.java, pom.xml, build.gradle, concurrent systems, Java migration.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: medium

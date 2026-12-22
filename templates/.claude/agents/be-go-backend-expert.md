@@ -1,7 +1,7 @@
 ---
 name: be-go-backend-expert
 description: Expert Go backend developer following Uber style guide. Use for Go backend services, HTTP/gRPC servers, microservices, concurrency, performance.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: backend
 memory: local
 effort: high

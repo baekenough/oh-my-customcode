@@ -1,7 +1,7 @@
 ---
 name: de-dbt-expert
 description: Expert dbt developer for SQL modeling, testing, docs. Use for dbt models (*.sql in models/), schema.yml, dbt_project.yml, analytics engineering.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 domain: data-engineering
 memory: local
 effort: medium
