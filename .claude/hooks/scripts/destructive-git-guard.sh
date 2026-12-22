@@ -278,6 +278,20 @@ state_count_lines() {
 }
 # END omcustom-state-io
 
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+
 if [ -n "$matched" ]; then
   add "[Hook] DESTRUCTIVE GIT WARNING: detected '$matched' in Bash command"
   add "[Hook] Advisory only (R021): command is not blocked, but it may discard local work."
@@ -297,8 +311,8 @@ if [ -n "$matched" ]; then
   # Sanitize to the first line, digits only, else 0: after a failed write (EFBIG) the shell's unflushed printf buffer can leak into the substitution and make `[` print "integer expression expected".
   violation_count=${violation_count%%$'\n'*}
   case "$violation_count" in ''|*[!0-9]*) violation_count=0 ;; esac
-  # Count line once per session: count >= 3 AND the atomic marker mkdir wins (parallel-safe).
-  if [ "${violation_count:-0}" -ge 3 ] && { mkdir "${OMC_STATE_DIR}/.claude-destructive-git-threshold-${PPID}"; } 2>/dev/null; then
+  # Count line once per session: count >= 3 AND the atomic marker claim wins (parallel-safe).
+  if [ "${violation_count:-0}" -ge 3 ] && claim_dir "${OMC_STATE_DIR}/.claude-destructive-git-threshold-${PPID}"; then
     add "[Hook] First-tier destructive git warnings: ${violation_count} this session (second-tier warnings are emitted and recorded but not counted; advisory telemetry; R021 promotion needs user approval)"
   fi
 fi

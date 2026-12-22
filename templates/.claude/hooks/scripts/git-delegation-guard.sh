@@ -282,6 +282,20 @@ state_count_lines() {
 }
 # END omcustom-state-io
 
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+
 # Only warn when the delegated agent is NOT mgr-gitnerd
 if [ "$agent_type" != "mgr-gitnerd" ]; then
   git_keywords=(
@@ -326,7 +340,7 @@ if [ "$agent_type" != "mgr-gitnerd" ]; then
     {
       l = tolower($0)
       gsub(/\342\200\231/, "\047", l)
-      gsub(/git[ \t]+(-[cC][ \t]+([\"][^\"]*[\"]|\047[^\047]*\047|[^ \t]+)[ \t]+)+/, "git ", l)
+      gsub(/git[ \t]+(-[cC][ \t]+(["][^"]*["]|\047[^\047]*\047|[^ \t]+)[ \t]+)+/, "git ", l)
       isfence = (l ~ /^[ \t]*```/)
       if (isfence) infence = !infence
       if (l ~ /^[ \t\r]*$/) {
@@ -400,7 +414,7 @@ if [ "$agent_type" != "mgr-gitnerd" ]; then
     state_append "$VIOLATION_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ) $keyword ${agent_type:-(unspecified)}" 2>/dev/null || true
     violation_count=$(state_count_lines "$VIOLATION_FILE")
     # Count line once: count >= 3 AND the atomic marker dir is created by this firing.
-    if [ "${violation_count:-0}" -ge 3 ] 2>/dev/null && { mkdir "${OMC_STATE_DIR}/.claude-r010-threshold-${PPID}"; } 2>/dev/null; then
+    if [ "${violation_count:-0}" -ge 3 ] 2>/dev/null && claim_dir "${OMC_STATE_DIR}/.claude-r010-threshold-${PPID}"; then
       ctx="$ctx"$'\n'"[Hook] R010 git-keyword mentions: ${violation_count} this session (advisory telemetry; R021 promotion needs user approval)"
     fi
   fi

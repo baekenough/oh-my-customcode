@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.43",
-  "generatedAt": "2026-12-22T07:02:13.640Z",
+  "generatedAt": "2026-12-22T08:00:51.484Z",
   "templateVersion": "2.0.43",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -275,8 +275,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-teams-advisor.sh": {
-      "templateHash": "34686edd1b7479f1786d113d1ac1f202a18c1cc0cca5bffb171c36ffb0cd57fc",
-      "size": 13905,
+      "templateHash": "afc61dfabaa3d2ca757e147eb9e86a0f00c917dc89b7cd96529fbb136eb31ffe",
+      "size": 14537,
       "component": "hooks"
     },
     ".claude/hooks/scripts/audit-log.sh": {
@@ -315,13 +315,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-budget-advisor.sh": {
-      "templateHash": "37150d5d18655d2e5609083d1655b590bf8e43bdd3dbb6b6bff2fd76c1fd83b0",
-      "size": 15249,
+      "templateHash": "44411d81a83f87211e332b1e21526a311aff7e171ade8f55b51ceb5ae815fedf",
+      "size": 15880,
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-pack-injector.sh": {
-      "templateHash": "5e6c3c032a660c9992d91f107b548d42a1663aa5af78ad2b12c25beb1bd37199",
-      "size": 34563,
+      "templateHash": "1150d38ac082a186bee01092fcaef2f86574ddf42f1ec59ce7fc51dfd795775f",
+      "size": 35186,
       "component": "hooks"
     },
     ".claude/hooks/scripts/cost-cap-advisor.sh": {
@@ -335,8 +335,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/destructive-git-guard.sh": {
-      "templateHash": "243ccd30564627fb2a63d686b220dbd9fd09e60ac44bb654271f9fb0d41ec743",
-      "size": 17110,
+      "templateHash": "cf3506cdeb6f2e0406123b4644168bd825a27e8260a91af987ef1f03fa9a8d3d",
+      "size": 17739,
       "component": "hooks"
     },
     ".claude/hooks/scripts/eval-core-batch-save.sh": {
@@ -365,8 +365,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/git-delegation-guard.sh": {
-      "templateHash": "4b9f5b7e0041de480a11825519c3a4afe1c0d92078c84b160ea0bff569bd6b0a",
-      "size": 21668,
+      "templateHash": "1660a8c0159c186009c28d36b050e9811af54f8aad561a9f7225c4966f8531e1",
+      "size": 22294,
       "component": "hooks"
     },
     ".claude/hooks/scripts/herdr-idle-advisor.sh": {
@@ -375,8 +375,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/model-escalation-advisor.sh": {
-      "templateHash": "88c824d6ebdc04f8cf7d4b19628a05346bca56517165de4fd7b0ce2280552a74",
-      "size": 15899,
+      "templateHash": "f913048cef046c5ad308882592b30db681cfdce7ff61c71ecae512c4a2b6910b",
+      "size": 16531,
       "component": "hooks"
     },
     ".claude/hooks/scripts/omcustom-auto-update.sh": {
