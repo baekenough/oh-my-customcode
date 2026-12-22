@@ -1,7 +1,7 @@
 ---
 title: Development Workflow
 type: workflow
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-parallel-execution.md
@@ -55,7 +55,7 @@ Per [[wiki/rules/r015]]:
             Agent(lang-golang-expert→file3)   [same message]
 ```
 
-Maximum 4 concurrent agents (soft default; 5 supported with monitoring). When Agent Teams is active (the env flag AND the `TeamCreate` tool present; currently dormant per CLAUDE.md) and the task involves 3+ agents or review cycles, [[wiki/rules/r018]] requires Agent Teams instead.
+Maximum 4 concurrent Claude subagents (soft default; 5 supported with monitoring); herdr children have their own per-CLI caps ([[wiki/rules/r009]]). When Agent Teams is active (the env flag AND the `TeamCreate` tool present) and the task involves 3+ agents or review cycles, [[wiki/rules/r018]] requires Agent Teams instead.
 
 ## Stage 4: Implementation
 

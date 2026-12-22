@@ -22,6 +22,9 @@
 # Codex without --no-daemon in its foreground argv: warning (the user opened
 # that terminal; the dispatcher cannot relaunch it). Identify the report by
 # its result path, not by its from= tag.
+# Codex result files (#2116): one warning, never a refusal, when a brief
+# `Result file:` path is outside what that terminal can write, or when that
+# cannot be decided (hc-lib.sh hd_codex_dispatch_check).
 # Result files: right before the send, the parent directory of each absolute
 # <result-file> argument is created (0700) so the child does not stop at
 # "create a directory outside Owned"; a relative one is skipped with a warning.
@@ -164,10 +167,14 @@ if [ "$NO_REPORT" -eq 1 ]; then
 fi
 
 STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"; P_SELF="0"; P_NODAEMON="0"
+PROBE_JSON=""
 read_probe() {
-  local out
-  out="$(hd_probe "$TERMINAL")" || return 1
+  local out json
+  # One hc get; its answer is kept for the codex result-file check.
+  json="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)" || return 1
+  out="$(hd_probe_json "$json")" || return 1
   [ -n "$out" ] || return 1
+  PROBE_JSON="$json"
   # shellcheck disable=SC2034  # EXITCODE is part of the probe line
   read -r STATUS TURN LIVE EXITCODE APP P_SELF P_NODAEMON <<<"$out"
 }
@@ -219,6 +226,20 @@ case "$STATUS" in
     exit "$HD_EXIT_REFUSED" ;;
 esac
 PRE_STATUS="$STATUS"
+# Codex: warn before the send when the terminal cannot write a result file of
+# the brief or of the arguments (#2116; advisory, from the hc get answer above).
+# A relative argument is read from this shell's directory.
+if [ "$(hd_lower "$APP")" = codex ]; then
+  CHECK_RESULTS=(${BRIEF_RESULTS[@]+"${BRIEF_RESULTS[@]}"})
+  for rf in ${RESULTS[@]+"${RESULTS[@]}"}; do
+    case "$rf" in /*) ;; *) rf="$PWD/$rf" ;; esac
+    for seen in ${CHECK_RESULTS[@]+"${CHECK_RESULTS[@]}"}; do
+      [ "$seen" != "$rf" ] || continue 2
+    done
+    CHECK_RESULTS+=("$rf")
+  done
+  hd_codex_dispatch_check hc-dispatch "$TERMINAL" "$PROBE_JSON" ${CHECK_RESULTS[@]+"${CHECK_RESULTS[@]}"}
+fi
 # The delegation cwd: with the opt-in, the watcher auto-answers nothing when it
 # is /, $HOME or an ancestor of $HOME.
 DISPATCH_CWD="$(pwd -P)"

@@ -366,7 +366,7 @@ Origin: #1574 (v1.1.44 세션 — 자율 루프에서 R007 헤더 누락 계수�
 
 ### Proxy Signal vs Canonical Ground-Truth
 
-파일 프록시보다 canonical store를 먼저 조회하고, 한 경로의 실패를 전체 차단으로 일반화하기 전에 모든 경로의 최종 적재 수를 확인합니다.
+파일 프록시보다 canonical store를 먼저 조회하고, 한 경로의 실패를 전체 차단으로 일반화하기 전에 모든 경로의 최종 적재 수를 확인합니다. 헬스·API 확인은 상태 코드와 함께 Content-Type·기대 JSON 필드를 대조하고, 프록시 경유면 대상 서비스에 직접 확인합니다(SPA 폴백도 200, #2091).
 
 <!-- DETAIL: Origin #1336
 > Origin: #1336 ①② — transcription was alarmed as "stopped" because `.txt` files looked stale, but the canonical DB had transcripts current to 06-09 21:30 (.txt is not the whisper collector's output — it emits only to the DB). Separately, SMS was over-diagnosed as "fully blocked" from one empty OneDrive XML path + a single 401, while the DB held 17 SMS rows ingested via the app path.

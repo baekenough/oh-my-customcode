@@ -33,7 +33,7 @@ Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` 
 | Skill | Use |
 |-------|-----|
 | `archify-integration` | Default tool for rendered diagrams (architecture, workflow, sequence, data-flow, ERD, state, timeline) as standalone interactive HTML |
-| `stack-diagram-integration` | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG) |
+| `stack-diagram-integration` | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG, or an editable draw.io file) |
 
 Mermaid and PlantUML diagrams are written by the `arch-documenter` agent.
 

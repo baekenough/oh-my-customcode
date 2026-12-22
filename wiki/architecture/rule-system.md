@@ -1,7 +1,7 @@
 ---
 title: Rule Enforcement System
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - .claude/rules/MUST-enforcement-policy.md
   - .claude/rules/MUST-continuous-improvement.md
@@ -99,7 +99,7 @@ Rules that may be promoted to hard-block if advisory enforcement proves insuffic
 
 - `.claude/rules/MUST-enforcement-policy.md` — R021 full enforcement tiers
 - `.claude/rules/MUST-continuous-improvement.md` — R016 improvement workflow
-- `CLAUDE.md` — rule summary table
+- `CLAUDE.md` — enforced-rule summary and conditional rule loading index
 - Count resync 2026-08-05: rule count corrected 21→23, SHOULD count corrected 6→8 (measured: `ls .claude/rules/*.md` = 23 total, MUST=14, SHOULD=8, MAY=1). MUST/MAY counts were already accurate and left unchanged.
 - Content-drift resync 2026-08-29 (v1.1.50, #1617): documented the new `claude-md-reinject.sh` SessionStart hook (full CLAUDE.md re-injection on startup/resume/clear/compact) alongside the existing PostCompact summary re-injection.
 - Content-drift resync 2026-08-29 (v1.1.53, #1623): documented the hooks.json (source) → settings.json `hooks` block (build artifact) conversion pipeline (`src/core/hooks-settings.ts`) — CC never loads `.claude/hooks/hooks.json` directly; only the converted `settings.json`/`.local.json`/`templates/` mirror is loaded. First session-level firing measurement recorded.

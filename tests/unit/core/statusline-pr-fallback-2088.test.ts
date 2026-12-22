@@ -108,6 +108,14 @@ function settle(ms: number): void {
   spawnSync('/bin/sleep', [String(ms / 1000)]);
 }
 
+/** Poll every 20 ms until `done()` holds or `ms` elapses; the caller asserts the outcome. */
+async function until(done: () => boolean, ms: number): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
   for (const [label, path] of [
     ['.claude', scriptPath],
@@ -208,11 +216,14 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
         })
       );
       const exited = new Promise((r) => child.on('exit', r));
-      await new Promise((r) => setTimeout(r, 600));
+      // Child start-up took 284-901 ms under load (#2081), so wait for it instead of sleeping.
+      await until(() => pgrepCount(`sleep ${s}`) === 1, 5000);
       expect(pgrepCount(`sleep ${s}`)).toBe(1);
       child.kill(sig);
       await exited;
-      await new Promise((r) => setTimeout(r, 700));
+      // The bound stays below the script's 2 s gh timeout, so only the watch on the dead
+      // statusline can clear the processes in time.
+      await until(() => pgrepCount(`sleep ${s}`) === 0 && pgrepCount(root) === 0, 1500);
       expect(pgrepCount(`sleep ${s}`)).toBe(0);
       expect(pgrepCount(root)).toBe(0);
     });

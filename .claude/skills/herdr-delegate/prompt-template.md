@@ -39,7 +39,7 @@ Read first, in this order:
 
 | Kind | Resources |
 |------|-----------|
-| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own; for an implementer, the exact files, which no other implementer owns}}; the result file and its parent directory (create the directory if it is missing) |
+| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own; for an implementer, the exact files, which no other implementer owns}}; the result file and its parent directory (create the directory if it is missing). For Codex, every path to be written here must be inside the launch `--cwd` or a temp directory |
 | Read-only | {{paths, clusters, services you may inspect but not change}} |
 | Forbidden | {{everything else: other worktrees, other kube contexts, git state changes (commit, branch, stash, reset, push), publishing, external services}} |
 
@@ -54,7 +54,7 @@ Sibling agents working at the same time (do not touch their resources):
 Concurrent agents: {{N}}. Report only on your own scope; do not attribute a
 failure to a sibling without evidence.
 
-Result file: `{{absolute path}}` (write your results here and nowhere else; you may create its parent directory. hc-launch.sh and hc-dispatch.sh create the parent directory before sending when the path is a physical absolute path: no `..` and no symlinked existing prefix such as macOS `$TMPDIR`. They take the path from this line; only hc-dispatch.sh in report mode takes it from its result-file arguments, and with `--no-report` those arguments are only a cross-check against this line).
+Result file: `{{absolute path}}` (write your results here and nowhere else; you may create its parent directory. hc-launch.sh and hc-dispatch.sh create the parent directory before sending when the path is a physical absolute path: no `..` and no symlinked existing prefix such as macOS `$TMPDIR`. They take the path from this line; only hc-dispatch.sh in report mode takes it from its result-file arguments, and with `--no-report` those arguments are only a cross-check against this line). For Codex, this path must be inside the launch `--cwd` (in mode B, the terminal's working directory) or a temp directory: elsewhere the child stops at an approval prompt when it saves the result.
 
 The first `Result file:` line is the primary result file: it holds the summary and the status. Further `Result file:` lines, if any, name extra files. The dispatcher collects these exact paths; it does not rely on a report message. Every `Result file:` line must have the form shown above (backticks, absolute physical path): with `--no-report` a malformed one refuses the brief.
 

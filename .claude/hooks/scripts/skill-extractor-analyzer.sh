@@ -214,9 +214,9 @@ if command -v jq &>/dev/null; then
     jq -s '
       group_by(.agent_type + "|" + (.skill // "none"))
       | map({
-          key: .[0].agent_type + "|" + (.[0].skill // "none"),
+          key: (.[0].agent_type + "|" + (.[0].skill // "none")),
           total: length,
-          successes: [.[] | select(.outcome == "success")] | length
+          successes: ([.[] | select(.outcome == "success")] | length)
         })
       | map(select(.successes >= 3 and (.successes / .total) >= 0.8))
       | length

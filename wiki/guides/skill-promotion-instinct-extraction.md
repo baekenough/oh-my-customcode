@@ -1,7 +1,7 @@
 ---
 title: Skill Promotion — Instinct Extraction Guide
 type: guide
-updated: 2026-05-18
+updated: 2026-12-22
 sources:
   - guides/skill-promotion/instinct-extraction.md
   - .claude/skills/instinct-extractor/SKILL.md
@@ -27,8 +27,10 @@ oh-my-customcode는 실패 패턴을 영구 구조(skill)로 전환하는 두 �
 |------|----------------------------------|----------------------|
 | scope | 단일 세션 | 다중 세션 시계열 (N일) |
 | trigger | 명시 호출 | 자동 / [[r016]] 3회 반복 |
-| input | feedback_*.md | session-*.jsonl |
+| input | feedback_*.md | 메인 세션 `<uuid>.jsonl` (보조: feedback memory) |
 | output | SKILL.md candidate | instinct 후보 → SKILL.md candidate |
+
+`instinct-extractor`는 모든 프로젝트의 메인 세션 파일(`~/.claude/projects/<slug>/<uuid>.jsonl`)을 읽고 서브에이전트 파일(`<uuid>/subagents/`)은 제외합니다. 범위는 파일 수정 시각 기준으로 `--days`(기본 14일) 전 날짜의 00:00 이후입니다.
 
 ## R016 권장 실행 순서
 
@@ -62,3 +64,4 @@ oh-my-customcode는 실패 패턴을 영구 구조(skill)로 전환하는 두 �
 - `guides/skill-promotion/instinct-extraction.md` — 전체 가이드
 - `.claude/skills/instinct-extractor/SKILL.md` — 스킬 정의
 - `.claude/rules/MUST-continuous-improvement.md` — R016 Defect Response Matrix
+- Content-drift resync 2026-12-22 (v2.0.43): 입력 transcript 경로와 검색 범위를 갱신했습니다.

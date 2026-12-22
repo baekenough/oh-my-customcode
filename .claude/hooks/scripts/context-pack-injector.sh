@@ -22,7 +22,7 @@ shopt -u dotglob extglob failglob nocaseglob nocasematch nullglob xpg_echo 2>/de
 #   context-pack-injector.sh --reset          SessionStart(compact) — 이 세션의 마커를 지워 재주입 허용
 #
 # 1회 판정: 마커 디렉터리 `${TMPDIR:-/tmp}/omcustom-ctxpack-<uid>/<session_id>/<pack>-<agent_id|main>`.
-#   마커가 없을 때만 주입하고 `mkdir -m 700` 으로 원자적으로 선점한다(같은 메시지의 병렬 호출 중 1건만 주입).
+#   마커가 없을 때만 주입하고 `claim_dir`(mkdir(2))로 원자적으로 선점한다(같은 메시지의 병렬 호출 중 1건만 주입).
 #   마커를 파일이 아니라 디렉터리로 만드는 이유: mkdir 은 이미 있는 어떤 항목(심볼릭 링크·FIFO·/dev/null 링크)도
 #   열거나 따라가지 않고 실패하므로 FIFO 에서 멈추거나 비정규 파일로 1회 보장이 깨지지 않는다.
 #   베이스는 사용자별(`-<uid>`)이며 사용 전 항상 검사한다: 실제 디렉터리(`-d` 이고 `-L` 아님), 현재 사용자 소유(`-O`),
@@ -638,10 +638,24 @@ out=$(jq -cn --arg ctx "$ctx" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}' 2>/dev/null) || exit 0
 [ -n "$out" ] || exit 0
 
-# ── 1회 판정: 베이스·세션 디렉터리를 검증한 뒤 `mkdir -m 700` 으로 마커를 원자적으로 선점 ───────
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+
+# ── 1회 판정: 베이스·세션 디렉터리를 검증한 뒤 `claim_dir`(mkdir(2) 1회)로 마커를 원자적으로 선점 ──
 ensure_dir "$base" || exit 0
 ensure_dir "$dir" || exit 0
-mkdir -m 700 "$marker" 2>/dev/null || exit 0
+claim_dir "$marker" || exit 0
 
 # (리뷰 R3-2) 쓰기가 실패하면(stdout 이 닫혔거나 읽는 쪽이 사라짐) 방금 선점한 마커를 되돌려 다음 호출이 다시 주입하게 한다.
 printf '%s\n' "$out" 2>/dev/null || rmdir -- "$marker" 2>/dev/null

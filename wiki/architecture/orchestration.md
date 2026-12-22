@@ -1,7 +1,7 @@
 ---
 title: Orchestration Model
 type: architecture
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-orchestrator-coordination.md
@@ -82,7 +82,7 @@ The delegation pack `.claude/contexts/delegation.md` (R010 detail) is injected o
 
 ## Sources
 
-- `CLAUDE.md` — routing skill descriptions, dynamic creation workflow
+- `CLAUDE.md` — orchestration summary (routing skills, dynamic creation)
 - `.claude/rules/MUST-orchestrator-coordination.md` — R010 full rule
 - `.claude/rules/MUST-agent-teams.md` — R018 decision matrix
 - Content-drift resync 2026-08-15 (#1582): recorded that Agent Teams is dormant on current models — `TeamCreate`/`TaskList` are unregistered (v2.1.233), so the env var no longer makes teams reachable and coordination falls back to Agent tool delegation.

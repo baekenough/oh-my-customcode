@@ -9,7 +9,8 @@
 - 머지 등에서 `--admin` 같은 우회 플래그는 실측 branch protection과 대조해 실제 필요할 때만 쓰고 우회 대상·근거를 명시합니다. (R010 「우회 플래그는 우회 대상과 근거를 명시」)
 - 같은 세션·브랜치에서 사용자가 git commit/push를 한 번 허용하면 동일 작업은 재확인 없이 반복합니다(advisory 경고만). (R015 「Destructive Operation Approval Persistence (Generalized)」)
 - `hooks.json`만 편집하고 커밋하면 settings.json `hooks` 블록이 재생성되지 않습니다 — 편집 후 `bun run sync:hooks`(또는 `bun run build`)를 실행해 settings.json(+local+templates) 재생성을 확인하고 커밋합니다. (R021 「Enforcement Tiers」)
-- 모든 `git push`(새 브랜치 첫 push·태그 push 포함)는 변경 경로와 무관하게 push 직전 깨끗한 커밋 트리에서 실행한 전체 `mgr-sauron:watch` PASS가 필요합니다. push 위임서에는 그 verdict 파일 경로와 `HEAD:`·`Tree: clean`·`Verdict: PASS` 줄을 동봉하고, `HEAD:`가 push할 HEAD(`git rev-parse HEAD`)와 다르면 watch를 재실행합니다. 범위·부분 검사는 대체하지 못합니다. (R017 「Core Rule」)
+- 모든 `git push`(새 브랜치 첫 push·태그 push 포함)는 변경 경로와 무관하게 push 직전 깨끗한 커밋 트리에서 실행한 전체 `mgr-sauron:watch` PASS가 필요합니다. push 위임서에는 그 verdict 파일 경로와 `HEAD:`·`Tree: clean`·`Verdict: PASS` 줄을 동봉하고, `HEAD:`가 push할 HEAD(`git rev-parse HEAD`)와 다르면 watch를 재실행합니다. 범위·부분 검사는 대체하지 못합니다. push 게이트 보고에는 로컬 대응 검사를 돌리지 않은 CI 잡 목록을 적습니다(#2082). (R017 「Core Rule」)
+- 호스트에서 무언가를 실행하는 코드(인터프리터·바이너리 선택 포함)가 바뀌면 커밋 전에 전체 diff를 대상으로 신뢰 계약을 명시한 보안 리뷰를 1회 실행합니다. (#2102)
 - R017 게이트 통과 후 스코프가 확장되면(추가 파일 편집) 커밋 전 게이트를 최종 상태에서 재실행합니다. 같은 파일 내 리뷰 정정(게이트 판정 PASS, 게이트 대상 변경 집합의 기존 파일만 정정, commit gate only)은 `bun run lint`, `bun run typecheck`, `bash .github/scripts/verify-template-sync.sh`, `bun .github/scripts/validate-docs.ts --programmatic-only`, 전체 `bun test`를 최종 상태에서 재통과하면 mgr-sauron 재실행을 생략할 수 있고 생략 사실을 기록합니다. FAIL 후 정정은 PASS까지 재실행하고, 새 파일·새 구조 표면이 생기면 재실행합니다. 리뷰 후 위키 재동기화 산출물은 `verify-wiki-sync.sh` 소관이라 그것만으로는 재실행 사유가 아닙니다. (R017 「Post-Gate Scope-Expansion Re-Run」)
 
 ## 2. 릴리즈 착수 전

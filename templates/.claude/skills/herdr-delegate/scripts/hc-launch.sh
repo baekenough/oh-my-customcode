@@ -127,7 +127,9 @@
 # Before the launch (advisory, never blocks, never writes a config):
 #   - codex (direct argv or template command): hc-lib.sh hd_codex_check
 #     warns when <cwd> is not trusted in $CODEX_HOME/config.toml (default
-#     ~/.codex) or the effective sandbox_workspace_write.network_access is off;
+#     ~/.codex), the effective sandbox_workspace_write.network_access is off,
+#     or a `Result file:` path is outside what a workspace-write sandbox can
+#     write (--cwd, the temp directories, writable_roots; #2116);
 #   - the parent directory of every absolute `Result file: `<path>`` line of
 #     the brief is created (0700), so the child need not leave its Owned scope
 #     (hc-lib.sh hd_make_result_parent: a `..` component or a symlinked
@@ -402,7 +404,14 @@ else
 fi
 
 if [ "$PROGRAM" = codex ]; then
-  hd_codex_check hc-launch "$CWD"
+  # The result files go along: warned when the sandbox cannot write one (#2116).
+  CODEX_RESULTS=()
+  while IFS= read -r rf; do
+    [ -n "$rf" ] && CODEX_RESULTS+=("$rf")
+  done <<EOF
+$RESULT_FILES
+EOF
+  hd_codex_check hc-launch "$CWD" ${CODEX_RESULTS[@]+"${CODEX_RESULTS[@]}"}
 fi
 while IFS= read -r rf; do
   [ -n "$rf" ] && hd_make_result_parent hc-launch "$rf"

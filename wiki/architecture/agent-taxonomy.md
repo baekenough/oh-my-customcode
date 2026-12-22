@@ -117,7 +117,7 @@ Backend agents depend on their corresponding language agent's skills. The manage
 
 ## Sources
 
-- `CLAUDE.md` — agent summary table with counts and names
+- `CLAUDE.md` — agent count; the by-type roster is kept in an HTML comment
 - `.claude/rules/MUST-agent-design.md` — R006 frontmatter and model alias table
 - Content-drift resync 2026-12-14: the `agora` skill and its `agora-runner` agent were deleted, so the Agora category is gone (49 agents, 12 categories) and the frontmatter model counts are 46 Tier-2 agents (41 `claude-sonnet-5-5`, 5 `claude-opus-5-5`) plus 3 `haiku`, measured with `grep -h '^model:' .claude/agents/*.md`.
 - Content-drift resync 2026-12-22 (v2.0.42): agent model pins moved to 41 `claude-sonnet-5-6` and 5 `claude-opus-5-6` (plus 3 `haiku`), measured from `.claude/agents/*.md` frontmatter.

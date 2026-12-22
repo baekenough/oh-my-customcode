@@ -248,7 +248,20 @@ fi
 state_write "$COUNTER_FILE" "$COUNT"
 
 SHOWN_DIR="${OMC_STATE_DIR}/.claude-teams-advisory-shown-${PPID}.d"
-# fresh KEY: atomic claim via mkdir of a per-key marker dir (hash of KEY; no shared file, so no
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+# fresh KEY: atomic claim via claim_dir of a per-key marker dir (hash of KEY; no shared file, so no
 # check-then-append race and no newline pollution). Success => emit. State failures are silent.
 # The marker dir is created mode 0700 (no -p) and used only when state_dir_ok accepts it (#2040):
 # a link, FIFO, file, another uid's dir or a world-writable dir at that name fails open (emit)
@@ -259,7 +272,7 @@ fresh() {
   local h
   h=$(printf '%s' "$1" | cksum | cut -d' ' -f1) || h=""
   [ -n "$h" ] || return 0
-  if { mkdir "$SHOWN_DIR/$h"; } 2>/dev/null; then return 0; fi
+  if claim_dir "$SHOWN_DIR/$h"; then return 0; fi
   if [ -d "$SHOWN_DIR/$h" ]; then return 1; fi
   return 0
 }

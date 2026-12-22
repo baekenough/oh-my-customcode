@@ -45,7 +45,7 @@ R016 연속 개선 루프의 자동화 단계로, 사람이 명시적으로 호�
 ## 입력
 
 ```
-~/.claude/projects/*/session-*.jsonl   # Claude Code 세션 transcript
+~/.claude/projects/*/<uuid>.jsonl     # Claude Code 메인 세션 transcript (<uuid>/subagents/ 제외)
 .claude/agent-memory*/feedback_*.md   # 누적 feedback memory (보조)
 ```
 
@@ -57,8 +57,12 @@ transcript 파일이 없을 경우: `"분석 가능한 transcript 없음 (--days
 
 ```bash
 # 분석 대상 수집
-find ~/.claude/projects -name "session-*.jsonl" \
-  -newer $(date -v-${DAYS}d +%Y-%m-%dT00:00:00) 2>/dev/null
+# BSD (macOS) date first, then GNU (Linux) date. Keep the space before the time:
+# with "T" the BSD find on macOS moves the cut-off by hours.
+SINCE=$(date -v-"${DAYS:-14}"d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d "${DAYS:-14} days ago" '+%Y-%m-%d 00:00:00')
+# Main sessions of every project (<slug>/<uuid>.jsonl; subagent files sit deeper)
+find ~/.claude/projects -mindepth 2 -maxdepth 2 -name '????????-????-????-????-????????????.jsonl' \
+  -newermt "$SINCE" 2>/dev/null
 ```
 
 각 transcript에서 다음 이벤트 추출:
@@ -170,5 +174,5 @@ R016 트리거 감지 시 오케스트레이터는 두 스킬을 순차 실행�
 
 ## 한계
 
-- **transcript 형식 의존**: CC `session-*.jsonl` 스키마 변경 시 파싱 재구현 필요.
+- **transcript 형식 의존**: CC 세션 transcript(`<slug>/<uuid>.jsonl`)의 경로나 스키마가 바뀌면 파싱을 다시 구현해야 합니다.
 - **클러스터링 정확도**: 키워드 기반 클러스터링으로 의미적 동의어 처리 제한.

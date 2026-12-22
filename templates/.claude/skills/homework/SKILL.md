@@ -66,7 +66,14 @@ Attempt deterministic transcript extraction. Preferred sources (in order):
 
 3. **Transcript files** (CC v2.1.x session JSONL):
    ```bash
-   find ~/.claude/projects -name "session-*.jsonl" -newer "$(date -v-1d +%Y-%m-%dT00:00:00)" 2>/dev/null | head -5
+   # BSD (macOS) date first, then GNU (Linux) date. Keep the space before the time:
+   # with "T" the BSD find on macOS moves the cut-off by hours.
+   SINCE=$(date -v-1d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d '1 day ago' '+%Y-%m-%d 00:00:00')
+   # This project's main sessions only (<slug>/<uuid>.jsonl; subagent files sit deeper),
+   # newest first so that head keeps the five latest.
+   SLUG=$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")')
+   find ~/.claude/projects/"$SLUG" -mindepth 1 -maxdepth 1 -name '????????-????-????-????-????????????.jsonl' \
+     -newermt "$SINCE" -exec ls -t {} + 2>/dev/null | head -5
    ```
    Parse `type: "error"`, `type: "correction"`, `type: "feedback"` events.
 
@@ -78,8 +85,13 @@ Use the `episodic-memory` plugin's `search-conversations` / `episodic-memory:rem
 
 If `episodic-memory` is unavailable, scan JSONL files:
 ```bash
-find ~/.claude/projects -name "session-*.jsonl" \
-  -newer "$(date -v-${DAYS}d +%Y-%m-%dT00:00:00)" 2>/dev/null
+# BSD (macOS) date first, then GNU (Linux) date. Keep the space before the time:
+# with "T" the BSD find on macOS moves the cut-off by hours.
+SINCE=$(date -v-"${DAYS}"d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d "${DAYS} days ago" '+%Y-%m-%d 00:00:00')
+# This project's main sessions only (<slug>/<uuid>.jsonl; subagent files sit deeper)
+SLUG=$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")')
+find ~/.claude/projects/"$SLUG" -mindepth 1 -maxdepth 1 -name '????????-????-????-????-????????????.jsonl' \
+  -newermt "$SINCE" 2>/dev/null
 ```
 
 **R020 read-before-characterize**: Do NOT characterize a session's mistakes before reading it. Read the session transcript (or a representative sample) first, then characterize.
@@ -241,7 +253,7 @@ This skill does NOT use `context: fork`. The fork cap is at 10/12; homework is a
 
 ## Limitations
 
-- **Transcript availability**: CC `session-*.jsonl` schema may change; Phase 2a source (2) grep is more resilient than JSONL parsing.
+- **Transcript availability**: the CC transcript layout (`<project-slug>/<uuid>.jsonl`) and schema may change; Phase 2a source (2) grep is more resilient than JSONL parsing.
 - **Recall accuracy**: When transcript files are unavailable, findings are marked `[recall]` and confidence is lower.
 - **episodic-memory dependency**: `--days` mode degrades gracefully when the plugin is unavailable (falls back to JSONL scan).
 - **Scope**: This skill analyzes session behavior, not code quality. For code-quality retrospectives, use `dev-review` or `adversarial-review`.

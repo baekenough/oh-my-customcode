@@ -13,11 +13,13 @@ oh-my-customcode는 두 개의 보완적인 skill 채굴 도구를 제공한다.
 |------|----------------------------------|----------------------|
 | **scope** | 단일 세션 | 다중 세션 시계열 (N일) |
 | **trigger** | 명시 호출 | 자동 / R016 3회 반복 트리거 |
-| **input** | `.claude/agent-memory*/feedback_*.md` | `~/.claude/projects/*/session-*.jsonl` |
+| **input** | `.claude/agent-memory*/feedback_*.md` | `~/.claude/projects/*/<uuid>.jsonl` (보조: feedback memory) |
 | **clustering** | feedback memory의 Why/How to apply 필드 | (domain, action_verb, error_class) 튜플 |
 | **output** | 기존 skill 확장 / rule 강화 / 신규 SKILL.md | failure pattern 클러스터 + instinct 후보 → SKILL.md candidate |
 | **사용자 승인** | 필수 | 필수 |
 | **context fork** | 신규 skill 전 cap 확인 | 신규 skill 전 cap 확인 |
+
+`instinct-extractor`가 읽는 transcript는 모든 프로젝트의 메인 세션 파일(`~/.claude/projects/<slug>/<uuid>.jsonl`)입니다. 서브에이전트 파일(`<uuid>/subagents/` 하위)은 제외합니다. 분석 범위는 파일 수정 시각 기준이며, `--days`(기본 14일) 전 날짜의 00:00 이후에 수정된 파일이 대상입니다. 실제 검색 명령은 `.claude/skills/instinct-extractor/SKILL.md`의 「Phase 1: Transcript 스캔」을 따릅니다.
 
 ## 언제 어떤 스킬을 쓸까
 

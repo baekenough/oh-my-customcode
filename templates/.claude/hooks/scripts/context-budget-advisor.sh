@@ -300,11 +300,25 @@ if [ "$tool_count" -gt 0 ] && [ $((tool_count % 25)) -eq 0 ]; then
   fi
 fi
 
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+
 # continueOnBlock: emit conversation feedback when task-type threshold is reached (once per session).
-# The marker is claimed with an atomic mkdir, so only one concurrent instance exits 2. mkdir never
+# The marker is claimed with claim_dir, so only one concurrent instance exits 2. mkdir(2) never
 # opens or follows an existing node: a planted FIFO, /dev/null symlink or dangling symlink just
 # fails the claim (#2009 r1 M1; a noclobber redirect opened a FIFO and hung).
-if [ "$tool_count" -ge "$THRESHOLD" ] && mkdir "$BLOCK_FILE" 2>/dev/null; then
+if [ "$tool_count" -ge "$THRESHOLD" ] && claim_dir "$BLOCK_FILE"; then
   echo "[Context Budget] Threshold ${THRESHOLD}% reached for ${task_type} task — activate ecomode (R013)" >&2
   HOOK_END=$(date +%s%N 2>/dev/null || echo 0)
   if [ "$HOOK_START" != "0" ] && [ "$HOOK_END" != "0" ]; then

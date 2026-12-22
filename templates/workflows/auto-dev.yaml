@@ -965,6 +965,12 @@ steps:
         equivalent), and that a session scratchpad path MUST NOT be hardcoded in the code. This
         applies to every test-writing delegation, not only rule/skill/guide TEXT edits (이 규범은
         테스트 코드를 작성하는 모든 위임에 적용됩니다, #1778 찐빠 #4).
+      - 테스트·성능·호환성 위임서에는 CI 러너 OS·코어 수, `.bun-version`, python 버전과 로컬의 차이를
+        실측 조건으로 넣으십시오. 테스트는 파일 모드 비트의 러너 차이를 가정하고, 외부 구현의 속도·재귀
+        한계와 벽시계 고정 대기에 기대지 않으며(상한 있는 폴링, 시간 비교는 경계에서 충분히 떨어진 값),
+        리뷰어가 CI 불안정 위험을 지적하면 같은 릴리즈에서 결정론화합니다(#2081, #2071). 훅을 추가하는
+        위임은 항목 수를 고정한 테스트 갱신과, 새 테스트가 처음 로드하는 모듈의 커버리지 확보를 완료
+        조건에 넣으십시오(#2071).
       - Every delegation prompt (not only rule/skill/guide TEXT edits) MUST instruct the agent
         that if a guard, classifier, or permission check blocks an action, it MUST NOT route
         around it (e.g. via a shell glob or path rewrite) — it MUST stop and report the block
@@ -1104,6 +1110,11 @@ steps:
         삭제·정리를 지시하는 문안은 쓰기 전에 대상 이름이 세션 공용 PID 접미사(Bash 도구 셸의 `$PPID`
         등)를 지니는지 먼저 실측하십시오. 문안의 예시는 macOS bash 3.2와 Linux bash 5.x 양쪽에서
         재현한 값만 인용하고, 한쪽에서만 관측한 값은 [가설]로 표시하십시오(#1919 P2).
+        git 상태 변경을 금지하는 위임서는 `stash`·`checkout`·`restore`를 이름으로 열거하고, 이전
+        내용이 필요하면 `git show HEAD:<path>` 출력을 scratch 사본으로 씁니다. Python을 실행하거나
+        `py_compile`하는 위임은 `PYTHONDONTWRITEBYTECODE=1`과 scratch를 가리키는
+        `PYTHONPYCACHEPREFIX`를 함께 설정합니다(`py_compile`은 앞의 변수만 두면 `__pycache__`를
+        만듭니다, Python 3.14.2 관측, #2102).
         금지: 삭제 명령이 안전 래퍼(예: `rm`이 `trash`로 해석됨)로 풀리면 그 래퍼를 쓰거나 보고하십시오.
         `command rm`·`\rm`·`/bin/rm`으로 우회하지 마십시오(#1947 2).
         브라우저·서버·터널을 띄우는 위임의 완료 조건에 정리 뒤 잔여 프로세스 0
@@ -1416,6 +1427,9 @@ steps:
         `git -C <copy> config --local --get core.worktree`를 확인하게 하십시오. 값이 있으면 복사본
         경로로 바꾸거나 제거한 뒤 실행하고, 실제 훅(`.husky/pre-commit` 등) 실행은 위임서가 명시적으로
         지시할 때만 하게 하십시오(#1984 #13).
+      - CC 버전 노트 위임서의 완료 조건에 (1) 노트의 각 문장이 인용 원문의 환경·모드·조건 한정어를
+        유지하고 (2) 노트 본문에는 작성 과정 자기 보고("직접 열어 확인했다" 등) 대신 검증 근거를
+        적으며 (3) 같은 작업 트리의 다른 변경과 "변경 없음" 서술을 대조한다는 세 항목을 넣으십시오(#2104).
       - For `claude-code-release` issues, CC release knowledge goes to
         `guides/claude-code/15-version-compatibility.md` (+ templates mirror) per rule; a rule
         file gets at most ONE line of behavioral norm only when agent behavior must change.
@@ -1800,7 +1814,7 @@ steps:
   - name: deep-verify
     skill: deep-verify
     description: |
-      Multi-angle release quality verification — self-review checklist if docs-only; mgr-sauron:watch single-goal delegation in every tier (docs-only, lite, standard) + core self-check if lite. mgr-sauron:watch 단일 목표 위임은 모든 티어에서 커밋 전에 1회 실행하는 commit gate이며(push는 release step 1.h의 push gate watch가 따로 막습니다, #1993) 재실행 금지 목록(이미 실측한 bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)을 동봉합니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이 deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(#1799 제안 1). MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). lite 분할 표준(#1652 #3-4): (1) mgr-sauron R017 구조 검증 단일 목표 위임 1건 + (2) 변경 성격별 적대적 리뷰 단일 목표 위임 1건 — 스크립트 변경이면 실행 재현 기반 adversarial-review, 룰/스킬/yaml 텍스트 변경이면 문구 정합·배선 리뷰. 훅·advisor 옵션 변경이면 합성 픽스처 외에 이 프로젝트 실 트랜스크립트 1건 계수 실측을 완료 조건에 포함(#1703 권장 2). 근거: v1.1.59/60 두 반복 연속 적대적 리뷰가 신규 회귀(M-3/M-4, heredoc 위조)를 실행 재현으로 포착. 검증 위임 표준 문안: 오케스트레이터가 이미 실측한 항목(bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)은 위임서에 재실행 금지 목록으로 열거하고 재실측 대상만 지정하십시오 — v1.1.61 세션에서 금지 목록 없는 sauron 위임이 bun test를 재실행하다 25턴 절단됐고, 금지 목록을 명시한 재위임은 16 tool_uses로 완주했습니다(R020 maxTurns 절단 누적 7건째) (v2.0.26 이전 maxTurns 기준). 리뷰어의 수정 제안과 「변이 X가 생존/포착된다」는 주장은 (a) 시험 런타임에서 도달할 수 있는지(예: Bun은 os.homedir()을 프로세스 시작 시 고정합니다)와 플랫폼 축으로 CI 러너 macos-latest와 Linux 사용자 환경에서도 도달할 수 있는지(측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다. 플랫폼 차단으로 측정하지 못해 [가설]로 둔 항목은 차단 사유를 기록하고 그 플랫폼에서 확인한 뒤에만 채택합니다), (b) 그 변이가 시험 환경에서 동치인지를 확인한 뒤에만 채택하며, 리뷰어 위임서에는 이 근거를 함께 적게 합니다. 문서·텍스트 제안은 도달성 검사 예외입니다. 가설 접수 원칙은 R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」(MUST-completion-verification.md)을 따릅니다(#1807 제안 2, #1811 찐빠 #3). 리뷰어 위임서도 implement 단계 Rules의 Standard delegation-prompt block을 지니며, 그 항목 중 「$HOME 아래 프로브·임시 파일 금지」가 리뷰어에게 적용됩니다(#1811 제안 4). 읽기 전용 리뷰 위임서는 coverage 표준 문구도 지닙니다. bunfig.toml의 `coverage = true`와 `coverageDir = "coverage"`는 targeted `bun test`에도 적용되어 gitignored `coverage/lcov.info`를 갱신하므로, 리뷰어는 coverage 출력이 저장소 `coverage/`로 가지 않게 하십시오. bun 1.3.14에서 scratch 프로젝트로 측정한 결과, `--coverage-dir=<경로>`·`--no-coverage`·`--coverage-reporter=text`는 프로젝트 `coverage/`의 쓰기를 막지 못했고(bunfig 설정이 우선했고 lcov.info도 계속 만들어졌습니다) `--coverage=false`는 exit 1이었으며, `coverage = false`만 담은 scratch bunfig를 `bun test --config=<scratch 경로>`로 지정했을 때만 `coverage/`가 만들어지지 않았습니다. 이 저장소의 실제 bunfig와 targeted 실행은 측정하지 않았으므로 리뷰어는 실행 전후 `coverage/lcov.info`의 mtime을 보고하십시오(#1968 찐빠 #9).CC-note 초안을 검토하는 리뷰 위임서(첫 리뷰 포함)는 implement 단계 Rules의 「개수 문장 스윕」도 반드시 지닙니다(#1901 찐빠 #1). Ordering: any wiki resync/manifest reseed for the changed rules/skills is dispatched after this step's findings are applied, not alongside it (#1688).
+      Multi-angle release quality verification — self-review checklist if docs-only; mgr-sauron:watch single-goal delegation in every tier (docs-only, lite, standard) + core self-check if lite. mgr-sauron:watch 단일 목표 위임은 모든 티어에서 커밋 전에 1회 실행하는 commit gate이며(push는 release step 1.h의 push gate watch가 따로 막습니다, #1993) 재실행 금지 목록(이미 실측한 bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)을 동봉합니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이 deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(#1799 제안 1). MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). lite 분할 표준(#1652 #3-4): (1) mgr-sauron R017 구조 검증 단일 목표 위임 1건 + (2) 변경 성격별 적대적 리뷰 단일 목표 위임 1건 — 스크립트 변경이면 실행 재현 기반 adversarial-review, 룰/스킬/yaml 텍스트 변경이면 문구 정합·배선 리뷰. 훅·advisor 옵션 변경이면 합성 픽스처 외에 이 프로젝트 실 트랜스크립트 1건 계수 실측을 완료 조건에 포함(#1703 권장 2). 근거: v1.1.59/60 두 반복 연속 적대적 리뷰가 신규 회귀(M-3/M-4, heredoc 위조)를 실행 재현으로 포착. 검증 위임 표준 문안: 오케스트레이터가 이미 실측한 항목(bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)은 위임서에 재실행 금지 목록으로 열거하고 재실측 대상만 지정하십시오 — v1.1.61 세션에서 금지 목록 없는 sauron 위임이 bun test를 재실행하다 25턴 절단됐고, 금지 목록을 명시한 재위임은 16 tool_uses로 완주했습니다(R020 maxTurns 절단 누적 7건째) (v2.0.26 이전 maxTurns 기준). 리뷰어의 수정 제안과 「변이 X가 생존/포착된다」는 주장은 (a) 시험 런타임에서 도달할 수 있는지(예: Bun은 os.homedir()을 프로세스 시작 시 고정합니다)와 플랫폼 축으로 CI 러너 ubuntu-latest와 macOS 사용자 환경에서도 도달할 수 있는지(측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다. 플랫폼 차단으로 측정하지 못해 [가설]로 둔 항목은 차단 사유를 기록하고 그 플랫폼에서 확인한 뒤에만 채택합니다), (b) 그 변이가 시험 환경에서 동치인지를 확인한 뒤에만 채택하며, 리뷰어 위임서에는 이 근거를 함께 적게 합니다. 문서·텍스트 제안은 도달성 검사 예외입니다. 가설 접수 원칙은 R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」(MUST-completion-verification.md)을 따릅니다(#1807 제안 2, #1811 찐빠 #3). 리뷰어 위임서도 implement 단계 Rules의 Standard delegation-prompt block을 지니며, 그 항목 중 「$HOME 아래 프로브·임시 파일 금지」가 리뷰어에게 적용됩니다(#1811 제안 4). 읽기 전용 리뷰 위임서는 coverage 표준 문구도 지닙니다. bunfig.toml의 `coverage = true`와 `coverageDir = "coverage"`는 targeted `bun test`에도 적용되어 gitignored `coverage/lcov.info`를 갱신하므로, 리뷰어는 coverage 출력이 저장소 `coverage/`로 가지 않게 하십시오. bun 1.3.14에서 scratch 프로젝트로 측정한 결과, `--coverage-dir=<경로>`·`--no-coverage`·`--coverage-reporter=text`는 프로젝트 `coverage/`의 쓰기를 막지 못했고(bunfig 설정이 우선했고 lcov.info도 계속 만들어졌습니다) `--coverage=false`는 exit 1이었으며, `coverage = false`만 담은 scratch bunfig를 `bun test --config=<scratch 경로>`로 지정했을 때만 `coverage/`가 만들어지지 않았습니다. 이 저장소의 실제 bunfig와 targeted 실행은 측정하지 않았으므로 리뷰어는 실행 전후 `coverage/lcov.info`의 mtime을 보고하십시오(#1968 찐빠 #9).CC-note 초안을 검토하는 리뷰 위임서(첫 리뷰 포함)는 implement 단계 Rules의 「개수 문장 스윕」도 반드시 지닙니다(#1901 찐빠 #1). Ordering: any wiki resync/manifest reseed for the changed rules/skills is dispatched after this step's findings are applied, not alongside it (#1688).
 
       ## Correction dispatcher
 
@@ -1812,7 +1826,8 @@ steps:
       표를 correction writer에게 전달하고 완료 보고에서 다시 읽으십시오. 표 누락이면 writer
       완료나 다음 리뷰 발주를 통과시키지 마십시오. 새 메커니즘 접점은 전수 검색 범위/한계와
       기존 지시 정합을 보고하십시오. reviewer는 보장·producer별 회귀 증거를 같은 표로 읽습니다.
-      writer completion에는 실제 CI 잡 전체의 로컬 대응 결과를 넣으십시오(R023 floor).
+      writer completion에는 실제 CI 잡 전체의 로컬 대응 결과를 넣으십시오(R023 floor, 중간 정정
+      라운드의 테스트 범위는 아래 「중간 정정 라운드」 문단).
       유효한 사전 결과는 재실행 금지 목록으로 전달하고, 새 메시지/export/config key는
       repository scan 등 전역 불변식 증거를 추가하십시오. targeted fixture만으로 완료하지
       마십시오. dispatcher가 source fingerprint/의존 입력을 비교해 변경으로 무효화한 항목만
@@ -1885,6 +1900,11 @@ steps:
       branch 체크는 첫 정정 수렴, 3차 잔여 Medium, 3차 새 Medium, strict Low-only, behavior를
       바꾼 Low 거부, 표 누락 HALT를 실제 발주·완료 기록에 대응하십시오. 산문 지시를 가짜
       executable state-machine 시험으로 실행 검증했다고 주장하지 마십시오.
+
+      중간 정정 라운드의 writer는 테스트를 대상 테스트만 실행합니다(lint·typecheck와 전역 불변식
+      scan은 그대로입니다). 전체 스위트(All-files 비교 포함)는 종료 판정 전에 최종 트리에서 실행합니다
+      (커밋·push 게이트는 그대로입니다). reviewer에게 시간 상한과 결과 길이 상한을 주고, 다음 라운드
+      브리프는 수정 중에 미리 작성하십시오(#2110).
 
       ## Source gate and wiki handoff
 

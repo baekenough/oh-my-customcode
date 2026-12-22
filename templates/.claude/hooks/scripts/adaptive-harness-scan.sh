@@ -26,12 +26,13 @@ if [ ! -f "$PROFILE" ]; then
 fi
 
 # Check staleness: if any key project files changed since last scan
-PROFILE_MTIME=$(stat -f "%m" "$PROFILE" 2>/dev/null || stat -c "%Y" "$PROFILE" 2>/dev/null || echo "0")
+# GNU form first: GNU `stat -f` prints file system data to stdout before it fails (#2115).
+PROFILE_MTIME=$(stat -c "%Y" "$PROFILE" 2>/dev/null || stat -f "%m" "$PROFILE" 2>/dev/null || echo "0")
 STALE=false
 
 for indicator in package.json go.mod Cargo.toml requirements.txt pyproject.toml build.gradle pom.xml; do
   if [ -f "$PROJECT_ROOT/$indicator" ]; then
-    FILE_MTIME=$(stat -f "%m" "$PROJECT_ROOT/$indicator" 2>/dev/null || stat -c "%Y" "$PROJECT_ROOT/$indicator" 2>/dev/null || echo "0")
+    FILE_MTIME=$(stat -c "%Y" "$PROJECT_ROOT/$indicator" 2>/dev/null || stat -f "%m" "$PROJECT_ROOT/$indicator" 2>/dev/null || echo "0")
     if [ "$FILE_MTIME" -gt "$PROFILE_MTIME" ] 2>/dev/null; then
       STALE=true
       break

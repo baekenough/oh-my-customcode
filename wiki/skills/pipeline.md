@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-15
+updated: 2026-12-22
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -162,7 +162,7 @@ Step 3's R010 approval-required path pre-check now branches on whether the run i
 
 Every compression tier runs one mandatory [[mgr-sauron]] single-goal verification before the implementation commit (the commit gate). No structural surface is not a waiver. Since v2.0.32 (#1993) that watch no longer covers any push: the `release` step adds a second full watch, step 1.h, on the clean committed tree between the bump commit and the push (verdict file with `HEAD:` equal to `git rev-parse HEAD`, `Tree: clean`, `Verdict: PASS`). The push delegation is separate from the bump-commit delegation and carries the verdict file path and those lines; [[mgr-gitnerd]] pushes only when they match and the tracked tree is clean, otherwise the watch re-runs. The same gate precedes the tag push and any fix-commit push, and the #1760 re-run skip and the "no duplicate post-wiki Sauron" rule apply to the commit gate only. Include a do-not-rerun list for already measured checks; apply deep-verify corrections before verification and commit. See [[r017]].
 
-The adoption condition for reviewer fix proposals and "mutant X survives/is caught" claims gained a platform axis (a): besides the test runtime, the claim must be reachable on "CI 러너 macos-latest와 Linux 사용자 환경에서도 도달할 수 있는지" per the source, and the source adds that "측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다".
+The adoption condition for reviewer fix proposals and "mutant X survives/is caught" claims gained a platform axis (a): besides the test runtime, the claim must be reachable on "CI 러너 ubuntu-latest와 macOS 사용자 환경에서도 도달할 수 있는지" per the source, and the source adds that "측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다".
 
 ### scope-selection: milestone 3-branch state machine + docs-only/lite side-effect discipline (#1553 찐빠 #3)
 
@@ -433,6 +433,13 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 
 - **Guide 15 anchor test (#2067)**: a new `implement` Rules bullet says that any delegation, first drafting or correction alike, that edits `guides/claude-code/15-version-compatibility.md` or its templates mirror must include, as a completion criterion, running `bun test tests/unit/docs/guide15-rule-anchors.test.ts` standalone with 0 fail (source: about 3 seconds). The source gives the reason that neither a fresh review nor a commit-gate sauron run executes this test, so a violation would first surface in the pre-commit full suite.
 
+### v2.0.43: runner differences, git-forbidding delegations, CC note criteria, intermediate correction rounds
+
+- **Test, performance and compatibility delegations (#2081, #2071)** state the measured differences between CI and local (runner OS and core count, `.bun-version`, python version). Tests assume file-mode-bit differences between runners and do not rely on an external implementation's speed or recursion limit or on fixed wall-clock waits (bounded polling; timing comparisons use values far from the boundary); a reviewer's CI-instability finding is made deterministic in the same release. A delegation that adds a hook includes the update of tests that pin the item count and coverage for modules the new test loads first.
+- **Delegations that forbid git state changes (#2102)** name `stash`, `checkout` and `restore`, and read earlier content through `git show HEAD:<path>` into a scratch copy. Delegations running Python or `py_compile` set both `PYTHONDONTWRITEBYTECODE=1` and a scratch `PYTHONPYCACHEPREFIX`.
+- **CC version note delegations (#2104)** require that each sentence keeps the source's environment, mode and condition qualifiers, that the note states its evidence instead of narrating how it was written, and that "unchanged" statements are checked against other changes in the same tree.
+- **Intermediate correction rounds (#2110)**: the writer runs only the targeted tests (lint, typecheck and global invariant scans unchanged); the full suite runs on the final tree before the exit verdict. Reviewers get a time bound and a result-length bound, and the next round's brief is written while the fix is in progress.
+
 ## Relationships
 
 - **Used by agents**: orchestrator
@@ -501,3 +508,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-08 (v2.0.35, #2041, #2045, #2046): `auto-dev.yaml` changes summarized in "v2.0.35: HALT lines, poll sizing, reader/writer inventory, delegation reporting". These cover the `printf '%s\n'` HALT lines, `<polls>` sizing from the largest of the 5 newest attempt-1 runs with background runs above 18 polls, the deep-plan reader/writer inventory, the first-sentence quote as reading proof, numeric exit codes in the subshell form, the re-read after document edits, and the `-t` filter run first. The v2.0.34 bullets on the acknowledgement and on sizing were updated so they no longer state the replaced wording.
 - Content-drift resync 2026-12-08 (v2.0.36, #2049, #2050, #2051, #2055): `.husky/pre-commit` was added to this page's `sources:`. verify-build item 6 and the halt conditions now use the CI floor (the single all-digit `THRESHOLD=` in `ci.yml`, `ci-coverage-floor` block, HALT rc 3) without the pre-commit relaxation. The earlier "threshold `.husky/pre-commit` currently applies" and relaxation statements were replaced. Added the #2050 "All files" note, the prose-anchor sweep and `<hex> 기준` pin recognition (#2051), and the Count Sync digit-boundary pattern (#2055 P2).
 - Content-drift resync 2026-12-14 (#2067): `auto-dev.yaml` gained one `implement` Rules bullet requiring the standalone `guide15-rule-anchors.test.ts` run (0 fail) as a completion criterion for delegations editing guide 15 or its mirror; summarized in "v2.0.36" above.
+- Content-drift resync 2026-12-22 (v2.0.43): `auto-dev.yaml` changes summarized in "v2.0.43" above; the platform axis of the review-claim condition now reads CI runner ubuntu-latest and macOS users (the `test` jobs moved to Linux).

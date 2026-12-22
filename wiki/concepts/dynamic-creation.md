@@ -110,6 +110,6 @@ Dynamic creation always goes through `mgr-creator`. Direct writes to `.claude/ag
 
 ## Sources
 
-- `CLAUDE.md` — dynamic creation workflow, core philosophy statement
+- `CLAUDE.md` — dynamic creation summary (no matching expert: create with mgr-creator, R010)
 - `.claude/rules/MUST-orchestrator-coordination.md` — R010 protected paths and no-match fallback
 - `.claude/rules/MUST-agent-design.md` — R006 required frontmatter fields

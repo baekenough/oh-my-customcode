@@ -100,7 +100,7 @@ The reasoning-sandwich pattern formalizes this: opus for pre-analysis, sonnet fo
 
 ### Parallel Execution
 
-Independent tasks run in parallel (R009). Up to 4 concurrent agents per message:
+Independent tasks run in parallel (R009). By default, 4 concurrent agents per message:
 
 ```
 Agent(lang-golang-expert):sonnet  ┐
@@ -242,7 +242,7 @@ oh-my-customcode ships 46 lifecycle hook scripts covering security, drift detect
 | secret-filter | Bash, Read, Grep output | Detects AWS keys, API tokens, private keys, bearer tokens |
 | audit-log | Edit, Write, Bash, Agent | Append-only JSONL at `~/.claude/audit.jsonl` |
 | schema-validator | Write, Edit, Bash input | Validates tool inputs, flags dangerous patterns |
-| claude-md-reinject | SessionStart (compact re-entry only) | Reinjects CLAUDE.md, including its enforced-rule table, after compaction — prevents rule amnesia |
+| claude-md-reinject | SessionStart (compact re-entry only) | Reinjects CLAUDE.md, without its HTML comments, after compaction — prevents rule amnesia |
 | stuck-detector | PostToolUse, repeated edits | Flags an agent looping on the same file/edit without progress |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | Advisory check that the last turn carried the required agent/tool identification headers |
 | herdr-idle-advisor | PreToolUse (Agent, Task), only inside herdr | Advisory naming idle Codex/agy/claude-code terminals in the same directory before a subagent spawn; off with `OMCUSTOM_HERDR_ORCHESTRATION=off` |
@@ -324,7 +324,7 @@ Rendered diagrams use two thin wrapper skills for external tools. Installation i
 | Skill | External tool | Use |
 |-------|---------------|-----|
 | `archify-integration` | [archify](https://github.com/tt-a1i/archify) (pinned in the SKILL.md) | Default tool for rendered diagrams (architecture, workflow, sequence, data-flow, ERD, state, timeline) as standalone interactive HTML |
-| `stack-diagram-integration` | [stack-diagram](https://github.com/caru-ini/stack-diagram) (pinned in the SKILL.md) | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG) |
+| `stack-diagram-integration` | [stack-diagram](https://github.com/caru-ini/stack-diagram) (pinned in the SKILL.md) | Tech-stack, infra, and service-topology diagrams with official vendor logos (HTML/PNG, or an editable draw.io file) |
 
 Mermaid and PlantUML diagrams stay with the `arch-documenter` agent.
 

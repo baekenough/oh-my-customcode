@@ -1063,15 +1063,18 @@ describe('serve.ts', () => {
           return realAccess(path, mode);
         });
         const writeSpy = spyOn(fsp, 'writeFile'); // call-through: records the staged claims
+        // A live PID (#2081): the winner can record its server before the loser claims, and a
+        // dead STUB_PID then let the loser reclaim the record and spawn a second time.
+        const livePid = process.pid;
         try {
-          await withStubSpawn(STUB_PID, async (spawnSpy) => {
+          await withStubSpawn(livePid, async (spawnSpy) => {
             const results = await Promise.all([start(), start()]);
             expect(arrived).toBe(2);
             expect(spawnSpy).toHaveBeenCalledTimes(1);
             // Exactly one start performed the start (#1825): the other must say it
             // did not — whether it met the winner's claim or its recorded server.
             expect(results.filter((result) => result.status === 'started')).toEqual([
-              { status: 'started', pid: STUB_PID },
+              { status: 'started', pid: livePid },
             ]);
             const loser = results.find((result) => result.status !== 'started');
             expect(['starting-elsewhere', 'already-running']).toContain(loser?.status ?? '');
@@ -1087,7 +1090,7 @@ describe('serve.ts', () => {
           writeSpy.mockRestore();
           accessSpy.mockRestore();
         }
-        expect(readFileSync(pidFile, 'utf-8')).toBe(String(STUB_PID));
+        expect(readFileSync(pidFile, 'utf-8')).toBe(String(livePid));
         expect(await readdir(fakeHome)).toEqual([PID_FILE_NAME]);
       });
 
@@ -1741,8 +1744,10 @@ describe('serve.ts', () => {
           const linkSpy = spyOn(fsp, 'link').mockImplementation(async () => {
             throw errnoError('ENOTSUP');
           });
+          // A live PID (#2081): see 'should spawn exactly once when two starts both pass'.
+          const livePid = process.pid;
           try {
-            await withStubSpawn(STUB_PID, async (spawnSpy) => {
+            await withStubSpawn(livePid, async (spawnSpy) => {
               await Promise.all([start(), start()]);
               expect(spawnSpy).toHaveBeenCalledTimes(1);
             });
@@ -1750,7 +1755,7 @@ describe('serve.ts', () => {
             linkSpy.mockRestore();
             accessSpy.mockRestore();
           }
-          expect(readFileSync(pidFile, 'utf-8')).toBe(String(STUB_PID));
+          expect(readFileSync(pidFile, 'utf-8')).toBe(String(livePid));
         });
 
         it('should put a taken record back with an exclusive write', async () => {

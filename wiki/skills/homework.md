@@ -1,7 +1,7 @@
 ---
 title: Homework
 type: skill
-updated: 2026-12-14
+updated: 2026-12-22
 sources:
   - .claude/skills/homework/SKILL.md
 related:
@@ -53,6 +53,8 @@ Runs **before** `sys-memory-keeper`'s MEMORY.md update at session end (R011 orde
 | 5: Report via omcustom-feedback | Phase 4A preview gate — user confirms before any GitHub issue is created |
 | 6: Output Summary | Report N findings, submission URL or dry-run status |
 
+**Transcript file selection (v2.0.43)**: the JSONL fallbacks read only this project's main sessions (`~/.claude/projects/<slug>/<uuid>.jsonl`; subagent files sit deeper), with the slug derived from the project directory and a cut-off date that works with both BSD and GNU `date`. The direct JSONL source keeps the five newest; the `--days` fallback takes every file modified since that date.
+
 **R020 read-before-characterize applies to the analysis itself**: do not characterize mistakes before reading the transcript evidence.
 
 **Phase 2a now leads with an advisor-reuse counting script (#1683 #2)**: when the transcript path is known, homework first runs `bash scripts/count-r007-r008.sh "$TRANSCRIPT" --json`, which drives `.claude/hooks/scripts/r007-r008-drift-advisor.sh` turn-by-turn so self-counted R007/R008 findings reproduce the hook's own verdict instead of a separately re-implemented regex. This follows [[R020]]'s "self-counting reproduces the advisor's judgment formula" principle — v1.1.64 saw self-counting fail three sessions in a row from ad-hoc method errors (record-boundary confusion, merge-key mismatch, nested double-counting) before this script was introduced. The script's separate `tool_use_after_tool_result_no_text` count counts a block as text only when its `.text` is a string containing at least one non-whitespace character (an empty string is no text; widening that to whitespace-only or absent `.text` is an interpretation beyond the decision). The prior sources (rule-violation-marker grep, JSONL transcript scan, model recall) are renumbered 2–4 and remain the fallback chain when the script is unavailable or fails — in which case the retrospective must explicitly note that advisor-reuse counting was not performed.
@@ -100,3 +102,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content-drift resync 2026-11-06 (v2.0.16): the `tool_use_after_tool_result_no_text` count treats a text block as text only when `.text` is a string with at least one non-whitespace character; an empty string counts as no text, and extending that to whitespace-only or absent `.text` is marked as an interpretation in the source.
 - Content-drift resync 2026-12-08 (v2.0.35, #2044): added the post-summary scratch cleanup list (existing outside-project scratch/probe/verdict paths, one explicit user-run `!` command, no agent deletion per R001, R001 #1947 conditions for user-chosen delegated deletion, verdict directories held until the push delegation reads them).
 - Content-drift resync 2026-12-14 (#2068): the scratch cleanup example in the source now branches on `command -v trash` (`! trash <path-1> <path-2>` with no options; otherwise `! rm -r -- <path-1> <path-2>`) and forbids `command rm`, `\rm` and `/bin/rm`.
+- Content-drift resync 2026-12-22 (v2.0.43): transcript search targets this project's `<slug>/<uuid>.jsonl` main sessions instead of `session-*` names, with a BSD/GNU-compatible cut-off.

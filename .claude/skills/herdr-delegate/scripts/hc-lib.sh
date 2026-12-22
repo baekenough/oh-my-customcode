@@ -784,13 +784,18 @@ EOF
   return 1
 }
 
-# hd_codex_check <label> <cwd>: the entry point for the codex pre-check.
+# hd_codex_check <label> <cwd> [<result-file>...]: the entry point for the
+# codex pre-check; the result files are checked against what a workspace-write
+# sandbox can write (#2116, see hd_codex_precheck).
 # Runs hd_codex_precheck with the interpreter hd_codex_python picked: in a
 # subshell, `python3` is a function that runs that absolute path, so the
 # embedded python block stays one literal. With no candidate that has a TOML
 # parser, the vetted python3 runs it (it prints the "needs python >= 3.11"
 # warning); with no vetted python3 at all, one warning and no check. Never
 # blocks; returns 0.
+# HD_CODEX_MODE: full, or results (only the result-file warnings; set by
+# hd_codex_dispatch_check). Assigned here so an inherited value has no effect.
+HD_CODEX_MODE=full
 hd_codex_check() {
   local py
   if hd_codex_python "$2"; then
@@ -803,24 +808,87 @@ hd_codex_check() {
   fi
   if [ -z "$py" ]; then
     echo "$1: WARNING codex: no trusted python3 for the codex pre-check (outside the delegation cwd, owned by root or you, not group/world writable); the trust, network and approval settings were not checked" >&2
+    if [ $# -gt 2 ]; then
+      echo "$1: WARNING codex: the result file locations were not checked either; for codex each must be inside the working directory or a temp directory" >&2
+    fi
     return 0
   fi
   (
     HD_CODEX_PY_ABS="$py"
     python3() { "$HD_CODEX_PY_ABS" "$@"; }
-    hd_codex_precheck "$1" "$2"
+    hd_codex_precheck "$1" "$2" ${@+"${@:3}"}
   )
   return 0
 }
 
-# hd_codex_precheck <label> <cwd>: READ-ONLY, advisory. Warns on stderr when
-# a codex child started in <cwd> would stop for a person: the trust dialog,
-# its workspace-write sandbox without network (dependency installs then stop
-# at approval prompts), or an approval policy that asks a person. A minimal
+# hd_codex_dispatch_check <label> <terminal> <hc-get-json> <result-file>...:
+# the result-file location check for a user-opened codex terminal (mode B,
+# #2116), from the `hc get --json` answer the dispatcher already has (no hc
+# call). The folders such a terminal can write depend on how the user started
+# it, so: with only --no-daemon and a model option in its foreground argv the
+# paths are checked against its working directory, the temp directories and
+# writable_roots of THIS session's codex config; any other word (the options
+# that turn the sandbox off or move it are not told apart), an unreadable argv
+# or an unknown directory is one "cannot decide" warning.
+# Never blocks: always returns 0.
+hd_codex_dispatch_check() {
+  local label="$1" term="$2" json="$3" info kind tcwd why
+  shift 3
+  [ $# -gt 0 ] || return 0
+  info="$(printf '%s' "$json" | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    fg = d.get("foreground") if isinstance(d.get("foreground"), dict) else {}
+    argv = fg.get("argv")
+    cwd = fg.get("cwd") or d.get("cwd")
+except Exception:
+    argv = cwd = None
+kind = "other"
+if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
+    words = iter(argv[1:])
+    kind = "plain"
+    for w in words:
+        if w in ("--model", "-m"):
+            next(words, None)
+        elif w != "--no-daemon" and not w.startswith("--model="):
+            kind = "other"
+            break
+print(kind)
+if isinstance(cwd, str) and cwd.startswith("/") and cwd.isprintable():
+    print(cwd)
+' 2>/dev/null)"
+  kind="$(printf '%s\n' "$info" | sed -n 1p)"
+  tcwd="$(printf '%s\n' "$info" | sed -n 2p)"
+  why=""
+  if [ "$kind" != plain ]; then
+    why="it was started with options this check does not evaluate (or its command line could not be read)"
+  elif [ -z "$tcwd" ]; then
+    why="its working directory could not be read"
+  fi
+  if [ -n "$why" ]; then
+    printf '%s\n' "$label: WARNING codex: cannot decide whether $term can write the result file(s) $*: $why. If it runs sandboxed, make sure each is inside a folder it can write (its working directory or a temp directory); the dispatch continues." | hd_sanitize >&2
+    return 0
+  fi
+  (
+    HD_CODEX_MODE=results
+    hd_codex_check "$label" "$tcwd" "$@"
+  )
+  return 0
+}
+
+# hd_codex_precheck <label> <cwd> [<result-file>...]: READ-ONLY, advisory.
+# Warns on stderr when a codex child started in <cwd> would stop for a person:
+# the trust dialog, its workspace-write sandbox without network (dependency
+# installs then stop at approval prompts), an approval policy that asks a
+# person, or a result file the sandbox cannot write (#2116). A minimal
 # check: it reads $CODEX_HOME/config.toml (default ~/.codex) for
 # `[projects."<path>"] trust_level` of <cwd> or its git root and for
-# `sandbox_workspace_write.network_access`, `sandbox_mode`, `approval_policy`
-# and `approvals_reviewer`; only when the project is trusted, it also reads ONE
+# `sandbox_workspace_write.network_access`, `.writable_roots`,
+# `.exclude_slash_tmp`, `.exclude_tmpdir_env_var`, `sandbox_mode`,
+# `approval_policy` and `approvals_reviewer` (the sandbox_workspace_write key
+# names are those in the config schema of codex-cli 0.178.0, `codex app-server
+# generate-json-schema`); only when the project is trusted, it also reads ONE
 # project config, the .codex/config.toml nearest to <cwd> (searched from <cwd>
 # up to the git root, stopping at the first one found), whose values override
 # the global ones. Project configs at other levels are not read (a known
@@ -851,14 +919,118 @@ hd_codex_check() {
 # embedded python must parse on python 3.9 (macOS /usr/bin/python3): no
 # f-string reuses its own quote character. Never writes a config, never
 # blocks: always returns 0. Prints one summary line on stdout.
+#
+# Result files (#2116): each gets one warning, naming the path and the remedy,
+# unless its physical path is, component by component, inside the physical
+# <cwd>, /tmp (unless exclude_slash_tmp), $TMPDIR of THIS process (unless
+# exclude_tmpdir_env_var; a child does not inherit this shell, so its TMPDIR
+# is assumed to be the same) or an absolute writable_roots entry (the first
+# 100 of at most 4096 characters; others, relative and ~ entries included,
+# are not evaluated, and root values are never printed). sandbox_mode
+# danger-full-access: no warning; read-only: every path warns; unset counts as
+# workspace-write. A warning too when it cannot be decided: a config that was
+# not read (then only <cwd> counts), an unrecognized sandbox_mode, a `..`
+# component, a symlink loop or a component that cannot be inspected. Read-only
+# subfolders inside a writable folder are not evaluated.
 hd_codex_precheck() {
   python3 -I -c '
 import os, signal, stat, sys, time, unicodedata
 label, cwd = sys.argv[1], os.path.realpath(sys.argv[2])
+full = sys.argv[3:4] != ["results"]
+results = sys.argv[4:]
 def clean(s):
     return "".join("?" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in str(s))
 def warn(m):
     print(label + ": WARNING codex: " + clean(m), file=sys.stderr)
+ROOTS_MAX, ROOT_CHARS = 100, 4096
+def parts(p):
+    return [x for x in p.split("/") if x]
+def inside(p, base):
+    b = parts(base)
+    return parts(p)[:len(b)] == b
+def physical(p):
+    # None: where the path leads cannot be decided
+    if not p.startswith("/") or ".." in p.split("/"):
+        return None
+    try:
+        real = os.path.realpath(p)
+        cur = "/"
+        for part in parts(real):
+            cur = os.path.join(cur, part)
+            try:
+                st = os.lstat(cur)
+            except FileNotFoundError:
+                break
+            if stat.S_ISLNK(st.st_mode):
+                return None
+    except (OSError, ValueError):
+        return None
+    return real
+def locate(sandbox, box):
+    # box: the effective sandbox_workspace_write keys; None when a config was
+    # not read, so that only the working directory is known to be writable.
+    allowed, temps, used, unused = [cwd], [], 0, 0
+    if box is not None:
+        if box.get("exclude_slash_tmp") is not True:
+            temps.append("/tmp")
+        if box.get("exclude_tmpdir_env_var") is not True:
+            temps.append(os.environ.get("TMPDIR", ""))
+        temps = [t for t in map(physical, temps) if t]
+        listed = box.get("writable_roots", [])
+        for r in listed[:ROOTS_MAX]:
+            real = physical(r) if isinstance(r, str) and len(r) <= ROOT_CHARS else None
+            if real:
+                allowed.append(real)
+                used += 1
+            else:
+                unused += 1
+        unused += max(0, len(listed) - ROOTS_MAX)
+    allowed += temps
+    what = "--cwd" if full else "the working directory of the terminal"
+    end = "the launch continues" if full else "the dispatch continues"
+    home = os.path.realpath(os.path.expanduser("~"))
+    other = "a temp directory" if temps or box is None else "a configured writable root"
+    for p in results:
+        real = physical(p)
+        shown = p if real in (None, p) else "%s (physical path %s)" % (p, real)
+        put = "put the result file under %s or %s" % (what, other)
+        common = os.path.commonpath([cwd, os.path.dirname(real)]) if real else None
+        if common is None:
+            fix = put
+        elif inside(home, common):
+            fix = "%s (their common parent %s is too broad to use as %s)" % (put, common, what)
+        elif full:
+            fix = "raise --cwd to a common parent of the work and result folders (%s), or %s" % (common, put)
+        else:
+            fix = "open the terminal in a common parent of the work and result folders (%s), or %s" % (common, put)
+        stop = "writing it needs an approval: a prompt stops the child until a person answers, and with approval_policy never the write fails"
+        if sandbox == "read-only":
+            warn("sandbox_mode is read-only, so no path is writable, the result file %s included; %s. No location avoids this: the user chooses sandbox_mode (workspace-write); %s." % (shown, stop, end))
+            continue
+        why = None
+        if real is None:
+            why = "the path cannot be resolved (a .. component, a symlink loop or a component that cannot be inspected)"
+        elif sandbox not in (None, "workspace-write"):
+            why = "sandbox_mode is not a recognized value"
+        elif any(inside(real, a) for a in allowed):
+            continue
+        elif box is None:
+            why = "the codex config was not read and it is not inside %s %s" % (what, cwd)
+        if why:
+            warn("cannot decide whether the result file %s is writable: %s. If it is not, %s. Remedy: %s; %s." % (shown, why, stop, fix, end))
+        else:
+            skipped = ", %d writable_roots entries not evaluated" % unused if unused else ""
+            warn("result file %s is outside what a workspace-write sandbox can write (%s %s%s, %d configured writable_roots%s): %s. Remedy: %s; %s." % (shown, what, cwd, ", the temp directories" if temps else "", used, skipped, stop, fix, end))
+def check_results(sandbox, box):
+    if not results or sandbox == "danger-full-access":
+        return
+    try:
+        locate(sandbox, box)
+    except Exception as e:
+        warn("the result file locations could not be checked (%s): keep each inside the working directory or a temp directory" % type(e).__name__)
+def unread():
+    check_results(None, None)
+    sys.exit(0)
 try:
     import tomllib
 except Exception:
@@ -868,7 +1040,7 @@ except Exception:
         tomllib = None
 if tomllib is None:
     warn("the codex pre-check needs python >= 3.11 (tomllib); this python3 is %d.%d, so the trust, network and approval settings were not checked" % sys.version_info[:2])
-    sys.exit(0)
+    unread()
 home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
 gpath = os.path.join(home, "config.toml")
 CAP = 65536
@@ -882,10 +1054,10 @@ def on_alarm(signum, frame):
 signal.signal(signal.SIGALRM, on_alarm)
 def out_of_time(p):
     warn("%s took too long to parse, so the trust, network and approval settings were not checked (parsing is limited to %d s in total)" % (p, BUDGET))
-    sys.exit(0)
+    unread()
 def skip(p, why):
     warn("%s %s; it was not read, so the trust, network and approval settings were not checked" % (p, why))
-    sys.exit(0)
+    unread()
 def load(p):
     try:
         fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
@@ -923,7 +1095,7 @@ def load(p):
         out_of_time(p)
     except Exception as e:
         warn("cannot parse %s (%s); the trust, network and approval settings were not checked" % (p, type(e).__name__))
-        sys.exit(0)
+        unread()
 g = load(gpath)
 root, d = None, cwd
 while True:
@@ -948,6 +1120,15 @@ def net(c):
 def text(c, key):
     v = c.get(key)
     return v if isinstance(v, str) and v else None
+def box_of(c):
+    s = c.get("sandbox_workspace_write")
+    if not isinstance(s, dict):
+        return {}
+    out = dict((k, s[k]) for k in ("exclude_slash_tmp", "exclude_tmpdir_env_var") if isinstance(s.get(k), bool))
+    if isinstance(s.get("writable_roots"), list):
+        out["writable_roots"] = s["writable_roots"]
+    return out
+box = box_of(g)
 eff_net, src = net(g), gpath
 eff = {"sandbox_mode": text(g, "sandbox_mode"), "approval_policy": text(g, "approval_policy"),
        "approvals_reviewer": text(g, "approvals_reviewer")}
@@ -960,6 +1141,7 @@ if trusted:
         if os.path.lexists(p):
             proj = p
             c = load(p)
+            box.update(box_of(c))
             if net(c) is not None:
                 eff_net, src = net(c), p
             for k in eff:
@@ -980,12 +1162,15 @@ def show(key, v):
         return v
     return "unrecognized(%d chars)" % len(str(v))
 q = chr(34)
+eff_mode = eff["sandbox_mode"]
+if not full:
+    check_results(eff_mode, box)
+    sys.exit(0)
 if not trusted:
     key = "[projects." + q + (root or cwd) + q + "] trust_level = " + q + "trusted" + q
     warn("%s is not trusted in %s (trust_level: %s): codex shows a trust dialog that a person must answer, and it ignores %s. User choice: add %s to %s." % (cwd, gpath, "none" if level is None else show("trust_level", level), proj, key, gpath))
 if isinstance(g.get("profile"), str):
     warn(gpath + " selects a profile; profiles are not evaluated by this check")
-eff_mode = eff["sandbox_mode"]
 if eff_mode == "read-only":
     warn("sandbox_mode is read-only: the child cannot write files or use the network without approval")
 elif eff_mode != "danger-full-access" and eff_net is not True:
@@ -998,6 +1183,7 @@ summary = "trusted=%s sandbox_mode=%s network_access=%s approval_policy=%s appro
     "yes" if trusted else "no", show("sandbox_mode", eff_mode), "on" if eff_net is True else "off",
     show("approval_policy", policy), show("approvals_reviewer", reviewer))
 print(label + ": codex pre-check (read-only): " + clean(summary))
-' "$1" "$2" || echo "$1: WARNING codex: the trust, network and approval pre-check failed to run" >&2
+check_results(eff_mode, box)
+' "$1" "$2" "$HD_CODEX_MODE" ${@+"${@:3}"} || echo "$1: WARNING codex: the trust, network and approval pre-check failed to run" >&2
   return 0
 }
