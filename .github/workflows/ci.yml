@@ -56,7 +56,7 @@ jobs:
   lockfile-sync:
     name: Lockfile Sync
     needs: [changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -81,7 +81,7 @@ jobs:
   lint:
     name: Lint
     needs: [lockfile-sync, changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -124,7 +124,7 @@ jobs:
   validate-docs:
     name: Validate Documentation
     needs: [lockfile-sync, changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -233,7 +233,7 @@ jobs:
   version-sync:
     name: Version Sync
     needs: [changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -261,7 +261,7 @@ jobs:
   retired-paths-fresh:
     name: Retired Template Paths Freshness
     needs: [changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Skip notice
         if: github.event_name != 'pull_request' || needs.changes.outputs.merge_commit == 'true'
@@ -286,7 +286,7 @@ jobs:
   template-sync:
     name: Template Sync
     needs: [changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
