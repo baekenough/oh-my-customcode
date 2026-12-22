@@ -17,7 +17,7 @@ concurrency:
 jobs:
   sync-wiki:
     name: Sync Wiki Pages
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     # Only run if OMCUSTOM_MASTER secret is configured
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/develop' }}
 
@@ -101,7 +101,7 @@ jobs:
 
   verify-readme-sync:
     name: Verify README Consistency
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
