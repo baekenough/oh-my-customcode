@@ -1,7 +1,7 @@
 ---
 title: "Skill Promotion Guide"
 type: guide
-updated: 2026-05-18
+updated: 2026-12-22
 sources:
   - guides/skill-promotion/instinct-extraction.md
 related:
@@ -29,7 +29,7 @@ oh-my-customcode provides two complementary skill mining tools:
 | Tool | Scope | Trigger | Input |
 |------|-------|---------|-------|
 | `skill-extractor --mode failure` | Single session | Explicit call | `feedback_*.md` in agent-memory |
-| `instinct-extractor` | Multi-session timeline | Auto / R016 3x repeat | `session-*.jsonl` transcripts |
+| `instinct-extractor` | Multi-session timeline | Auto / R016 3x repeat | Main-session transcripts `<slug>/<uuid>.jsonl` (feedback memory as a secondary input) |
 
 Both tools target the same goal — converting failure patterns into permanent SKILL.md structures — but operate at different time scales.
 
@@ -49,3 +49,8 @@ Both tools target the same goal — converting failure patterns into permanent S
 - [[instinct-extractor]] — multi-session transcript mining skill
 - [[R016]] — Continuous Improvement rule that triggers promotion
 - [[R006]] — Agent/skill design rules governing new SKILL.md format
+
+## Sources
+
+- `guides/skill-promotion/instinct-extraction.md` — source guide
+- Content-drift resync 2026-12-22 (v2.0.43): instinct-extractor input is the main-session `<uuid>.jsonl` files, not `session-*` names.

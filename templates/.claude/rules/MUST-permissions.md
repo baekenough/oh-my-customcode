@@ -116,7 +116,7 @@ Use a `"*"` deny rule in `settings.json` to enforce a deny-by-default posture, t
 | 잔존 | `TaskStop`, `SendMessage` |
 | 제거됨 (v2.1.277+) | `TaskOutput` — Read로 직접 읽습니다 |
 
-`TeamCreate`/`TeamDelete` 부재로 R018은 비활성입니다(R018 Detection). 규칙은 존재하지 않는 도구의 호출을 의무화하지 않으며, 도구 의존 의무에는 부재 시 대체 규약을 함께 규정합니다(R018 Member TaskUpdate Discipline). `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` 설정도 규칙이 전제하지 않습니다. Origin: #1582.
+규칙은 존재하지 않는 도구의 호출을 의무화하지 않으며, 도구 의존 의무에는 부재 시 대체 규약을 함께 규정합니다(R018 Member TaskUpdate Discipline). `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` 설정도 규칙이 전제하지 않습니다. Origin: #1582.
 
 <!-- DETAIL: Todo/Task 도구 기본 제거 (v2.1.233+) — 위 표의 † original wording
 ### Todo/Task 도구 기본 제거 (v2.1.233+) — 위 표의 †
@@ -143,7 +143,7 @@ Use a `"*"` deny rule in `settings.json` to enforce a deny-by-default posture, t
 
 ## Agent Tool Permission Mode
 
-> Canonical source: R010 "Universal bypassPermissions". 2.1.212 미만은 호출마다 `mode: "bypassPermissions"`가 필요하고, 이후는 무시되며 부모 모드를 상속합니다(frontmatter `permissionMode`가 덮어쓸 수 있음). `mode`는 계속 전달하되 무인 실행 전 유효 모드를 실측합니다(R010 Self-Check 1).
+> R010 「Universal bypassPermissions」를 따릅니다.
 
 <!-- DETAIL: Agent Tool Permission Mode original wording
 ## Agent Tool Permission Mode

@@ -11,7 +11,7 @@ coverageDir = "coverage"
 coverageReporter = ["text", "lcov"]
 # CI tooling, not shipped code — exclude from the coverage gate.
 coveragePathIgnorePatterns = [".github/**"]
-# Repo-wide default per-test timeout (bunfig timeout key is ignored by bun 1.4.2); see the file for details.
+# Repo-wide default per-test timeout (bunfig timeout key is ignored by bun 1.4.2 and 1.4.5); see the file for details.
 preload = ["./tests/helpers/default-timeout.ts"]
 
 [run]

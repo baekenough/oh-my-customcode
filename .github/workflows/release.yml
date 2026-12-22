@@ -17,7 +17,9 @@ permissions:
 jobs:
   test:
     name: Test
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    # Bounds a hung run (#2115: bun 1.4.2 test workers could spin forever on Linux; the per-test timeout did not end them).
+    timeout-minutes: 20
     # Job-level permissions REPLACE the workflow-level block for this job (unlisted scopes = none), so the
     # three existing scopes are repeated unchanged; checks + actions: read serve "Detect tree already verified by PR CI".
     permissions:
@@ -108,6 +110,14 @@ jobs:
 
           echo "::notice::tree $TREE already passed PR CI (PR head $P2, Test job $JOB_ID) — skipping duplicate test run"
           echo "skip=true" >> "$GITHUB_OUTPUT"
+
+      # ubuntu-latest has no zsh. Without it, tests that run shell blocks under zsh fail or skip (#2115).
+      - name: Install zsh
+        if: steps.prverified.outputs.skip != 'true'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 zsh
 
       - name: Run tests with coverage
         if: steps.prverified.outputs.skip != 'true'

@@ -223,6 +223,13 @@ for rootfile in statusline.sh; do
   fi
 done
 
+# Entry doc copy: templates/CLAUDE.md is a byte-identical copy of the root CLAUDE.md. No installer
+# path reads it (init/update read CLAUDE.md.en / .ko), so nothing else notices when it goes stale.
+if [ -f "CLAUDE.md" ] && ! cmp -s "CLAUDE.md" "templates/CLAUDE.md"; then
+  echo "::error::Entry doc drift: templates/CLAUDE.md differs from CLAUDE.md (or is missing). Fix: cp CLAUDE.md templates/CLAUDE.md"
+  content_drift=$((content_drift + 1))
+fi
+
 # Guides content drift (#1537) — the "Guides count" check above (line ~118) only compares
 # top-level topic directory counts (guides/*/ dirs), which misses content drift within a
 # topic (e.g. guides/agent-eval/README.md edited in source without syncing the mirror).

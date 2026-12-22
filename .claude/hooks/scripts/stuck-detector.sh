@@ -348,8 +348,11 @@ is_readonly_bash_command() {
   while :; do
     case "$cmd" in
       *'$('*)
-        local before="${cmd%%'$('*}"
-        local after="${cmd#*'$('}"
+        # The opener is held in a variable: bash 4.4-5.2 cannot parse a quoted
+        # "$(" written inside a %%/# pattern (#2115).
+        local sub_open='$('
+        local before="${cmd%%"$sub_open"*}"
+        local after="${cmd#*"$sub_open"}"
         # Balance-aware scan for the matching ")".
         local inner="" rest="" d=1 i ch
         for ((i = 0; i < ${#after}; i++)); do

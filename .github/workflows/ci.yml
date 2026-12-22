@@ -155,7 +155,9 @@ jobs:
   test:
     name: Test
     needs: [lockfile-sync, changes]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    # Bounds a hung run (#2115: bun 1.4.2 test workers could spin forever on Linux; the per-test timeout did not end them).
+    timeout-minutes: 20
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -182,6 +184,14 @@ jobs:
       - name: Install dependencies
         if: needs.changes.outputs.merge_commit != 'true'
         run: bun install --frozen-lockfile
+
+      # ubuntu-latest has no zsh. Without it, tests that run shell blocks under zsh fail or skip (#2115).
+      - name: Install zsh
+        if: needs.changes.outputs.merge_commit != 'true'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 zsh
 
       - name: Run tests with coverage and check threshold
         if: needs.changes.outputs.merge_commit != 'true'
@@ -371,6 +381,11 @@ jobs:
           fi
 
           echo "Template sync verified: $src_skills skills, $src_hooks hooks, $src_hook_entries hook matchers, skill scripts OK"
+
+      # Same script release.yml runs before publishing (content drift, mirrors); the inline checks above and below stay.
+      - name: Run template sync script
+        if: needs.changes.outputs.merge_commit != 'true'
+        run: bash .github/scripts/verify-template-sync.sh
 
       # Agents count sync
       - name: Verify agents sync

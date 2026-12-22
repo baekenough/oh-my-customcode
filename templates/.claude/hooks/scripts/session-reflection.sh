@@ -193,8 +193,8 @@ bg_dangling_count="${parent_fields[5]}"
 # ── 경로 결정 (환경변수 override 지원) ──
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# transcript 기본 경로 (OMCUSTOM_TRANSCRIPT_BASE 로 override 가능)
-TRANSCRIPT_BASE="${OMCUSTOM_TRANSCRIPT_BASE:-${HOME}/.claude/projects/-Users-sangyi-workspace-projects-oh-my-customcode}"
+# transcript 기본 경로: 프로젝트 경로의 [A-Za-z0-9-] 밖 문자를 `-` 로 (#2085). OMCUSTOM_TRANSCRIPT_BASE 로 override 가능
+TRANSCRIPT_BASE="${OMCUSTOM_TRANSCRIPT_BASE:-${HOME}/.claude/projects/$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")' 2>/dev/null)}" || true
 TRANSCRIPT_PATH="${TRANSCRIPT_BASE}/${session_id}.jsonl"
 
 if [ ! -f "$TRANSCRIPT_PATH" ]; then

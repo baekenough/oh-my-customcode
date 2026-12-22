@@ -204,13 +204,13 @@ if [ -z "$hook_event_name" ]; then
 fi
 
 # ── transcript 경로 결정 ──
-# 우선순위: 테스트 override > 훅 페이로드의 transcript_path > 기본 경로
+# 우선순위: 테스트 override > 훅 페이로드의 transcript_path > 기본 경로(프로젝트 경로의 [A-Za-z0-9-] 밖 문자를 `-` 로, #2085)
 if [ -n "${OMCUSTOM_TRANSCRIPT_BASE:-}" ]; then
   TRANSCRIPT_PATH="${OMCUSTOM_TRANSCRIPT_BASE}/${session_id}.jsonl"
 elif [ -n "$transcript_in" ]; then
   TRANSCRIPT_PATH="$transcript_in"
 else
-  TRANSCRIPT_PATH="${HOME}/.claude/projects/-Users-sangyi-workspace-projects-oh-my-customcode/${session_id}.jsonl"
+  TRANSCRIPT_PATH="${HOME}/.claude/projects/$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")' 2>/dev/null)/${session_id}.jsonl" || exit 0
 fi
 
 if [ ! -f "$TRANSCRIPT_PATH" ]; then
@@ -538,10 +538,10 @@ fi
 if [ "$r008_violations" -gt 0 ]; then
   if [ -n "$violation_desc" ]; then
     violation_desc="${violation_desc}, R008 도구 식별 접두사 누락 ${r008_violations}건"
-    instruction="이번 응답은 ┌─ Agent: 헤더로 시작하고, 모든 도구 호출에 [agent][model] → Tool: 접두사를 포함하십시오."
+    instruction="이번 응답은 ┌─ Agent: 헤더로 시작하고, 이번 메시지에서 호출할 모든 도구의 [agent][model] → Tool: 접두사를 첫 호출 전에 모두 나열하십시오. 다음 호출 하나에만 붙이면 부족합니다."
   else
     violation_desc="R008 도구 식별 접두사 누락 ${r008_violations}건"
-    instruction="모든 도구 호출에 [agent][model] → Tool: 접두사를 포함하십시오."
+    instruction="이번 메시지에서 호출할 모든 도구의 [agent][model] → Tool: 접두사를 첫 호출 전에 모두 나열하십시오. 다음 호출 하나에만 붙이면 부족합니다."
   fi
   # 미접두 도구 이름 귀속 (#1687): announce는 턴 단위로 매칭되므로, $tool_names(순서 보존,
   # non-Skill tool_use)의 마지막 r008_violations개를 부족분으로 귀속한다. 카운트 문구

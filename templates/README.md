@@ -17,13 +17,14 @@ oh-my-customcode 소스 레포
   └── templates/                   ← 배포 소스 (이 디렉토리)
         ├── .claude/
         ├── guides/
-        └── CLAUDE.md
+        ├── CLAUDE.md
+        └── CLAUDE.md.en, CLAUDE.md.ko   ← 설치기가 읽는 진입 문서
 
 사용자 프로젝트 (omcustom init 후)
   └── your-project/
         ├── .claude/               ← templates/.claude/ 에서 복사
         ├── guides/                ← templates/guides/ 에서 복사
-        └── CLAUDE.md              ← templates/CLAUDE.md 에서 복사
+        └── CLAUDE.md              ← templates/CLAUDE.md.en 또는 CLAUDE.md.ko 로 생성 (설치 언어 선택)
 ```
 
 ---

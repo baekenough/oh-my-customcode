@@ -100,7 +100,7 @@ Reasoning sandwich 패턴이 이를 공식화합니다: opus로 사전 분석, s
 
 ### 병렬 실행
 
-독립 작업은 병렬로 실행됩니다 (R009). 메시지당 최대 4개 동시 에이전트:
+독립 작업은 병렬로 실행됩니다 (R009). 메시지당 기본 4개 동시 에이전트:
 
 ```
 Agent(lang-golang-expert):sonnet  ┐
@@ -242,7 +242,7 @@ oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 46�
 | secret-filter | Bash, Read, Grep 출력 | AWS 키, API 토큰, 개인 키, bearer 토큰 감지 |
 | audit-log | Edit, Write, Bash, Agent | `~/.claude/audit.jsonl`에 append-only JSONL 기록 |
 | schema-validator | Write, Edit, Bash 입력 | 도구 입력 검증, 위험 패턴 플래그 |
-| claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 CLAUDE.md(강제 규칙 표 포함)를 재주입 — 규칙 망각 방지 |
+| claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 CLAUDE.md(HTML 주석 제외)를 재주입 — 규칙 망각 방지 |
 | stuck-detector | PostToolUse, 반복 편집 | 에이전트가 진행 없이 같은 파일/편집을 반복하면 플래그 |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | 직전 턴이 필수 에이전트/도구 식별 헤더를 포함했는지 확인하는 어드바이저리 체크 |
 | herdr-idle-advisor | PreToolUse (Agent, Task), herdr 안에서만 | 서브에이전트 스폰 전에 같은 디렉토리의 유휴 Codex/agy/claude-code 터미널을 알려 주는 어드바이저리이며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
@@ -324,7 +324,7 @@ v1.1.107부터 프로젝트 RTK 통합을 퇴역합니다. 공개 `/rtk-exec` �
 | 스킬 | 외부 도구 | 용도 |
 |------|----------|------|
 | `archify-integration` | [archify](https://github.com/tt-a1i/archify) (SKILL.md에 버전 고정) | 렌더링 다이어그램(아키텍처, 워크플로우, 시퀀스, 데이터 흐름, ERD, 상태, 타임라인)을 독립 실행형 인터랙티브 HTML로 만드는 기본 도구 |
-| `stack-diagram-integration` | [stack-diagram](https://github.com/caru-ini/stack-diagram) (SKILL.md에 버전 고정) | 공식 벤더 로고가 들어간 기술 스택, 인프라, 서비스 토폴로지 다이어그램(HTML/PNG) |
+| `stack-diagram-integration` | [stack-diagram](https://github.com/caru-ini/stack-diagram) (SKILL.md에 버전 고정) | 공식 벤더 로고가 들어간 기술 스택, 인프라, 서비스 토폴로지 다이어그램(HTML/PNG 또는 편집 가능한 draw.io 파일) |
 
 Mermaid와 PlantUML 다이어그램은 `arch-documenter` 에이전트가 계속 담당합니다.
 

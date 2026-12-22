@@ -2359,7 +2359,7 @@ describe('stuck-detector.sh', () => {
         // without one the probe degrades to a plain equivalence check rather
         // than failing.
         const child = spawn('bash', ['-c', driver], {
-          env: hookEnvironment({ LC_ALL: 'en_US.UTF-8' }),
+          env: hookEnvironment({ LC_ALL: 'C.UTF-8' }),
         });
         let stdout = '';
         let stderr = '';

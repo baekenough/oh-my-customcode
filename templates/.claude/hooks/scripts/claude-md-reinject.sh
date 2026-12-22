@@ -21,7 +21,9 @@
 #
 # 동작:
 #   stdin JSON의 .source(startup/resume/clear/compact/기타)를 로그 헤더에 포함해
-#   hookSpecificOutput.additionalContext로 CLAUDE.md 전체를 재주입한다.
+#   hookSpecificOutput.additionalContext로 CLAUDE.md를 재주입한다. HTML 주석은 지운다(#2078 —
+#   CC가 자동 로드할 때 모델에 숨기는 부분이 compact 뒤에만 보이지 않게 한다. 규칙은
+#   strip_comments 머리말 참조). 주석 제거가 실패하면 원문을 그대로 주입한다(fail-open).
 #   Task-state restore (#2048, moved here from the PostCompact prompt): when the PreCompact hook
 #   (task-state-precompact.sh) left <state dir>/.claude-task-state-$PPID.json as this uid's own
 #   regular file, its absolute path and a one-line pipeline / dev stage / autonomous summary are
@@ -217,6 +219,73 @@ Use the herdr-delegate skill: check idle herdr agents at every delegation point;
   fi
 fi
 
+# Prints file $1 without its BLOCK comments (#2078); leading and trailing blank lines are dropped.
+# A comment opens only on a line outside a fenced block that has 0-3 spaces and then `<!--` as its
+# first characters, and ends at the first `-->`. That `<!--` is text when written `<!-->` or
+# `<!--->`, when no `-->` follows, or when another line-start `<!--` comes first. Everything else
+# stays. Inline code does not protect such a line: in CommonMark it starts an HTML block and
+# interrupts the paragraph, so removing it is correct. A UTF-8 BOM at the very start of the file is
+# dropped from the output, so the first line is classified like any other.
+strip_comments() {
+  LC_ALL=C awk '
+    # Returns 1 when line s belongs to a fenced block; a doubtful line counts as inside. Fences on
+    # list items and quoted lines are tracked too. Once a line suggests that the container of the
+    # fence may have ended (less indented, or less quoted), nothing closes it any more.
+    function fenced(s,   q, t, ind, col, c, n, rest) {
+      if (!len && !index(s, "```") && !index(s, "~~~")) return 0
+      gsub(/\t/, "    ", s)
+      q = 0
+      while (match(s, /^ *> ?/)) { s = substr(s, RLENGTH + 1); q++ }
+      t = s
+      sub(/^ +/, "", t)
+      ind = length(s) - length(t)
+      while (match(t, /^([-*+]|[0-9]+[.)]) +/)) t = substr(t, RLENGTH + 1)
+      col = length(s) - length(t)
+      c = substr(t, 1, 1)
+      n = 0
+      if (c == "`" || c == "~") while (substr(t, n + 1, 1) == c) n++
+      rest = substr(t, n + 1)
+      if (len) {
+        if (!stuck && q == quote && c == mark && n >= len && col == ind && col >= column &&
+            col <= (column > 3 ? column + 3 : 3) && rest ~ /^[ \r]*$/) len = 0
+        else if (s !~ /^[ \r]*$/ && (q < quote || ind < column)) stuck = 1
+        return 1
+      }
+      if (n < 3 || (c == "`" && index(rest, "`"))) return 0
+      mark = c
+      len = n
+      quote = q
+      column = col
+      stuck = doubt
+      return 1
+    }
+    NR == 1 { sub(/^\357\273\277/, "") }
+    { L[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        s = L[i]
+        if (!fenced(s) && s ~ /^ ? ? ?<!--/) {
+          at = index(s, "<!--")
+          if (substr(s, at + 4, 1) != ">" && substr(s, at + 4, 2) != "->") {
+            from = at + 4
+            for (j = i; j <= NR; j++) {
+              # CommonMark reads on as an HTML block here, so later fences are doubtful.
+              if (j > i && L[j] ~ /^ ? ? ?<!--/) { doubt = 1; break }
+              c = index(substr(L[j], from), "-->")
+              if (c) { s = substr(s, 1, at - 1) substr(L[j], from + c + 2); i = j; break }
+              from = 1
+            }
+          }
+        }
+        out = out s "\n"
+      }
+      sub(/^([ \t\r]*\n)+/, "", out)
+      sub(/[ \t\r\n]+$/, "", out)
+      printf "%s", out
+    }
+  ' < "$1" 2>/dev/null
+}
+
 # CLAUDE.md body (skipped, not fatal, when opted out, missing, oversized or unreadable).
 claude_md_content=""
 if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-on}" != "off" ]; then
@@ -236,7 +305,8 @@ if [ -f "$CLAUDE_MD" ]; then
   MAX_BYTES=${OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES:-102400}
   file_size=$(wc -c < "$CLAUDE_MD" 2>/dev/null | tr -d ' ') || file_size=0
   if [ -n "$file_size" ] && ! [ "$file_size" -gt "$MAX_BYTES" ] 2>/dev/null; then
-    claude_md_content=$(cat "$CLAUDE_MD" 2>/dev/null) || claude_md_content=""
+    claude_md_content=$(strip_comments "$CLAUDE_MD") ||
+      claude_md_content=$(cat "$CLAUDE_MD" 2>/dev/null) || claude_md_content=""
   fi
 fi
 fi

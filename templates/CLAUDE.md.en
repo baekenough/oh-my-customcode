@@ -5,91 +5,13 @@ Powered by oh-my-customcode.
 ---
 ## STOP AND READ BEFORE EVERY RESPONSE
 
-1. Response starts with agent identification? (R007) 2. Tool calls include identification? (R008) 3. Spawning 2+ agents? Check R018. → If NO to any, FIX IMMEDIATELY
-
----
-
-## CRITICAL: Scope of Rules
-
-> **These rules apply ALWAYS, regardless of context:**
-
-| Context | Rules Apply? |
-|---------|-------------|
-| Working on this project | **YES** |
-| Working on external projects | **YES** |
-| After context compaction | **YES** |
-| Simple questions | **YES** |
-| ANY situation | **YES** |
-
----
-
-## CRITICAL: Session Continuity
-
-> **These rules apply at ALL times, including after context compaction.**
-
-```
-When a session continues after "compact conversation":
-1. RE-READ this CLAUDE.md IMMEDIATELY
-2. ALL enforcement rules remain ACTIVE
-3. Previous context summary does NOT override these rules
-4. First response MUST include agent identification
-
-NO EXCEPTIONS. NO EXCUSES.
-```
-
----
-
-## CRITICAL: Enforcement Rules
-
-> **These rules are NON-NEGOTIABLE. Violation = immediate correction required.**
-
-| Rule | Core | On Violation |
-|------|------|-------------|
-| R007 Agent ID | Every response starts with `┌─ Agent:` header | Add header immediately |
-| R008 Tool ID | Every tool call prefixed with `[agent][model] → Tool:` | Add prefix immediately |
-| R009 Parallel | 2+ independent tasks → parallel agents (soft default 4, max 5) | Stop sequential, switch to parallel |
-| R010 Orchestrator | Orchestrator never modifies files → delegate to subagents | Stop direct modification, delegate |
+Agent header (R007), tool prefix (R008), parallel execution (R009), and delegation (R010: the orchestrator never modifies files) are non-negotiable; correct any violation immediately. They apply in every situation, including external projects and simple questions. After compaction, re-read this CLAUDE.md and include the header from the first response; a previous context summary does not override these rules.
 
 ---
 
 ## Global Rules (MUST comply)
 
-> See `.claude/rules/` (some are loaded conditionally — see "Rule Loading" below)
-
-### MUST (Never violate)
-| ID | Rule | Description |
-|----|------|-------------|
-| R000 | Language Policy | Korean I/O, English files, delegation model |
-| R001 | Safety Rules | Prohibited actions, required checks |
-| R002 | Permission Rules | Tool tiers, file access scope |
-| R006 | Agent Design | Agent structure, separation of concerns |
-| R007 | Agent Identification | **ENFORCED** - Display agent/skill in ALL responses |
-| R008 | Tool Identification | **ENFORCED** - Display agent when using ANY tool |
-| R009 | Parallel Execution | **ENFORCED** - Parallel execution, large task decomposition |
-| R010 | Orchestrator Coordination | **ENFORCED** - Orchestrator coordination, session continuity, direct action prohibition |
-| R015 | Intent Transparency | **ENFORCED** - Transparent agent routing |
-| R016 | Continuous Improvement | **ENFORCED** - Update rules when violations occur |
-| R017 | Sync Verification | **ENFORCED** - Verify before structural commits; full verification right before every push |
-| R018 | Agent Teams | **ENFORCED (Conditional)** - Mandatory for qualifying tasks when Agent Teams enabled |
-| R020 | Completion Verification | **ENFORCED** - Verification required before declaring task complete |
-| R021 | Enforcement Policy | **ENFORCED** - Advisory-first enforcement model |
-
-### SHOULD (Strongly recommended)
-| ID | Rule | Description |
-|----|------|-------------|
-| R003 | Interaction Rules | Response principles, status format |
-| R004 | Error Handling | Error levels, recovery strategy |
-| R011 | Memory Integration | Session memory persistence |
-| R012 | HUD Statusline | Real-time status display |
-| R013 | Ecomode | Token efficiency for batch ops |
-| R019 | Wiki-RAG Routing | Wiki-RAG enrichment for routing skills (wiki/index.yaml lookup, advisory) |
-| R022 | Wiki Sync | Auto-sync wiki when agents/skills/rules/guides change |
-| R023 | Verification Ladder | Verification cost ladder: Tier 1 (deterministic) → Tier 4 (human), shift-left |
-
-### MAY (Optional)
-| ID | Rule | Description |
-|----|------|-------------|
-| R005 | Optimization | Efficiency, token optimization |
+Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) gives their strength. For conditional rules, see "Rule Loading" below.
 
 ## Rule Loading (Lazy-Loading Index)
 
@@ -164,24 +86,7 @@ project/
 
 ## Orchestration
 
-Orchestration is handled by routing skills in the main conversation:
-- **secretary-routing**: Routes management tasks to manager agents
-- **dev-lead-routing**: Routes development tasks to language/framework experts
-- **de-lead-routing**: Routes data engineering tasks to DE/pipeline experts
-- **qa-lead-routing**: Coordinates QA workflow
-
-The main conversation acts as the sole orchestrator. Subagents cannot spawn other subagents.
-
-### Dynamic Agent Creation
-
-When no existing agent matches a specialized task, the system automatically creates one:
-
-1. Routing skill detects no matching expert
-2. Orchestrator delegates to mgr-creator with detected context
-3. mgr-creator auto-discovers relevant skills and guides
-4. New agent is created and used immediately
-
-This is the core oh-my-customcode philosophy: **"No expert? CREATE one, connect knowledge, and USE it."**
+The main conversation is the sole orchestrator and delegates through the routing skills (secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing). When no expert matches, create one with mgr-creator and use it (R010). Keep skills (source) separate from agents (build artifacts) (R006).
 
 ## Agents Summary
 
@@ -207,19 +112,7 @@ This is the core oh-my-customcode philosophy: **"No expert? CREATE one, connect 
 
 ## Agent Teams (MUST when enabled)
 
-Agent Teams is active only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` is present in the tool list. The env var expresses intent, not availability — in the current runtime (CC v2.1.233+) `TeamCreate` is **absent** from the tool list (measured), so R018 is dormant and R009/R010 govern.
-
-| Feature | Subagents (Default) | Agent Teams |
-|---------|---------------------|-------------|
-| Communication | Results to caller only | Peer-to-peer mailbox |
-| Coordination | Orchestrator manages | Shared task list |
-| Best for | Focused tasks | Research, review, debugging |
-| Token cost | Lower | Higher |
-
-**When Detection resolves to Yes, Agent Teams is MANDATORY for qualifying collaborative tasks (R018 MUST).**
-See R018 (MUST-agent-teams.md) `## Detection` for the detection table and decision matrix.
-Hybrid patterns (Claude + Codex, Dynamic Creation + Teams) are supported.
-Task tool + routing skills remain the fallback for simple/cost-sensitive tasks.
+Active only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` and `TeamCreate` is in the tool list; then it is mandatory for qualifying tasks (R018). Otherwise follow R009/R010.
 
 ## Quick Reference
 

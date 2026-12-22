@@ -584,7 +584,7 @@ describe('printed commands survive copying (non-ASCII paths, UTF-8 locale)', () 
     mkdirSync(lab.work);
     lab.result = join(lab.dir, '결과 폴더', '한글.md');
     const args = ['--no-watch', '--no-report', 't9', brief(lab)];
-    const utf8 = { ...ID, LC_ALL: 'en_US.UTF-8' };
+    const utf8 = { ...ID, LC_ALL: 'C.UTF-8' };
     const r = spawn(lab, [join(SCRIPTS, 'hc-dispatch.sh'), ...args], utf8);
     expect(r.code).toBe(0);
     const cmd = /every word is quoted\): (.*)$/m.exec(r.stdout)?.[1] ?? '';

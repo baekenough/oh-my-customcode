@@ -38,15 +38,22 @@ describe('E2E: omcustom list', () => {
 
   /**
    * Helper to run CLI command using Bun.spawn
+   *
+   * stdout/stderr go to files, not pipes: bun 1.4.2 on Linux can drop the tail of a piped
+   * stdout and still exit 0 (#2081).
    */
   async function runCli(
     ...args: string[]
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    // Outside tempDir, so the CLI's working directory holds only what it writes itself.
+    const outDir = await mkdtemp(join(tmpdir(), 'omcustom-e2e-list-out-'));
+    const stdoutFile = Bun.file(join(outDir, 'stdout'));
+    const stderrFile = Bun.file(join(outDir, 'stderr'));
     const proc = spawn({
       cmd: ['bun', 'run', cliPath, '--skip-version-check', ...args],
       cwd: tempDir,
-      stdout: 'pipe',
-      stderr: 'pipe',
+      stdout: stdoutFile,
+      stderr: stderrFile,
       env: {
         ...process.env,
         OMCUSTOM_REGISTRY_DIR: join(tempDir, '.omcustom-registry'),
@@ -64,14 +71,8 @@ describe('E2E: omcustom list', () => {
     });
 
     try {
-      const [stdout, stderr, exitCode] = await Promise.race([
-        Promise.all([
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
-          proc.exited,
-        ]),
-        timeoutPromise,
-      ]);
+      const exitCode = await Promise.race([proc.exited, timeoutPromise]);
+      const [stdout, stderr] = await Promise.all([stdoutFile.text(), stderrFile.text()]);
 
       return { exitCode, stdout, stderr };
     } catch (error) {
@@ -82,6 +83,8 @@ describe('E2E: omcustom list', () => {
         // Ignore kill errors
       }
       throw error;
+    } finally {
+      await rm(outDir, { recursive: true, force: true });
     }
   }
 

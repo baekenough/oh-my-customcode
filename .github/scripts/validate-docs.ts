@@ -6,6 +6,7 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -277,6 +278,354 @@ export async function validateHookCountDocs(
     mismatches.push(...validateHookCountClaims(file, content, actual));
   }
   return mismatches;
+}
+
+/** Which part of an SVG a count claim was read from (#2072). */
+export type SvgClaimSource = 'text' | 'title' | 'aria-label';
+
+export type SvgCountField =
+  | 'agents'
+  | 'skills'
+  | 'rules'
+  | 'rules-must'
+  | 'rules-should'
+  | 'rules-may'
+  | 'guides'
+  | 'hooks';
+
+/** One readable string of an SVG, with tags stripped and XML entities decoded. */
+export interface SvgText {
+  source: SvgClaimSource;
+  /** 1-based line number of the element or attribute start. */
+  line: number;
+  text: string;
+}
+
+export interface SvgCountClaim {
+  file: string;
+  line: number;
+  source: SvgClaimSource;
+  field: SvgCountField;
+  found: number;
+}
+
+export interface SvgCountMismatch extends SvgCountClaim {
+  actual: number;
+}
+
+/** Directory (relative to the repository root) whose top-level SVG files are checked. */
+export const SVG_DIAGRAM_DIR = path.join('assets', 'diagrams');
+
+const SVG_FIELD_TO_STATS_KEY = {
+  agents: 'agent_count',
+  skills: 'skill_count',
+  rules: 'rule_count',
+  'rules-must': 'rule_must_count',
+  'rules-should': 'rule_should_count',
+  'rules-may': 'rule_may_count',
+  guides: 'guide_count',
+  hooks: 'hook_count',
+} as const satisfies Record<SvgCountField, keyof ImplementationStats>;
+
+/**
+ * What joins the two numbers of a range: "3-7", "3 – 7", "3~7", "3 to 7", "3—7". The em dash
+ * counts only unspaced, because a spaced one is ordinary punctuation ("v2 — 46 hooks").
+ */
+const SVG_RANGE_JOIN = String.raw`(?:\s*[-–~]\s*|—|\s+[Tt][Oo]\s+)`;
+
+/**
+ * The one number boundary of every SVG pattern. A count is a digit run that does not continue
+ * a word, a version ("v2", "2.0.39"), an issue number ("#2072"), a thousands group ("1,042")
+ * or either end of a range (SVG_RANGE_JOIN). Any "N to M" is read as a range, so neither
+ * number of "add 2 to 6 agents" is checked.
+ */
+const SVG_COUNT = String.raw`(?<![\w.,#\-–~])(?<!\d${SVG_RANGE_JOIN})(\d+)(?!\d|[.,]\d|${SVG_RANGE_JOIN}\d)`;
+
+/** Builds a pattern whose `#` is replaced by the shared count boundary. */
+function countPattern(source: string, flags: string = 'gi'): RegExp {
+  return new RegExp(source.replace('#', () => SVG_COUNT), flags);
+}
+
+// The contexts count, the wiki page count and PNG diagrams are deliberately not checked
+// (#2072): the first two have no agreed counting convention, and PNG text is not readable.
+//
+// The noun must follow the number directly, so subset wording with a qualifier in between
+// ("4 routing skills", "3 hard-block hooks", "Routing skills (4)") is not a total.
+// Known boundary: an unqualified subset ("up to 4 agents", "2 hooks per event") is read as a
+// total and flagged.
+//
+// "Hooks" means hook scripts, as in "46 hook scripts" of diagram 01 and "### Hooks (46)" of
+// templates/README.md; no document states a hooks.json matcher count. Deliberately not checked
+// because the meaning is ambiguous: the singular "hook" without "script" ("8 hook events",
+// "1 hook per event") and "N hooks.json". The README patterns (HOOK_COUNT_CLAIM_PATTERNS)
+// are separate and unchanged.
+const SVG_COUNT_PATTERNS: Record<SvgCountField, RegExp[]> = {
+  agents: [
+    countPattern(String.raw`#\s*(?:sub)?agents?\b`),
+    countPattern(String.raw`(?<![\w-])(?:sub)?agents?\s*\(\s*#\s*definitions?\s*\)`),
+  ],
+  skills: [countPattern(String.raw`#\s*skills?\b`)],
+  rules: [countPattern(String.raw`#\s*(?:governance\s+)?rules?\b`)],
+  'rules-must': [countPattern(String.raw`(?<![\w-])MUST\s*:?\s*#`, 'g')],
+  'rules-should': [countPattern(String.raw`(?<![\w-])SHOULD\s*:?\s*#`, 'g')],
+  'rules-may': [countPattern(String.raw`(?<![\w-])MAY\s*:?\s*#`, 'g')],
+  guides: [countPattern(String.raw`#\s*guides?\b`)],
+  hooks: [
+    countPattern(String.raw`#\s*(?:lifecycle\s+)?hook\s+scripts?\b`),
+    countPattern(String.raw`#\s*hooks\b(?!\.json)`),
+    // "Hooks (N)" only where it starts a label; "Stop hooks (3)" is a subset.
+    countPattern(String.raw`(?<=^|^Focus\s+|[·|,:;—]\s*)Hooks?\s*\(\s*#\s*\)`),
+    countPattern(String.raw`#\s*개(?:의)?\s*(?:라이프사이클\s*)?훅\s*스크립트`),
+    countPattern(String.raw`훅\s*(?:셸\s*)?스크립트\s*\(\s*#\s*개?\s*\)`),
+  ],
+};
+
+const XML_NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/** The inverse of {@link decodeXmlEntities} for literal text. */
+function escapeXmlText(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+/** Decodes the five XML named entities and numeric references; others are left as written. */
+function decodeXmlEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, body: string) => {
+    if (!body.startsWith('#')) {
+      return XML_NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+    }
+    const hex = body[1] === 'x' || body[1] === 'X';
+    const code = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+  });
+}
+
+function lineNumberAt(content: string, index: number): number {
+  return content.slice(0, index).split('\n').length;
+}
+
+/**
+ * Returns every `<text>` and `<title>` element content and every `aria-label` value of an
+ * SVG. Inner tags such as `<tspan>` are removed before whitespace is collapsed, so a number
+ * and its noun split across tspans are still read together.
+ */
+export function extractSvgTexts(svg: string): SvgText[] {
+  // One pass, so whichever of CDATA, comment, style or script starts first wins. CDATA is
+  // literal text: it is re-written with entities so that the tag stripping and decoding below
+  // yield it unchanged. The other blocks are blanked, keeping newlines for line numbers.
+  const source = svg.replace(
+    /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<(style|script)\b[\s\S]*?<\/\2\s*>/g,
+    (block, cdata: string | undefined) =>
+      cdata === undefined ? block.replace(/[^\n]/g, '') : escapeXmlText(cdata)
+  );
+  const normalize = (raw: string): string => decodeXmlEntities(raw).replace(/\s+/g, ' ').trim();
+  const texts: SvgText[] = [];
+
+  for (const match of source.matchAll(/<(text|title)\b[^>]*?(?<!\/)>([\s\S]*?)<\/\1\s*>/g)) {
+    texts.push({
+      source: match[1] === 'title' ? 'title' : 'text',
+      line: lineNumberAt(source, match.index),
+      text: normalize(match[2].replace(/<[^>]*>/g, '')),
+    });
+  }
+  for (const match of source.matchAll(/(?<![\w:-])aria-label\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    texts.push({
+      source: 'aria-label',
+      line: lineNumberAt(source, match.index),
+      text: normalize(match[1] ?? match[2] ?? ''),
+    });
+  }
+
+  return texts;
+}
+
+/** Every count claim in an SVG (all matches, not the first), ordered by line number. */
+export function extractSvgCountClaims(file: string, svg: string): SvgCountClaim[] {
+  const claims: SvgCountClaim[] = [];
+
+  for (const { source, line, text } of extractSvgTexts(svg)) {
+    for (const field of Object.keys(SVG_COUNT_PATTERNS) as SvgCountField[]) {
+      for (const pattern of SVG_COUNT_PATTERNS[field]) {
+        for (const match of text.matchAll(pattern)) {
+          claims.push({ file, line, source, field, found: parseInt(match[1], 10) });
+        }
+      }
+    }
+  }
+
+  return claims.sort((a, b) => a.line - b.line);
+}
+
+/** Returns the claims in an SVG whose count differs from the implementation stats. */
+export function validateSvgCountClaims(
+  file: string,
+  svg: string,
+  stats: ImplementationStats
+): SvgCountMismatch[] {
+  return extractSvgCountClaims(file, svg)
+    .map((claim) => ({ ...claim, actual: stats[SVG_FIELD_TO_STATS_KEY[claim.field]] }))
+    .filter((claim) => claim.found !== claim.actual);
+}
+
+/**
+ * Checks the count claims of every `assets/diagrams/*.svg` under `baseDir` (not recursive).
+ * A missing directory yields no mismatch.
+ */
+export async function validateSvgDiagrams(
+  stats: ImplementationStats,
+  baseDir: string = '.'
+): Promise<SvgCountMismatch[]> {
+  const dir = path.join(baseDir, SVG_DIAGRAM_DIR);
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+  const names = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith('.svg'))
+    .map((d) => d.name)
+    .sort();
+
+  const mismatches: SvgCountMismatch[] = [];
+  for (const name of names) {
+    const content = await Bun.file(path.join(dir, name)).text();
+    mismatches.push(...validateSvgCountClaims(path.join(SVG_DIAGRAM_DIR, name), content, stats));
+  }
+  return mismatches;
+}
+
+/** A developer-specific home path or Claude Code project slug in a deployed file (#2085). */
+export interface DeveloperPathHit {
+  file: string;
+  /** 1-based line number. */
+  line: number;
+  match: string;
+}
+
+/** Trees that are deployed (templates/) or are the source mirrored into them (.claude/). */
+export const DEPLOYED_TREES: readonly string[] = ['.claude', 'templates'];
+
+/** Generic names used in examples and container or CI images; they identify no developer. */
+const PLACEHOLDER_HOME_NAMES: ReadonlySet<string> = new Set([
+  'you',
+  'user',
+  'username',
+  'name',
+  'me',
+  'yourname',
+  'youruser',
+  'example',
+  'shared',
+  'runner',
+  'node',
+  'app',
+  'appuser',
+  'linuxbrew',
+]);
+
+/**
+ * Exact (file, name) pairs that are kept on purpose. The entries below are the sample error
+ * output of an upstream (superpowers) skill document.
+ */
+export const DEVELOPER_PATH_ALLOWLIST: ReadonlyArray<{ file: string; name: string }> = [
+  { file: '.claude/skills/systematic-debugging/root-cause-tracing.md', name: 'jesse' },
+  { file: 'templates/.claude/skills/systematic-debugging/root-cause-tracing.md', name: 'jesse' },
+];
+
+/**
+ * A project slug ("-Users-<name>-", "-home-<name>-") as Claude Code writes it under
+ * ~/.claude/projects, or an absolute "/Users/<name>" or "/home/<name>" path. The lookbehinds
+ * skip words that merely contain "-home-" ("fake-home-dir-x") and URL or relative paths
+ * ("example.com/home/x", "./home/x").
+ */
+const DEVELOPER_PATH_PATTERNS: RegExp[] = [
+  /(?<![A-Za-z0-9])-(?:Users|home)-([A-Za-z0-9_.]+)-/g,
+  /(?<![A-Za-z0-9_.~}-])\/(?:Users|home)\/([A-Za-z0-9_][A-Za-z0-9_.-]*)/g,
+];
+
+/** Every developer-specific path in one file; `file` is repo-relative with forward slashes. */
+export function findDeveloperPaths(file: string, content: string): DeveloperPathHit[] {
+  const hits: DeveloperPathHit[] = [];
+  const lines = content.split('\n');
+
+  for (let i = 0; i < lines.length; i++) {
+    for (const pattern of DEVELOPER_PATH_PATTERNS) {
+      for (const match of lines[i].matchAll(pattern)) {
+        const name = match[1].replace(/\.+$/, '');
+        const allowed =
+          PLACEHOLDER_HOME_NAMES.has(name.toLowerCase()) ||
+          DEVELOPER_PATH_ALLOWLIST.some((a) => a.file === file && a.name === name);
+        if (!allowed) {
+          hits.push({ file, line: i + 1, match: match[0] });
+        }
+      }
+    }
+  }
+
+  return hits;
+}
+
+/**
+ * Files git would carry into a commit under the deployed trees: tracked plus untracked and
+ * not ignored, so local-only state (settings.local.json, session outputs) is not scanned.
+ * Throws when git fails, so the check cannot pass without having looked.
+ */
+export function listDeployedFiles(baseDir: string = '.'): string[] {
+  // A parent git context (a hook) exports repo-location variables that override `-C`.
+  const env = { ...process.env };
+  for (const key of [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_COMMON_DIR',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+  ]) {
+    delete env[key];
+  }
+  const listing = execFileSync(
+    'git',
+    ['-C', baseDir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(
+      DEPLOYED_TREES
+    ),
+    { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 }
+  );
+  return [...new Set(listing.split('\0').filter((entry) => entry.length > 0))].sort();
+}
+
+/**
+ * Content git would store for a path: the link target of a symbolic link, the text of a
+ * regular file, or null for a binary file, a directory and a path deleted from the tree.
+ */
+function readDeployedContent(filePath: string): string | null {
+  const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) {
+    return fs.readlinkSync(filePath);
+  }
+  if (!stat?.isFile()) {
+    return null;
+  }
+  const content = fs.readFileSync(filePath, 'utf8');
+  return content.includes('\0') ? null : content;
+}
+
+/** Scans the deployed trees of the git repository at `baseDir` for developer-specific paths. */
+export function validateDeployedDeveloperPaths(baseDir: string = '.'): DeveloperPathHit[] {
+  return listDeployedFiles(baseDir).flatMap((file) => {
+    const content = readDeployedContent(path.join(baseDir, file));
+    return content === null ? [] : findDeveloperPaths(file, content);
+  });
+}
+
+function formatSvgMismatch(m: SvgCountMismatch): string {
+  return `❌ ${m.file}:${m.line} (${m.source}): ${m.field} count=${m.found}, actual=${m.actual}`;
+}
+
+function formatDeveloperPathHit(hit: DeveloperPathHit): string {
+  return `❌ ${hit.file}:${hit.line}: developer-specific path "${hit.match}" in a deployed tree`;
 }
 
 /**
@@ -843,6 +1192,8 @@ function printProgrammaticResults(
   additionalDocMismatches: DocCountMismatch[] = [],
   instructionBudget?: InstructionBudgetResult,
   hookCountMismatches: HookCountMismatch[] = [],
+  svgCountMismatches: SvgCountMismatch[] = [],
+  developerPathHits: DeveloperPathHit[] = [],
 ): boolean {
   console.log('📋 Programmatic Validation Results');
 
@@ -855,6 +1206,8 @@ function printProgrammaticResults(
     slashCommandValidation.phantom.length > 0 ||
     additionalDocMismatches.length > 0 ||
     hookCountMismatches.length > 0 ||
+    svgCountMismatches.length > 0 ||
+    developerPathHits.length > 0 ||
     (instructionBudget !== undefined && instructionBudget.errors.length > 0);
 
   // Agent count line
@@ -959,6 +1312,24 @@ function printProgrammaticResults(
     console.log(`✅ Hook script count: ${stats.hook_count} (README.md, README_ko.md, templates/README.md matched)`);
   }
 
+  // Diagram count claims (#2072)
+  if (svgCountMismatches.length > 0) {
+    for (const m of svgCountMismatches) {
+      console.log(formatSvgMismatch(m));
+    }
+  } else {
+    console.log(`✅ Diagram counts: ${SVG_DIAGRAM_DIR}/*.svg matched`);
+  }
+
+  // Developer-specific paths in deployed trees (#2085)
+  if (developerPathHits.length > 0) {
+    for (const hit of developerPathHits) {
+      console.log(formatDeveloperPathHit(hit));
+    }
+  } else {
+    console.log(`✅ Developer paths: none in ${DEPLOYED_TREES.join(', ')}`);
+  }
+
   // Instruction budget (#1717): CLAUDE.md + .claude/rules/*.md, comment-stripped size
   if (instructionBudget) {
     const topFilesText = instructionBudget.topFiles
@@ -998,6 +1369,8 @@ async function main() {
     const slashCommandValidation = validateSlashCommands(readmeEn, skillsDir);
     const additionalDocMismatches = await validateAdditionalDocFiles(stats);
     const hookCountMismatches = await validateHookCountDocs(stats.hook_count);
+    const svgCountMismatches = await validateSvgDiagrams(stats);
+    const developerPathHits = validateDeployedDeveloperPaths();
     const instructionFiles = await collectInstructionFiles();
     const instructionBudget = measureInstructionBudget(instructionFiles);
 
@@ -1009,6 +1382,8 @@ async function main() {
         additionalDocMismatches,
         instructionBudget,
         hookCountMismatches,
+        svgCountMismatches,
+        developerPathHits,
       );
       const status = passed ? 'PASS' : 'FAIL';
       console.log(`\n<!-- VALIDATION_STATUS: ${status} -->`);
@@ -1055,6 +1430,13 @@ async function main() {
       }
     }
 
+    for (const m of svgCountMismatches) {
+      console.log(formatSvgMismatch(m));
+    }
+    for (const hit of developerPathHits) {
+      console.log(formatDeveloperPathHit(hit));
+    }
+
     const topFilesText = instructionBudget.topFiles
       .map((f) => `${f.file} (${f.visibleLength.toLocaleString()})`)
       .join(', ');
@@ -1077,6 +1459,8 @@ async function main() {
       slashCommandValidation.phantom.length > 0 ||
       additionalDocMismatches.length > 0 ||
       hookCountMismatches.length > 0 ||
+      svgCountMismatches.length > 0 ||
+      developerPathHits.length > 0 ||
       instructionBudget.errors.length > 0;
     // Check for explicit LLM verdict first, fall back to marker detection
     const hasExplicitFail = /최종 판정[\s\S]*?\*\*(❌\s*)?FAIL\*\*/i.test(result);

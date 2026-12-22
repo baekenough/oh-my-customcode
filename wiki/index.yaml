@@ -254,7 +254,7 @@ pages:
       summary: "Thin wrapper making the external archify skill the default tool for rendered diagrams (architecture, workflow, sequence, ERD) as standalone HTML"
     - file: skills/stack-diagram-integration.md
       title: "Stack Diagram Integration"
-      summary: "Thin wrapper for the external stack-diagram skill — tech-stack and infra diagrams with official vendor logos, alongside archify"
+      summary: "Thin wrapper for the external stack-diagram skill — tech-stack and infra diagrams with official vendor logos (HTML/PNG or editable draw.io), alongside archify"
     - file: skills/dev-lead-routing.md
       title: "Dev Lead Routing"
       summary: "Routes development tasks to the correct language/framework expert agent."

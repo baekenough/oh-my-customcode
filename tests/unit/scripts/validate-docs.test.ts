@@ -15,9 +15,13 @@ import {
   buildPrompt,
   collectImplementationStats,
   countHookScripts,
+  DEVELOPER_PATH_ALLOWLIST,
   extractHookCountClaims,
   extractNamesFromReadme,
   extractSlashCommandsFromReadme,
+  extractSvgCountClaims,
+  extractSvgTexts,
+  findDeveloperPaths,
   HOOK_COUNT_DOC_FILES,
   hasPathsFrontmatter,
   type ImplementationStats,
@@ -26,13 +30,17 @@ import {
   INSTRUCTION_VISIBLE_LENGTH_TOTAL_ERROR_LIMIT,
   INSTRUCTION_VISIBLE_LENGTH_TOTAL_WARN_LIMIT,
   type InstructionFileInput,
+  listDeployedFiles,
   measureInstructionBudget,
   programmaticValidation,
   type SlashCommandValidation,
   stripHtmlComments,
   type ValidationResult,
+  validateDeployedDeveloperPaths,
   validateHookCountClaims,
   validateHookCountDocs,
+  validateSvgCountClaims,
+  validateSvgDiagrams,
 } from '../../../.github/scripts/validate-docs';
 
 // ---------------------------------------------------------------------------
@@ -274,6 +282,26 @@ const SLASH_COMMAND_VALIDATION_WITH_PHANTOM: SlashCommandValidation = {
 // ---------------------------------------------------------------------------
 // extractNamesFromReadme
 // ---------------------------------------------------------------------------
+
+/**
+ * Initializes a fixture git repository. Inherited GIT_* variables are dropped because a
+ * pre-commit hook running `bun test` exports them and they would redirect git to this repo.
+ */
+function initFixtureRepo(dir: string): void {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+  );
+  for (const args of [
+    ['init', '--quiet'],
+    // A user-level excludes file must not hide fixture files from `ls-files --others`.
+    ['config', 'core.excludesFile', '/dev/null'],
+  ]) {
+    const proc = Bun.spawnSync(['git', ...args], { cwd: dir, env });
+    if (proc.exitCode !== 0) {
+      throw new Error(`git ${args[0]} failed: ${proc.stderr.toString()}`);
+    }
+  }
+}
 
 describe('extractNamesFromReadme', () => {
   test('extracts agents and skills from canonical blocks', () => {
@@ -688,7 +716,7 @@ describe('buildPrompt', () => {
 // ---------------------------------------------------------------------------
 
 describe('LLM verdict regex parsing', () => {
-  // Mirrors the fixed regex from validate-docs.ts lines 450-451
+  // Mirrors the verdict regexes in validate-docs.ts main() (hasExplicitFail, hasExplicitPass)
   const hasExplicitFail = (result: string) => /최종 판정[\s\S]*?\*\*(❌\s*)?FAIL\*\*/i.test(result);
   const hasExplicitPass = (result: string) => /최종 판정[\s\S]*?\*\*(✅\s*)?PASS\*\*/i.test(result);
 
@@ -1535,6 +1563,7 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     for (const name of ['a.sh', 'b.sh', 'c.sh']) {
       writeFileSync(join(scripts, name), '');
     }
+    initFixtureRepo(root);
   });
 
   afterAll(() => {
@@ -1581,5 +1610,428 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     } finally {
       rmSync(join(root, 'README_ko.md'), { force: true });
     }
+  });
+
+  test('a stale diagram count fails the run and is named with file:line', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const diagrams = join(root, 'assets', 'diagrams');
+    mkdirSync(diagrams, { recursive: true });
+    writeFileSync(join(diagrams, 'x.svg'), '<svg>\n<text>4 hook scripts</text>\n</svg>\n');
+
+    try {
+      const { exitCode, stdout } = run();
+
+      expect(exitCode).toBe(1);
+      expect(stdout).toContain('assets/diagrams/x.svg:2 (text): hooks count=4, actual=3');
+      expect(stdout).toContain('VALIDATION_STATUS: FAIL');
+    } finally {
+      rmSync(join(root, 'assets'), { recursive: true, force: true });
+    }
+  });
+
+  test('a developer-specific path in a deployed tree fails the run', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const script = join(root, 'templates', '.claude', 'hooks', 'scripts', 'a.sh');
+    writeFileSync(script, 'BASE="$HOME/.claude/projects/-Users-alice-work-repo"\n');
+
+    try {
+      const { exitCode, stdout } = run();
+
+      expect(exitCode).toBe(1);
+      expect(stdout).toContain(
+        'templates/.claude/hooks/scripts/a.sh:1: developer-specific path "-Users-alice-"'
+      );
+      expect(stdout).toContain('VALIDATION_STATUS: FAIL');
+    } finally {
+      writeFileSync(script, '');
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Diagram count claims (#2072)
+// ---------------------------------------------------------------------------
+
+const SVG_STATS: ImplementationStats = {
+  agent_count: 49,
+  agent_names: [],
+  skill_count: 115,
+  skill_names: [],
+  rule_count: 23,
+  rule_must_count: 14,
+  rule_should_count: 8,
+  rule_may_count: 1,
+  guide_count: 56,
+  hook_count: 46,
+  context_count: 7,
+};
+
+const found = (svg: string): [string, string, number][] =>
+  extractSvgCountClaims('x.svg', svg).map((c) => [c.source, c.field, c.found]);
+
+describe('extractSvgTexts', () => {
+  test('reads text, title and aria-label, strips tspans and decodes entities', () => {
+    const svg = [
+      '<svg aria-label="A &amp; B">',
+      '<title>&lt;x&gt; &#52;&#x39; agents</title>',
+      '<text x="1">',
+      '  <tspan x="1">115</tspan>',
+      '  <tspan x="1">skills</tspan>',
+      '</text>',
+      "<g aria-label='single &quot;quoted&quot;'/>",
+      '</svg>',
+    ].join('\n');
+
+    expect(extractSvgTexts(svg)).toEqual([
+      { source: 'title', line: 2, text: '<x> 49 agents' },
+      { source: 'text', line: 3, text: '115 skills' },
+      { source: 'aria-label', line: 1, text: 'A & B' },
+      { source: 'aria-label', line: 7, text: 'single "quoted"' },
+    ]);
+  });
+
+  test('ignores comments, styles, self-closing text and other elements and attributes', () => {
+    const svg = [
+      '<!-- <text>50 agents</text> -->',
+      '<style>.a::after { content: "<text>50 agents</text>"; }</style>',
+      '<text x="1"/>',
+      '<desc>50 agents</desc>',
+      '<g data-node-label="50 agents"></g>',
+      '<text>ok</text>',
+    ].join('\n');
+
+    expect(extractSvgTexts(svg)).toEqual([{ source: 'text', line: 6, text: 'ok' }]);
+  });
+});
+
+describe('extractSvgCountClaims', () => {
+  test('reads every field, and every match rather than the first', () => {
+    const svg =
+      '<text>49 agents, 50 agents, Subagents (49 definitions), 115 skills, 23 governance rules</text>' +
+      '<text>MUST 14 · SHOULD 8 · MAY 1 · 56 guides · 46 hook scripts</text>';
+
+    expect(found(svg)).toEqual([
+      ['text', 'agents', 49],
+      ['text', 'agents', 50],
+      ['text', 'agents', 49],
+      ['text', 'skills', 115],
+      ['text', 'rules', 23],
+      ['text', 'rules-must', 14],
+      ['text', 'rules-should', 8],
+      ['text', 'rules-may', 1],
+      ['text', 'guides', 56],
+      ['text', 'hooks', 46],
+    ]);
+  });
+
+  test.each([
+    'v2.0.39',
+    'v2.0.39 agents',
+    'R017',
+    'R017 rules',
+    '#2072 agents',
+    '1,049 agents',
+    '3-7 rules',
+    '4 routing skills',
+    'Routing skills (4)',
+    'Dev specialists (20)',
+    '10 declare context: fork',
+    'mgr-sauron (R017) verify',
+    '56 guideline',
+  ])('does not read a total count from %p', (text) => {
+    expect(found(`<text>${text}</text>`)).toEqual([]);
+  });
+});
+
+describe('validateSvgCountClaims', () => {
+  test.each([
+    ['text', '<text>50 agents</text>'],
+    ['title', '<title>Build artifacts · 50 agents</title>'],
+    ['aria-label', '<g aria-label="Focus Build artifacts, 50 agents"/>'],
+  ])('a planted "50 agents" in %s fails', (source, svg) => {
+    expect(validateSvgCountClaims('x.svg', svg, SVG_STATS)).toEqual([
+      { file: 'x.svg', line: 1, source, field: 'agents', found: 50, actual: 49 } as never,
+    ]);
+  });
+
+  test('matching counts pass', () => {
+    const svg =
+      '<title>49 agents · 115 skills · 23 rules · 56 guides · 46 hook scripts</title>' +
+      '<text>MUST 14 · SHOULD 8 · MAY 1</text>';
+
+    expect(validateSvgCountClaims('x.svg', svg, SVG_STATS)).toEqual([]);
+  });
+
+  test('a stale priority breakdown and hook count are reported', () => {
+    const svg = '<text>MUST 13 · SHOULD 9 · MAY 2 · 44 hook scripts</text>';
+
+    expect(
+      validateSvgCountClaims('x.svg', svg, SVG_STATS).map((m) => [m.field, m.found, m.actual])
+    ).toEqual([
+      ['rules-must', 13, 14],
+      ['rules-should', 9, 8],
+      ['rules-may', 2, 1],
+      ['hooks', 44, 46],
+    ]);
+  });
+});
+
+// The 20 independent inputs of the v2.0.43 cross-model verification (#2072), with the
+// number of mismatches each must produce. Inputs described there only by category are
+// written out here.
+describe('validateSvgCountClaims: cross-model inputs', () => {
+  const stats: ImplementationStats = {
+    ...SVG_STATS,
+    agent_count: 49,
+    skill_count: 3,
+    rule_count: 4,
+    rule_must_count: 2,
+    rule_should_count: 1,
+    rule_may_count: 1,
+    guide_count: 2,
+    hook_count: 6,
+  };
+  const text = (body: string): string => `<text>${body}</text>`;
+
+  test.each<[number, string, number]>([
+    [1, '<svg aria-label="50 agents"><title>50 agents</title><text>50 agents</text></svg>', 3],
+    [2, text('49 agents · 3 skills · 4 rules · MUST 2 · SHOULD 1 · MAY 1 · 2 guides'), 0],
+    [3, text('v2.0.39 agents · #2072 skills · 3-7 rules · 4 routing skills'), 0],
+    [
+      4,
+      '<text><tspan>50</tspan> <tspan>agents</tspan></text><text>4&#32;skills</text>' +
+        '<text><tspan>5</tspan><tspan> rules</tspan></text>',
+      3,
+    ],
+    [5, text('2 hook scripts / 49 agents / 50 agents'), 2],
+    [6, text('Subagents (48 definitions) MUST 8 · SHOULD 1 · MAY 1'), 2],
+    [7, '<!-- <text>50 agents</text> --><style>a::after { content: "50 agents" }</style>', 0],
+    [8, text('#2072 hook scripts'), 0],
+    [9, text('3-7 hook scripts'), 0],
+    [10, text('9 hooks'), 1],
+    [11, text('<![CDATA[50 agents]]>'), 1],
+    [12, '<text aria-label="50 agents"></text>', 1],
+    [13, '<title>50 agents</title>', 1],
+    [14, text('50 agents'), 1],
+    [15, '<svg aria-label="50 agents"></svg>', 1],
+    [16, text('4 rules · 3 skills · 2 guides'), 0],
+    [17, text('49 agents · 6 hook scripts'), 0],
+    [18, text('8&#x20;guides'), 1],
+    [19, text('2 hooks · 2 hook scripts'), 2],
+    [20, text('Hooks (42)'), 1],
+  ])('input %i: %s', (_n, svg, expected) => {
+    expect(validateSvgCountClaims('repro.svg', svg, stats)).toHaveLength(expected);
+  });
+});
+
+describe('extractSvgCountClaims: boundaries and hook wording', () => {
+  const nouns = ['agents', 'skills', 'rules', 'guides', 'hooks', 'hook scripts', '개 훅 스크립트'];
+
+  test.each([
+    '#2072',
+    '3-7',
+    '3–7',
+    '3~7',
+    '3 - 7',
+    '3—7',
+    '3 to 7',
+    '3 TO 7',
+    'v2',
+    '2.0',
+    '1,042',
+  ])('rejects %p before every noun', (number) => {
+    for (const noun of nouns) {
+      expect(found(`<text>${number} ${noun}</text>`)).toEqual([]);
+    }
+  });
+
+  test.each([
+    'MUST 3-5',
+    'SHOULD #8',
+    'MAY 1.5',
+    'Subagents (3-7 definitions)',
+    'Hooks (3-7)',
+    'Hooks (#42)',
+    '8 hook events',
+    '1 hook per event',
+    '2 hooks.json files',
+    '3 hard-block hooks',
+    'Stop hooks (3)',
+    'add 2 to 6 agents',
+  ])('does not read a count from %p', (value) => {
+    expect(found(`<text>${value}</text>`)).toEqual([]);
+  });
+
+  test.each([
+    '46 hooks',
+    'Hooks (46)',
+    'Focus Hooks (46), Enforcement',
+    'Enforcement · Hooks (46)',
+    '46개의 라이프사이클 훅 스크립트',
+    '훅 셸 스크립트 (46개)',
+  ])('reads a hook-script count from %p', (value) => {
+    expect(found(`<text>${value}</text>`)).toEqual([['text', 'hooks', 46]]);
+  });
+
+  test.each([
+    ['49agents', 'agents', 49],
+    ['MUST 14.', 'rules-must', 14],
+    ['Enforcement—46 hook scripts', 'hooks', 46],
+    ['v2.0.43 — 46 hooks', 'hooks', 46],
+  ])('still reads %p', (value, field, count) => {
+    expect(found(`<text>${value}</text>`)).toEqual([['text', field, count]]);
+  });
+});
+
+describe('extractSvgTexts: CDATA', () => {
+  test('reads CDATA content literally, next to ordinary content', () => {
+    const svg = [
+      '<text><![CDATA[50 <agents> & "x" &amp;]]> · 3&#32;skills</text>',
+      '<title><![CDATA[<!-- 2',
+      'guides -->]]></title>',
+      '<!-- <![CDATA[ --><text>after</text>',
+      '<text><![CDATA[ aria-label="9 agents" ]]></text>',
+    ].join('\n');
+
+    expect(extractSvgTexts(svg)).toEqual([
+      { source: 'text', line: 1, text: '50 <agents> & "x" &amp; · 3 skills' },
+      { source: 'title', line: 2, text: '<!-- 2 guides -->' },
+      { source: 'text', line: 4, text: 'after' },
+      { source: 'text', line: 5, text: 'aria-label="9 agents"' },
+    ]);
+  });
+});
+
+describe('validateSvgDiagrams', () => {
+  test('a missing directory yields no mismatch', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'validate-docs-svg-'));
+    try {
+      expect(await validateSvgDiagrams(SVG_STATS, empty)).toEqual([]);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  test('the real diagrams state the real counts and the check is not vacuous', async () => {
+    const stats = await collectImplementationStats();
+    const dir = join(REPO_ROOT, 'assets', 'diagrams');
+    const claims = readdirSync(dir)
+      .filter((name) => name.endsWith('.svg'))
+      .flatMap((name) => extractSvgCountClaims(name, readFileSync(join(dir, name), 'utf8')));
+
+    expect(claims.length).toBeGreaterThanOrEqual(30);
+    expect([...new Set(claims.map((c) => c.field))].sort()).toEqual([
+      'agents',
+      'guides',
+      'hooks',
+      'rules',
+      'rules-may',
+      'rules-must',
+      'rules-should',
+      'skills',
+    ]);
+    expect([...new Set(claims.map((c) => c.source))].sort()).toEqual([
+      'aria-label',
+      'text',
+      'title',
+    ]);
+    expect(await validateSvgDiagrams(stats, REPO_ROOT)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Developer-specific paths in deployed trees (#2085)
+// ---------------------------------------------------------------------------
+
+describe('findDeveloperPaths', () => {
+  const matches = (content: string, file = 'templates/x.md'): string[] =>
+    findDeveloperPaths(file, content).map((h) => h.match);
+
+  test.each([
+    [`\${HOME}/.claude/projects/-Users-alice-workspace-repo/s.jsonl`, '-Users-alice-'],
+    ['BASE=-home-bob-src-repo', '-home-bob-'],
+    ['cwd: /Users/alice/workspace', '/Users/alice'],
+    ['"cwd":"/home/bob"', '/home/bob'],
+    ['file:///Users/carol.d/x', '/Users/carol.d'],
+  ])('reports %p', (content, expected) => {
+    expect(matches(content)).toEqual([expected]);
+  });
+
+  test.each([
+    '/Users/you/workspace/projects/repo',
+    '/home/runner/work',
+    '-Users-user-workspace-repo',
+    '-Users-<name>-workspace',
+    `/Users/$USER/x and /home/\${USER}/x`,
+    'tmp/fake-home-dir-probe',
+    'https://example.com/home/docs and ./home/page and src/home/index.ts',
+    '~/.claude/projects',
+  ])('does not report %p', (content) => {
+    expect(matches(content)).toEqual([]);
+  });
+
+  test('reports every hit with its line number', () => {
+    expect(findDeveloperPaths('templates/x.md', 'a\n/Users/alice /home/bob')).toEqual([
+      { file: 'templates/x.md', line: 2, match: '/Users/alice' },
+      { file: 'templates/x.md', line: 2, match: '/home/bob' },
+    ]);
+  });
+
+  test('an allowlist entry covers only its own file and name', () => {
+    const [{ file, name }] = DEVELOPER_PATH_ALLOWLIST;
+
+    expect(matches(`/Users/${name}/project`, file)).toEqual([]);
+    expect(matches(`/Users/${name}/project`, 'templates/other.md')).toEqual([`/Users/${name}`]);
+    expect(matches('/Users/alice/project', file)).toEqual(['/Users/alice']);
+  });
+
+  test('every allowlist entry still matches its file (no stale entry)', () => {
+    for (const { file, name } of DEVELOPER_PATH_ALLOWLIST) {
+      expect(readFileSync(join(REPO_ROOT, file), 'utf8')).toContain(`/Users/${name}`);
+    }
+  });
+});
+
+describe('validateDeployedDeveloperPaths', () => {
+  let base: string;
+
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), 'validate-docs-deployed-'));
+    for (const dir of ['.claude', 'templates', 'packages']) {
+      mkdirSync(join(base, dir), { recursive: true });
+    }
+    initFixtureRepo(base);
+    writeFileSync(join(base, '.gitignore'), 'local.json\n');
+    writeFileSync(join(base, '.claude', 'hook.sh'), 'x=-Users-alice-repo\n');
+    writeFileSync(join(base, '.claude', 'local.json'), '/Users/alice\n');
+    writeFileSync(join(base, 'templates', 'ok.md'), '/Users/you/x\n');
+    writeFileSync(join(base, 'templates', 'blob.bin'), '\0/Users/alice\n');
+    symlinkSync('/home/bob/target', join(base, 'templates', 'link'));
+    writeFileSync(join(base, 'packages', 'fixture.ts'), '/Users/alice\n');
+  });
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  test('reports deployed text files and link targets; skips ignored, binary and other trees', () => {
+    expect(validateDeployedDeveloperPaths(base).map((h) => [h.file, h.match])).toEqual([
+      ['.claude/hook.sh', '-Users-alice-'],
+      ['templates/link', '/home/bob'],
+    ]);
+  });
+
+  test('throws outside a git repository instead of passing', () => {
+    const plain = mkdtempSync(join(tmpdir(), 'validate-docs-nogit-'));
+    try {
+      expect(() => validateDeployedDeveloperPaths(plain)).toThrow();
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  test('the real deployed trees are scanned and hold no developer-specific path', () => {
+    expect(listDeployedFiles(REPO_ROOT).length).toBeGreaterThan(500);
+    expect(validateDeployedDeveloperPaths(REPO_ROOT)).toEqual([]);
   });
 });

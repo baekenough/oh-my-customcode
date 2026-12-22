@@ -39,7 +39,7 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 
 #### Round 5: Final Count Verification
 
-**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (`verify-template-sync.sh`, `verify-wiki-sync.sh`, `verify-version-sync.sh`, `validate-docs.ts`, pre-commit count-coverage hook, `omcustom doctor`). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
+**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (`verify-template-sync.sh`, `verify-wiki-sync.sh`, `verify-version-sync.sh`, `validate-docs.ts`, `sync-source-lockfile.ts --check`, pre-commit count-coverage hook, `omcustom doctor`). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
 
 ```
 □ [script] Agent count matches: CLAUDE.md vs actual .md files (pre-commit coverage / validate-docs.ts)
@@ -53,6 +53,9 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 □ [script] R006 Context Fork Criteria list matches actual SKILL.md frontmatter
   (run `bash .github/scripts/verify-fork-list.sh`)
 □ [script] templates/ mirror byte-identical to source (verify-template-sync.sh)
+□ [script] `.omcustom.lock.json` matches the tree (`bun run scripts/sync-source-lockfile.ts --check`,
+  read-only; CI's Version Sync job runs it). On failure the fix is `bun run build`, then stage
+  `.omcustom.lock.json`. oh-my-customcode source repo only: skip when the script does not exist.
 □ [script] wiki pages current vs source (verify-wiki-sync.sh)
 □ [script] No template orphans in installed projects: consume the `Orphans` result of `omcustom doctor`
   (files on disk listed in `templates/retired-template-paths.json`; reports whether `omcustom update`
@@ -223,6 +226,7 @@ Starting full R017 verification...
   ✓ All skill refs valid
   ✓ memory scopes valid where present
   ✓ No template orphans (omcustom doctor: Orphans)
+  ✓ .omcustom.lock.json up to date (source repo only)
 
 ═══════════════════════════════════════════════════════════
  PHASE 2: Deep Review (3 rounds)
@@ -246,6 +250,7 @@ Starting full R017 verification...
  VERIFICATION COMPLETE
 ═══════════════════════════════════════════════════════════
 
+CI jobs whose local equivalent was not run: <job names>|none|no CI workflow
 Status: ✓ ALL CHECKS PASSED
 HEAD: <git rev-parse HEAD>
 Tree: clean|dirty
@@ -253,6 +258,8 @@ Verdict: PASS|FAIL
 
 Ready to commit (or, for a push-gate run, to push this HEAD). 진행할까요?
 ```
+
+The `CI jobs whose local equivalent was not run:` line is a fixed report item: every report carries it, whatever the verdict. Read the job names from the project's CI workflow files (`.github/workflows/`), and list each job a push or pull request runs whose local equivalent command this watch did not run. Write `none` when every job's equivalent ran, and `no CI workflow` when the project has no workflow. A listed job does not change the `Verdict:` by itself (#2082).
 
 `HEAD:` is `git rev-parse HEAD` taken after 「Phase 3: Fix Issues」, and `Tree:` is `clean` only when `git status --porcelain --untracked-files=no` prints nothing (tracked changes only). `Verdict: PASS` with `Tree: dirty` is not push-eligible. mgr-sauron writes this report to `.claude/outputs/sessions/{YYYY-MM-DD}/sauron-<short HEAD>.md` and returns that path, which a push delegation to mgr-gitnerd must cite (R017, #1993). When the delegation names another location for the verdict file (for example a `mktemp -d` directory), mgr-sauron writes the report there instead and returns that path; the `HEAD:`, `Tree:` and `Verdict:` lines are unchanged (#2035). mgr-sauron does not remove that directory, and no agent removes it before the push delegation has read the verdict file; agents do not delete outside the project (R001 Prohibited Actions), so it is left to the user or the system's temp cleanup.
 

@@ -40,7 +40,7 @@ Agent frontmatter `memory: project|user|local` enables persistent memory:
 
 ## Subagent memory:project Source-Tree Pollution Guard
 
-메모리 쓰기는 프로젝트 루트 `.claude/`에 귀결돼야 합니다. 커밋 전 `find . -path '*/src/*/.claude' -o -path '*/main/*/.claude'`로 소스 트리 내 중첩 `.claude/agent-memory/`를 확인·제거합니다.
+메모리 쓰기는 프로젝트 루트 `.claude/`에 귀결돼야 합니다. 커밋 전 `find . -path '*/src/*/.claude' -o -path '*/main/*/.claude' -o -path './.claude/outputs/*/.claude'`로 소스 트리·`.claude/outputs` 아래 중첩 `.claude/agent-memory/`를 확인·제거합니다.
 
 <!-- DETAIL: Origin #1335 pollution guard
 > Origin: #1335 ② — lang-kotlin-expert with `memory: project`, working in a Kotlin source subdirectory, wrote memory to `mobile/.../com/baekenough/secondbrain/.claude/agent-memory/` — INSIDE the source package. Caught and removed just before commit.

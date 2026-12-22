@@ -14,7 +14,7 @@ set -e
 #   bun 1.3.14: "<Error>: audit request failed" (also "... (status 500)"), non-zero exit
 #   bun 1.4.2:  "warn: ... did not answer the audit request; skipped" and it may exit 0 even though
 #               no audit ran, so exit 0 alone is not proof of an audit
-# Completion evidence (bun 1.4.2 success: "No vulnerabilities found (checked N packages, ...)"; bun
+# Completion evidence (bun 1.4.2 and 1.4.5 success: "No vulnerabilities found (checked N packages, ...)"; bun
 # prints an "N vulnerabilities (" summary line when it found advisories). Exit 0 requires one of them.
 for attempt in 1 2 3; do
   rc=0

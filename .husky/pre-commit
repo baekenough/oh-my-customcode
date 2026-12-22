@@ -62,6 +62,58 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
+# Source lockfile sync (#2082): CI's "Version Sync" job checks out the commit and runs
+# `sync-source-lockfile.ts --check`. Run the same check, before the slow test step, on the
+# content being committed: the index git uses for this commit (GIT_INDEX_FILE under
+# `git commit <file>` / `--only`) is exported into a throwaway repository. Unstaged and
+# untracked files therefore neither block a correct commit nor hide a stale lockfile.
+LOCK_INPUTS=".claude/rules .claude/agents .claude/skills .claude/hooks .claude/contexts guides"
+# Everything the check reads: the inputs, the lockfile, both version files and the checker.
+LOCK_EXPORT="$LOCK_INPUTS .omcustom.lock.json package.json templates/manifest.json scripts/sync-source-lockfile.ts src"
+
+# Exit 0: in sync. Exit 1: the check failed. Exit 2: the index could not be exported.
+check_committed_lockfile() (
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-lockcheck.XXXXXX") || exit 2
+    # -f: git object files are read-only, and rm would otherwise prompt on a terminal.
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 2' HUP INT TERM
+    mkdir "$tmp/tree" || exit 2
+    # List from the tree git would commit: unlike the index listing, it leaves out
+    # intent-to-add entries (`git add -N`), which checkout-index exports as empty files.
+    tree=$(git write-tree) || exit 2
+    git ls-tree -r -z --name-only "$tree" -- $LOCK_EXPORT > "$tmp/files" || exit 2
+    git checkout-index -z --stdin --prefix="$tmp/tree/" < "$tmp/files" || exit 2
+    # From here on git must see the exported tree, not this repository or its index.
+    local_env=$(git rev-parse --local-env-vars) && [ -n "$local_env" ] || exit 2
+    unset $local_env
+    cd "$tmp/tree" || exit 2
+    git init --quiet || exit 2
+    git add --all --force || exit 2
+    bun --no-install run scripts/sync-source-lockfile.ts --check || exit 1
+)
+
+echo "Checking .omcustom.lock.json (staged content)..."
+check_committed_lockfile
+LOCK_STATUS=$?
+if [ "$LOCK_STATUS" -eq 2 ]; then
+    echo "Exporting the staged content failed or was interrupted; .omcustom.lock.json was not checked."
+    exit 1
+elif [ "$LOCK_STATUS" -ne 0 ]; then
+    echo "The .omcustom.lock.json in this commit does not match the files in this commit."
+    echo "Fix: run 'bun run build', then stage .omcustom.lock.json."
+    # A build reads the working tree, so name what would leak into the rebuilt lockfile.
+    LOCK_DIRTY=$(
+        git diff --name-only -- $LOCK_INPUTS
+        git ls-files --others --exclude-standard -- $LOCK_INPUTS
+    )
+    if [ -n "$LOCK_DIRTY" ]; then
+        echo "First stage or set aside these files; they are not in this commit, and a build"
+        echo "would record them:"
+        printf '%s\n' "$LOCK_DIRTY" | sed 's/^/  /'
+    fi
+    exit 1
+fi
+
 # Run tests with coverage
 echo "Running tests with coverage..."
 # FORCE_COLOR 환경에서 ANSI 이스케이프가 coverage 숫자 파싱을 오염시키는 것 방지 (#1437)

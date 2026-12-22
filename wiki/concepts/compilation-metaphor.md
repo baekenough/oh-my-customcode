@@ -1,7 +1,7 @@
 ---
 title: The Compilation Metaphor
 type: concept
-updated: 2026-11-14
+updated: 2026-12-22
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -87,5 +87,5 @@ This is JIT compilation for AI agent behavior.
 
 ## Sources
 
-- `CLAUDE.md` — compilation metaphor table, core philosophy statement
+- `CLAUDE.md` — skill/agent separation statement (the metaphor table was removed from CLAUDE.md in v2.0.43, #2078)
 - `.claude/rules/MUST-agent-design.md` — R006 separation of concerns enforcement

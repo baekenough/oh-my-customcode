@@ -68,11 +68,40 @@ if printf '%s' "$user_input" | grep -qiE '(<agent-message|\[Subagent hand-back\]
   is_non_user_frame=1
 fi
 
+# ── 세션 종료 판정 (#2093) ──
+# Allow-list with a safe default: the hint fires only when the message AS A WHOLE is an end
+# intent. A question mark, a word outside the list below, or a message longer than 200 means no
+# signal, so questions (끝났냐, is it done) and sentences about another subject (테스트 끝나면
+# 알려줘, mark the task done) stay silent. The model still applies R011 itself to anything else.
+#
+# Grammar (after normalization): (filler )* end-phrase ( filler)*
+# Korean syllables are grouped before `?`, so the pattern reads the same in any regex engine.
+SE_FILLER='(이제|그럼|그러면|자|좋아|좋아요|오케이|오늘|오늘은|여기까지|여기서|이만|수고|수고했어|수고했어요|수고했습니다|고생했어|고생했어요|고생했습니다|고마워|고마워요|감사합니다|ok|okay|alright|all right|great|thanks|thank you|please)'
+# Korean: an end phrase, the same with 세션 named (which also allows 끝내줘-type requests), or 오늘 여기까지.
+SE_ASK='부탁( ?(해|해요|해 줘|드려|드려요|드립니다|합니다))?'
+SE_KO_VERB="(하자|해|해요|해 ?줘|해 ?주세요|해 ?줄래|해 ?주라|해라|합시다|하죠|하겠습니다|합니다|할게|할게요|${SE_ASK})"
+SE_KO_END="(끝|(종료|마무리)( ?${SE_KO_VERB})?|끝(내자|낼게|낼게요|내겠습니다|냅시다))"
+SE_KO_SESSION="세션((을|은|도)? )?(이만 )?(${SE_KO_END}|끝 ?${SE_ASK}|끝내( ?(줘|주세요|줄래|주라)|라)?)"
+SE_KO="${SE_KO_END}|${SE_KO_SESSION}|오늘(은)? 여기까지(만)?( ?(하자|해요|할게|할게요|합시다|하죠|하겠습니다|야|입니다))?"
+SE_DAY='( for (today|now|the day))'
+SE_EN="(((let's|lets|let us) )?(wrap( it)? up( (the |this )?session)?|end (the |this )?session)${SE_DAY}?|done${SE_DAY}?|(i'm|im|i am|we're|we are|all) done${SE_DAY})"
+SE_PATTERN="(${SE_FILLER} )*(${SE_KO}|${SE_EN})( ${SE_FILLER})*"
+
+is_session_end() {
+  [ "${#1}" -le 200 ] || return 1
+  case "$1" in *'?'* | *'？'*) return 1 ;; esac
+  # jq, not grep: macOS /usr/bin/grep -E segfaults on some runs of a pattern this size.
+  # ASCII lower case; typographic apostrophe folded; line breaks and `, . ! ~ …` become one space.
+  jq -en --arg text "$1" --arg re "^(?:${SE_PATTERN})\$" '$text | ascii_downcase
+    | gsub("’"; "\u0027") | gsub("[ \n\r\t,.!~…]+"; " ") | sub("^ "; "") | sub(" $"; "")
+    | test($re)' >/dev/null 2>&1
+}
+
 # ── 패턴 탐지 ──
 hints=""
 
-# Korean session-end signals (genuine user utterances only — see 출처 필터 above)
-if [ "$is_non_user_frame" -eq 0 ] && printf '%s' "$user_input" | grep -qiE '(끝|종료|마무리|done|wrap up|end session)'; then
+# Korean and English session-end signals (genuine user utterances only — see 출처 필터 above)
+if [ "$is_non_user_frame" -eq 0 ] && is_session_end "$user_input"; then
   hints="${hints}[Hook] Session-end signal detected — R011 memory saves will be triggered"$'\n'
 fi
 

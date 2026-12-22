@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-14
+updated: 2026-12-22
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -70,7 +70,7 @@ guides/              # 56 reference topic directories
 
 ## Sources
 
-- `CLAUDE.md` — architecture philosophy, agent summary, component counts
+- `CLAUDE.md` — project structure, orchestration summary, component counts
 - `.claude/rules/MUST-agent-design.md` — R006 separation of concerns
 - `.claude/rules/MUST-orchestrator-coordination.md` — R010 delegation model
 - Count resync 2026-08-05: "57 guides" corrected to "56 guides" (measured: `find guides -mindepth 1 -maxdepth 1 -type d` = 56 topic directories) and the File System Map's "R000-R021 rule files" comment corrected to "R000-R023" (measured highest rule ID). Other counts in this page (agent/skill/guide figures inside the Three-Layer Structure table and File System Map, e.g. "47 specialist definitions", "103 workflow definitions", "36 reference documents", "33 reference topic directories") were left untouched — out of scope for this pass, not re-verified here. This paragraph records that earlier limited update; the current counts above are resynchronized on 2026-10-06.

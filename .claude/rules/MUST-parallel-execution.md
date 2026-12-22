@@ -111,7 +111,7 @@ Agent Teams 기준 확인 후 스폰 — 미확인은 위반. 3+ 에이전트/�
 
 ## Self-Check
 
-다중 파일 편집 전 확인합니다: (1) 독립적이면 병렬 에이전트(순차 Write/Edit 2+ 금지) (2) 전문 에이전트가 있으면 general-purpose를 쓰지 않음 (3) R018 확인 후 스폰, 3+ 배치는 게이트 결과 announce (4) 정체(2x+) 시 독립 후속 작업 즉시 스폰 (5) 산문 announce는 N(announce)==N(tool_use) 대조 후 발화
+다중 파일 편집 전 확인합니다: (1) 독립적이면 병렬 에이전트(순차 Write/Edit 2+ 금지) (2) 전문 에이전트가 있으면 general-purpose를 쓰지 않음 (3) R018 확인 후 스폰, 3+ 배치는 게이트 결과 announce (4) 대기·정체 시 남는 자리 즉시 채움 (5) 산문 announce는 N(announce)==N(tool_use) 대조 후 발화
 <!-- DETAIL: Self-Check items 1-3 (lines 94-97) original wording
 Before writing/editing multiple files:
 1. Are files independent? → YES: spawn parallel agents
@@ -224,7 +224,7 @@ Agent Teams partial spawn → R018 (MUST-agent-teams.md) "Spawn Completeness Che
 
 ## Execution Rules
 
-최대 5 동시(기본 4, hard cap 5); 오케스트레이터는 싱글턴; 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST).
+최대 5 동시(기본 4, hard cap 5); 오케스트레이터는 싱글턴; 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며, herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다. 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다.
 <!-- DETAIL: Execution Rules table (lines 188-193) original wording
 | Rule | Detail |
 |------|--------|
@@ -256,7 +256,7 @@ Fable 5는 long-lived subagent 재사용에 강함 — `guides/claude-code/16-fa
 
 ## Adaptive Parallel Splitting
 
-정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다.
+정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다. 정체가 아니어도 대기 중 남는 자리는 바로 채우고, 보고 수신·상태 질문·10분 대기 때마다 노는 레인을 셉니다. Hot-File Single Owner ≠ Single Lane: 단일 소유는 그 파일만 직렬화합니다 — 나머지는 병렬로 띄우고, 의존하면 소유자가 인터페이스 명세를 먼저 씁니다.
 <!-- DETAIL: Adaptive Parallel Splitting (lines 215-217) original wording
 Runtime detection and splitting of stalled parallel agents. Complements pre-execution parallelization.
 
