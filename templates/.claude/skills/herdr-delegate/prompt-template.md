@@ -8,6 +8,11 @@ dispatching conversation: every section must stand on its own.
 Write measured facts (branch, HEAD, paths, status) with the command that
 produced them and the time. Never paste secret values: name the variable and
 the file that holds it. One goal per brief.
+Name the real purpose accurately. Call a correctness or isolation test exactly
+that: such a brief, phrased as attack or bypass research, was cut off by the
+provider's content filter (#2110). Never reword a brief to hide security work:
+if the task is security testing, say so. If the provider refuses it, the main
+session reports that to the user.
 hc-launch.sh and hc-dispatch.sh refuse a brief without the two headings
 "Resource isolation" and "Report back" (level-2 headings below).
 Store filled briefs under sessions/<task>/briefs/<agent>-<topic>.md.
@@ -17,7 +22,7 @@ Never reuse a brief or result file name within a session: bump the suffix
 
 ## Goal
 
-You are {{role, e.g. "an independent reviewer" / "a real-environment verifier"}}.
+You are {{role, e.g. "an independent reviewer" / "a real-environment verifier" / "the implementer of the files listed as Owned"}}.
 Goal: {{one sentence}}.
 Done looks like: {{the observable end state, e.g. "the result file exists and every row has PASS/FAIL with evidence"}}.
 
@@ -34,7 +39,7 @@ Read first, in this order:
 
 | Kind | Resources |
 |------|-----------|
-| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own}}; the result file and its parent directory (create the directory if it is missing) |
+| Owned (you may create or modify) | {{worktree / folder / cluster / namespace you own; for an implementer, the exact files, which no other implementer owns}}; the result file and its parent directory (create the directory if it is missing) |
 | Read-only | {{paths, clusters, services you may inspect but not change}} |
 | Forbidden | {{everything else: other worktrees, other kube contexts, git state changes (commit, branch, stash, reset, push), publishing, external services}} |
 
@@ -55,11 +60,14 @@ The first `Result file:` line is the primary result file: it holds the summary a
 
 ## Trust contract (security reviews)
 
-<!-- Optional. Fill this section only for a review of security-boundary code, then delete this comment; otherwise delete the whole section. -->
+<!-- Required for security-boundary and adversarial reviews: fill every line, then delete this comment. For any other brief delete the whole section. -->
 
 - In scope (attacker capabilities the code must withstand): {{e.g. "the child can write files in its work folder"}}
 - Out of scope (capabilities not defended against): {{e.g. "a process that already has a shell as this user"}}
 - Cost of a miss: {{what breaks if a finding in scope is missed}}
+- Release criterion: {{what must hold to ship, e.g. "no in-scope write reaches another task's result on the standard deployment path"}}
+
+Do not widen the threat model beyond this contract. Put out-of-scope findings in a separate list. Findings outside the release criterion are recorded, not blocking.
 
 ## Constraints
 
@@ -72,6 +80,7 @@ The first `Result file:` line is the primary result file: it holds the summary a
 ## Deliverables
 
 - Result file (above), structure: {{e.g. "table: item / expected / observed / PASS-FAIL / evidence"}}.
+- Review verdict (reviews only; delete this line otherwise): `merge-ok` when there are zero Critical, High and Medium findings, else `fix-first`. Record Low findings as accepted. If this brief has a trust contract, count only the findings that block under it. Strict mode (Low also blocks): {{off (default) / on}}.
 - At the top of the result file: a 5-10 line summary in Korean (합쇼체): verdict, key counts, and what you could not verify and why. Long answers belong in the result file, never in the report message.
 - Last write: end the primary result file with one status line as its last non-empty line, and write nothing to any result file after it:
   - `HERDR_STATUS=done` only when finished, after every result file is complete;

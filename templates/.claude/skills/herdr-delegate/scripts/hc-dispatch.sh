@@ -33,7 +33,9 @@
 # result file(s) and stops; nothing is typed back into this session.
 # HC_TERMINAL_ID is still required (this session's own terminal is refused).
 # The brief is the source of the result paths: its absolute `Result file:`
-# lines (at least one; a malformed declaration refuses the brief); given
+# lines (at least one; a malformed declaration refuses the brief, but prose
+# after `Result file:` that is clearly a plain sentence, next to a valid line, is
+# only warned about and ignored: hc-lib.sh hd_brief_result_files, #2110); given
 # <result-file> arguments are only a cross-check and must be exactly that
 # list, in order. A
 # path that already exists (a dangling link too), is named twice, has a
@@ -41,6 +43,9 @@
 # before any hc call, directory or send. The watcher gets every path.
 # Both modes print the result paths and the collection rule (check them with
 # `hc-watch.sh --results-only` on every return and after a dialog closes).
+# A brief whose `## Trust contract (security reviews)` section is empty or
+# still holds `{{` gets one warning (hc-lib.sh hd_trust_contract_warn; never
+# blocks).
 # Antigravity (app antigravity/agy): with the opt-in
 # OMCUSTOM_HERDR_AGY_AUTOALLOW=1, `agy-allow.sh --check` (read-only) reports
 # missing grants; it never writes while agy runs.
@@ -107,12 +112,13 @@ if ! hd_check_brief "${POS[1]}"; then
   echo "hc-dispatch: $HD_BRIEF_WHY; nothing sent" >&2
   exit "$HD_EXIT_REFUSED"
 fi
-if grep -q '{{' "$BRIEF_ABS"; then
-  echo "hc-dispatch: WARNING brief still contains '{{' (an unfilled template placeholder?)" >&2
-fi
 
 hd_resolve_hc || { echo "hc-dispatch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
 hd_require_python || { echo "hc-dispatch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_trust_contract_warn hc-dispatch "$BRIEF_ABS"
+if [ "$(grep -c '{{' "$BRIEF_ABS")" -gt "$HD_CONTRACT_OPEN" ]; then
+  echo "hc-dispatch: WARNING brief still contains '{{' (an unfilled template placeholder?)" >&2
+fi
 
 # --no-report: the brief is the source of the result paths, read strictly
 # (a malformed `Result file:` declaration refuses the brief); report mode
@@ -303,10 +309,7 @@ hd_collect_first hc-dispatch - - ${COLLECT[@]+"${COLLECT[@]}"}
 echo "hc-dispatch: status of $TERMINAL when the task line went in: ${SENT_STATUS:-$PRE_STATUS}; the watcher is the wait (one at a time): it exits when the agent stops, blocks, errors or exits."
 hd_collect_rules hc-dispatch - ${COLLECT[@]+"${COLLECT[@]}"}
 if [ "$WATCH" -eq 0 ]; then
-  WCMD="$(printf '%q' "$HERE/hc-watch.sh") $(printf '%q' "$TERMINAL") --since-turn $SINCE --max-minutes $MAX_MINUTES --cwd $(printf '%q' "$DISPATCH_CWD")"
-  for w in ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"}; do
-    WCMD="$WCMD $(printf '%q' "$w")"
-  done
+  WCMD="$(hd_quote_cmd "$HERE/hc-watch.sh" "$TERMINAL" --since-turn "$SINCE" --max-minutes "$MAX_MINUTES" --cwd "$DISPATCH_CWD" ${WATCH_AGY_ARGS[@]+"${WATCH_AGY_ARGS[@]}"} ${RESULTS[@]+"${RESULTS[@]}"})"
   echo "hc-dispatch: --no-watch; start the fallback yourself with ONE background Bash call (every word is quoted): $WCMD"
   exit "$HD_EXIT_OK"
 fi

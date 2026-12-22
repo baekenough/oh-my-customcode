@@ -182,6 +182,7 @@ function run(lab: Lab, script: string, args: string[], extra: Record<string, str
     OMCUSTOM_STATE_DIR: lab.state,
     HERDR_DELEGATE_LAUNCH_GRACE_SECONDS: '0',
     HERDR_DELEGATE_IDLE_SECONDS: '0',
+    HERDR_DELEGATE_REPORT_SECONDS: '0', // #2110: no 15 s wait for a missing status
     ...extra,
   };
   const codexHome = env.CODEX_HOME ?? '';

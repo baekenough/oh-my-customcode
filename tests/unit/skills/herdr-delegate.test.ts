@@ -1641,6 +1641,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
 
     test('R4 L-d: a case-insensitive-only or duplicate template name is refused', () => {
       const lab = newLab();
+      term(lab, 't9', [{ status: 'working' }]); // #2110: "not found" is now exit 4
       writeFileSync(
         join(lab.dir, 'run.json'),
         JSON.stringify({ address: 't9', first_message: { sent: true } })
@@ -1826,6 +1827,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
 
     test('R5: the refusal names the offending word; templates use the same allowlist', () => {
       const lab = newLab();
+      term(lab, 't9', [{ status: 'working' }]); // #2110: "not found" is now exit 4
       writeFileSync(
         join(lab.dir, 'run.json'),
         JSON.stringify({ address: 't9', first_message: { sent: true } })

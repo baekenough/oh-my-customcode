@@ -47,9 +47,15 @@
 # The child exits or errors before the send: exit 4 / 5, nothing sent. hc
 # send exit 10 (status changed): exit 6, nothing sent. Any other hc send
 # failure: exit 9 (it may have arrived). gemini keeps the argv prompt.
+# Still blocked at the bound (#2110): the status fields are the same for a
+# sign-in dialog and an empty input box, so the script sends nothing by itself;
+# the message says what to do for each screen and prints the exact hc send
+# command (no --force) for a person's or the caller's one manual send.
 #
 # Result paths with --no-report (#2095, #2077): read strictly from the brief
-# (a malformed `Result file:` declaration refuses it) and checked by the same
+# (a malformed `Result file:` declaration refuses it; prose after `Result
+# file:` that is clearly a plain sentence, next to a valid line, is ignored with
+# a warning: hc-lib.sh hd_brief_result_files, #2110) and checked by the same
 # hc-lib.sh hd_noreport_results_check as hc-dispatch.sh, before any hc call
 # or directory: exit 2, nothing launched, for a duplicate, a `.`/`..`
 # component, a symlinked directory component (name the physical path, pwd
@@ -93,14 +99,30 @@
 #
 # Liveness (#2096 item 1): no delivery proof (first_message.sent=true, argv,
 # screen, hc send) is accepted until one `hc get --json <address>` - after
-# the launch grace for a screen match or an hc send (the post-grace hc get is
-# reused), at once for first_message.sent=true or argv - shows the terminal
-# live, its status not error and
+# the launch grace for an hc send, after the screen search for a screen match
+# (hc read can block for long: measured 25 s on a starting child, so an
+# earlier hc get is stale), at once for first_message.sent=true or argv -
+# shows the terminal live, its status not error and
 # an agent still in the foreground (status idle, working, blocked or done; not
 # a shell). The terminal finished, gone, or back at a shell: exit 4; status
 # error: exit 5 - a message names the exit (the screen may show the brief path
-# only inside the agent's error message). For a screen match, an unreadable
-# hc get means not confirmed (exit 9).
+# only inside the agent's error message). "Not found" from the first check is
+# asked once more after a second, then it is an exit (4) whatever the proof
+# was. An hc get that fails or cannot be read is no such evidence: hc's own
+# proofs (sent=true, argv) stand with a warning (exit 0); for a screen match it
+# means not confirmed (exit 9).
+# Not reported yet is not exited (#2110): a live terminal without an agent
+# status (measured on hc 0.1.23: null for up to 2.5 s after the launch) is
+# asked again once a second until it reports, for at most
+# HERDR_DELEGATE_REPORT_SECONDS (default 15; separate from the launch grace).
+# Still unreported at the bound: exit 9 - the delivery proof is named, the
+# child may be working: read the screen, do not resend, do not kill it yet.
+# Exit 4 needs positive evidence: finished, gone, a shell in the foreground
+# after the agent was seen, or a shell still there at the bound.
+#
+# Trust contract (advisory, #2102): a brief whose `## Trust contract
+# (security reviews)` section is empty or still holds `{{` gets one warning
+# (hc-lib.sh hd_trust_contract_warn; never blocks).
 #
 # Before the launch (advisory, never blocks, never writes a config):
 #   - codex (direct argv or template command): hc-lib.sh hd_codex_check
@@ -132,8 +154,8 @@
 #               Result file line, --no-report with an existing result file
 #               and no --allow-existing-result, HC_TERMINAL_ID unset,
 #               hc/python3 missing);
-#             4 launched, but the child exited (finished, gone, or back at a
-#               shell) within the launch grace or before the agy send;
+#             4 launched, but the child exited (finished, gone, or a shell in
+#               the foreground) right after the launch or before the agy send;
 #             5 launched, but the child reports status error;
 #             6 launched but the task was NOT sent (first_message.sent=false,
 #               and the launched argv does not hold the task line or cannot
@@ -144,12 +166,14 @@
 #               fallback did not find it or ran out of its 2 s limit; or no
 #               address; or first_message.sent=false while the direct agent
 #               argv holds the exact task line; or agy did not become idle
-#               within HERDR_DELEGATE_IDLE_SECONDS, or its hc send failed):
+#               within HERDR_DELEGATE_IDLE_SECONDS, or its hc send failed; or
+#               the child is live but reported no status within
+#               HERDR_DELEGATE_REPORT_SECONDS - do not kill it yet):
 #               read the screen before sending anything; never resend blindly.
 # Env: HC (hc binary; tests point it at a stub), HC_TERMINAL_ID (report
 #      target, required), OMCUSTOM_STATE_DIR, OMCUSTOM_HERDR_ORCHESTRATION,
 #      CODEX_HOME, HERDR_DELEGATE_LAUNCH_GRACE_SECONDS,
-#      HERDR_DELEGATE_IDLE_SECONDS.
+#      HERDR_DELEGATE_IDLE_SECONDS, HERDR_DELEGATE_REPORT_SECONDS.
 #
 # After accepting the work (#2092): hc kill <address>; hc rm <address>, and
 # before a commit or the session end check that hc ls --all shows no
@@ -225,6 +249,7 @@ fi
 
 hd_resolve_hc || { echo "hc-launch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
 hd_require_python || { echo "hc-launch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_trust_contract_warn hc-launch "$BRIEF_ABS"
 
 if [ "$NO_REPORT" -eq 1 ]; then
   # Strict: a malformed `Result file:` declaration refuses the brief (#2077).
@@ -448,13 +473,15 @@ argv_applies() { [ "$KIND" = agent ] && [ "$SEND_MODE" -eq 0 ]; }
 # (hd_probe), or the given hc get result (reused, no second call). Returns 0
 # when the terminal is live, not in error, with an agent in the foreground;
 # 4 when it finished, is gone, or the agent left the foreground (a shell);
-# 5 status error; 2 hc get unreadable; 3 live but not reported yet (no agent
-# status and/or no foreground, or a shell foreground before the agent was
-# ever seen: right after hc run, agy 1.5.32 measured "status -, foreground -"
-# while live). A shell foreground after the agent had been seen is 4. Sets
-# ALIVE_WHY, ALIVE_ST (the status), ALIVE_NOTFOUND (1 when hc get said not
-# found) and ALIVE_SEEN_AGENT (1 once a check returned 0).
+# 5 status error; 2 hc get unreadable; 3 live but not reported (no agent
+# status or no foreground - after the agent was seen too - or a shell
+# foreground before the agent was ever seen: right after hc run, agy 1.5.32
+# measured "status -, foreground -" while live). A shell foreground after the
+# agent had been seen is 4. Sets ALIVE_WHY, ALIVE_ST (the status),
+# ALIVE_NOTFOUND (1 when hc get said not found), ALIVE_SEEN_AGENT (1 once a
+# check returned 0) and, with 3, ALIVE_SHELL (1 for a shell foreground).
 ALIVE_SEEN_AGENT=0
+ALIVE_SHELL=0
 alive_check() {
   local out rc st turn live ec app
   ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0
@@ -480,25 +507,29 @@ alive_check() {
   case "$app" in
     sh|bash|zsh|fish|dash|ksh|tcsh|csh|login) shell=1 ;;
   esac
-  if [ "$ALIVE_SEEN_AGENT" -eq 0 ] && { [ "$st" = "-" ] || [ "$app" = "-" ] || [ "$shell" -eq 1 ]; }; then
-    ALIVE_WHY="terminal $1 is live but has not reported its agent yet (status $st, foreground $app)"
-    # What a strict caller reports when this does not change in time.
-    ALIVE_STRICT_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"
-    return 3
+  # What a caller reports for a shell in the foreground: the agent is gone.
+  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"
+  if [ "$shell" -eq 1 ] && [ "$ALIVE_SEEN_AGENT" -eq 1 ]; then
+    ALIVE_WHY="$ALIVE_STRICT_WHY"
+    return 4
   fi
   case "$st" in
-    idle|working|blocked|done) ;;
-    *) ALIVE_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"; return 4 ;;
+    idle|working|blocked|done)
+      if [ "$shell" -eq 0 ] && { [ "$app" != "-" ] || [ "$ALIVE_SEEN_AGENT" -eq 1 ]; }; then
+        ALIVE_SEEN_AGENT=1
+        return 0
+      fi ;;
   esac
-  if [ "$shell" -eq 1 ]; then
-    ALIVE_WHY="the agent is no longer the foreground program of $1 (foreground $app)"; return 4
-  fi
-  ALIVE_SEEN_AGENT=1
-  return 0
+  ALIVE_WHY="terminal $1 is live but has not reported its agent yet (status $st, foreground $app)"
+  ALIVE_SHELL="$shell"
+  return 3
 }
 
 GRACE="$(hd_seam "${HERDR_DELEGATE_LAUNCH_GRACE_SECONDS:-}" 3)"
 GRACE_DONE=0
+REPORT_MAX="$(hd_seam "${HERDR_DELEGATE_REPORT_SECONDS:-}" 15)"
+UNREPORTED_WHY=""
+MANUAL_SEND=""
 GONE_RC=""
 GONE_WHY=""
 SENT_WAS=""
@@ -507,7 +538,7 @@ ARGV_HAS="-"
 if [ "$SEND_MODE" -eq 1 ]; then
   read -r ADDR _ _ _ <<<"$(printf '%s' "$RUN_OUT" | first_message)"
   if ! hd_valid_terminal "${ADDR:-}"; then
-    SENT="nosend"; WHY="hc run gave no address, so the task line could not be sent (nothing sent)"
+    SENT="nosend"; WHY="hc run gave no address, so the task line could not be sent"
   else
     IDLE_MAX="$(hd_seam "${HERDR_DELEGATE_IDLE_SECONDS:-}" 30)"
     IDLE_START=$SECONDS
@@ -548,7 +579,8 @@ if isinstance(st, dict):
     out = "kind %s, msg %s" % (st.get("kind") or "-", st.get("msg") or st.get("message") or "-")
     print("".join(c if c.isprintable() else "?" for c in out)[:160])
 ' 2>/dev/null)"
-        SENT="noidle"; WHY="$FIRST did not become idle within $IDLE_MAX s (last status ${ALIVE_ST:--}${IDLE_KIND:+, $IDLE_KIND}${ALIVE_WHY:+; $ALIVE_WHY}); the task line was NOT sent" ;;
+        SENT="noidle"; WHY="$FIRST did not become idle within $IDLE_MAX s (last status ${ALIVE_ST:--}${IDLE_KIND:+, $IDLE_KIND}${ALIVE_WHY:+; $ALIVE_WHY})"
+        [ "${ALIVE_ST:--}" = blocked ] && MANUAL_SEND="$(hd_quote_cmd "$HC_BIN" send "$ADDR" "$TASK")" ;;
     esac
   fi
 else
@@ -631,8 +663,10 @@ fi
 case "$SENT" in
   1|argv|screen|send)
     if hd_valid_terminal "${ADDR:-}"; then
-      if [ "$GRACE_DONE" -eq 1 ]; then
+      if [ "$SENT" != screen ] && [ "$GRACE_DONE" -eq 1 ]; then
         # The post-grace hc get above is fresh: reuse it (no second call).
+        # Not after a screen search: hc read may have blocked for long, so
+        # the state it was taken in is stale.
         alive_check "$ADDR" "$GRACE_GET_RC" "$GRACE_GET"
       else
         # After an hc send, wait the grace first (an agent that rejects the
@@ -642,24 +676,36 @@ case "$SENT" in
         alive_check "$ADDR"
       fi
       ARC=$?
-      # Live but not reported yet: the same tolerance as the startup wait,
-      # only within the launch grace (one fresh hc get a second); still not
-      # reported at its end is treated strictly, as exited (4).
+      # Not found is positive evidence of an exit for every delivery proof, but
+      # one answer right after the launch is confirmed by a second hc get.
+      if [ "$ARC" -eq 4 ] && [ "$ALIVE_NOTFOUND" -eq 1 ]; then
+        sleep 1
+        alive_check "$ADDR"
+        ARC=$?
+      fi
+      # Live but not reported yet: one fresh hc get a second until it reports
+      # or REPORT_MAX passes (an hc get that fails meanwhile is asked again).
+      # At the bound only a shell in the foreground counts as exited (4);
+      # otherwise the child is unreported (exit 9), not gone.
       NR_START=$SECONDS
-      while [ "$ARC" -eq 3 ] && [ $((SECONDS - NR_START)) -lt "$GRACE" ]; do
+      while [ "$ARC" -eq 3 ] || { [ "$ARC" -eq 2 ] && [ -n "$UNREPORTED_WHY" ]; }; do
+        [ "$ARC" -eq 3 ] && UNREPORTED_WHY="$ALIVE_WHY"
+        [ $((SECONDS - NR_START)) -lt "$REPORT_MAX" ] || break
         sleep 1
         alive_check "$ADDR"
         ARC=$?
       done
-      if [ "$ARC" -eq 3 ]; then ARC=4; ALIVE_WHY="$ALIVE_STRICT_WHY"; fi
-      # hc's own proofs (first_message.sent=true, the task line in the
-      # foreground argv) stand when hc get cannot answer at all; a screen
-      # match or an hc send never does.
-      if [ "$ARC" -eq 4 ] && [ "$ALIVE_NOTFOUND" -eq 1 ]; then
-        case "$SENT" in 1|argv) ARC=2 ;; esac
+      if [ "$ARC" -eq 3 ] && [ "$ALIVE_SHELL" -eq 1 ]; then
+        ARC=4; ALIVE_WHY="$ALIVE_STRICT_WHY"
+      elif [ "$ARC" -eq 2 ] && [ -n "$UNREPORTED_WHY" ]; then
+        ARC=3
       fi
+      # Left with 2 here: hc get failed or was unreadable every time. That is
+      # no evidence of an exit, so every proof but a screen match stands, with
+      # a warning. "Not found" is not such a case: it stays 4.
       case "$ARC" in
         0) ;;
+        3) SENT_WAS="$SENT"; SENT="unreported" ;;
         4|5) SENT_WAS="$SENT"; SENT="gone"; GONE_RC="$ARC"; GONE_WHY="$ALIVE_WHY" ;;
         *)
           if [ "$SENT" = screen ]; then
@@ -706,9 +752,18 @@ EOF
     if [ "$SENT_WAS" = "nothing sent" ]; then
       echo "hc-launch: the child exited before the task line was sent: $GONE_WHY. Nothing was sent. Read its screen for the exit message (hc read $ADDR); then hc rm $ADDR." >&2
     else
-      echo "hc-launch: launch failed: $GONE_WHY within the launch grace. The delivery proof (first_message.sent=$SENT_WAS) does not count while the agent is not running; a screen match may be the brief path inside an error message. Read the screen for the exit message (hc read $ADDR); do not resend into this terminal; hc kill $ADDR; hc rm $ADDR." >&2
+      echo "hc-launch: launch failed: $GONE_WHY right after the launch. The delivery proof (first_message.sent=$SENT_WAS) does not count while the agent is not running; a screen match may be the brief path inside an error message. Read the screen for the exit message (hc read $ADDR); do not resend into this terminal; hc kill $ADDR; hc rm $ADDR." >&2
     fi
     RC="$GONE_RC" ;;
+  unreported)
+    case "$SENT_WAS" in
+      1) PROOF="first_message.sent=true" ;;
+      argv) PROOF="the task line in the launched argv" ;;
+      screen) PROOF="$NEEDLE_DESC on the screen" ;;
+      *) PROOF="hc send accepted the task line" ;;
+    esac
+    echo "hc-launch: not confirmed: $UNREPORTED_WHY; it has not reported a status within $REPORT_MAX s. This is not an exit. Delivery proof: $PROOF, so the child may already be working. Read the screen (hc read $ADDR) and ask hc get $ADDR again. Do not resend the task and do not kill it yet; if it works, collect its result files as after a normal launch." >&2
+    RC="$HD_EXIT_UNCONFIRMED" ;;
   0)
     if argv_applies && [ "${ARGV_HAS:--}" = 1 ]; then
       # Conflict: hc says not sent, but the task line is the launched argv's
@@ -719,6 +774,16 @@ EOF
       echo "hc-launch: the task was NOT sent (reason: ${WHY:--}). Do not resend blindly: hc get $ADDR; hc read $ADDR; resolve readiness (ask the user about any trust dialog), then send once." >&2
       RC="$HD_EXIT_NOT_STARTED"
     fi ;;
+  noidle|nosend)
+    # nosend has no address: the name is then the only handle.
+    if [ "$SENT" = noidle ]; then AT="$ADDR"; else AT="$NAME"; fi
+    echo "hc-launch: the task line was NOT sent: $WHY. Nothing was typed into the terminal. Read its screen (hc read $AT) before sending the task line once." >&2
+    if [ -n "$MANUAL_SEND" ]; then
+      echo "hc-launch: $FIRST is still blocked; the status cannot tell a dialog from an empty input box, so read the screen. A sign-in or any other dialog: a person answers it in that terminal, never by a typed line. An empty input box and no dialog: send the task line once by hand:" >&2
+      echo "hc-launch:   $MANUAL_SEND" >&2
+      echo "hc-launch: hc refuses it (exit 9, nothing typed) while it still reports blocked: then a person submits the line in that terminal; do not add --force." >&2
+    fi
+    RC="$HD_EXIT_UNCONFIRMED" ;;
   *)
     echo "hc-launch: sending is not confirmed (${WHY:-no address}). Read the terminal before sending anything (hc read ${ADDR:-$NAME}): the line may still be typed or waiting behind a dialog; never resend blindly." >&2
     RC="$HD_EXIT_UNCONFIRMED" ;;
