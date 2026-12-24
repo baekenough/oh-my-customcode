@@ -41,6 +41,8 @@ Mermaid and PlantUML diagrams are written by the `arch-documenter` agent.
 
 `herdr-delegate` (`scope: core`, `user-invocable: false`) delegates independent work to coding agents (Codex, Antigravity/agy, claude-code) running in herdr terminals through the `hc` CLI, and collects their reports. It is inactive outside herdr. The `herdr-idle-advisor.sh` hook (PreToolUse on Agent/Task) only advises, naming idle terminals in the same directory before a subagent spawn. Set `OMCUSTOM_HERDR_ORCHESTRATION=off` to disable both.
 
+When omcustom starts a Codex or Antigravity (agy) child in herdr, it answers that program's folder-trust dialog automatically, so nobody has to press a key for a folder the session itself chose; the program remembers the folder (Codex: its repository). Sign-in, update and command dialogs are never answered, and `/` and your home folder are never trusted automatically. If omcustom cannot be sure that the screen is exactly that dialog, it presses nothing and leaves it to a person (details: herdr-delegate `SKILL.md`, "Known limits of the automatic trust answer"). Set `OMCUSTOM_HERDR_TRUST=0` to turn this off.
+
 ## Skill Structure
 
 Each skill is a directory with one required file:

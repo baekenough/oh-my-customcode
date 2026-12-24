@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S]
 #             [--cwd DIR] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N]
 #             [<result-file>...]
@@ -64,9 +64,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: hc-watch.sh <terminal> [--since-turn N] [--max-minutes M] [--wait-timeout S] [--cwd DIR (required for agy auto-answer)] [--agy-tool NAME]... [--no-agy-auto] [--max-auto-answers N] [<result-file>...]" >&2
@@ -158,7 +160,7 @@ if [ "${1:-}" = --results-only ]; then
       *) echo "hc-watch: --results-only takes absolute paths only" >&2; usage ;;
     esac
   done
-  hd_require_python || { echo "hc-watch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+  hd_require_python || { echo "hc-watch: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
   echo "===== hc-watch results-only (metadata only; read and verify the files yourself, R020) ====="
   scan_results "$@"
   SCAN_RC=$?
@@ -199,6 +201,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TERMINAL" ] || usage
 hd_valid_terminal "$TERMINAL" || { echo "hc-watch: invalid terminal name" >&2; usage; }
+hd_cwd "$WATCH_CWD" || { echo "hc-watch: --cwd $HD_CWD_WHY" >&2; usage; }
 for v in "$MAX_MINUTES" "$WAIT_TIMEOUT" "$MAX_AUTO"; do
   hd_uint "$v" || { echo "hc-watch: numeric options must be non-negative integers" >&2; usage; }
 done
@@ -210,8 +213,8 @@ MAX_MINUTES=$((10#$MAX_MINUTES)); WAIT_TIMEOUT=$((10#$WAIT_TIMEOUT)); MAX_AUTO=$
 [ "$WAIT_TIMEOUT" -ge 1 ] || { echo "hc-watch: --wait-timeout must be >= 1" >&2; usage; }
 hd_agy_autoallow_on || AGY_AUTO=0
 
-hd_resolve_hc || { echo "hc-watch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
-hd_require_python || { echo "hc-watch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_resolve_hc || { echo "hc-watch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)$HD_HC_WHY" >&2; exit "$HD_EXIT_USAGE"; }
+hd_require_python || { echo "hc-watch: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 
 POLL="$(hd_seam "${HERDR_DELEGATE_POLL_SECONDS:-}" 5)"
 CONFIRM="$(hd_seam "${HERDR_DELEGATE_CONFIRM_SECONDS:-}" 3)"

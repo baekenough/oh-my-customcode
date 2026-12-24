@@ -188,8 +188,82 @@ const AFTER_BOM: readonly Case[] = [
   ['a BOM further down stays', `a\n${BOM}b`, `a\n${BOM}b`],
 ];
 
+// A fence that cannot sit in a list item closes by CommonMark (0-3 spaces, at least as many of the
+// same character); the indentation of its content does not matter. A comment after it is removed.
+const HIDE_AFTER = '\n<!-- HIDE -->\nz';
+const removedAfter = (label: string, block: string): Case => [
+  label,
+  `${block}${HIDE_AFTER}`,
+  `${block}\n\nz`,
+];
+const INDENTED_FENCES: readonly Case[] = [
+  removedAfter('content less indented than the fence', `  ${F}\nx\n  ${F}`),
+  removedAfter('content and closer at column 0, opener at 3', `   ${F}\nx\n${F}`),
+  removedAfter('content more indented than the fence', `  ${F}\n      x\n  ${F}`),
+  removedAfter('tilde fence, content less indented', '  ~~~\nx\n  ~~~'),
+  removedAfter('longer closer', `  ${F}\nx\n  ${F}\``),
+  removedAfter('fence at column 1 right under a list', `- a\n ${F}\nx\n ${F}`),
+  removedAfter('indented fence after a list that has ended', `- a\n\ntext\n\n  ${F}\nx\n  ${F}`),
+  ['comment inside the fence', `  ${F}\nx\n<!-- KEEP -->\n  ${F}`, null],
+  ['unclosed fence', `  ${F}\nx\n<!-- KEEP -->`, null],
+  ['unclosed tilde fence', '  ~~~\nx\n<!-- KEEP -->', null],
+  ['a shorter run does not close', `  ${F}\`\nx\n  ${F}\n<!-- KEEP -->`, null],
+  ['the other character does not close', `  ${F}\nx\n  ~~~\n<!-- KEEP -->`, null],
+  ['a closer indented 4 does not close', `  ${F}\nx\n    ${F}\n<!-- KEEP -->`, null],
+  [
+    'list item ended by a less indented line: the next run opens a fence',
+    `- item\n\n  ${F}\n  code\nx\n  ${F}\n<!-- KEEP -->`,
+    null,
+  ],
+  [
+    'the same after a blank line inside the item',
+    `1. item\n\n   text\n\n   ${F}\nx\n   ${F}\n<!-- KEEP -->`,
+    null,
+  ],
+  [
+    'a deeper run in a list-item fence is not taken as its closer',
+    `- item\n\n    ${F}html\n    example\n      ${F}\n  <!--\n  VISIBLE CODE\n  -->\n    ${F}`,
+    null,
+  ],
+  [
+    'the same in an ordered item',
+    `1. item\n\n    ${F}\n       ${F}\n   <!-- KEEP -->\n    ${F}`,
+    null,
+  ],
+  [
+    'a deeper run that may close: a later run at the fence column is not taken as a closer',
+    `- item\n\n  ${F}\n    ${F}\n  <!-- x -->\n  ${F}\n  <!-- KEEP -->`,
+    null,
+  ],
+  [
+    'an indented comment in an item, then less indented code',
+    `- item\n\n   <!--\n${F}\nVISIBLE CODE\n-->\n${F}`,
+    null,
+  ],
+  // A tab moves to the next tab stop, which is not computed: the fence stays open for good.
+  ...[2, 3].flatMap((spaces) =>
+    ['- item', '1. item'].map((item): Case => {
+      const open = `${' '.repeat(spaces)}\t`;
+      return [
+        `opener after ${spaces} spaces and a tab under "${item}"`,
+        `${item}\n\n${open}${F}html\n${open}example\n${' '.repeat(spaces + 4)}${F}\n  <!--\n  VISIBLE CODE\n  -->\n${open}${F}`,
+        null,
+      ];
+    })
+  ),
+  ['a tab-indented run does not close', `${F}\nx\n\t${F}\n${F}\n<!-- KEEP -->`, null],
+  [
+    'a tab-indented line under a possible list keeps the indented comment',
+    `- item\n\n  <!--\n\tx\n  -->`,
+    null,
+  ],
+  removedAfter('top-level fence without tabs', `${F}\n\tx\n${F}`),
+  ['a run in indented code, then a real fence', `    ${F}\nx\n${F}\n<!-- KEEP -->`, null],
+];
+
 describe('claude-md-reinject.sh — block comments only (#2078)', () => {
   for (const [group, cases] of [
+    ['indented fence', INDENTED_FENCES],
     ['removes', BLOCK_COMMENTS],
     ['keeps', KEPT_AS_WRITTEN],
     ['review input', OTHER_REVIEW_INPUTS],
@@ -238,30 +312,34 @@ async function stripAll(docs: readonly string[]): Promise<string[]> {
 
 interface Fence {
   run: string;
-  column: number;
-  list: boolean;
+  /** The content column of the list item holding the fence; 0 at top level. */
+  base: number;
 }
 
-/** The fence a line opens: top level or on a list item. */
-function openedFence(line: string): Fence | null {
-  const open = /^( {0,3}((?:[-*+]|\d+[.)]) +)?)(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+const ITEM = /^ *(?:[-*+]|\d+[.)]) +/;
+
+/** The fence a line opens, given the content column of the open list item (0: none). */
+function openedFence(line: string, item: number): Fence | null {
+  const open = /^( *)((?:[-*+]|\d+[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
   if (!open) return null;
-  const [, prefix = '', marker, run = ''] = open;
-  return { run, column: prefix.length, list: marker !== undefined };
+  const [, spaces = '', marker, run = ''] = open;
+  if (marker !== undefined) return { run, base: spaces.length + marker.length };
+  const base = spaces.length >= item ? item : 0;
+  return spaces.length - base <= 3 ? { run, base } : null;
 }
 
 /** The fence state after `line`, and whether the line belongs to a fenced block. */
-function fenceAfter(fence: Fence | null, line: string): [Fence | null, boolean] {
+function fenceAfter(fence: Fence | null, line: string, item: number): [Fence | null, boolean] {
   const indent = line.length - line.replace(/^ +/, '').length;
-  const itemEnded = fence?.list === true && line.trim() !== '' && indent < fence.column;
+  const itemEnded = fence !== null && line.trim() !== '' && indent < fence.base;
   const open = itemEnded ? null : fence;
   if (!open) {
-    const next = openedFence(line);
+    const next = openedFence(line, item);
     return [next, next !== null];
   }
   const close = /^ *(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
-  const limit = open.list ? open.column + 3 : 3;
-  return [close?.startsWith(open.run) && indent <= limit ? null : open, true];
+  const closes = indent >= open.base && indent <= open.base + 3;
+  return [close?.startsWith(open.run) && closes ? null : open, true];
 }
 
 /** Where the block comment opened on line `start` ends, or null when that line is text. */
@@ -287,10 +365,16 @@ function linesOutsideBlockComments(doc: string): string[] {
   const lines = doc.split('\n');
   const kept: string[] = [];
   let fence: Fence | null = null;
+  let item = 0;
+  let afterBlank = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
-    const [next, fenced] = fenceAfter(fence, line);
+    const [next, fenced] = fenceAfter(fence, line, item);
     fence = next;
+    const marker = ITEM.exec(line)?.[0];
+    if (!fenced && marker) item = marker.length;
+    else if (afterBlank && line.trim() !== '' && line.search(/[^ ]/) < item) item = 0;
+    afterBlank = line.trim() === '';
     const comment = fenced ? null : closerOf(lines, i);
     kept.push(comment ? comment.tail : line);
     if (comment) i = comment.line;
@@ -381,6 +465,8 @@ describe('claude-md-reinject.sh — generated documents (property)', () => {
     (n) => `${F}\nA --> B ${n}\n<!-- c ${n} -->\n${F}`,
     (n) => `> ${F}\n> <!-- quoted ${n}\n> ${F}`,
     (n) => `- ${F}\n  <!-- listed ${n}\n  ${F}`,
+    (n) => `- item ${n}\n\n    ${F}\n      ${F}\n  <!-- nested ${n}\n    ${F}`,
+    (n) => `1. item ${n}\n\n   ${F}\n      ${F}\n   <!-- ordered ${n} -->\n   ${F}`,
     (n) => `    <!-- indented ${n}\n    more ${n}`,
     (n) => `use \`<!--\` here ${n}`,
     (n) => `text <!-- mid ${n} -->`,

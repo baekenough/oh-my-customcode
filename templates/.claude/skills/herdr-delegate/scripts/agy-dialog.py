@@ -3,6 +3,9 @@ r"""Classify an Antigravity (agy) permission dialog read from `hc read --lines 0
 Part of the herdr-delegate OPT-IN agy auto-allow (OMCUSTOM_HERDR_AGY_AUTOALLOW=1).
 Usage: python3 -I agy-dialog.py [--persist] [--agy-pid PID] [--agy-argv0 NAME]
                                 [--agy-bin PATH] --cwd ROOT < screen
+       python3 -I agy-dialog.py --trust agy|codex --agy-pid PID --cwd ROOT
+                                [--trust-root DIR] [--script PATH] < screen
+                                (folder-trust dialogs)
        python3 -I agy-dialog.py --signature < screen   (prints `sig <sha256>`)
 
 Only TOOL dialogs are ever answered. Command dialogs ("Requesting permission
@@ -39,8 +42,24 @@ like a complete command; no screen check can tell them apart.
               nonexistent ROOT). Without --cwd every screen is refused (fail
               closed); only --signature runs without it
 
+  --trust agy|codex
+              classify that program's folder-trust dialog instead (#2118;
+              only hc-launch.sh passes it, for the child it has just started;
+              see "Folder-trust dialogs" below). Without it such a dialog is
+              refused like any other unknown screen, and with it every other
+              dialog is
+  --trust-root DIR
+              codex only: the folder codex trusts when it is not ROOT itself
+              (worktree.py root): the checkout root, or the main checkout of
+              a linked worktree
+  --script PATH
+              with --trust: the script that the terminal's process, an
+              interpreter, was started with (#!/bin/sh wrappers); it must pass
+              the same file checks as an executable
+
 Prints exactly one line:
   answer <option> tool <name>   the caller checks <name> against its allowlist
+  answer trust <path>           only with --trust: the folder that gets trusted
   reject <reason>               anything else; the caller must not press keys
 
 Two layouts are accepted, each checked on its own (fails closed on anything
@@ -113,11 +132,12 @@ spaces/tabs removed and trailing blank lines dropped, everything at column
 Lines above the rule (the recorded `● ManageTask(...) (ctrl+o to expand)` and
 `Tool`) may hold any text; they are covered only by the screen-wide rules.
 Identity (every answer, boxed and unboxed; checked after the screen
-matched, before anything is run; nothing but ps is run for it):
-  - the pinned executable (--agy-bin) is absolute; neither the path as
-    given nor its real path, nor any parent directory of either, is the
-    delegation cwd or its git root (compared by st_dev/st_ino, so letter
-    case and symlinked components cannot hide it);
+matched, before anything is run; only ps and hc-lib.sh are run for it):
+  - the pinned executable (--agy-bin) is absolute, and no step of its path,
+    links included, is a folder a child in the delegation cwd can write
+    (hc-lib.sh hd_child_folders: the cwd, its checkout root, its git
+    directory and common git directory) or any git directory; compared by
+    st_dev/st_ino, so letter case and symlinked components cannot hide it;
   - its real path is a regular file owned by root or the current user, not
     group/world-writable, in a directory that is not group/world-writable;
   - the terminal's foreground argv[0] basename is `agy` or `antigravity`;
@@ -141,6 +161,38 @@ process group is killed (SIGKILL) before it is reaped. Anything else
 refuses and says so. The version is that of the file at the pinned path
 now; an agy upgraded on disk while it runs reports the new version (not
 checked).
+
+Folder-trust dialogs (--trust, issue #2118). Recorded 2026-12-24, hc 0.1.23:
+agy 1.6.2 and 1.6.4, codex 0.180.0 (its text is the same in the source of
+0.178.0 to 0.180.0, codex-rs/tui/src/onboarding/trust_directory.rs). The WHOLE
+screen must be the dialog, block by block in the recorded order (a block: the
+rows between two blank rows):
+  - a fixed sentence equals the recorded one after its rows are joined with
+    one space (a narrow terminal wraps them) and runs of blanks count as one;
+  - the folder is what stands in the path's own place, and nowhere else: one
+    row equal to it, or several rows that give it when each row break is read
+    as nothing or as one space. Not a blank more or less is accepted;
+  - the row of the option that trusts itself starts with the cursor; every
+    other row is a fixed sentence without one, or the folder;
+  - agy may add one status line right below: blanks, then at least two fields
+    joined by " · ", each starting with a letter or digit, and no "?".
+Where a wrapped row ends in a space cannot be seen; the caller compares the
+folder the program works in by device and inode as well (hd_same_cwd). codex
+names a second folder when it will trust that one instead of ROOT: it must be
+--trust-root, and neither may be /, $HOME or an ancestor of $HOME.
+The process that gets the key (--agy-pid) must itself run an executable that
+no child in ROOT can write (hc-lib.sh hd_walk), owned, like its directory, by
+root or this user and not writable by everyone (group-writable Homebrew
+folders are normal), and must not be stopped or traced; a script it interprets
+(--script) must pass the same file checks. hc-launch.sh requires that it was
+started under the program's name, and compares pid and argv[0]. The file is
+named agy or antigravity, or codex; or it is a wrapper that waits (a shell, a
+version manager), and then exactly one member of its process group must in
+addition run such a file under the same rules. The program is identified by
+the executable the kernel runs, not by a PATH lookup: hc may have found it on
+another PATH.
+There is no version gate: these programs update themselves, and no text
+outside the recorded screens is accepted anyway.
 """
 import ctypes
 import hashlib
@@ -210,8 +262,49 @@ AGY_ARGV0 = ("agy", "antigravity")
 # ps STAT / /proc state letters of a stopped or traced process (macOS: T
 # stopped, X traced; Linux: T stopped, t tracing stop).
 STOPPED_STATES = "TtX"
+DELETED = " (deleted)"
 PS = "/bin/ps"
 PS_SECONDS = 5
+# Containment (#2119): hd_walk of hc-lib.sh, with the folders of --cwd protected.
+BASH = "/bin/bash"
+LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hc-lib.sh")
+CONTAINMENT = """. "$1" || exit 9
+hd_protect "$2"
+if hd_walk "$3"; then printf ok; else printf %s "$HD_WHY"; fi"""
+CONTAINMENT_SECONDS = 10
+# Folder-trust dialogs (#2118): the fixed sentences, with single blanks.
+AGY_TRUST_QUESTION = "Do you trust the contents of this project?"
+AGY_TRUST_EXPLAINS = "Antigravity CLI requires permission to read, edit, and execute files here."
+AGY_TRUST_YES = "> Yes, I trust this folder"
+# The dot between the key hints is missing on a very narrow screen.
+AGY_TRUST_HINTS = ("↑/↓ Navigate · enter Confirm", "↑/↓ Navigate enter Confirm")
+CODEX_TRUST_NOTE = (
+    "Note: You’re in a subdirectory of a Git project. Trusting will apply to the "
+    "repository root:"
+)
+CODEX_TRUST_QUESTION = (
+    "Trust this folder? Codex can read, edit, and run files here, subject to your "
+    "permission settings. Folder settings can run code automatically, even without a "
+    "model request. Continue only if you trust these files. Your trust decision will be "
+    "saved."
+)
+CODEX_TRUST_YES = "› 1. Trust and continue"
+CODEX_INDENT = "  "
+# The last option and the key hints: depend on how codex was started, on the
+# width, and on the platform (⌃c on macOS, ^c on Linux).
+CODEX_TRUST_ENDS = (
+    ("2. Back to Agent Command Center", "enter continue · esc back · ⌃c quit"),
+    ("2. Back to Agent Command Center", "enter continue · esc back · ^c quit"),
+    ("2. Back to Agent Command Center", "enter continue · esc back"),
+    ("2. Quit", "enter continue · esc quit"),
+)
+# File names of the real executables: also codex-<target> (release archives)
+# and .<name>-wrapped (Nix).
+TRUST_PROGRAMS = {
+    "agy": re.compile(r"(agy|antigravity)|\.(agy|antigravity)-wrapped"),
+    "codex": re.compile(r"codex(-(x86_64|aarch64)-[a-z0-9_-]+)?|\.codex-wrapped"),
+}
+PROCESS_LIST_MAX = 1 << 20
 IDENTITY_OFF = "; nothing is auto-answered unless the terminal runs the pinned agy"
 
 
@@ -371,6 +464,9 @@ def running_executable(pid):
     elif sys.platform.startswith("linux"):
         try:
             path = os.readlink(f"/proc/{pid}/exe")
+            # A program that updated itself while it runs: judge the new file.
+            if path.endswith(DELETED) and not os.path.lexists(path):
+                path = path[: -len(DELETED)]
         except OSError:
             return None
     else:
@@ -390,18 +486,6 @@ def pinned_executable(agy_bin):
         return None, None, f"the pinned agy executable {agy_bin!r} is not an absolute path"
     given = os.path.normpath(agy_bin)
     return given, os.path.realpath(given), None
-
-
-def git_root(cwd):
-    """The nearest directory at or above `cwd` holding `.git`, or None."""
-    d = cwd
-    while True:
-        if os.path.lexists(os.path.join(d, ".git")):
-            return d
-        up = os.path.dirname(d)
-        if up == d:
-            return None
-        d = up
 
 
 def file_id(path):
@@ -428,19 +512,32 @@ def chain_ids(path):
         d = up
 
 
-def containment_reason(given, real, cwd):
-    """None unless the pinned path, as given or as its real path, or any of
-    their parent directories is the delegation cwd or its git root.
+def containment_reason(given, cwd):
+    """None unless a step of the pinned path, links included, is a folder that
+    a child working in `cwd` can write, or a git directory.
 
-    Compared by (st_dev, st_ino), not by string, so a different letter case
-    on a case-insensitive file system or a symlinked component cannot hide
-    the containment."""
-    roots = [cwd] + [r for r in (git_root(cwd),) if r]
-    forbidden = {file_id(r) for r in roots} - {None}
-    for path in (given, real):
-        if forbidden.intersection(chain_ids(path)):
-            return f"the pinned agy executable {path} is inside the delegation cwd or its git root"
-    return None
+    hc-lib.sh owns both the definition (hd_child_folders) and the check
+    (hd_walk), so this runs them instead of keeping a second copy. Anything
+    but its `ok` refuses."""
+    try:
+        done = subprocess.run(
+            [BASH, "-c", CONTAINMENT, "agy-dialog", LIB, cwd, given],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=cwd,
+            env={"PATH": "/usr/bin:/bin", "HOME": home_dir()},
+            timeout=CONTAINMENT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "the folders a child can write could not be determined"
+    said = done.stdout.decode("utf-8", "replace")
+    if done.returncode == 0 and said == "ok":
+        return None
+    if said.startswith("inside "):
+        return f"the pinned agy executable {given} is {said}"
+    return f"the pinned agy executable {given} is not accepted: {said or 'hc-lib.sh failed'}"
 
 
 def trusted_executable_reason(path):
@@ -512,12 +609,12 @@ def running_matches_reason(agy_pid, agy_argv0, pinned):
 
 def identity_reason(agy_pid, agy_argv0, agy_bin, cwd):
     """(pinned real path, None) if the terminal runs the pinned, trusted agy,
-    else (None, reason). Nothing is run except ps (macOS process state)."""
+    else (None, reason). Nothing is run except ps (macOS process state) and hc-lib.sh."""
     given, pinned, why = pinned_executable(agy_bin)
     why = (
         why
-        or containment_reason(given, pinned, cwd)
         or trusted_executable_reason(pinned)
+        or containment_reason(given, cwd)
         or running_matches_reason(agy_pid, agy_argv0, pinned)
     )
     if why:
@@ -654,6 +751,194 @@ def classify_unboxed(text, raw, lines, head):
     return name
 
 
+def blocks_of(rows):
+    """The runs of rows between blank rows, in order."""
+    blocks = [[]]
+    for row in rows:
+        if row.strip():
+            blocks[-1].append(row)
+        elif blocks[-1]:
+            blocks.append([])
+    return blocks if blocks[-1] else blocks[:-1]
+
+
+def says(rows, sentence):
+    """True if the rows, joined with one space, are the fixed sentence."""
+    return " ".join(" ".join(rows).split()) == sentence
+
+
+def after(rows, sentence):
+    """The rows below the ones that hold the fixed sentence, or None."""
+    return next((rows[n:] for n in range(1, len(rows) + 1) if says(rows[:n], sentence)), None)
+
+
+def shows_folder(rows, folder, indent=""):
+    """True if the rows are exactly `folder`: each starts with `indent`, and a
+    row break stands for nothing or for one space of it. Compared decomposed
+    (macOS keeps names so, a terminal may compose them): unlike NFC, that gives
+    the same text before and after the rows are joined."""
+    folder = unicodedata.normalize("NFD", folder)
+    ends = {0}
+    for n, row in enumerate(rows):
+        if not row.startswith(indent):
+            return False
+        part = unicodedata.normalize("NFD", row[len(indent):])
+        starts = ends | {end + 1 for end in ends if n and folder.startswith(" ", end)}
+        ends = {start + len(part) for start in starts if folder.startswith(part, start)}
+    return bool(rows) and len(folder) in ends
+
+
+def options_say(rows, trusts, other):
+    """True for the two options, the cursor in the row of the first."""
+    first_word = " ".join(trusts.split(" ")[:2])  # the cursor and the word after it
+    return rows[0].startswith(first_word) and says(after(rows, trusts) or [], other)
+
+
+def is_status(row):
+    """True for the line agy shows below: the mode, the model and its effort."""
+    fields = row.lstrip(" ").split(" · ")
+    return len(fields) > 1 and "?" not in row and all(f[:1].isalnum() for f in fields)
+
+
+def agy_trust_reason(rows, cwd):
+    """None if the rows are agy's folder-trust dialog for `cwd`, else a reason."""
+    why = f"the screen is not exactly agy's folder-trust dialog for {cwd} with the cursor on Yes"
+    blocks = blocks_of(rows)
+    if len(blocks) != 6:
+        return why
+    title, path, question, explains, options, hints = blocks
+    below = next((b for b in (after(hints, hint) for hint in AGY_TRUST_HINTS) if b is not None), None)
+    if below is None or len(below) > 1 or not all(map(is_status, below)):
+        return "the screen does not end with the key hints of agy's folder-trust dialog and one status line"
+    # agy was not measured in a folder below $HOME: accept its ~ form as well.
+    spellings = [cwd]
+    home = home_dir()
+    if cwd.startswith(home + "/"):
+        spellings.append("~" + cwd[len(home):])
+    if (
+        says(title, "Accessing workspace:")
+        and any(shows_folder(path, folder) for folder in spellings)
+        and says(question, AGY_TRUST_QUESTION)
+        and says(explains, AGY_TRUST_EXPLAINS)
+        and options_say(options, AGY_TRUST_YES, "No, exit")
+    ):
+        return None
+    return why
+
+
+def codex_trust_reason(rows, cwd, root):
+    """None if the rows are codex's folder-trust dialog for `cwd`, trusting `root`, else a reason."""
+    where = cwd if root == cwd else f"{cwd}, trusting {root},"
+    why = f"the screen is not exactly codex's folder-trust dialog for {where} with the cursor on 'Trust and continue'"
+    blocks = blocks_of(rows)
+    noted = root != cwd
+    if len(blocks) != 4 + noted:
+        return why
+    folder, *note, question, options, hints = blocks
+    if (
+        shows_folder(after(folder, "Folder access") or [], cwd, CODEX_INDENT)
+        and all(shows_folder(after(b, CODEX_TRUST_NOTE) or [], root, CODEX_INDENT) for b in note)
+        and says(question, CODEX_TRUST_QUESTION)
+        and any(options_say(options, CODEX_TRUST_YES, other) and says(hints, hint) for other, hint in CODEX_TRUST_ENDS)
+    ):
+        return None
+    return why
+
+
+def process_group(pid):
+    """The process ids in the group led by `pid` (itself first)."""
+    try:
+        done = subprocess.run(
+            [PS, "-A", "-o", "pid=,pgid="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=PS_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return [pid]
+    pairs = re.findall(rb"^\s*([0-9]+)\s+([0-9]+)\s*$", done.stdout[:PROCESS_LIST_MAX], re.M)
+    return [pid] + [int(p) for p, group in pairs if int(group) == pid and int(p) != pid]
+
+
+def trust_file_reason(exe, cwd):
+    """None if nobody but root and this user can replace `exe`, and no child in `cwd`, else a reason."""
+    for path in (exe, os.path.dirname(exe)):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return f"{path} could not be inspected"
+        if st.st_uid not in (0, os.getuid()):
+            return f"{path} is owned by another user"
+        if st.st_mode & stat.S_IWOTH:
+            return f"{path} is writable by everyone"
+    why = containment_reason(exe, cwd)
+    if why:
+        return why.replace("the pinned agy executable", "the program", 1)
+    return None
+
+
+def trust_process_reason(pid, exe, cwd):
+    """None if `exe`, which `pid` runs, passes trust_file_reason and `pid` is not stopped, else a reason."""
+    why = trust_file_reason(exe, cwd)
+    if why:
+        return why
+    state = process_state(pid)
+    if state is None or any(letter in state for letter in STOPPED_STATES):
+        return f"the terminal's process {pid} is stopped or traced, or its state could not be read"
+    return None
+
+
+def trust_program_reason(program, agy_pid, script, cwd):
+    """None if the process that gets the key is, or wraps, a genuine `program`, else a reason."""
+    if agy_pid is None or not re.fullmatch(r"[1-9][0-9]{0,8}", agy_pid):
+        return "no terminal process id (hc get --json .foreground.pid)"
+    pid = int(agy_pid)
+    own = running_executable(pid)
+    if own is None:
+        return f"the executable of the terminal's process {pid} could not be resolved"
+    why = trust_process_reason(pid, own, cwd)
+    if script and not why:
+        why = trust_file_reason(script, cwd)
+    named = TRUST_PROGRAMS[program]
+    if why or named.fullmatch(os.path.basename(own)):
+        return why
+    # A wrapper that waits for the real program instead of becoming it.
+    members = [(p, running_executable(p)) for p in process_group(pid)[1:]]
+    found = [(p, exe) for p, exe in members if exe and named.fullmatch(os.path.basename(exe))]
+    if len(found) != 1:
+        return f"the terminal runs {own}, not {program}"
+    return trust_process_reason(*found[0], cwd)
+
+
+def trust_verdict(program, text, cwd, root, agy_pid, script):
+    """Prints the answer for a folder-trust dialog, or rejects (exits)."""
+    if CONTROL_RE.search(text):
+        out("reject", "the screen contains a C0/C1 control character")
+    if not (cwd + root).isprintable():
+        out("reject", "the folder name holds a character that is not printable")
+    refuse_broad(root, "folder that would be trusted")
+    rows = text.split("\n")
+    if not all(row.isprintable() for row in rows):
+        out("reject", "the screen contains a character that is not printable")
+    if program == "agy":
+        why = agy_trust_reason(rows, cwd)
+    else:
+        why = codex_trust_reason(rows, cwd, root)
+    why = why or trust_program_reason(program, agy_pid, script, cwd)
+    if why:
+        out("reject", why)
+    out("answer trust", cwd if program == "agy" else root)
+
+
+def refuse_broad(folder, what):
+    """Rejects (exits) when `folder` is /, $HOME or an ancestor of $HOME."""
+    ident = file_id(folder)
+    if ident is None or ident == file_id("/") or ident in chain_ids(home_dir()):
+        out("reject", f"the {what} {folder} is /, $HOME or an ancestor of $HOME; nothing is auto-approved")
+
+
 def home_dir():
     home = os.environ.get("HOME") or ""
     if not os.path.isabs(home):
@@ -665,13 +950,23 @@ def home_dir():
 
 
 def parse_args(args):
-    """(persist, (agy_pid, agy_argv0, agy_bin), cwd) from argv, or reject (also on a refused --cwd)."""
-    persist, cwd, agy_pid, agy_argv0, agy_bin = False, None, None, None, None
+    """((persist, trust, trust_root, script), (agy_pid, agy_argv0, agy_bin), cwd) from argv, or reject (also on a refused --cwd)."""
+    persist, trust, trust_root, script = False, None, None, None
+    cwd, agy_pid, agy_argv0, agy_bin = None, None, None, None
     i = 0
     while i < len(args):
         if args[i] == "--persist":
             persist = True
             i += 1
+        elif args[i] == "--trust" and i + 1 < len(args) and args[i + 1] in TRUST_PROGRAMS:
+            trust = args[i + 1]
+            i += 2
+        elif args[i] == "--trust-root" and i + 1 < len(args):
+            trust_root = args[i + 1]
+            i += 2
+        elif args[i] == "--script" and i + 1 < len(args) and os.path.isabs(args[i + 1]):
+            script = args[i + 1]
+            i += 2
         elif args[i] == "--cwd" and i + 1 < len(args):
             cwd = args[i + 1]
             i += 2
@@ -685,17 +980,16 @@ def parse_args(args):
             agy_bin = args[i + 1]
             i += 2
         else:
-            out("reject", "usage: agy-dialog.py [--persist] [--agy-pid PID] [--agy-argv0 NAME] [--agy-bin PATH] --cwd D | --signature")
+            out("reject", "usage: agy-dialog.py [--persist | --trust agy|codex [--trust-root DIR] [--script PATH]] [--agy-pid PID] [--agy-argv0 NAME] [--agy-bin PATH] --cwd D | --signature")
     if cwd is None:
         out("reject", "no --cwd (the delegation cwd) was given; nothing is auto-approved")
     if not (cwd and os.path.isabs(cwd) and os.path.isdir(cwd)):
         out("reject", "the delegation cwd is not an existing absolute directory; nothing is auto-approved")
+    if trust and (persist or cwd != os.path.realpath(cwd)):
+        out("reject", "--trust takes a physical --cwd and no --persist")
     cwd = os.path.realpath(cwd)
-    home = home_dir()
-    cwd_id = file_id(cwd)
-    if cwd_id is None or cwd_id == file_id("/") or cwd_id in chain_ids(home):
-        out("reject", f"the delegation cwd {cwd} is /, $HOME or an ancestor of $HOME; nothing is auto-approved")
-    return persist, (agy_pid, agy_argv0, agy_bin), cwd
+    refuse_broad(cwd, "delegation cwd")
+    return (persist, trust, trust_root or cwd, script), (agy_pid, agy_argv0, agy_bin), cwd
 
 
 def identified(agy, cwd):
@@ -713,10 +1007,12 @@ def main():
     if args == ["--signature"]:
         print("sig " + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest())
         return
-    persist, agy, cwd = parse_args(args)
+    (persist, trust, trust_root, script), agy, cwd = parse_args(args)
     text = text.replace("\r\n", "\n")
     if any(c in text for c in OTHER_LINE_BREAKS):
         out("reject", "the screen contains a line break other than \\n or \\r\\n (\\r, VT, FF, FS, GS, RS, U+0085, U+2028 or U+2029)")
+    if trust:
+        trust_verdict(trust, text, cwd, trust_root, agy[0], script)
     squeezed = squeeze(text)
     if any(m in squeezed for m in COMMAND_MARKERS):
         out("reject", "command dialogs are never auto-answered (hc read cannot show whether the command was cut); a person decides")

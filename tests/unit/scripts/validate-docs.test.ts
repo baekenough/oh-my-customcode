@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   buildPrompt,
+  collectDescriptionFiles,
   collectImplementationStats,
   countHookScripts,
+  DESCRIPTION_MAX_LENGTH,
   DEVELOPER_PATH_ALLOWLIST,
   extractHookCountClaims,
   extractNamesFromReadme,
@@ -31,6 +33,7 @@ import {
   INSTRUCTION_VISIBLE_LENGTH_TOTAL_WARN_LIMIT,
   type InstructionFileInput,
   listDeployedFiles,
+  measureDescriptionBudget,
   measureInstructionBudget,
   programmaticValidation,
   type SlashCommandValidation,
@@ -1629,6 +1632,42 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     }
   });
 
+  test('a description over the cap fails the run and names file, length and cap', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const skillDir = join(root, '.claude', 'skills', 'long-one');
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, 'SKILL.md'), `---\ndescription: ${'a'.repeat(151)}\n---\n`);
+
+    try {
+      const { exitCode, stdout } = run();
+
+      expect(exitCode).toBe(1);
+      expect(stdout).toContain('.claude/skills/long-one/SKILL.md: 151 chars > 150 cap');
+      expect(stdout).toContain('skills 151 chars across 1 files');
+      expect(stdout).toContain('VALIDATION_STATUS: FAIL');
+    } finally {
+      rmSync(join(root, '.claude'), { recursive: true, force: true });
+    }
+  });
+
+  test('an agent description over the cap fails the run', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const agents = join(root, '.claude', 'agents');
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, 'long-agent.md'), `---\ndescription: ${'a'.repeat(151)}\n---\n`);
+
+    try {
+      const { exitCode, stdout } = run();
+
+      expect(exitCode).toBe(1);
+      expect(stdout).toContain('.claude/agents/long-agent.md: 151 chars > 150 cap');
+      expect(stdout).toContain('agents 151 chars across 1 files');
+      expect(stdout).toContain('VALIDATION_STATUS: FAIL');
+    } finally {
+      rmSync(join(root, '.claude'), { recursive: true, force: true });
+    }
+  });
+
   test('a developer-specific path in a deployed tree fails the run', () => {
     writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
     const script = join(root, 'templates', '.claude', 'hooks', 'scripts', 'a.sh');
@@ -2033,5 +2072,129 @@ describe('validateDeployedDeveloperPaths', () => {
   test('the real deployed trees are scanned and hold no developer-specific path', () => {
     expect(listDeployedFiles(REPO_ROOT).length).toBeGreaterThan(500);
     expect(validateDeployedDeveloperPaths(REPO_ROOT)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Description cap (#2078)
+// ---------------------------------------------------------------------------
+
+describe('measureDescriptionBudget', () => {
+  const measure = (frontmatter: string) =>
+    measureDescriptionBudget([
+      { kind: 'skill', file: 's/SKILL.md', content: `---\n${frontmatter}\n---\nbody\n` },
+    ]);
+  const atCap = 'a'.repeat(DESCRIPTION_MAX_LENGTH);
+
+  test('the cap is 150 and a value exactly at it passes', () => {
+    expect(DESCRIPTION_MAX_LENGTH).toBe(150);
+
+    const result = measure(`description: ${atCap}`);
+
+    expect(result.errors).toEqual([]);
+    expect(result.totals.skill).toEqual({ count: 1, length: 150 });
+  });
+
+  test('one character over the cap fails and names file, length and cap', () => {
+    const result = measure(`description: ${atCap}a`);
+
+    expect(result.errors).toEqual(['Description too long: s/SKILL.md: 151 chars > 150 cap']);
+  });
+
+  test('a quoted value is measured without its quotes and escapes', () => {
+    expect(measure(`description: "${atCap}"`).errors).toEqual([]);
+    expect(measure(`description: '${'a'.repeat(149)}'''`).totals.skill.length).toBe(150);
+    expect(measure(`description: "${atCap}a"`).errors).toHaveLength(1);
+  });
+
+  test('folded and block values count by their parsed value', () => {
+    const half = 'a'.repeat(75);
+    // 75 + 1 (the fold becomes a space) + 75 = 151
+    const folded = measure(`description: >\n  ${half}\n  ${half}`);
+    const block = measure(`description: |-\n  ${half}\n  ${'a'.repeat(74)}`);
+
+    expect(folded.errors).toEqual(['Description too long: s/SKILL.md: 151 chars > 150 cap']);
+    expect(block.errors).toEqual([]);
+    expect(block.totals.skill.length).toBe(150);
+  });
+
+  test('length is counted in code points', () => {
+    expect(measure(`description: ${'\u{1F600}'.repeat(150)}`).errors).toEqual([]);
+  });
+
+  test('unreadable frontmatter and a non-string description are errors', () => {
+    expect(measure('description: a: b').errors[0]).toContain('invalid YAML frontmatter');
+    expect(measure('description: [a, b]').errors).toEqual([
+      'Description unreadable: s/SKILL.md: description is not a string',
+    ]);
+  });
+
+  test('BOM and blanks after a delimiter do not hide an over-long description', () => {
+    const long = `description: ${atCap}a`;
+    const variants = [
+      `--- \n${long}\n---\nbody\n`,
+      `---\t\n${long}\n--- \t\nbody\n`,
+      `\uFEFF---\n${long}\n---\nbody\n`,
+      `\uFEFF--- \r\n${long}\r\n---`,
+    ];
+
+    for (const content of variants) {
+      const result = measureDescriptionBudget([{ kind: 'agent', file: 'a.md', content }]);
+      expect(result.errors).toEqual(['Description too long: a.md: 151 chars > 150 cap']);
+    }
+  });
+
+  test('every file yields a measured description or an error', () => {
+    const unmeasurable = [
+      '',
+      'no frontmatter\n',
+      '\n---\ndescription: abc\n---\n',
+      ' ---\ndescription: abc\n---\n',
+      '----\ndescription: abc\n---\n',
+      '---\rdescription: abc\r---\r',
+      '---\ndescription: abc\n',
+      '---\n---\n',
+      '---\nname: b\n---\n',
+      '---\njust text\n---\n',
+      '---\ndescription:\n---\n',
+      '---\ndescription: "  "\n---\n',
+    ];
+
+    for (const content of unmeasurable) {
+      const result = measureDescriptionBudget([{ kind: 'skill', file: 'f', content }]);
+      expect(result.totals.skill.count).toBe(0);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toStartWith('Description unreadable: f: ');
+    }
+  });
+
+  test('totals are kept per kind', () => {
+    const result = measureDescriptionBudget([
+      { kind: 'agent', file: 'a.md', content: '---\ndescription: abc\n---\n' },
+      { kind: 'skill', file: 'b/SKILL.md', content: '---\ndescription: ab\n---\n' },
+    ]);
+
+    expect(result.totals).toEqual({
+      agent: { count: 1, length: 3 },
+      skill: { count: 1, length: 2 },
+    });
+    expect(result.errors).toEqual([]);
+  });
+
+  test('measures every agent and skill file of this repository (non-vacuity)', () => {
+    const agents = readdirSync(join(REPO_ROOT, '.claude', 'agents')).filter((name) =>
+      name.endsWith('.md')
+    );
+    const skills = readdirSync(join(REPO_ROOT, '.claude', 'skills')).filter((name) =>
+      existsSync(join(REPO_ROOT, '.claude', 'skills', name, 'SKILL.md'))
+    );
+
+    const result = measureDescriptionBudget(collectDescriptionFiles(REPO_ROOT));
+
+    expect(agents.length).toBeGreaterThan(0);
+    expect(skills.length).toBeGreaterThan(0);
+    expect(result.errors).toEqual([]);
+    expect(result.totals.agent.count).toBe(agents.length);
+    expect(result.totals.skill.count).toBe(skills.length);
   });
 });

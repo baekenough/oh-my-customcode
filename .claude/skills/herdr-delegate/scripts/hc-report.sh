@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-report.sh --token TOKEN <result-file> <summary>
 #
 # The ONLY report path for a delegated child (Codex, agy, claude-code): sends
@@ -40,9 +40,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: hc-report.sh --token TOKEN <result-file> <summary>" >&2
@@ -63,7 +65,7 @@ case "$TOKEN" in
   *[!0-9a-f]*) echo "hc-report: invalid token" >&2; usage ;;
 esac
 [ "${#TOKEN}" -eq 32 ] || { echo "hc-report: invalid token" >&2; usage; }
-hd_require_python || { echo "hc-report: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_require_python || { echo "hc-report: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 
 if ! WHY="$(python3 -I -c '
 import sys
@@ -113,7 +115,7 @@ print(lines[0])
 fi
 hd_valid_terminal "$TARGET" || { echo "hc-report: invalid report target; nothing sent" >&2; exit "$HD_EXIT_REFUSED"; }
 
-hd_resolve_hc || { echo "hc-report: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
+hd_resolve_hc || { echo "hc-report: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)$HD_HC_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 
 # ONE send, never retried, never forced. hc's stdout and stderr are captured
 # separately (argv list, no shell) so a refusal can be told apart (#2077):

@@ -72,7 +72,11 @@ export interface CopyOptions {
   preserveTimestamps?: boolean;
   /** Preserve symlinks instead of following them */
   preserveSymlinks?: boolean;
-  /** Paths to skip during copy (relative to dest root) */
+  /**
+   * Files or directories to skip, relative to the destination root of the whole copy (at every
+   * depth, never by name alone). A directory, with or without a trailing '/', skips everything
+   * below it; '' skips the whole copy.
+   */
   skipPaths?: string[];
 }
 
@@ -117,6 +121,7 @@ async function handleSymlink(
   srcPath: string,
   destPath: string,
   options: CopyOptions,
+  destRoot: string,
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
   const destExists = await fileExists(destPath);
@@ -127,7 +132,7 @@ async function handleSymlink(
   if (options.preserveSymlinks !== false) {
     await copyPreservedSymlink(srcPath, destPath, destExists, fs);
   } else {
-    await copyFollowedSymlink(srcPath, destPath, destExists, options, fs);
+    await copyFollowedSymlink(srcPath, destPath, destExists, options, destRoot, fs);
   }
 }
 
@@ -155,13 +160,14 @@ async function copyFollowedSymlink(
   destPath: string,
   destExists: boolean,
   options: CopyOptions,
+  destRoot: string,
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
   const realPath = await fs.realpath(srcPath);
   const stat = await fs.stat(realPath);
 
   if (stat.isDirectory()) {
-    await copyDirectory(realPath, destPath, options);
+    await copyTree(realPath, destPath, options, destRoot);
     return;
   }
 
@@ -202,24 +208,12 @@ export function shouldSkipPath(destPath: string, destRoot: string, skipPaths?: s
     return false;
   }
 
-  const relativePath = relative(destRoot, destPath);
+  const relativePath = relative(destRoot, destPath).split(sep).join('/');
 
-  for (const skipPath of skipPaths) {
-    // If skipPath ends with '/', it means skip entire directory
-    if (skipPath.endsWith('/')) {
-      const dirPath = skipPath.slice(0, -1);
-      if (relativePath === dirPath || relativePath.startsWith(dirPath + sep)) {
-        return true;
-      }
-    } else {
-      // Exact file match
-      if (relativePath === skipPath) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return skipPaths.some((skipPath) => {
+    const skipped = skipPath.split(sep).join('/').replace(/\/$/, '');
+    return skipped === '' || relativePath === skipped || relativePath.startsWith(`${skipped}/`);
+  });
 }
 
 /**
@@ -229,6 +223,16 @@ export async function copyDirectory(
   src: string,
   dest: string,
   options: CopyOptions = {}
+): Promise<void> {
+  await copyTree(src, dest, options, dest);
+}
+
+/** The recursion behind {@link copyDirectory}: `destRoot` stays the root of the whole copy. */
+async function copyTree(
+  src: string,
+  dest: string,
+  options: CopyOptions,
+  destRoot: string
 ): Promise<void> {
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
@@ -246,14 +250,14 @@ export async function copyDirectory(
     const destPath = path.join(dest, entry.name);
 
     // Check if this path should be skipped
-    if (shouldSkipPath(destPath, dest, options.skipPaths)) {
+    if (shouldSkipPath(destPath, destRoot, options.skipPaths)) {
       continue;
     }
 
     if (entry.isSymbolicLink()) {
-      await handleSymlink(srcPath, destPath, options, fs);
+      await handleSymlink(srcPath, destPath, options, destRoot, fs);
     } else if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath, options);
+      await copyTree(srcPath, destPath, options, destRoot);
     } else if (entry.isFile()) {
       await handleFile(srcPath, destPath, options, fs);
     }

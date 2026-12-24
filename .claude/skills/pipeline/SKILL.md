@@ -117,7 +117,7 @@ steps:
 
 ### Parallel Rules
 
-- Max 4 concurrent steps per parallel block (R009 hard cap)
+- Max 4 concurrent steps per parallel block (R009 default; its hard cap is 5)
 - Steps within a parallel block MUST be independent
 - `depends_on` enforces ordering between blocks
 - Each parallel step is spawned as a separate Agent tool call in the SAME message

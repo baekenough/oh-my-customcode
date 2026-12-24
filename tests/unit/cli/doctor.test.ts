@@ -592,6 +592,12 @@ describe('doctor command', () => {
       expect(consoleOutput[0]).toContain('(fixed)');
     });
 
+    it.each(['fail', 'warn'] as const)('shows a fixed %s as passed', (status) => {
+      printCheck({ name: 'Hooks', status, message: 'Hooks done', fixable: true, fixed: true });
+
+      expect(consoleOutput).toEqual(['  [PASS] Hooks: Hooks done (fixed)']);
+    });
+
     it('should print details when available and not fixed', () => {
       const check: CheckResult = {
         name: 'Symlinks',

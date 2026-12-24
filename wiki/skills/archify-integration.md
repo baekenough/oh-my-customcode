@@ -1,7 +1,7 @@
 ---
 title: Archify Integration
 type: skill
-updated: 2026-12-22
+updated: 2026-12-24
 sources:
   - .claude/skills/archify-integration/SKILL.md
 related:
@@ -51,3 +51,4 @@ archify's `finalize` and `deliver` commands check for a newer release by fetchin
 
 - `.claude/skills/archify-integration/SKILL.md` — skill definition
 - Content-drift resync 2026-12-22 (v2.0.43): pin v3.4.0; Node.js `>=18`, repository `draft` command with its secret and cache conditions, and the global-rules-file caveat.
+- Content-drift resync 2026-12-24 (v2.0.44): the SKILL.md frontmatter `description` was shortened to fit the 150-character cap ([[r006]]); no behaviour change.

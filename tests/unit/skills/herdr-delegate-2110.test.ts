@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate launch judgment (#2110 item 12) and the trust contract
@@ -154,12 +154,7 @@ const sends = (lab: Lab): number => labFile(lab, 'calls.log').match(/^send /gm)?
 
 function labEnv(lab: Lab, extra: Record<string, string>): Record<string, string> {
   return {
-    ...defined(
-      envWithoutGit({
-        alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-        dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_', 'UV_'],
-      })
-    ),
+    ...skillEnv(),
     PATH: BASE_PATH,
     HOME: lab.dir,
     CODEX_HOME: join(lab.dir, 'codex-home'),

@@ -52,6 +52,11 @@
 # ${OMC_STATE_DIR}/.claude-herdr-lane-${PPID}, handled under the same lock and with the same
 # fail-open cases as the idle throttle (a stamp in the future counts as none).
 #
+# Installed agy (#2117): when the detector lists no live agy terminal for this directory (any status
+# counts as live) and an executable regular file named agy or antigravity sits in an absolute PATH
+# entry, the lane reminder also says that agy can be started (Mode A, hc-launch.sh). The file is
+# only looked up, never run; relative and empty PATH entries are ignored. No own throttle.
+#
 # State parsing: both state files are read through herdr_state_line, which reads at most a fixed
 # number of bytes, turns every non-printable byte (NUL included) into "?" before the shell sees it,
 # and accepts only a whole file that is one line of at most MAX bytes once one trailing newline is
@@ -283,7 +288,8 @@ esac
 
 # Runs the detector in its own process group (killed as a whole at the deadline, so no hc child
 # outlives the hook and keeps the pipe open) and prints "address<TAB>family<TAB>status" per
-# candidate, sorted. Exit 1 on any failure.
+# candidate, sorted, then "+agy-startable" when agy is installed and none is live (no address can
+# start with "+"). Exit 1 on any failure.
 idle=$(python3 -I -c '
 import os, re, signal, subprocess, sys
 limit = int(sys.argv[1]) / 1000.0
@@ -309,11 +315,13 @@ if not lines[-1].startswith("candidates: "):
     sys.exit(1)
 addr_re = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,63}")
 rows = set()
+agy_live = False
 for line in lines[1:-1]:
     f = line.split("\t")
     if len(f) != 5 or f[3] != "yes":
         continue
     addr, app, st = f[0], f[1].lower(), f[2].lower()
+    agy_live = agy_live or app in ("antigravity", "agy")
     if not addr_re.fullmatch(addr) or st not in ("idle", "done"):
         continue
     if app.startswith("codex"):
@@ -327,12 +335,21 @@ for line in lines[1:-1]:
     rows.add((addr, fam, st))
 for r in sorted(rows):
     print("\t".join(r))
+dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)]
+exes = (os.path.join(d, n) for d in dirs for n in ("agy", "antigravity"))
+if not agy_live and any(os.path.isfile(x) and os.access(x, os.X_OK) for x in exes):
+    print("+agy-startable")
 ' "$herdr_limit_ms" bash "$HERDR_DETECT" --cwd "$herdr_cwd" 2>/dev/null) || exit 0
 
 key=""
 shown=""
+agy_hint=""
 while IFS="$(printf '\t')" read -r h_addr h_fam h_st; do
   [ -n "$h_addr" ] || continue
+  if [ "$h_addr" = "+agy-startable" ]; then
+    agy_hint=" agy is installed but no agy terminal is live here: start one in Mode A (hc-launch.sh) for an independent review, especially of a change Codex wrote."
+    continue
+  fi
   key="${key:+$key,}$h_addr:$h_fam"
   shown="${shown:+$shown, }$h_addr $h_fam ($h_st)"
 done <<EOF
@@ -462,7 +479,7 @@ fi
 [ "$show_idle" = 1 ] || [ "$show_lane" = 1 ] || exit 0
 
 lane="[herdr-idle-advisor] herdr-delegate is active (#2097): re-run hc-detect.sh at this delegation point before spawning an in-process Agent.
-Lane: the herdr-delegate Roles table, but project overrides in CLAUDE.md or .claude/rules/* win (read them first); review / re-review -> agy; real-environment repro / re-verification / research -> Codex.
+Lane: the herdr-delegate Roles table, but project overrides in CLAUDE.md or .claude/rules/* win (read them first); review / re-review -> agy; real-environment repro / re-verification / research -> Codex.${agy_hint}
 Stays in-session: git operations, R017 verification (mgr-sauron), memory work; other delegated work goes to an hc child when the roles assign it.
 Advisory only; at most once per 5 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
 

@@ -80,7 +80,7 @@ project/
 |   +-- skills/                  # Skills (115 directories)
 |   +-- rules/                   # Global rules (including project rules)
 |   +-- hooks/                   # Hook scripts (security, validation, HUD)
-|   +-- contexts/                # Context files (ecomode, delegation/commit packs)
+|   +-- contexts/                # Context files (delegation/commit packs, etc.)
 +-- guides/                      # Reference docs (56 topics)
 ```
 

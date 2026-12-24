@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // #2073 L6: `agy-answer.sh --cwd ""` must fail closed (agy-dialog.py refuses an
 // empty/relative cwd) instead of skipping the broad-cwd check. Since #2073e a
@@ -35,7 +35,7 @@ case "$cmd" in
   get)
     st=blocked; [ -f "$L/keys.txt" ] && st=working
     pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
-    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$pid" "$st"
+    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity","cwd":"%s/work","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$L" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -92,12 +92,7 @@ function lab() {
 }
 
 function answer(l: ReturnType<typeof lab>, args: string[]) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const agy = startFakeAgy(pinnedAgy);
   writeFileSync(join(l.dir, 'agy.pid'), String(agy.pid));
   let proc: ReturnType<typeof Bun.spawnSync>;
@@ -133,7 +128,7 @@ describe('agy-answer.sh --cwd fail-closed (#2073 L6)', () => {
     const r = answer(l, ['--cwd', '']);
     expect(r.keys).toBe('');
     expect(r.code).toBe(5);
-    expect(r.stdout).toContain('not auto-answerable');
+    expect(r.stdout).toContain('the delegation cwd is not an existing absolute directory');
   });
 
   test('positive: a relative --cwd presses no key (exit 5)', () => {

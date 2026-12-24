@@ -18,7 +18,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { dirname as posixDirname } from 'node:path/posix';
+import { dirname as posixDirname, normalize as posixNormalize } from 'node:path/posix';
 import packageJson from '../../package.json';
 import { i18n } from '../i18n/index.js';
 import {
@@ -48,6 +48,7 @@ import { isProtectedFile } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
 import { migrateHookCommands } from './hook-command-migration.js';
 import { findRtkInterceptMentions, stripRtkInterceptHooks } from './hook-group-merge.js';
+import { isHookRegistrationDisabled, registerMissingHooks } from './hook-registration.js';
 import { getProviderLayout } from './layout.js';
 import {
   computeFileHash,
@@ -186,10 +187,18 @@ export interface UpdateResult {
   /**
    * The one backup folder of this run for everything it retired: orphan leftovers, RTK files and
    * `deprecated-files.json` entries are moved here, never deleted, and the original `.mcp.json`
-   * is copied here when its `ontology-rag` server is removed. Created on the first move or copy;
+   * is copied here when its `ontology-rag` server is removed, as is a protected file of unknown
+   * origin before it is updated. Created on the first move or copy;
    * present only when at least one file was moved or copied.
    */
   retiredBackupDir?: string;
+  /**
+   * Protected files (`MUST-*.md` rules) that differ from the template and are not covered by
+   * preserve settings. `keptEdited`: the lockfile proves the user edited them, so they stay on
+   * their old text. `backedUp`: the lockfile does not know them, so they were updated after the
+   * existing file was copied into `retiredBackupDir`. Present when either list has an entry.
+   */
+  protectedFiles?: { keptEdited: string[]; backedUp: string[] };
   /** Files whose frontmatter name: was synced from upstream */
   namespaceSynced: string[];
   /** True when the target was skipped because it is the source project itself */
@@ -205,6 +214,13 @@ export interface UpdateResult {
     wouldChangeSettings: string[];
     settingsConflicts: string[];
   };
+  /**
+   * How many hooks of hooks.json were registered in settings.local.json because no project
+   * settings file registered them (#2117); on a dry run `wouldRegister` counts them instead.
+   * Present after a full or hooks-component update, unless `preferences.autoRegisterHooks` is
+   * `false`. `problem` says why nothing was registered; it is also in `warnings`.
+   */
+  hookRegistration?: { registered: number; wouldRegister: number; problem?: string };
   /**
    * What a full update did about the retired ontology-rag (#1960). Present only when there is
    * something to report: `mcpServer` when `.mcp.json` has an `ontology-rag` server entry (removed
@@ -357,26 +373,24 @@ function manifestPaths(value: unknown): string[] {
 }
 
 /**
- * A preserve-like entry as a plain project-relative prefix: leading `./` and trailing `/`
- * (repeated) are removed, so `./.claude/skills/x/` and `.claude/skills/x` mean the same.
- * Non-strings and entries that end up empty (`''`, `/`, `./`) yield null: they must never match
+ * A preserve-like entry as a plain project-relative prefix: `.` and `..` segments are resolved and
+ * trailing `/` (repeated) are removed, so `./.claude/skills/x/` and `.claude/skills/x` mean the
+ * same. Non-strings and entries that end up empty (`''`, `/`, `./`) yield null: they must never match
  * (an empty prefix would preserve everything). Backslashes are left alone, as everywhere else
  * these lists are read.
  */
 function normalizePreserveEntry(entry: unknown): string | null {
-  if (typeof entry !== 'string') return null;
-  let normalized = entry;
-  while (normalized.startsWith('./')) normalized = normalized.slice(2);
-  while (normalized.endsWith('/')) normalized = normalized.slice(0, -1);
-  return normalized === '' ? null : normalized;
+  if (typeof entry !== 'string' || entry === '') return null;
+  const normalized = posixNormalize(entry).replace(/\/$/, '');
+  return normalized === '' || normalized === '.' ? null : normalized;
 }
 
 /**
  * Whether `path` is kept by an explicit preservation source: config `preserveFiles` and
  * `customComponents`, and the customization manifest's `preserveFiles`, `modifiedFiles` and
  * `customComponents`. An entry preserves itself and everything below it (entries are normalized
- * first, see `normalizePreserveEntry`). Used for deletion decisions only; overwrite semantics
- * in `updateComponent` are separate.
+ * first, see `normalizePreserveEntry`). Used for deletions and, through {@link overwriteGuard}, for
+ * overwrites.
  */
 export function isPathPreserved(
   path: string,
@@ -396,6 +410,20 @@ export function isPathPreserved(
     const preserved = normalizePreserveEntry(entry);
     return preserved !== null && (path === preserved || path.startsWith(`${preserved}/`));
   });
+}
+
+/**
+ * Tells which project-relative paths update must not overwrite. `forceOverwriteAll` bypasses the
+ * preserve settings and the manifest, but not `customComponents`: those are not managed at all.
+ */
+function overwriteGuard(
+  config: OmccConfig,
+  customizations: CustomizationManifest | null,
+  options: UpdateOptions
+): (path: string) => boolean {
+  const effective = options.forceOverwriteAll ? { ...config, preserveFiles: [] } : config;
+  const manifest = options.forceOverwriteAll ? null : customizations;
+  return (path) => isPathPreserved(path, effective, manifest);
 }
 
 /** The manifest exists but cannot be read: every deletion candidate is kept. */
@@ -1189,20 +1217,22 @@ async function retireOrphanTemplateFiles(
 }
 
 /**
- * Write the original `.mcp.json` bytes into this run's backup (`<backup>/retired/mcp.json`, see
- * {@link retiredBackupPath}) without overwriting anything, and verify the copy. The copy is
- * created with the permission bits `mode` of `.mcp.json` (narrowed by the umask, never wider)
+ * Write the original bytes of `path` into this run's backup (`.mcp.json` ->
+ * `<backup>/retired/mcp.json`, see {@link retiredBackupPath}) without overwriting anything, and
+ * verify the copy. It is a copy, never a hard link: the original is written in place afterwards.
+ * The copy is created with the permission bits `mode` of the file (narrowed by the umask, never wider)
  * and then set to exactly those bits, so a 0600 `.mcp.json` (it may hold other servers' tokens)
  * never has a wider backup. A failure removes what this run created there and throws.
  */
-async function backupMcpConfig(
+async function backupFileCopy(
   targetDir: string,
   result: UpdateResult,
+  path: string,
   original: Buffer,
   mode: number
 ): Promise<McpConfigBackup> {
   const backup = planRetiredBackup(targetDir, result);
-  const destination = join(backup.dir, retiredBackupPath(MCP_CONFIG_FILE));
+  const destination = join(backup.dir, retiredBackupPath(path));
   try {
     await prepareBackupDestination(targetDir, destination, backup.created);
   } catch (err) {
@@ -1254,7 +1284,8 @@ async function retireOntologyRag(
   const mcpServer = await retireOntologyRagMcpServer(options.targetDir, {
     dryRun: options.dryRun === true,
     preservedBy: mcpConfigPreservedBy(preservedReason),
-    backup: (original, mode) => backupMcpConfig(options.targetDir, result, original, mode),
+    backup: (original, mode) =>
+      backupFileCopy(options.targetDir, result, MCP_CONFIG_FILE, original, mode),
   });
   if (mcpServer !== null) {
     retirement.mcpServer = mcpServer;
@@ -1476,13 +1507,19 @@ async function processComponentUpdate(
       customizations,
       options,
       config,
-      lockfile
+      lockfile,
+      result
     );
     result.updatedComponents.push(component);
     result.preservedFiles.push(...preserved);
 
     if (options.hard) {
-      const synced = await applyNamespaceSync(targetDir, component, lockfile);
+      const synced = await applyNamespaceSync(
+        targetDir,
+        component,
+        lockfile,
+        overwriteGuard(config, customizations, options)
+      );
       result.namespaceSynced.push(...synced);
     }
 
@@ -1593,10 +1630,11 @@ export function resolveCustomizations(
   configPreserveFiles: string[],
   targetDir: string
 ): CustomizationManifest | null {
-  // Validate manifest preserveFiles
+  // Validate manifest preserveFiles (any list can be missing from a hand-written manifest)
   const validatedManifestFiles: string[] = [];
-  if (customizations && customizations.preserveFiles.length > 0) {
-    for (const filePath of customizations.preserveFiles) {
+  const manifestPreserveFiles = manifestPaths(customizations?.preserveFiles);
+  if (manifestPreserveFiles.length > 0) {
+    for (const filePath of manifestPreserveFiles) {
       const validation = validatePreserveFilePath(filePath, targetDir);
       if (validation.valid) {
         validatedManifestFiles.push(filePath);
@@ -1612,7 +1650,11 @@ export function resolveCustomizations(
 
   // No preserve files from either source after validation
   if (validatedManifestFiles.length === 0 && configPreserveFiles.length === 0) {
-    return customizations && customizations.modifiedFiles.length > 0 ? customizations : null;
+    const listed = [
+      ...manifestPaths(customizations?.modifiedFiles),
+      ...manifestPaths(customizations?.customComponents),
+    ];
+    return listed.length > 0 ? customizations : null;
   }
 
   // Merge both sources
@@ -1857,6 +1899,53 @@ async function migrateRtkSettingsFile(
   }
 }
 
+const HOOKS_JSON_FILE = '.claude/hooks/hooks.json';
+
+/**
+ * Register the omcustom hooks that no project settings file registers (#2117), on full updates and
+ * hooks-component updates. Runs after the RTK strip and the command re-anchoring, so it compares
+ * settings those steps are done with. `hooksJsonPath` is what a dry run compares with when the
+ * update would replace the installed hooks.json.
+ */
+async function registerHooksAfterUpdate(
+  options: UpdateOptions,
+  result: UpdateResult,
+  config: OmccConfig,
+  hooksJsonPath?: string
+): Promise<void> {
+  if (!componentsToUpdate(options).includes('hooks') || isHookRegistrationDisabled(config)) {
+    return;
+  }
+  const { registered, problem } = await registerMissingHooks(options.targetDir, {
+    dryRun: options.dryRun,
+    hooksJsonPath,
+  });
+  if (problem !== undefined) {
+    const warning = `Missing hooks were not registered: ${problem}. The settings files were left unchanged; fix the file and run 'omcustom update' again`;
+    result.warnings.push(warning);
+    result.hookRegistration = { registered: 0, wouldRegister: 0, problem: warning };
+    return;
+  }
+  result.hookRegistration = {
+    registered: options.dryRun ? 0 : registered,
+    wouldRegister: options.dryRun ? registered : 0,
+  };
+}
+
+/** The packaged hooks.json when a dry run says the installed one would be replaced by it. */
+function dryRunHooksJson(
+  options: UpdateOptions,
+  result: UpdateResult,
+  config: OmccConfig,
+  customizations: CustomizationManifest | null
+): string | undefined {
+  const wouldCopy =
+    options.dryRun &&
+    result.updatedComponents.includes('hooks') &&
+    (options.forceOverwriteAll || !isPathPreserved(HOOKS_JSON_FILE, config, customizations));
+  return wouldCopy ? resolveTemplatePath(HOOKS_JSON_FILE) : undefined;
+}
+
 /**
  * Handle full-update-only post-processing steps and log success
  */
@@ -1872,7 +1961,7 @@ async function runFullUpdatePostProcessing(
     const { synced, preserved } = await syncRootLevelFiles(
       options.targetDir,
       options,
-      customizations
+      overwriteGuard(config, customizations, options)
     );
     result.syncedRootFiles = synced;
     result.preservedFiles.push(...preserved);
@@ -1881,7 +1970,12 @@ async function runFullUpdatePostProcessing(
     result.removedDeprecatedFiles = removed;
 
     if (!options.dryRun) {
-      await updateEntryDoc(options.targetDir, config, options);
+      const { entryFile } = getProviderLayout();
+      if (!overwriteGuard(config, customizations, options)(entryFile)) {
+        await updateEntryDoc(options.targetDir, config, options);
+      } else if (await fileExists(join(options.targetDir, entryFile))) {
+        result.preservedFiles.push(entryFile);
+      }
       await backfillStatusLineRefreshInterval(options.targetDir, options);
     }
   }
@@ -1890,6 +1984,12 @@ async function runFullUpdatePostProcessing(
   // settings.local.json, so migrate it on full updates and hooks-component updates (#1767).
   if (fullUpdate || options.components?.includes('hooks')) {
     await migrateHookCommandsInSettingsLocal(options.targetDir, options, result);
+    await registerHooksAfterUpdate(
+      options,
+      result,
+      config,
+      dryRunHooksJson(options, result, config, customizations)
+    );
   }
 
   if (!options.dryRun) {
@@ -1987,12 +2087,14 @@ async function regenerateLockfile(
   options: UpdateOptions,
   result: UpdateResult,
   retiredPaths: readonly string[],
-  carriedEntries: Readonly<Record<string, LockfileEntry>>
+  carriedEntries: Readonly<Record<string, LockfileEntry>>,
+  previousLockfile: Lockfile | null
 ): Promise<void> {
   if (options.dryRun) return;
   const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir, {
     retiredPaths,
     carriedEntries,
+    protectedBaseline: previousLockfile,
   });
   if (lockfileResult.warning) {
     result.warnings.push(lockfileResult.warning);
@@ -2040,7 +2142,7 @@ async function retireLeftoversAndRegenerateLockfile(
   if (rulesIndexPlan !== undefined) await commitRulesIndexPlan(rulesIndexPlan, result.warnings);
   // Lockfile ownership carried forward; unrelated to the rules index entries carried above
   const carried = await collectCarriedOwnership(options.targetDir, lockfile, retiredList, result);
-  await regenerateLockfile(options, result, retiredPaths, carried.entries);
+  await regenerateLockfile(options, result, retiredPaths, carried.entries, lockfile);
 }
 
 /**
@@ -2115,6 +2217,8 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
       info('update.no_updates');
       result.skippedComponents = componentsToUpdate(options);
       await retireOrphansWithoutUpdates(options, result, config);
+      // An up-to-date project can still have lost its registrations (#2117)
+      await registerHooksAfterUpdate(options, result, config);
       await ensureBackupGitignore(options.targetDir, { dryRun: options.dryRun });
       result.success = true;
       return result;
@@ -2280,93 +2384,99 @@ async function componentHasUpdate(
 }
 
 /**
- * Determine if a protected file should be skipped during update.
- * Uses lockfile hash comparison to detect user modifications.
- * Unmodified protected files are safe to update from templates.
- *
- * Decision table:
- *   - No lockfile            → legacy install, can't verify → preserve (safe default)
- *   - File not in lockfile   → new template file → allow update
- *   - Target file missing    → allow update
- *   - Hash matches lockfile  → file unmodified by user → allow update
- *   - Hash differs           → user modified the file → preserve
+ * What the lockfile knows about a file that update is about to overwrite.
+ *   - Target file missing, or same as the template → 'current': nothing to lose
+ *   - Hash matches the lockfile                    → 'unmodified': the user did not edit it
+ *   - Hash differs from the lockfile               → 'edited': the user edited it
+ *   - No lockfile, no valid entry, or unreadable   → 'unknown': edited, or just an old release
  */
-async function shouldSkipProtectedFile(
+type FileOrigin = 'current' | 'unmodified' | 'edited' | 'unknown';
+
+async function originOf(
   targetFilePath: string,
+  templateFilePath: string,
   lockfileKey: string,
   lockfile: Lockfile | null
-): Promise<boolean> {
-  // No lockfile → legacy install, can't verify → preserve (safe default)
-  if (!lockfile) {
-    return true;
-  }
-
-  const lockfileEntry = lockfile.files[lockfileKey];
-
-  // File not in lockfile → new template file → allow update
-  if (!lockfileEntry) {
-    return false;
-  }
-
-  // Target file doesn't exist → allow update
-  if (!(await fileExists(targetFilePath))) {
-    return false;
-  }
-
-  // Compare target file hash with lockfile hash
+): Promise<FileOrigin> {
+  if (!(await fileExists(targetFilePath))) return 'current';
   try {
     const currentHash = await computeFileHash(targetFilePath);
-    // Hash matches → file is unmodified by user → safe to update
-    // Hash differs → user modified the file → preserve
-    return currentHash !== lockfileEntry.templateHash;
+    if (currentHash === (await computeFileHash(templateFilePath))) return 'current';
+    const recorded = ownedLockEntry(lockfile, lockfileKey);
+    if (recorded === null) return 'unknown';
+    return currentHash === recorded.templateHash ? 'unmodified' : 'edited';
   } catch {
-    // If hash computation fails, preserve (safe default)
-    return true;
+    return 'unknown';
   }
 }
 
 /**
- * Collect the protected file paths within a component's source directory.
- * Uses lockfile to distinguish user-modified files (skip) from unmodified ones (update).
- * Returns paths normalized relative to destPath for use with skipPaths.
+ * Copy a protected file of unknown origin into this run's backup (`<backup>/retired/`, under a
+ * name that is not loaded as a rule), so it can be updated. Keeping it instead would stop rule
+ * updates for good in every installation without a usable lockfile. Returns whether the copy was
+ * made; when it was not, the file must be left alone and a warning says why.
  */
-async function collectProtectedSkipPaths(
-  srcPath: string,
-  destPath: string,
-  componentPath: string,
-  forceOverwriteAll: boolean,
-  lockfile: Lockfile | null,
-  targetDir: string
-): Promise<{ skipPaths: string[]; warnedPaths: string[]; updatedPaths: string[] }> {
-  if (forceOverwriteAll) {
-    // forceOverwriteAll: still warn but do NOT skip
-    const warnedPaths = await findProtectedFilesInDir(srcPath, componentPath);
-    return { skipPaths: [], warnedPaths, updatedPaths: [] };
+async function backupBeforeUpdate(
+  targetDir: string,
+  path: string,
+  result: UpdateResult
+): Promise<boolean> {
+  const absolute = join(targetDir, path);
+  try {
+    const fileStat = await lstat(absolute);
+    // The update would write through a symlink, to a file that may be shared
+    if (!fileStat.isFile()) throw new Error('it is not a regular file');
+    await backupFileCopy(targetDir, result, path, await readFile(absolute), fileStat.mode);
+    result.retiredBackupDir = planRetiredBackup(targetDir, result).dir;
+    return true;
+  } catch (err) {
+    result.warnings.push(
+      `Did not update ${path}: it may hold your edits and could not be backed up (${errorMessage(err, String(err))})`
+    );
+    return false;
   }
+}
 
-  const protectedRelative = await findProtectedFilesInDir(srcPath, componentPath);
-  const path = await import('node:path');
+/** The protected files of a component, relative to its root, by what update does with them. */
+interface ProtectedPlan {
+  /** Left alone: edited by the user, or of unknown origin and not backed up. */
+  skip: string[];
+  /** The part of `skip` the lockfile proves to be edited. */
+  edited: string[];
+  /** Of unknown origin, copied to the backup and then updated. */
+  backedUp: string[];
+  update: string[];
+}
 
-  const skipPaths: string[] = [];
-  const warnedPaths: string[] = [];
-  const updatedPaths: string[] = [];
-
-  for (const p of protectedRelative) {
-    const targetFilePath = join(targetDir, componentPath, p);
+/**
+ * Decide about the protected files in a component's source directory (see {@link FileOrigin}) and
+ * back up the ones of unknown origin. Files `isKept` names are left out: they are kept anyway.
+ */
+async function planProtectedFiles(
+  srcPath: string,
+  componentPath: string,
+  lockfile: Lockfile | null,
+  targetDir: string,
+  isKept: (path: string) => boolean,
+  result: UpdateResult
+): Promise<ProtectedPlan> {
+  const plan: ProtectedPlan = { skip: [], edited: [], backedUp: [], update: [] };
+  for (const file of await findProtectedFilesInDir(srcPath, componentPath)) {
     // Lockfile keys use forward-slash paths like ".claude/rules/MUST-safety.md"
-    const lockfileKey = `${componentPath}/${p}`.replace(/\\/g, '/');
-
-    const shouldSkip = await shouldSkipProtectedFile(targetFilePath, lockfileKey, lockfile);
-
-    if (shouldSkip) {
-      skipPaths.push(path.relative(destPath, join(destPath, p)));
-      warnedPaths.push(p);
+    const path = `${componentPath}/${file}`;
+    if (isKept(path)) continue;
+    const origin = await originOf(join(targetDir, path), join(srcPath, file), path, lockfile);
+    if (origin === 'edited') {
+      plan.skip.push(file);
+      plan.edited.push(file);
+    } else if (origin === 'unknown') {
+      const list = (await backupBeforeUpdate(targetDir, path, result)) ? plan.backedUp : plan.skip;
+      list.push(file);
     } else {
-      updatedPaths.push(p);
+      plan.update.push(file);
     }
   }
-
-  return { skipPaths, warnedPaths, updatedPaths };
+  return plan;
 }
 
 /**
@@ -2458,6 +2568,101 @@ async function planRulesIndexForCopy(
 }
 
 /**
+ * Protected framework/rule files must not be silently overwritten: log and record in
+ * `result.protectedFiles` what happens to each. Returns the ones the copy has to skip.
+ */
+async function handleProtectedFiles(
+  targetDir: string,
+  component: UpdateComponent,
+  options: UpdateOptions,
+  lockfile: Lockfile | null,
+  isKept: (path: string) => boolean,
+  result: UpdateResult
+): Promise<string[]> {
+  const componentPath = getComponentPath(component);
+  const srcPath = resolveTemplatePath(componentPath);
+  if (options.forceOverwriteAll) {
+    for (const file of await findProtectedFilesInDir(srcPath, componentPath)) {
+      warn('update.protected_file_force_overwrite', { file, component });
+    }
+    return [];
+  }
+
+  const plan = await planProtectedFiles(
+    srcPath,
+    componentPath,
+    lockfile,
+    targetDir,
+    isKept,
+    result
+  );
+  for (const file of plan.skip) warn('update.protected_file_skipped', { file, component });
+  for (const file of [...plan.update, ...plan.backedUp]) {
+    info('update.protected_file_updated', { file, component });
+  }
+  if (plan.edited.length > 0 || plan.backedUp.length > 0) {
+    result.protectedFiles ??= { keptEdited: [], backedUp: [] };
+    result.protectedFiles.keptEdited.push(...plan.edited.map((f) => `${componentPath}/${f}`));
+    result.protectedFiles.backedUp.push(...plan.backedUp.map((f) => `${componentPath}/${f}`));
+  }
+  return plan.skip;
+}
+
+/** Files and symlinks below `dir`, relative to it with '/'; symlinked directories are not entered. */
+async function listFilesBelow(dir: string): Promise<string[]> {
+  const fs = await import('node:fs/promises');
+  const files: string[] = [];
+  const queue = [''];
+  for (let relDir = queue.shift(); relDir !== undefined; relDir = queue.shift()) {
+    for (const entry of await safeReaddir(join(dir, relDir), fs)) {
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) queue.push(relPath);
+      else files.push(relPath);
+    }
+  }
+  return files;
+}
+
+/**
+ * What the copy has to skip to keep `file` (relative to the component root): the topmost kept
+ * directory above it, so that nothing is created there either, else the file; null when the file
+ * is not kept. '' stands for the whole component.
+ */
+function keptPrefix(
+  componentPath: string,
+  file: string,
+  isKept: (path: string) => boolean
+): string | null {
+  if (!isKept(`${componentPath}/${file}`)) return null;
+  const segments = file.split('/');
+  const prefixes = segments.map((_, depth) => segments.slice(0, depth).join('/'));
+  return (
+    prefixes.find((prefix) => isKept(prefix ? `${componentPath}/${prefix}` : componentPath)) ?? file
+  );
+}
+
+/**
+ * The files on disk that this update leaves alone because of the user's settings: those the
+ * settings name, and shipped files that a `customComponents` entry covers. A project's own
+ * components are not listed; update never touches them.
+ */
+async function listPreservedFiles(
+  targetDir: string,
+  componentPath: string,
+  templateFiles: ReadonlySet<string>,
+  isKept: (path: string) => boolean,
+  isNamedBySettings: (path: string) => boolean
+): Promise<string[]> {
+  const files = await listFilesBelow(join(targetDir, componentPath));
+  return files
+    .filter((file) => {
+      const path = `${componentPath}/${file}`;
+      return isNamedBySettings(path) || (templateFiles.has(file) && isKept(path));
+    })
+    .map((file) => `${componentPath}/${file}`);
+}
+
+/**
  * Update a single component. For the rules component, also returns the plan for index.yaml, which
  * the copy leaves alone (null when the copy writes or skips it as before).
  */
@@ -2467,86 +2672,34 @@ async function updateComponent(
   customizations: CustomizationManifest | null,
   options: UpdateOptions,
   config: OmccConfig,
-  lockfile: Lockfile | null
+  lockfile: Lockfile | null,
+  result: UpdateResult
 ): Promise<{ preserved: string[]; rulesIndexPlan: RulesIndexPlan | null }> {
-  const preservedFiles: string[] = [];
   const componentPath = getComponentPath(component);
   const srcPath = resolveTemplatePath(componentPath);
   const destPath = join(targetDir, componentPath);
 
-  // Use provided config to check for managed:false components
-  const customComponents = config.customComponents || [];
+  const isKept = overwriteGuard(config, customizations, options);
 
-  // Build skipPaths list from preserved files and custom components
-  const skipPaths: string[] = [];
-
-  // Add preserved files to skipPaths
-  // Skip preservation only if forceOverwriteAll is true
-  // Note: preserveCustomizations flag is already handled in update() function
-  // when building the customizations object
-  if (customizations && !options.forceOverwriteAll) {
-    const toPreserve = customizations.preserveFiles.filter((f) => f.startsWith(componentPath));
-    preservedFiles.push(...toPreserve);
-    skipPaths.push(...toPreserve);
-  }
-
-  // Add custom components in this component path to skipPaths
-  for (const cc of customComponents) {
-    if (cc.path.startsWith(componentPath)) {
-      skipPaths.push(cc.path);
-    }
-  }
-
-  // Collect protected framework/rule files that must not be silently overwritten.
-  // Uses lockfile to distinguish user-modified files (skip) from unmodified ones (update).
-  const {
-    skipPaths: protectedSkipPaths,
-    warnedPaths: protectedWarnedPaths,
-    updatedPaths: protectedUpdatedPaths,
-  } = await collectProtectedSkipPaths(
-    srcPath,
-    destPath,
-    componentPath,
-    !!options.forceOverwriteAll,
+  const protectedSkipPaths = await handleProtectedFiles(
+    targetDir,
+    component,
+    options,
     lockfile,
-    targetDir
+    isKept,
+    result
   );
 
-  for (const protectedPath of protectedWarnedPaths) {
-    if (options.forceOverwriteAll) {
-      warn('update.protected_file_force_overwrite', {
-        file: protectedPath,
-        component,
-      });
-    } else {
-      warn('update.protected_file_skipped', {
-        file: protectedPath,
-        component,
-      });
-    }
-  }
-
-  // Log protected files selected for update by the protection policy.
-  for (const updatedPath of protectedUpdatedPaths) {
-    info('update.protected_file_updated', {
-      file: updatedPath,
-      component,
-    });
-  }
-
-  // Merge protected skip paths with the existing skip paths (dedup)
-  skipPaths.push(...protectedSkipPaths);
-
-  // Normalize skipPaths to be relative to destPath
-  const path = await import('node:path');
-  const normalizedSkipPaths = skipPaths.map((p) => path.relative(destPath, join(targetDir, p)));
-
-  // Deduplicate after normalization
-  const uniqueSkipPaths = [...new Set(normalizedSkipPaths)];
+  const templateFiles = await listFilesBelow(srcPath);
+  const uniqueSkipPaths = [
+    ...new Set([
+      ...templateFiles.flatMap((file) => keptPrefix(componentPath, file, isKept) ?? []),
+      ...protectedSkipPaths,
+    ]),
+  ];
 
   // Same scope rule as init: a package-scope skill the project does not have is not installed
-  // (#1937). Added after normalization because path.relative drops the trailing '/' that marks
-  // a directory skip.
+  // (#1937).
   if (component === 'skills') {
     for (const name of await listSkippedPackageSkills(srcPath, destPath)) {
       uniqueSkipPaths.push(`${name}/`);
@@ -2561,6 +2714,15 @@ async function updateComponent(
     uniqueSkipPaths
   );
 
+  const preserved = await listPreservedFiles(
+    targetDir,
+    componentPath,
+    new Set(templateFiles),
+    isKept,
+    overwriteGuard({ ...config, customComponents: [] }, customizations, options)
+  );
+  preserved.push(...protectedSkipPaths.map((file) => `${componentPath}/${file}`));
+
   // Update component with skipPaths
   await copyDirectory(srcPath, destPath, {
     overwrite: true,
@@ -2572,7 +2734,7 @@ async function updateComponent(
     skippedPaths: String(uniqueSkipPaths.length),
     protectedSkipped: String(protectedSkipPaths.length),
   });
-  return { preserved: preservedFiles, rulesIndexPlan };
+  return { preserved, rulesIndexPlan };
 }
 
 /**
@@ -2591,16 +2753,14 @@ const ROOT_LEVEL_FILES = [
  * Sync root-level files from templates/.claude/ to target .claude/ directory
  * These files don't belong to any component subdirectory.
  *
- * Honors preserveFiles (config + manifest, already merged into `customizations`) with the same
- * semantics as updateComponent: entries are relative to the target dir (e.g.
- * ".claude/schemas/tool-inputs.json") and are ignored when forceOverwriteAll is set.
+ * `isKept` ({@link overwriteGuard}) decides what is preserved, as in updateComponent.
  * Lockfile-based "user modified" protection is intentionally not applied — like updateComponent,
  * it is limited to protected framework/rule files (isProtectedFile), which root files are not.
  */
 async function syncRootLevelFiles(
   targetDir: string,
   options: UpdateOptions,
-  customizations: CustomizationManifest | null
+  isKept: (path: string) => boolean
 ): Promise<{ synced: string[]; preserved: string[] }> {
   if (options.dryRun) {
     return { synced: ROOT_LEVEL_FILES, preserved: [] };
@@ -2610,9 +2770,6 @@ async function syncRootLevelFiles(
   const layout = getProviderLayout();
   const synced: string[] = [];
   const preserved: string[] = [];
-  const preserveSet = new Set(
-    customizations && !options.forceOverwriteAll ? customizations.preserveFiles : []
-  );
 
   for (const fileName of ROOT_LEVEL_FILES) {
     const srcPath = resolveTemplatePath(join(layout.rootDir, fileName));
@@ -2622,12 +2779,12 @@ async function syncRootLevelFiles(
     }
 
     const relPath = `${layout.rootDir}/${fileName}`;
-    if (preserveSet.has(relPath)) {
-      preserved.push(relPath);
+    const destPath = join(targetDir, layout.rootDir, fileName);
+    if (isKept(relPath)) {
+      if (await fileExists(destPath)) preserved.push(relPath);
       continue;
     }
 
-    const destPath = join(targetDir, layout.rootDir, fileName);
     await ensureDirectory(join(destPath, '..'));
     await fs.copyFile(srcPath, destPath);
 
@@ -2843,21 +3000,18 @@ async function syncNamespaceInFile(
  * Returns the synced path string if the name was updated, null otherwise.
  */
 async function processNamespaceSyncEntry(
-  entry: import('node:fs').Dirent,
   relPath: string,
   fullSrcPath: string,
   destPath: string,
   componentPath: string,
   lockfile: Lockfile
 ): Promise<string | null> {
-  if (!entry.isFile() || !entry.name.endsWith('.md')) return null;
-
   const targetFilePath = join(destPath, relPath);
   const lockfileKey = `${componentPath}/${relPath}`.replace(/\\/g, '/');
 
   // Only sync unmodified files (hash matches lockfile → safe)
-  const shouldSkip = await shouldSkipProtectedFile(targetFilePath, lockfileKey, lockfile);
-  if (shouldSkip) return null;
+  const origin = await originOf(targetFilePath, fullSrcPath, lockfileKey, lockfile);
+  if (origin !== 'current' && origin !== 'unmodified') return null;
 
   if (!(await fileExists(targetFilePath))) return null;
 
@@ -2872,7 +3026,8 @@ async function processNamespaceSyncEntry(
 async function applyNamespaceSync(
   targetDir: string,
   component: UpdateComponent,
-  lockfile: Lockfile | null
+  lockfile: Lockfile | null,
+  isKept: (path: string) => boolean
 ): Promise<string[]> {
   // Without a lockfile we cannot verify which files are unmodified — skip entirely
   if (!lockfile) return [];
@@ -2881,45 +3036,19 @@ async function applyNamespaceSync(
   const srcPath = resolveTemplatePath(componentPath);
   const destPath = join(targetDir, componentPath);
 
-  const fs = await import('node:fs/promises');
   const synced: string[] = [];
-
-  // BFS walk of the source directory to find .md files with frontmatter
-  const queue: Array<{ dir: string; relDir: string }> = [{ dir: srcPath, relDir: '' }];
-
-  while (queue.length > 0) {
-    // biome-ignore lint/style/noNonNullAssertion: queue.length > 0 guarantees shift() returns a value
-    const { dir, relDir } = queue.shift()!;
-
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
-      const fullSrcPath = join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        queue.push({ dir: fullSrcPath, relDir: relPath });
-        continue;
-      }
-
-      const syncedPath = await processNamespaceSyncEntry(
-        entry,
-        relPath,
-        fullSrcPath,
-        destPath,
-        componentPath,
-        lockfile
-      );
-
-      if (syncedPath) {
-        synced.push(syncedPath);
-        info('update.namespace_synced', { file: relPath, component });
-      }
+  for (const relPath of await listFilesBelow(srcPath)) {
+    if (!relPath.endsWith('.md') || isKept(`${componentPath}/${relPath}`)) continue;
+    const syncedPath = await processNamespaceSyncEntry(
+      relPath,
+      join(srcPath, relPath),
+      destPath,
+      componentPath,
+      lockfile
+    );
+    if (syncedPath) {
+      synced.push(syncedPath);
+      info('update.namespace_synced', { file: relPath, component });
     }
   }
 

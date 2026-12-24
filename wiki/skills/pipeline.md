@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-22
+updated: 2026-12-24
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -34,6 +34,7 @@ YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and display
 - **User-invocable**: yes
 - **Command**: `/pipeline`
 - **Effort**: high
+- **Parallel blocks**: at most 4 concurrent steps (the [[r009]] default; its hard cap is 5)
 - **Argument hint**: `<pipeline-name> | resume | (no args to list available)`
 - **Source**: external (github: baekenough/baekenough-skills v1.0.0)
 
@@ -509,3 +510,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-08 (v2.0.36, #2049, #2050, #2051, #2055): `.husky/pre-commit` was added to this page's `sources:`. verify-build item 6 and the halt conditions now use the CI floor (the single all-digit `THRESHOLD=` in `ci.yml`, `ci-coverage-floor` block, HALT rc 3) without the pre-commit relaxation. The earlier "threshold `.husky/pre-commit` currently applies" and relaxation statements were replaced. Added the #2050 "All files" note, the prose-anchor sweep and `<hex> 기준` pin recognition (#2051), and the Count Sync digit-boundary pattern (#2055 P2).
 - Content-drift resync 2026-12-14 (#2067): `auto-dev.yaml` gained one `implement` Rules bullet requiring the standalone `guide15-rule-anchors.test.ts` run (0 fail) as a completion criterion for delegations editing guide 15 or its mirror; summarized in "v2.0.36" above.
 - Content-drift resync 2026-12-22 (v2.0.43): `auto-dev.yaml` changes summarized in "v2.0.43" above; the platform axis of the review-claim condition now reads CI runner ubuntu-latest and macOS users (the `test` jobs moved to Linux).
+- Content-drift resync 2026-12-24 (v2.0.44): `SKILL.md` Parallel Rules now call 4 the R009 default rather than its hard cap, which is 5.

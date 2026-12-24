@@ -6,7 +6,7 @@
  * pinned agy: the real path of the running executable (macOS `proc_pidpath`) must equal the pinned
  * real path. A shebang script cannot play that role (the executable of a running script is its
  * interpreter), so the fake is a tiny C program built once per suite with `/usr/bin/cc`:
- *   - run without arguments it sleeps 30 s (the "agy running in the terminal");
+ *   - run without arguments it sleeps 300 s (the "agy running in the terminal");
  *   - run as `<path> --version` it execs `/bin/sh <path>.version.sh`, so each test decides the
  *     version output (and side effects such as a marker file) in that sidecar script.
  *
@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
     execl("/bin/sh", "sh", script, (char *)0);
     return 127;
   }
-  sleep(30);
+  sleep(300);
   return 0;
 }
 `;

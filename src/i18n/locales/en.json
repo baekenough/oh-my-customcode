@@ -131,6 +131,12 @@
       "componentSkipped": "- {{component}} skipped (no changes)",
       "componentFailed": "✗ {{component}} failed: {{error}}",
       "preservedFiles": "Preserved {{count}} user-customized files",
+      "protectedBackedUp": "Updated {{count}} rule(s) that differed from the shipped version and are not recorded in the lockfile, so they may have held your edits. The previous files are in {{path}}:",
+      "protectedKept": "Kept {{count}} rule(s) that you edited. They stay on their old text and do not get this version's changes:",
+      "protectedKeptHint": "To take the new version of a rule, save your edits elsewhere, delete it and run 'omcustom update' again.",
+      "andMore": "... and {{count}} more",
+      "hooksRegistered": "Registered {{count}} missing hook(s) in .claude/settings.local.json (to turn this off, set \"preferences.autoRegisterHooks\" to false in .omcustomrc.json)",
+      "hooksWouldRegister": "Would register {{count}} missing hook(s) in .claude/settings.local.json",
       "orphansMoved": "Moved {{count}} file(s) that oh-my-customcode no longer ships to a backup: {{path}}",
       "orphansRestoreHint": "To restore a file, move it back from the backup to the same path in the project (a leading folder such as 'claude/' in the backup stands for '.claude/'; CLAUDE.md, CLAUDE.local.md and AGENTS.md are stored with a '.backup' suffix, so drop the suffix when you move them back). A restored file is no longer tracked as installed, so to keep using it, add its path to 'preserveFiles' in .omcustomrc.json; update then keeps it without a warning.",
       "orphansWouldMove": "Would move {{count}} file(s) that oh-my-customcode no longer ships to a backup ({{path}}):",
@@ -279,6 +285,12 @@
         "codex": {
           "pass": "Codex CLI installed",
           "warn": "Codex CLI not installed — AI-assisted development unavailable"
+        },
+        "hooks": {
+          "notWired": "No hook is registered: 0 of {{total}} hooks in hooks.json are in .claude/settings.json or .claude/settings.local.json, so none of them run. Run 'omcustom doctor --fix' or 'omcustom update'",
+          "partlyWired": "Hooks are partly registered: {{count}} of {{total}} are missing from .claude/settings.json and .claude/settings.local.json. Run 'omcustom doctor --fix' or 'omcustom update'",
+          "registrationOff": "{{count}} of {{total}} hooks are not registered, and automatic registration is off ({{setting}} is false in .omcustomrc.json)",
+          "unreadable": "Hook registration could not be checked or repaired: {{reason}}. Fix the file, then run 'omcustom doctor --fix'"
         },
         "orphans": {
           "pass": "No leftover files from retired templates ({{count}} retired paths checked)",

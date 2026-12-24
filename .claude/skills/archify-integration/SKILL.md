@@ -1,6 +1,6 @@
 ---
 name: archify-integration
-description: Thin wrapper for the external archify skill (tt-a1i/archify) — the default tool for rendered diagrams (architecture, workflow, sequence, data-flow, ERD, state, timeline) as standalone interactive HTML. Routing, install pin, version check, output location, and upgrade procedure only.
+description: Wrapper for external archify, the default diagram tool. Architecture, workflow, sequence, data-flow, ERD, state, timeline as interactive HTML.
 scope: package
 version: 0.1.0
 source:

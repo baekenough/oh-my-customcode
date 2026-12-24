@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2077 / #2079 (options A + E):
@@ -166,12 +166,7 @@ function sendCalls(lab: Lab): number {
 }
 
 function run(lab: Lab, script: string, args: string[], extra: Record<string, string> = {}) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_', 'UV_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: BASE_PATH,
@@ -869,6 +864,11 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2077/#207
         writeFileSync(join(lab.dir, 'run.json'), JSON.stringify({ address: 't9' }));
         writeFileSync(join(lab.dir, 'send.out'), '{"started":true,"status":"idle","turn":0}');
         const b = brief(lab, [join(lab.dir, 'out', 'r.md')]);
+        // A folder agy trusts: the pre-check of #2118 has nothing to warn about.
+        const agyDir = join(lab.dir, '.gemini', 'antigravity-cli');
+        mkdirSync(agyDir, { recursive: true });
+        const trusted = JSON.stringify({ trustedWorkspaces: [lab.work] });
+        writeFileSync(join(agyDir, 'settings.json'), trusted);
         const r = run(lab, 'hc-launch.sh', ['--name', 'v', '--no-report', b, 'agy'], {
           HERDR_DELEGATE_IDLE_SECONDS: '10',
         });

@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate launch path (hc-launch.sh, hc-lib.sh):
@@ -166,12 +166,7 @@ function lines(lab: Lab, name: string): string[] {
 }
 
 function run(lab: Lab, script: string, args: string[], extra: Record<string, string> = {}) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_', 'UV_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: BASE_PATH,
@@ -259,8 +254,16 @@ describe('#2086: agy is launched without the task line, then hc send --if idle o
     status: { app: 'antigravity', kind: 'auth', msg: 'Sign in required', state: 'blocked' },
   };
 
+  /** Lists lab.work in the lab's agy settings, so the trust pre-check (#2118) has nothing to warn about. */
+  function trustFolder(lab: Lab): void {
+    const dir = join(lab.dir, '.gemini', 'antigravity-cli');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ trustedWorkspaces: [lab.work] }));
+  }
+
   test('live with no status/foreground, then blocked(auth), then idle: one send, exit 0', () => {
     const lab = newLab();
+    trustFolder(lab);
     term(lab, [NOT_READY, AUTH, { ...LIVE, status: { state: 'idle', app: 'antigravity' } }]);
     const r = run(
       lab,

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # agy-allow.sh [--check] [--list-tools] [<tool-name>...]
 #
 # OPT-IN part of herdr-delegate (off by default). Ensures the Antigravity CLI
@@ -52,12 +52,14 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 DEFAULT_TOOLS=(update_steps manage_task ask_question)
-SETTINGS="${AGY_SETTINGS:-$HOME/.gemini/antigravity-cli/settings.json}"
+SETTINGS="$(hd_agy_settings_path)"
 AGY_LOG_PATH="${AGY_LOG:-$HOME/.gemini/antigravity-cli/cli.log}"
 AGY_PROC="${HERDR_DELEGATE_AGY_PROCESS:-agy}"
 
@@ -82,7 +84,7 @@ if [ "$MODE" = list ]; then
   exit 0
 fi
 
-hd_require_python || { echo "agy-allow: python3 not found" >&2; exit 2; }
+hd_require_python || { echo "agy-allow: python3 not found: $HD_PYTHON_WHY" >&2; exit 2; }
 
 if [ "$MODE" = add ]; then
   if ! hd_agy_autoallow_on; then
@@ -92,22 +94,7 @@ if [ "$MODE" = add ]; then
 fi
 
 # Path checks (both modes): a regular file, not a link, under $HOME/.gemini/.
-if ! WHY="$(python3 -I -c '
-import os, stat, sys
-path, home = sys.argv[1], sys.argv[2]
-try:
-    st = os.lstat(path)
-except OSError:
-    print(f"settings file not found: {path}"); sys.exit(1)
-if stat.S_ISLNK(st.st_mode):
-    print(f"refusing: settings file is a symbolic link: {path}"); sys.exit(1)
-if not stat.S_ISREG(st.st_mode):
-    print(f"refusing: settings file is not a regular file: {path}"); sys.exit(1)
-root = os.path.realpath(os.path.join(home, ".gemini"))
-real = os.path.realpath(path)
-if not real.startswith(root + os.sep):
-    print(f"refusing: settings file is not under {root}{os.sep} (real path {real})"); sys.exit(1)
-' "$SETTINGS" "$HOME" 2>&1)"; then
+if ! WHY="$(hd_agy_settings_check "$SETTINGS")"; then
   echo "agy-allow: $WHY" >&2
   exit 2
 fi

@@ -63,6 +63,7 @@ describe('config', () => {
       expect(prefs.showProgress).toBe(true);
       expect(prefs.confirmPrompts).toBe(true);
       expect(prefs.autoBackup).toBe(true);
+      expect(prefs.autoRegisterHooks).toBe(true);
     });
   });
 

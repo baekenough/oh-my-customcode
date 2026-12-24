@@ -40,6 +40,14 @@
       ]
     },
     {
+      "path": ".claude/contexts/ecomode.md",
+      "sha256": [
+        "1aa5dd157d41538355f0541bc946fd12f4dd0da199b918faadb1592db9972a9e",
+        "6f5e7700ce8282101eb745fde0dbb92997bc05ba751f078e516a17d85230b34e",
+        "80fd7de5ee85db04050036d7b88430708828f600f66e0ea6fed1d77bbb2e6fe7"
+      ]
+    },
+    {
       "path": ".claude/hooks/hud/index.yaml",
       "sha256": [
         "8545e08cb1076b518069e06befd564d082aef42c0e6734dad0f4650486a4e5a9"

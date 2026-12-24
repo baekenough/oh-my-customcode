@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 review round 5:
@@ -49,7 +49,7 @@ case "$cmd" in
     st=blocked; [ -f "$L/keys.txt" ] && st=idle
     t=0; [ -f "$L/keys.txt" ] && t=1
     pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
-    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"/x","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$pid" "$st"
+    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"%s/work","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$L" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -139,12 +139,7 @@ function spawn(
   timeout = TIMEOUT_MS,
   path = BASE_PATH
 ) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: path,

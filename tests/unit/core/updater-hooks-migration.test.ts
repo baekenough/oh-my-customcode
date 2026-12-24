@@ -15,7 +15,12 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
+import {
+  getDefaultConfig,
+  getDefaultPreferences,
+  type OmccConfig,
+  saveConfig,
+} from '../../../src/core/config.js';
 import { getProviderLayout } from '../../../src/core/layout.js';
 import { update } from '../../../src/core/updater.js';
 
@@ -67,6 +72,14 @@ function buildOldSettings(statusLineCommand: string = OLD_STATUSLINE): Settings 
   };
 }
 
+/**
+ * These tests cover the rewrite and RTK steps alone, so the registration of missing hooks (#2117,
+ * tests/unit/core/hook-registration.test.ts) is turned off: it would add hooks next to the fixtures.
+ */
+function withoutHookRegistration(config: OmccConfig): OmccConfig {
+  return { ...config, preferences: { ...getDefaultPreferences(), autoRegisterHooks: false } };
+}
+
 describe('update() hook-command migration (#1767)', () => {
   let tempDir: string;
   let settingsPath: string;
@@ -80,7 +93,7 @@ describe('update() hook-command migration (#1767)', () => {
     const config = getDefaultConfig();
     config.version = '0.1.0';
     config.installedAt = '2025-01-01T00:00:00Z';
-    await saveConfig(tempDir, config);
+    await saveConfig(tempDir, withoutHookRegistration(config));
   });
 
   afterEach(async () => {
@@ -217,7 +230,7 @@ describe('update() hook-command migration (#1767)', () => {
     expect(await readFile(settingsPath, 'utf-8')).toBe(malformed);
   });
 
-  it('does not create settings.local.json when it does not exist', async () => {
+  it('does not create settings.local.json when hook registration is turned off', async () => {
     const result = await update({ targetDir: tempDir, components: ['hooks'] });
 
     expect(result.success).toBe(true);
@@ -258,7 +271,7 @@ describe('update exact RTK settings retirement', () => {
     project = await mkdtemp(join(tmpdir(), 'omcustom-update-rtk-settings-'));
     const config = getDefaultConfig();
     config.version = '0.1.0';
-    await saveConfig(project, config);
+    await saveConfig(project, withoutHookRegistration(config));
     await mkdir(join(project, '.claude'), { recursive: true });
   });
   afterEach(async () => {
