@@ -19,7 +19,7 @@ import {
   type RunningAgy,
   startFakeAgy,
 } from '../../helpers/fake-agy.js';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2119 and #2117 item 3:
@@ -159,12 +159,7 @@ async function run(
   cwd = lab.work
 ) {
   const env: Record<string, string> = {
-    ...defined(
-      envWithoutGit({
-        alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-        dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-      })
-    ),
+    ...skillEnv(),
     PATH: `${lab.bin}:${lab.py}:/usr/bin:/bin`,
     HOME: lab.dir,
     CODEX_HOME: join(lab.dir, 'codex-home'),

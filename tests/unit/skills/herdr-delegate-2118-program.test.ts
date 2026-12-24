@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -164,6 +165,16 @@ describe('templates that start codex or agy', () => {
     expect(labFile(lab, 'sent.txt')).toMatch(
       /^send --json --if idle t9 Instructions of the template reviewer:\n\n- Be strict\.\nStay in scope\.\n\nRead "/
     );
+  });
+
+  // Every other test here runs with XDG_CONFIG_HOME unset: ~/.config/herdr-core/templates.
+  test('XDG_CONFIG_HOME set: the template is read there', async () => {
+    const lab = newLab();
+    const agent = template(lab, 'reviewer', 'agy');
+    renameSync(join(lab.dir, '.config'), join(lab.dir, 'xdg'));
+    const r = await launch(lab, { agent, env: { XDG_CONFIG_HOME: join(lab.dir, 'xdg') } });
+    expect(r.code).toBe(0);
+    expect(labFile(lab, 'sent.txt')).toContain('- Be strict.');
   });
 
   test('an unreadable file of another template is skipped with a warning, its own refuses (L-2)', async () => {

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // #2073 L6: `agy-answer.sh --cwd ""` must fail closed (agy-dialog.py refuses an
 // empty/relative cwd) instead of skipping the broad-cwd check. Since #2073e a
@@ -92,12 +92,7 @@ function lab() {
 }
 
 function answer(l: ReturnType<typeof lab>, args: string[]) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const agy = startFakeAgy(pinnedAgy);
   writeFileSync(join(l.dir, 'agy.pid'), String(agy.pid));
   let proc: ReturnType<typeof Bun.spawnSync>;

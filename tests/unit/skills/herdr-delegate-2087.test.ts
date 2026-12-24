@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2087: the first REAL agy permission dialog (agy 1.5.31,
@@ -261,12 +261,7 @@ function spawn(
   path = lab.path,
   stdin?: string
 ) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: path,

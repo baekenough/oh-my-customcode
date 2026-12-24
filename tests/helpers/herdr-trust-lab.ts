@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, type RunningAgy, startFakeAgy } from './fake-agy.js';
 import { defined, envWithoutGit } from './git-env.js';
+import { skillEnv } from './skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2118: the folder-trust dialogs of agy and codex are answered by
@@ -268,12 +269,7 @@ export async function spawn(
   extra: Record<string, string | undefined>
 ) {
   const env = {
-    ...defined(
-      envWithoutGit({
-        alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-        dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-      })
-    ),
+    ...skillEnv(),
     PATH: `${join(PYTHON3, '..')}:${join(GIT, '..')}:/usr/bin:/bin`,
     HOME: lab.dir,
     CODEX_HOME: join(lab.dir, 'codex-home'),

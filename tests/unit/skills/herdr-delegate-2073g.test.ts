@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 review round 8 (Lows after an independent PASS):
@@ -157,12 +157,7 @@ function labFile(lab: Lab, name: string): string {
 }
 
 function run(lab: Lab, argv: string[], extra: Record<string, string> = {}, timeout = 10_000) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: BASE_PATH,

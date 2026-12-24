@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.44",
-  "generatedAt": "2026-12-24T14:22:16.100Z",
+  "generatedAt": "2026-12-24T14:53:24.469Z",
   "templateVersion": "2.0.44",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -840,13 +840,13 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/SKILL.md": {
-      "templateHash": "262595cdc2f740f69e62baa7b34f9152da976868f2421ab1f742a55f78d16938",
-      "size": 58748,
+      "templateHash": "f543d7a28e7c3662dc0f00cdddee5a9877156df3f23cfa4c3a78858543d2235b",
+      "size": 59065,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/README.md": {
-      "templateHash": "6c4447817385068fab9990a7c05c9dac4dce6b636f58ec350caca7e5147a80cf",
-      "size": 2745,
+      "templateHash": "1c5929d0f763d005b559c0a826d138b121972bf6f7b34f97060429a9b7a7647c",
+      "size": 3062,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/agy-reviewer.md": {

@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2116: a codex child stops at an approval prompt when its
@@ -131,12 +131,7 @@ function terminal(lab: Lab, app: string, argv: string[] | null, cwd: string = la
 
 function run(lab: Lab, argv: string[]): Outcome {
   const env: Record<string, string> = {
-    ...defined(
-      envWithoutGit({
-        alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-        dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_', 'UV_'],
-      })
-    ),
+    ...skillEnv(),
     PATH: BASE_PATH,
     HOME: lab.dir,
     TMPDIR: lab.tmp,

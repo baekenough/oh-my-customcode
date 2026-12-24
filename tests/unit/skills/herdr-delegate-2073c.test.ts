@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 round 2 (hc-launch.sh, hc-lib.sh, hc-detect.sh):
@@ -201,12 +201,7 @@ function runArgs(lab: Lab): string[] {
 }
 
 function run(lab: Lab, script: string, args: string[], extra: Record<string, string> = {}) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: BASE_PATH,

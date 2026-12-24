@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
-import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate skill scripts (#2065). The real herdr CLI, the real agy
@@ -250,12 +250,7 @@ function lines(text: string): string[] {
 }
 
 function run(lab: Lab, script: string, args: string[], extra: Record<string, string> = {}) {
-  const inherited = defined(
-    envWithoutGit({
-      alsoDrop: ['HC', 'HERDR_CORE', 'BASH_ENV', 'ENV', 'CDPATH', 'CODEX_HOME'],
-      dropPrefixes: ['HC_', 'HERDR_DELEGATE_', 'OMCUSTOM_', 'AGY_', 'BASH_FUNC_'],
-    })
-  );
+  const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
     PATH: `${lab.bin}:${BASE_PATH}`,
