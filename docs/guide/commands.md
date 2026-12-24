@@ -48,7 +48,7 @@ If an old global CLI cannot update itself, install the latest once with `npm ins
 
 ## init
 
-Initialize the agent system in your current project. An `init` that fails after it started, also on a single component, exits with a non-zero code. With `--from-snapshot`, what it overwrites is backed up first, also with `--force`: `.claude/` into `.claude-backup-<timestamp>/`, `guides/` and `CLAUDE.md` into `.omcustom-backup-<timestamp>/`. It records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
+Initialize the agent system in your current project. An `init` that fails after it started, also on a single component, exits with a non-zero code. Over an existing `.claude/`, `init` moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` first and then restores your settings and agent memory. With `--from-snapshot` nothing is moved: only the files that the snapshot replaces are saved there. See [Replaced files](#replaced-files). A snapshot install records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
 
 ```bash
 omcustom init [options]
@@ -144,6 +144,19 @@ A config without a `version` key counts as an installation.
 - An older config format is converted in memory and written at the end of a run, after the backup; every setting is kept. If the file cannot be written and the run would have to write it, the run stops before the first change.
 - `--backup` also copies `.omcustomrc.json` and `.omcustom.lock.json`.
 
+### Replaced files
+
+`init`, `init --from-snapshot` and `update` keep the text of every file they replace, except for the two cases at the end of this list. Before a file is replaced by different content, the previous version is saved in this run's backup folder and read back. The command lists up to ten saved files with their place in that folder.
+
+- `init` saves to `.claude-backup-<timestamp>/`, `update` to `.omcustom-backup-<timestamp>/retired/`. A run that saves nothing makes no folder. Two runs never share one.
+- An edited shipped file is still replaced by `update`; add it to `preserveFiles` to keep it. Edited `MUST-*.md` rules are kept.
+- `update` makes no copy of a file that the lockfile proves to be unedited. A lockfile written before 2.0.46 proves nothing, so the first update after it saves every file that changes, up to a few MiB, also in a project without edits.
+- A file that cannot be saved is not written. The component is reported as failed, and `init` exits with a non-zero code. The same holds for a read-only file.
+- A folder may be a link to another folder of the same project, for example `.claude/skills` to `tools/skills`: it is written as usual, and backups use the path under `.claude/`. Nothing is written through a link that leads out of the project. That component is reported as failed, and the others go on; replace the link with a folder, or add it to `preserveFiles` so that `update` leaves it alone.
+- The same holds for a linked file, for example `CLAUDE.md` to `AGENTS.md`: the link stays, and the file it leads to is saved and written. When that file is one oh-my-customcode ships itself, it gets its own content. A file that is linked to a place outside the project is replaced by a regular file; the outside file stays as it is, and the command names both. This also holds for the files the command merges or keeps for itself: `.omcustom.lock.json`, `.omcustomrc.json`, the settings files and `.gitignore`.
+- In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->` without a copy; write your own text outside these markers. `update --force` replaces the whole document and saves it, and so does `update` in a folder without a lockfile when there is text between the markers.
+- RTK leftovers are the exception: `update` deletes them without a backup, see the README.
+
 ### Retired files
 
 Files an older version shipped and the current package no longer ships are handled as follows:
@@ -236,6 +249,19 @@ omcustom sync [options]
 | `--check` | Compare current state against the lockfile (default behavior) |
 | `--reference <path>` | Compare against an external snapshot instead of the lockfile |
 | `--export <path>` | Export the current `.claude/` state as a reusable snapshot |
+| `--force` | With `--export`: also write into a folder that is neither empty nor an earlier export; what is replaced is saved first |
+
+`--export` looks at the target before it writes:
+
+| The target | Result |
+|------------|--------|
+| does not exist, or is an empty folder | exported |
+| an earlier export | exported again. A file with other content is saved in `.omcustom-backup-<timestamp>/` in the target first; an export without changes writes nothing |
+| a project with oh-my-customcode, another folder with files in it, or a link to a folder | refused, nothing written, exit code `1`; with `--force`, every file that is replaced is saved first |
+| a file or a broken link | refused, also with `--force` |
+| the current project, or a folder in its `.claude/` or `guides/` | refused, also with `--force` |
+
+An export is recognised by what it wrote into its `.omcustom.lock.json`. Snapshots made before 2.0.46 do not have this: export into them once with `--force`.
 
 ### Examples
 

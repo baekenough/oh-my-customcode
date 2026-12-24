@@ -759,7 +759,7 @@ describe('a failed component', () => {
       const result = await run();
       expect(result.failedComponents).toEqual(['rules']);
       const lines = printed(() => printUpdateResults(result));
-      expect(lines).toContainEqual(expect.stringMatching(/^✗ rules failed: .*EEXIST|ENOTDIR/));
+      expect(lines).toContainEqual(expect.stringMatching(/^✗ rules failed: .*is not a directory/));
       expect(lines).not.toContain(i18n.t('cli.update.componentSkipped', { component: 'rules' }));
       expect(lines).toContain(
         i18n.t('cli.update.summaryWithFailures', { updated: '0', skipped: '5', failed: '1' })

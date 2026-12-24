@@ -35,6 +35,11 @@ const SUBAGENT_FAILURE_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'subagent-failure-advi
 // directory still passes OMCUSTOM_STATE_DIR explicitly via `env`.
 const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-state-'));
 
+// #2130: stop-console-audit.sh runs `find` over its scan folder (default the shared /tmp/) under
+// `set -euo pipefail`, so a failing find ends the hook early. Every script spawned by runHookScript
+// gets this private, existing folder instead; a test that needs another one passes it via `env`.
+const STOP_SCAN_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-scan-'));
+
 // stage-blocker.sh reads <state dir>/.claude-dev-stage-$PPID (PPID-scoped, per project convention).
 // runHookScript spawns `bash <script>` directly from this bun test process (no intermediate
 // shell), so the script's $PPID at runtime equals this process's PID (process.pid).
@@ -96,6 +101,7 @@ function removeAdvisoryStateFiles(): void {
 afterAll(() => {
   rmSync(HOOK_HOME, { recursive: true, force: true });
   rmSync(STATE_DIR, { recursive: true, force: true });
+  rmSync(STOP_SCAN_DIR, { recursive: true, force: true });
 });
 
 /**
@@ -193,6 +199,7 @@ function runHookScript(
       ...inheritedEnv,
       HOME: HOOK_HOME,
       OMCUSTOM_STATE_DIR: STATE_DIR,
+      OMCUSTOM_STOP_AUDIT_TMPDIR: `${STOP_SCAN_DIR}/`,
       ...env,
     };
     const child = spawn('bash', [scriptPath], {
@@ -622,16 +629,17 @@ describe('stop-console-audit.sh', () => {
   // --- Background task diagnostics ---
 
   it('should report background task output files count to stderr when they exist', async () => {
-    const fakeBgFile = '/tmp/claude-omcc-test-99998.output';
+    // Written to the runner's default scan folder, never to the shared /tmp (#2130).
+    const fakeBgFile = join(STOP_SCAN_DIR, 'claude-omcc-test.output');
     await writeFile(fakeBgFile, 'task output\n');
+    try {
+      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
 
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-
-    await unlink(fakeBgFile).catch(() => undefined);
-
-    // Whether 0 or more files exist, the script always exits 0 and writes to stderr
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Stop]');
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain('Background task output files found: 1');
+    } finally {
+      await rm(fakeBgFile, { force: true });
+    }
   });
 
   // #1929 F3: `find /tmp` counts 0 on macOS (/tmp is a symlink); the script uses `/tmp/`. The scan dir is

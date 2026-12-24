@@ -2,17 +2,10 @@
  * Installer module - Install/copy templates
  */
 
-import {
-  readFile as fsReadFile,
-  writeFile as fsWriteFile,
-  readdir,
-  rename,
-  stat,
-} from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readFile as fsReadFile, lstat, readdir, rename, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import {
   copyDirectory,
-  copyFile,
   ensureDirectory,
   fileExists,
   getPackageRoot,
@@ -22,8 +15,6 @@ import {
   readTextFile,
   resolveTemplatePath,
   stringifyJson,
-  writeJsonFile,
-  writeTextFile,
 } from '../utils/fs.js';
 import { debug, error, info, success, warn } from '../utils/logger.js';
 import { ensureAgentTeamsEnv } from './agent-teams-env.js';
@@ -57,7 +48,9 @@ import {
   getProviderLayout,
   type InstallComponent,
 } from './layout.js';
-import { generateAndWriteLockfileForDir } from './lockfile.js';
+import { generateAndWriteLockfileForDir, isShippedPath, readLockfile } from './lockfile.js';
+import { outsideFolderReason, writeSettingsFile } from './project-path.js';
+import { type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
 import {
   countSkillDirectories,
   getAgentDomain,
@@ -122,6 +115,10 @@ export interface InstallResult {
   error?: string;
   /** Components whose install threw; each also has a warning */
   failedComponents?: InstallComponent[];
+  /** Other files that could not be written; each also has a warning */
+  notWritten?: string[];
+  /** What was replaced file by file, besides `backedUpPaths`; also present after a failure */
+  replacedFiles?: ReplacedFiles;
   /** True when nothing was done because the config file cannot be read or written */
   configError?: true;
 }
@@ -192,6 +189,7 @@ async function ensureTargetDirectory(targetDir: string): Promise<void> {
 async function handleBackup(
   targetDir: string,
   shouldBackup: boolean,
+  backup: RunBackup,
   result: InstallResult
 ): Promise<PreservationResult | null> {
   if (!shouldBackup) return null;
@@ -214,7 +212,7 @@ async function handleBackup(
     }
   }
 
-  const backupPaths = await backupExistingInstallation(targetDir);
+  const backupPaths = await backupExistingInstallation(targetDir, backup);
   result.backedUpPaths.push(...backupPaths);
   if (backupPaths.length > 0) {
     info('install.backup', { path: backupPaths[0] });
@@ -260,12 +258,28 @@ async function verifyTemplateDirectory(): Promise<void> {
 async function installAllComponents(
   targetDir: string,
   options: InstallOptions,
+  guard: ReplaceGuard,
   result: InstallResult
 ): Promise<void> {
   const components = options.components || getAllComponents();
 
   for (const component of components) {
-    await installSingleComponent(targetDir, component, options, result);
+    await installSingleComponent(targetDir, component, options, guard, result);
+  }
+}
+
+/** Install a file outside the components: one that cannot be written does not stop the rest. */
+async function installFile(
+  path: string,
+  result: InstallResult,
+  write: () => Promise<void>
+): Promise<void> {
+  try {
+    await write();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    result.warnings.push(`Failed to install ${path}: ${message}`);
+    result.notWritten = [...(result.notWritten ?? []), path];
   }
 }
 
@@ -276,10 +290,11 @@ async function installSingleComponent(
   targetDir: string,
   component: InstallComponent,
   options: InstallOptions,
+  guard: ReplaceGuard,
   result: InstallResult
 ): Promise<void> {
   try {
-    const installed = await installComponent(targetDir, component, options);
+    const installed = await installComponent(targetDir, component, options, guard);
     if (installed) {
       result.installedComponents.push(component);
     } else {
@@ -298,7 +313,7 @@ async function installSingleComponent(
 async function installStatusline(
   targetDir: string,
   options: InstallOptions,
-  _result: InstallResult
+  guard: ReplaceGuard
 ): Promise<void> {
   const layout = getProviderLayout();
   const srcPath = resolveTemplatePath(join(layout.rootDir, 'statusline.sh'));
@@ -316,10 +331,7 @@ async function installStatusline(
     }
   }
 
-  await copyFile(srcPath, destPath);
-
-  const fs = await import('node:fs/promises');
-  await fs.chmod(destPath, 0o755);
+  await guard.copyScript(srcPath, destPath);
 
   debug('install.statusline_installed', {});
 }
@@ -335,7 +347,7 @@ async function installStatusline(
 async function installSchemas(
   targetDir: string,
   options: InstallOptions,
-  _result: InstallResult
+  guard: ReplaceGuard
 ): Promise<void> {
   const layout = getProviderLayout();
   const relPath = join(layout.rootDir, 'schemas', 'tool-inputs.json');
@@ -354,8 +366,7 @@ async function installSchemas(
     }
   }
 
-  await ensureDirectory(dirname(destPath));
-  await copyFile(srcPath, destPath);
+  await guard.copyFile(srcPath, destPath);
   debug('install.schemas_installed', {});
 }
 
@@ -365,7 +376,7 @@ async function installSchemas(
 async function installTestsConfig(
   targetDir: string,
   options: InstallOptions,
-  _result: InstallResult
+  guard: ReplaceGuard
 ): Promise<void> {
   const srcPath = resolveTemplatePath(join('tests', 'tsconfig.json'));
   const destPath = join(targetDir, 'tests', 'tsconfig.json');
@@ -382,7 +393,7 @@ async function installTestsConfig(
     }
   }
 
-  await copyFile(srcPath, destPath);
+  await guard.copyFile(srcPath, destPath);
   debug('install.tests_config_installed', {});
 }
 
@@ -425,7 +436,7 @@ async function mergeStatusLineIntoExisting(
 ): Promise<void> {
   if (!existing.statusLine) {
     existing.statusLine = defaults.statusLine;
-    await writeTextFile(settingsPath, stringifyJson(existing, format));
+    await writeSettingsFile(settingsPath, stringifyJson(existing, format));
     debug('install.settings_local_merged', {});
     return;
   }
@@ -436,7 +447,7 @@ async function mergeStatusLineIntoExisting(
     return;
   }
 
-  await writeTextFile(settingsPath, stringifyJson(existing, format));
+  await writeSettingsFile(settingsPath, stringifyJson(existing, format));
   if (commandMigrated) {
     debug('install.settings_local_statusline_migrated', {});
   }
@@ -477,7 +488,7 @@ async function installSettingsLocal(targetDir: string, result: InstallResult): P
     return;
   }
 
-  await writeJsonFile(settingsPath, statusLineConfig);
+  await writeSettingsFile(settingsPath, JSON.stringify(statusLineConfig, null, 2));
   debug('install.settings_local_created', {});
 }
 
@@ -594,7 +605,7 @@ export async function migrateRestoredHookCommands(
     const { settings, rewritten } = migrateHookCommands(current);
     if (rewritten > 0) {
       const body = `${JSON.stringify(settings, null, 2)}${trailingNewline}`;
-      await writeTextFile(settingsPath, hasBom ? `${BOM}${body}` : body);
+      await writeSettingsFile(settingsPath, hasBom ? `${BOM}${body}` : body);
       debug('install.hook_commands_migrated', { rewritten: String(rewritten) });
     }
   } catch (err) {
@@ -610,11 +621,12 @@ export async function migrateRestoredHookCommands(
 async function installEntryDocWithTracking(
   targetDir: string,
   options: InstallOptions,
+  guard: ReplaceGuard,
   result: InstallResult
 ): Promise<void> {
   const language = options.language ?? DEFAULT_LANGUAGE;
   const overwrite = !!(options.force || options.backup);
-  const installed = await installEntryDoc(targetDir, language, overwrite);
+  const installed = await installEntryDoc(targetDir, language, guard, overwrite);
 
   if (installed) {
     result.installedComponents.push('entry-md');
@@ -678,6 +690,7 @@ function installCodexIfNeeded(result: InstallResult): void {
 async function restorePreserved(
   targetDir: string,
   preservation: PreservationResult,
+  guard: ReplaceGuard,
   result: InstallResult
 ): Promise<void> {
   const layout = getProviderLayout();
@@ -702,7 +715,7 @@ async function restorePreserved(
   // Restored skill directories change the count the entry doc was written with
   if (result.installedComponents.includes('entry-md')) {
     try {
-      await refreshEntryDocSkillCount(targetDir);
+      await refreshEntryDocSkillCount(targetDir, guard);
     } catch (err) {
       // Cosmetic: a stale count must not fail an install that otherwise succeeded
       const message = err instanceof Error ? err.message : String(err);
@@ -717,38 +730,57 @@ async function restorePreserved(
  */
 export async function install(options: InstallOptions): Promise<InstallResult> {
   const result = createInstallResult(options.targetDir);
+  const { targetDir } = options;
+  const { backupDirPrefix, rootDir, entryFile } = getProviderLayout();
+  // The moved folders and the files replaced one by one share one backup folder
+  const backup = new RunBackup(targetDir, backupDirPrefix);
+  const guard = new ReplaceGuard(targetDir, backup, { writesToo: isShippedPath });
 
   try {
-    info('install.start', { targetDir: options.targetDir });
+    info('install.start', { targetDir });
 
     // Before anything moves: the config is read once, and rewritten at the end of the install
-    const config = await loadConfig(options.targetDir);
-    await assertConfigWritable(options.targetDir);
-    await ensureTargetDirectory(options.targetDir);
-    const preservation = await handleBackup(options.targetDir, !!options.backup, result);
-    await checkAndWarnExisting(options.targetDir, !!options.force, !!options.backup, result);
-    await verifyTemplateDirectory();
+    const config = await loadConfig(targetDir);
+    await assertConfigWritable(targetDir);
+    await ensureTargetDirectory(targetDir);
+    const previousLockfile = await readLockfile(targetDir);
+    const preservation = await handleBackup(targetDir, !!options.backup, backup, result);
+    try {
+      // Left in place by the backup: the settings writers below would follow the link
+      const outside = await outsideFolderReason(targetDir, join(targetDir, rootDir));
+      if (outside !== null) throw new Error(outside);
+      await checkAndWarnExisting(targetDir, !!options.force, !!options.backup, result);
+      await verifyTemplateDirectory();
 
-    await installAllComponents(options.targetDir, options, result);
-    await installStatusline(options.targetDir, options, result);
-    await installSchemas(options.targetDir, options, result);
-    await installTestsConfig(options.targetDir, options, result);
-    await installSettingsLocal(options.targetDir, result);
-    await installHooksSettings(options.targetDir, options, result);
-    await installEntryDocWithTracking(options.targetDir, options, result);
-
-    // Restore critical user files AFTER installation
-    if (preservation) {
-      await restorePreserved(options.targetDir, preservation, result);
+      await installAllComponents(targetDir, options, guard, result);
+      const install = (path: string, write: () => Promise<void>): Promise<void> =>
+        installFile(path, result, write);
+      await install(`${rootDir}/statusline.sh`, () => installStatusline(targetDir, options, guard));
+      await install(`${rootDir}/schemas`, () => installSchemas(targetDir, options, guard));
+      await install('tests/tsconfig.json', () => installTestsConfig(targetDir, options, guard));
+      await install(`${rootDir}/settings.local.json`, () =>
+        installSettingsLocal(targetDir, result)
+      );
+      await installHooksSettings(targetDir, options, result);
+      await install(entryFile, () =>
+        installEntryDocWithTracking(targetDir, options, guard, result)
+      );
+    } finally {
+      // Restore critical user files AFTER installation, whatever failed in it
+      if (preservation) {
+        await restorePreserved(targetDir, preservation, guard, result);
+      }
     }
 
     // Must stay after the restore block above (see installAgentTeamsEnv)
-    await installAgentTeamsEnv(options.targetDir, options, result);
+    await installAgentTeamsEnv(targetDir, options, result);
 
     await updateInstallConfig(config, options, result);
 
     // Generate lockfile for three-way merge support (#316)
-    const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir);
+    const lockfileResult = await generateAndWriteLockfileForDir(targetDir, {
+      shippedBaseline: previousLockfile,
+    });
     if (lockfileResult.warning) {
       result.warnings.push(lockfileResult.warning);
       warn('install.lockfile_failed', { error: lockfileResult.warning });
@@ -756,15 +788,12 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
       info('install.lockfile_generated', { files: String(lockfileResult.fileCount) });
     }
 
-    if (result.backedUpPaths.length > 0) {
-      await ensureBackupGitignore(options.targetDir);
-    }
-
     // Install Codex CLI for AI-assisted development
     installCodexIfNeeded(result);
 
     result.success = true;
-    success('install.success');
+    // A file that could not be written is named by the caller
+    if (!result.failedComponents && !result.notWritten) success('install.success');
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     result.error = message;
@@ -772,6 +801,10 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
     error('install.failed', { error: message });
   }
 
+  if (guard.replaced) result.replacedFiles = guard.replaced;
+  if (result.backedUpPaths.length > 0 || guard.replaced?.files.length) {
+    await ensureBackupGitignore(targetDir);
+  }
   return result;
 }
 
@@ -845,9 +878,8 @@ function getAllComponents(): InstallComponent[] {
 async function installSkillsWithScopeFilter(
   srcPath: string,
   destPath: string,
-  options: InstallOptions
+  guard: ReplaceGuard
 ): Promise<void> {
-  await ensureDirectory(destPath);
   const entries = await readdir(srcPath);
 
   for (const entry of entries) {
@@ -865,9 +897,9 @@ async function installSkillsWithScopeFilter(
     }
 
     await copyDirectory(entrySrcPath, join(destPath, entry), {
-      overwrite: !!(options.force || options.backup),
-      preserveSymlinks: true,
+      overwrite: true,
       preserveTimestamps: true,
+      guard,
     });
   }
 }
@@ -880,9 +912,9 @@ async function installSkillsWithScopeFilter(
 async function installAgentsWithDomainFilter(
   srcPath: string,
   destPath: string,
-  options: InstallOptions
+  options: InstallOptions,
+  guard: ReplaceGuard
 ): Promise<void> {
-  await ensureDirectory(destPath);
   const entries = await readdir(srcPath);
 
   for (const entry of entries) {
@@ -892,9 +924,9 @@ async function installAgentsWithDomainFilter(
     // Handle subdirectories (e.g., souls/) by copying them as-is
     if (entryStat.isDirectory()) {
       await copyDirectory(entrySrcPath, join(destPath, entry), {
-        overwrite: !!(options.force || options.backup),
-        preserveSymlinks: true,
+        overwrite: true,
         preserveTimestamps: true,
+        guard,
       });
       continue;
     }
@@ -910,7 +942,7 @@ async function installAgentsWithDomainFilter(
       }
     }
 
-    await copyFile(entrySrcPath, join(destPath, entry));
+    await guard.copyEntry(entrySrcPath, join(destPath, entry));
   }
 }
 
@@ -920,7 +952,8 @@ async function installAgentsWithDomainFilter(
 async function installComponent(
   targetDir: string,
   component: InstallComponent,
-  options: InstallOptions
+  options: InstallOptions,
+  guard: ReplaceGuard
 ): Promise<boolean> {
   if (component === 'entry-md') {
     return false;
@@ -942,24 +975,23 @@ async function installComponent(
     return false;
   }
 
-  if (component === 'skills') {
-    await installSkillsWithScopeFilter(srcPath, destPath, options);
-  } else if (component === 'agents') {
-    await installAgentsWithDomainFilter(srcPath, destPath, options);
-  } else {
-    // Copy with symlink preservation for refs/ directories
-    await copyDirectory(srcPath, destPath, {
-      overwrite: !!(options.force || options.backup),
-      preserveSymlinks: true,
-      preserveTimestamps: true,
-    });
-  }
+  // Every file that can be written is; then the component fails when one could not
+  await guard.all(async () => {
+    if (!(await guard.enterDirectory(destPath))) return;
+    if (component === 'skills') {
+      await installSkillsWithScopeFilter(srcPath, destPath, guard);
+    } else if (component === 'agents') {
+      await installAgentsWithDomainFilter(srcPath, destPath, options, guard);
+    } else {
+      await copyDirectory(srcPath, destPath, { overwrite: true, preserveTimestamps: true, guard });
+    }
+  });
   debug('install.component_installed', { component });
   return true;
 }
 
 /** Re-state the deployed skill count in the entry doc this run wrote (#1937). */
-async function refreshEntryDocSkillCount(targetDir: string): Promise<void> {
+async function refreshEntryDocSkillCount(targetDir: string, guard: ReplaceGuard): Promise<void> {
   const layout = getProviderLayout();
   const entryPath = join(targetDir, layout.entryFile);
   const content = await fsReadFile(entryPath, 'utf-8');
@@ -967,7 +999,7 @@ async function refreshEntryDocSkillCount(targetDir: string): Promise<void> {
     content,
     await countSkillDirectories(join(targetDir, layout.rootDir, 'skills'))
   );
-  if (updated !== content) await fsWriteFile(entryPath, updated, 'utf-8');
+  if (updated !== content) await guard.writeText(entryPath, updated);
 }
 
 /**
@@ -979,6 +1011,7 @@ async function refreshEntryDocSkillCount(targetDir: string): Promise<void> {
 async function installEntryDoc(
   targetDir: string,
   language: 'en' | 'ko',
+  guard: ReplaceGuard,
   overwrite = false
 ): Promise<boolean> {
   const layout = getProviderLayout();
@@ -1008,7 +1041,7 @@ async function installEntryDoc(
     await countSkillDirectories(join(targetDir, layout.rootDir, 'skills'))
   );
 
-  await fsWriteFile(destPath, wrapInManagedMarkers(content), 'utf-8');
+  await guard.writeText(destPath, wrapInManagedMarkers(content));
   debug('install.entry_md_installed', { language, entry: layout.entryFile });
   return true;
 }
@@ -1046,27 +1079,24 @@ async function checkExistingPaths(targetDir: string): Promise<string[]> {
 /**
  * Backup existing installation files to a timestamped directory
  */
-async function backupExistingInstallation(targetDir: string): Promise<string[]> {
-  const layout = getProviderLayout();
-  const existingPaths = await checkExistingPaths(targetDir);
+async function backupExistingInstallation(targetDir: string, backup: RunBackup): Promise<string[]> {
+  const { entryFile } = getProviderLayout();
+  // A linked entry doc stays where it is: the guard saves and writes the file it leads to
+  const entry = await lstat(join(targetDir, entryFile)).catch(() => null);
+  const existingPaths = (await checkExistingPaths(targetDir)).filter(
+    (path) => path !== entryFile || !entry?.isSymbolicLink()
+  );
 
   if (existingPaths.length === 0) {
     return [];
   }
 
-  // Create backup directory with timestamp
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupDir = join(targetDir, `${layout.backupDirPrefix}${timestamp}`);
-  await ensureDirectory(backupDir);
-
-  const backedUpPaths: string[] = [];
   const backedUpNames: string[] = [];
 
   for (const relativePath of existingPaths) {
     const fullPath = join(targetDir, relativePath);
     try {
-      const backupPath = await backupExisting(fullPath, backupDir);
-      backedUpPaths.push(backupPath);
+      const backupPath = await backupExisting(fullPath, await backup.claim());
       backedUpNames.push(relativePath);
       debug('install.backed_up', { from: relativePath, to: backupPath });
     } catch (err) {
@@ -1075,7 +1105,11 @@ async function backupExistingInstallation(targetDir: string): Promise<string[]> 
     }
   }
 
-  const nested = await renameNestedInstructionFilesDetailed(backupDir);
-  logBackupRestoreHint(backupDir, backedUpNames, nested.renamed, nested.collided);
-  return backedUpPaths.length > 0 ? [backupDir] : [];
+  if (backedUpNames.length === 0) {
+    await backup.removeEmpty();
+    return [];
+  }
+  const nested = await renameNestedInstructionFilesDetailed(backup.root);
+  logBackupRestoreHint(backup.root, backedUpNames, nested.renamed, nested.collided);
+  return [backup.root];
 }

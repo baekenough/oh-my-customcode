@@ -4,21 +4,18 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import packageJson from '../../package.json';
 import { readLockFile, writeLockFile } from '../cli/projects.js';
+import { printReplacedFiles } from '../cli/replaced-files.js';
 import { i18n } from '../i18n/index.js';
-import { fileExists } from '../utils/fs.js';
-import {
-  backupEntryName,
-  ensureBackupGitignore,
-  renameNestedInstructionFilesDetailed,
-} from './backup-layout.js';
+import { copyDirectory } from '../utils/fs.js';
+import { ensureBackupGitignore } from './backup-layout.js';
 import { loadConfig, readUserConfig, saveConfig } from './config.js';
 import { initRefusal } from './installation.js';
 import { getProviderLayout } from './layout.js';
 import { registerProject } from './registry.js';
+import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
 /**
  * Options for the init command
@@ -55,57 +52,13 @@ export interface InitResult {
 }
 
 /**
- * Copy what the snapshot is about to overwrite, in two folders so that no two originals can share a
- * path: the provider directory into `.claude-backup-<timestamp>`, and `guides/` and the entry doc,
- * which live outside it, into `.omcustom-backup-<timestamp>` (#2127).
+ * Before the first write: stop on an unreadable config, and refuse a project newer than this CLI
+ * unless told to. Returns the refusal, or null.
  */
-async function backupBeforeSnapshot(targetDir: string, snapshotPath: string): Promise<void> {
-  const layout = getProviderLayout();
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -1);
-  const inside = (await fileExists(join(targetDir, layout.rootDir)))
-    ? join(targetDir, `.claude-backup-${stamp}`)
-    : null;
-  const outside: string[] = [];
-  for (const name of ['guides', layout.entryFile]) {
-    if (existsSync(join(snapshotPath, name)) && (await fileExists(join(targetDir, name)))) {
-      outside.push(name);
-    }
-  }
-  if (inside === null && outside.length === 0) return;
-
-  console.log(i18n.t('cli.init.exists', { rootDir: layout.rootDir }));
-  console.log(i18n.t('cli.init.backing_up'));
-  if (inside !== null) {
-    await cp(join(targetDir, layout.rootDir), inside, { recursive: true });
-    console.log(`  Backed up to: ${inside}`);
-  }
-  if (outside.length > 0) {
-    const folder = join(targetDir, `.omcustom-backup-${stamp}`);
-    await mkdir(folder, { recursive: true });
-    for (const name of outside) {
-      await cp(join(targetDir, name), join(folder, backupEntryName(name)), { recursive: true });
-    }
-    await renameNestedInstructionFilesDetailed(folder);
-    console.log(`  Backed up to: ${folder}`);
-  }
-  await ensureBackupGitignore(targetDir);
-}
-
-/**
- * Before the first write: stop on an unreadable config, refuse a project newer than this CLI
- * (unless told to), and back up what the snapshot overwrites. Returns the refusal, or null.
- */
-async function prepareTarget(
-  targetDir: string,
-  snapshotPath: string,
-  options: InitOptions
-): Promise<string | null> {
+async function refusalOf(targetDir: string, options: InitOptions): Promise<string | null> {
   await loadConfig(targetDir);
   const refusal = await initRefusal(targetDir, packageJson.version);
-  if (refusal !== null && !(options.allowNewer || options.force)) return refusal;
-  // A forced downgrade keeps the backup that `force` otherwise skips
-  if (!options.force || refusal !== null) await backupBeforeSnapshot(targetDir, snapshotPath);
-  return null;
+  return options.allowNewer || options.force ? null : refusal;
 }
 
 /**
@@ -138,9 +91,13 @@ export async function installFromSnapshot(
   }
 
   console.log(`Installing from snapshot: ${snapshotPath}`);
+  const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, layout.backupDirPrefix), {
+    writesToo: async (path) =>
+      /^(\.claude\/|guides\/|CLAUDE\.md$)/.test(path) && existsSync(join(snapshotPath, path)),
+  });
 
   try {
-    const refusal = await prepareTarget(targetDir, snapshotPath, options);
+    const refusal = await refusalOf(targetDir, options);
     if (refusal !== null) {
       console.error(refusal);
       return {
@@ -151,26 +108,16 @@ export async function installFromSnapshot(
       };
     }
 
-    // Copy .claude/ from snapshot
-    await cp(snapshotClaude, join(targetDir, layout.rootDir), {
-      recursive: true,
-      force: true,
+    // What is replaced is saved first; the rest of the project stays as it is
+    await guard.all(async () => {
+      for (const name of [layout.rootDir, 'guides']) {
+        const source = join(snapshotPath, name);
+        if (!existsSync(source)) continue;
+        await copyDirectory(source, join(targetDir, name), { absoluteLinks: true, guard });
+      }
+      const entry = join(snapshotPath, layout.entryFile);
+      if (existsSync(entry)) await guard.copyEntry(entry, join(targetDir, layout.entryFile));
     });
-
-    // Copy guides/ from snapshot if present
-    const snapshotGuides = join(snapshotPath, 'guides');
-    if (existsSync(snapshotGuides)) {
-      await cp(snapshotGuides, join(targetDir, 'guides'), {
-        recursive: true,
-        force: true,
-      });
-    }
-
-    // Copy entry file (CLAUDE.md) from snapshot if present
-    const snapshotEntry = join(snapshotPath, layout.entryFile);
-    if (existsSync(snapshotEntry)) {
-      await copyFile(snapshotEntry, join(targetDir, layout.entryFile));
-    }
 
     // Update lock file
     try {
@@ -213,5 +160,8 @@ export async function installFromSnapshot(
       message: i18n.t('cli.init.failed'),
       errors: [errorMessage],
     };
+  } finally {
+    printReplacedFiles(guard.replaced);
+    if (guard.replaced?.files.length) await ensureBackupGitignore(targetDir);
   }
 }

@@ -86,6 +86,7 @@ const MISSING_ENTRY = `
 const VALID = '\n  - id: R024\n    name: learning-tutor\n    path: ./MUST-learning-tutor.md\n';
 
 const EDITED_REASON = 'because it was edited since the last update.';
+const UNPROVEN_REASON = 'because the lockfile does not prove that it was not edited.';
 const LOSSY_REASON = 'because some of its content could not be kept.';
 
 let tempDir: string;
@@ -142,6 +143,7 @@ async function writeLock(content: string | Buffer, key = LABEL): Promise<void> {
       generatorVersion: '0.1.0',
       generatedAt: '2025-01-01T00:00:00.000Z',
       templateVersion: '0.1.0',
+      recordsShipped: true,
       files: { [key]: { templateHash: sha256(bytes), size: bytes.length, component: 'rules' } },
     })
   );
@@ -238,7 +240,7 @@ describe('rules index.yaml across update() (#1992)', () => {
       `Dropped the ${LABEL} entries for SHOULD-gone.md: no file with exactly this name (case included) is in .claude/rules/.`
     );
     // No lockfile: the index counts as hand-edited, so the original is backed up
-    expect((await readNamedBackup(result.warnings, EDITED_REASON)).toString()).toBe(existing);
+    expect((await readNamedBackup(result.warnings, UNPROVEN_REASON)).toString()).toBe(existing);
     expect(await readFile(join(rulesDir, 'MUST-learning-tutor.md'), 'utf-8')).toBe(
       '# Learning Tutor\n'
     );
@@ -1162,8 +1164,11 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
   it('pushes a keep plan warning and does nothing for unchanged and copy plans', async () => {
     const keep = await commit({ action: 'keep', indexPath, label: LABEL, warning: 'kept it' });
     expect(keep).toEqual({ outcome: 'kept', warnings: ['kept it'] });
-    for (const action of ['unchanged', 'copy'] as const) {
-      expect(await commit({ action, indexPath, label: LABEL })).toEqual({
+    for (const plan of [
+      { action: 'unchanged' as const, content: ORIGINAL },
+      { action: 'copy' as const },
+    ]) {
+      expect(await commit({ ...plan, indexPath, label: LABEL })).toEqual({
         outcome: 'unchanged',
         warnings: [],
       });

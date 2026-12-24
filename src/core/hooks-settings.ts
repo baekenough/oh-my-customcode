@@ -43,9 +43,9 @@ import {
   readJsonFile,
   readTextFile,
   stringifyJson,
-  writeTextFile,
 } from '../utils/fs.js';
 import { mergeHookBlocks } from './hook-group-merge.js';
+import { writeSettingsFile } from './project-path.js';
 
 // ---------------------------------------------------------------------------
 // Raw hooks.json shape
@@ -949,7 +949,7 @@ export async function mergeHooksIntoSettings(
   settings.hooks = preserve ? mergeHookBlocks(settings.hooks, hooks) : hooks;
 
   await ensureDirectory(dirname(settingsPath));
-  await writeTextFile(
+  await writeSettingsFile(
     settingsPath,
     stringifyJson(settings, { bom: existing.bom, trailingNewline: true })
   );

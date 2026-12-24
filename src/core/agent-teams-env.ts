@@ -13,8 +13,8 @@ import {
   parseJsonText,
   readTextFile,
   stringifyJson,
-  writeTextFile,
 } from '../utils/fs.js';
+import { writeSettingsFile } from './project-path.js';
 
 /** Environment variable that enables Claude Code Agent Teams. */
 export const AGENT_TEAMS_ENV_KEY = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS';
@@ -68,7 +68,7 @@ export async function ensureAgentTeamsEnv(settingsPath: string): Promise<AgentTe
   try {
     if (!(await fileExists(settingsPath))) {
       await ensureDirectory(dirname(settingsPath));
-      await writeTextFile(
+      await writeSettingsFile(
         settingsPath,
         stringifyJson(
           { env: { [AGENT_TEAMS_ENV_KEY]: AGENT_TEAMS_ENV_VALUE } },
@@ -95,7 +95,7 @@ export async function ensureAgentTeamsEnv(settingsPath: string): Promise<AgentTe
     }
 
     const serialized = stringifyJson(data, format);
-    await writeTextFile(
+    await writeSettingsFile(
       settingsPath,
       usesCrlf(raw) ? serialized.replace(/\n/g, '\r\n') : serialized
     );

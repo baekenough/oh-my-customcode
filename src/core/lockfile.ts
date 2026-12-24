@@ -9,8 +9,8 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { createReadStream, type Stats } from 'node:fs';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -18,12 +18,13 @@ import {
   getPackageRoot,
   parseJsonWithoutBom,
   readJsonFile,
-  writeJsonFile,
+  resolveTemplatePath,
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { isProtectedFile } from './file-preservation.js';
 import { gitChildEnv } from './git-env.js';
-import { getComponentPath, type InstallComponent } from './layout.js';
+import { getComponentPath, getProviderLayout, type InstallComponent } from './layout.js';
+import { outsideFolderReason, outsideLinkReason, writeProjectFile } from './project-path.js';
 
 export const LOCKFILE_NAME = '.omcustom.lock.json';
 export const LOCKFILE_VERSION = 1 as const;
@@ -62,6 +63,12 @@ export interface Lockfile {
   generatedAt: string;
   /** Template manifest version at install time */
   templateVersion: string;
+  /**
+   * True when every entry is the hash of content that a command of ours wrote, so that a file with
+   * that hash holds no edits ({@link isTrustedLockfile}). Written since 2.0.46; the lockfiles before
+   * it also recorded edited files as they were on disk (#2128).
+   */
+  recordsShipped?: true;
   /**
    * Per-file entries, keyed by relative path from project root. Generated in ascending
    * code-unit (locale-independent) path order so the serialized lockfile does not depend on
@@ -108,6 +115,9 @@ const LOCKFILE_COMPONENTS: readonly InstallComponent[] = [
 const COMPONENT_PATHS: ReadonlyArray<readonly [string, string]> = LOCKFILE_COMPONENTS.map(
   (component) => [getComponentPath(component), component] as const
 );
+
+/** Update merges this file, so its entry is the merged content. */
+const RULES_INDEX_PATH = `${getComponentPath('rules')}/index.yaml`;
 
 /** A component oh-my-customcode no longer installs (#1960). */
 export type RetiredLockfileComponent = 'ontology';
@@ -213,12 +223,20 @@ export interface LockfileWriteOptions extends LockfileGenerationOptions {
    */
   carriedEntries?: Readonly<Record<string, LockfileEntry>>;
   /**
-   * The lockfile before this run (null: there was none). When given, a protected file
-   * (`isProtectedFile`) that differs from the template keeps its previous entry, or gets none when
-   * it had none. Recording the content on disk instead would make an edited file look unmodified,
-   * and the next update would overwrite it.
+   * The lockfile before this run (null: there was none). When given, the new lockfile records only
+   * what our commands wrote and says so ({@link Lockfile.recordsShipped}, #2128): a file that
+   * differs from the template keeps the entry it had in a trusted lockfile, or gets the one of the
+   * template. Recording the content on disk instead would make an edited file look unmodified, and
+   * the next update would replace it without a backup.
    */
-  protectedBaseline?: Lockfile | null;
+  shippedBaseline?: Lockfile | null;
+  /**
+   * With `shippedBaseline`: the bytes of the rules index that this run's merge made. Every other
+   * entry is the hash of a template file, or of what an earlier run recorded.
+   */
+  rulesIndex?: Buffer;
+  /** False when a carried entry is not known to be shipped content: the lockfile then proves nothing */
+  carriedAreShipped?: boolean;
 }
 
 const execFileAsync = promisify(execFile);
@@ -402,7 +420,7 @@ export async function readLockfile(targetDir: string): Promise<Lockfile | null> 
  */
 export async function writeLockfile(targetDir: string, lockfile: Lockfile): Promise<void> {
   const lockfilePath = join(targetDir, LOCKFILE_NAME);
-  await writeJsonFile(lockfilePath, lockfile);
+  await writeProjectFile(targetDir, lockfilePath, JSON.stringify(lockfile, null, 2));
   debug('lockfile.written', { path: lockfilePath });
 }
 
@@ -425,21 +443,45 @@ export function resolveLockfileComponent(relativePath: string): string {
   return 'unknown';
 }
 
+/** Whether init and update write `path`: a component file or the entry doc. */
+export async function isShippedPath(path: string): Promise<boolean> {
+  if (path === getProviderLayout().entryFile) return true;
+  return (
+    resolveLockfileComponent(path) !== 'unknown' && (await fileExists(resolveTemplatePath(path)))
+  );
+}
+
+/** What is at `path`, or behind the link there; the link itself when a file is outside the project. */
+async function statEntry(path: string, projectRoot: string, followLinks: boolean): Promise<Stats> {
+  const found = await stat(path);
+  if (followLinks || found.isDirectory()) return found;
+  const own = await lstat(path);
+  const isOutside = own.isSymbolicLink() && (await outsideLinkReason(projectRoot, path)) !== null;
+  return isOutside ? own : found;
+}
+
 /**
  * Walk a directory recursively and collect all file paths.
- * Skips entries that are not regular files (directories, symlinks, etc.).
+ * Skips entries that are not regular files. Links are followed while they stay inside the project;
+ * the template walk follows all of them (`followLinks`).
  * Skips hidden entries (starting with '.') only at the top level of targetDir.
  */
 async function collectFiles(
   dir: string,
   projectRoot: string,
-  isTopLevel: boolean
+  isTopLevel: boolean,
+  followLinks = false,
+  /** The real folders this one is in, so that a link back to one of them ends the walk */
+  above: readonly string[] = []
 ): Promise<string[]> {
   const results: string[] = [];
 
   let entries: string[];
+  let real: string;
   try {
-    entries = await readdir(dir);
+    real = await realpath(dir);
+    const isOutside = !followLinks && (await outsideFolderReason(projectRoot, dir)) !== null;
+    entries = above.includes(real) || isOutside ? [] : await readdir(dir);
   } catch {
     // Directory does not exist or is not readable — skip silently
     return results;
@@ -453,16 +495,19 @@ async function collectFiles(
 
     const fullPath = join(dir, entry);
 
-    let fileStat: Awaited<ReturnType<typeof stat>>;
+    let fileStat: Stats;
     try {
-      fileStat = await stat(fullPath);
+      fileStat = await statEntry(fullPath, projectRoot, followLinks);
     } catch {
       // File disappeared between readdir and stat — skip
       continue;
     }
 
     if (fileStat.isDirectory()) {
-      const subFiles = await collectFiles(fullPath, projectRoot, false);
+      const subFiles = await collectFiles(fullPath, projectRoot, false, followLinks, [
+        ...above,
+        real,
+      ]);
       results.push(...subFiles);
     } else if (fileStat.isFile()) {
       results.push(fullPath);
@@ -523,7 +568,8 @@ export async function listTemplateFiles(templateRoot: string): Promise<Set<strin
     for (const absolutePath of await collectFiles(
       join(templateRoot, prefix),
       templateRoot,
-      false
+      false,
+      true
     )) {
       files.add(relative(templateRoot, absolutePath).replace(/\\/g, '/'));
     }
@@ -752,21 +798,68 @@ export function preserveGeneratedAt(next: Lockfile, previous: Lockfile | null): 
   return { ...next, generatedAt: previous.generatedAt };
 }
 
-/** Applies `LockfileWriteOptions.protectedBaseline` to a freshly walked lockfile, in place. */
-async function keepProtectedBaseline(
+/**
+ * Whether the entries of a lockfile prove that a file holds no edits. The one place that decides
+ * it: any doubt (no statement, no usable version, no lockfile) is a no. A version alone would not
+ * do, because the version of a build changes only at its release.
+ */
+export function isTrustedLockfile(lockfile: Lockfile | null): lockfile is Lockfile {
+  return (
+    lockfile?.recordsShipped === true &&
+    lockfile.lockfileVersion === LOCKFILE_VERSION &&
+    typeof lockfile.generatorVersion === 'string' &&
+    /^\d+\.\d+\.\d+$/.test(lockfile.generatorVersion)
+  );
+}
+
+const hashOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+
+/** Whether the lockfile proves that `bytes` at exactly this `path` are what we wrote there. */
+export function provesShipped(lockfile: Lockfile | null, path: string, bytes: Buffer): boolean {
+  if (!isTrustedLockfile(lockfile) || !Object.hasOwn(lockfile.files, path)) return false;
+  const entry = lockfile.files[path];
+  return entry?.size === bytes.length && entry.templateHash === hashOf(bytes);
+}
+
+/**
+ * The entry for a file that differs from the template: what a trusted lockfile knew, else what the
+ * template says, or none.
+ */
+function entryOfDifferingFile(
+  path: string,
+  onDisk: LockfileEntry,
+  template: LockfileEntry,
+  previous: Lockfile | null
+): LockfileEntry | null {
+  const recorded =
+    previous !== null && Object.hasOwn(previous.files, path) ? previous.files[path] : undefined;
+  if (recorded && isTrustedLockfile(previous)) return recorded;
+  // Without an entry, update backs these up: a merged index, a rule that may be edited or old
+  if (path === RULES_INDEX_PATH) return null;
+  const isKnownEdit = recorded !== undefined && recorded.templateHash !== onDisk.templateHash;
+  return isProtectedFile(path) && !isKnownEdit ? null : template;
+}
+
+/** Applies `LockfileWriteOptions.shippedBaseline` to a freshly walked lockfile, in place. */
+async function recordShippedOnly(
   lockfile: Lockfile,
   previous: Lockfile | null,
-  templateRoot: string
+  templateRoot: string,
+  rulesIndex: Buffer | undefined
 ): Promise<void> {
-  for (const [path, entry] of Object.entries(lockfile.files)) {
-    if (!isProtectedFile(path)) continue;
-    const templatePath = join(templateRoot, path);
-    // No template counterpart: update never writes it
-    if (!(await fileExists(templatePath))) continue;
-    if (entry.templateHash === (await computeFileHash(templatePath))) continue;
-    const recorded = previous?.files[path];
-    if (recorded) lockfile.files[path] = recorded;
-    else delete lockfile.files[path];
+  for (const [path, onDisk] of Object.entries(lockfile.files)) {
+    const isMergedIndex = path === RULES_INDEX_PATH && rulesIndex !== undefined;
+    // What is on disk by now may already hold an edit: only the bytes we wrote are recorded
+    const shipped = isMergedIndex
+      ? rulesIndex
+      : await readFile(join(templateRoot, path)).catch(() => null);
+    const written = shipped && { ...onDisk, templateHash: hashOf(shipped), size: shipped.length };
+    const entry =
+      written === null || isMergedIndex || onDisk.templateHash === written.templateHash
+        ? written
+        : entryOfDifferingFile(path, onDisk, written, previous);
+    if (entry === null) delete lockfile.files[path];
+    else lockfile.files[path] = entry;
   }
 }
 
@@ -820,7 +913,14 @@ export async function generateLockfileForDir(
   options: LockfileWriteOptions = {}
 ): Promise<Lockfile> {
   const packageRoot = getPackageRoot();
-  const { templateOwned, carriedEntries, protectedBaseline, ...generationOptions } = options;
+  const {
+    templateOwned,
+    carriedEntries,
+    shippedBaseline,
+    rulesIndex,
+    carriedAreShipped,
+    ...generationOptions
+  } = options;
   const retiredPaths = getRetiredPaths(generationOptions);
   let templateFiles: Set<string> | null = null;
   if (templateOwned !== false) {
@@ -844,8 +944,9 @@ export async function generateLockfileForDir(
     retiredPaths,
     templateFiles
   );
-  if (protectedBaseline !== undefined) {
-    await keepProtectedBaseline(walked, protectedBaseline, join(packageRoot, 'templates'));
+  if (shippedBaseline !== undefined) {
+    await recordShippedOnly(walked, shippedBaseline, join(packageRoot, 'templates'), rulesIndex);
+    if (carriedAreShipped !== false) walked.recordsShipped = true;
   }
   return addCarriedEntries(walked, carriedEntries, retiredPaths);
 }

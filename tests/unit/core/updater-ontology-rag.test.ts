@@ -455,23 +455,30 @@ describe('update retires ontology-rag (#1960)', () => {
     expect(await readFile(target, 'utf-8')).toBe(MCP_WITH_ENTRY);
   });
 
-  it('fails the .mcp.json step, not the update, when its backup location is taken', async () => {
+  it('saves .mcp.json under the next name when its place in the backup is taken', async () => {
     await seedInstall({ current: true });
+    const realMkdir = fsPromises.mkdir;
+    // Something takes <backup>/mcp.json as soon as the run has made its folder
+    const spy = spyOn(fsPromises, 'mkdir').mockImplementation((async (
+      path: string,
+      options?: Parameters<typeof realMkdir>[1]
+    ) => {
+      const made = await realMkdir(path, options);
+      if (/\/\.omcustom-backup-[^/]+$/.test(String(path))) {
+        await realMkdir(join(path, 'retired', 'mcp.json'), { recursive: true });
+      }
+      return made;
+    }) as typeof realMkdir);
 
-    // The confirmation runs before any move; a directory at <backup>/mcp.json blocks the copy.
-    const result = await run({
-      confirmOrphanRemoval: async (_paths, context) => {
-        await mkdir(join(context.backupDir, 'mcp.json'), { recursive: true });
-        return true;
-      },
-    });
+    const result = await run({ confirmOrphanRemoval: async () => true }).finally(() =>
+      spy.mockRestore()
+    );
 
     expect(result.success).toBe(true);
-    expect(result.ontologyRagRetirement?.mcpServer).toEqual({
-      status: 'failed',
-      detail: 'backup failed: a file already exists at the backup location',
-    });
-    expect(await readProjectFile('.mcp.json')).toBe(MCP_WITH_ENTRY);
+    const mcpServer = result.ontologyRagRetirement?.mcpServer;
+    if (mcpServer?.status !== 'removed') throw new Error(`status is ${mcpServer?.status}`);
+    expect(mcpServer.backupPath).toMatch(/\/retired\/mcp\.json-1$/);
+    expect(await readFile(mcpServer.backupPath, 'utf-8')).toBe(MCP_WITH_ENTRY);
   });
 });
 

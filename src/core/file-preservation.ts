@@ -13,10 +13,10 @@ import {
   parseJsonText,
   readTextFile,
   stringifyJson,
-  writeTextFile,
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { mergeHookBlocks } from './hook-group-merge.js';
+import { writeSettingsFile } from './project-path.js';
 
 /**
  * Files/directories that must be preserved during init backup.
@@ -303,7 +303,7 @@ export async function mergeJsonFile(preservedPath: string, targetPath: string): 
     if (HOOKS_MERGE_FILES.has(basename(targetPath)) && isGeneratedHookBlock(targetData.hooks)) {
       merged.hooks = mergeHookBlocks(preservedData.hooks, targetData.hooks);
     }
-    await writeTextFile(targetPath, stringifyJson(merged, format));
+    await writeSettingsFile(targetPath, stringifyJson(merged, format));
     debug('preserve.merged_json', { file: basename(targetPath) });
   } else {
     // No new file installed, just copy preserved file back

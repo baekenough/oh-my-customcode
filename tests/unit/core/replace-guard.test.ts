@@ -1,0 +1,446 @@
+/**
+ * The guard that writes files into a project (#2128), step by step: what it saves, what it refuses,
+ * and what is left when a step fails. The last block keeps other code from writing around it.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsPromises from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { outsideFolderReason } from '../../../src/core/project-path.js';
+import { ReplaceGuard, RunBackup, retiredBackupPath } from '../../../src/core/replace-guard.js';
+import { filesBelow, put } from '../../helpers/loss-lab.js';
+
+const { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink } = fsPromises;
+const asRoot = process.getuid?.() === 0;
+
+let project: string;
+let source: string;
+const spies: { mockRestore: () => void }[] = [];
+
+beforeEach(async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omcustom-guard-')));
+  project = join(root, 'project');
+  source = join(root, 'source.md');
+  await mkdir(project);
+  await put(root, 'source.md', 'NEW');
+});
+afterEach(async () => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
+  await rm(join(project, '..'), { recursive: true, force: true });
+});
+
+const text = (path: string): Promise<string> => readFile(join(project, path), 'utf-8');
+const backup = (): RunBackup => new RunBackup(project, '.omcustom-backup-', 'retired');
+const guard = (isShipped?: (path: string, bytes: Buffer) => boolean): ReplaceGuard =>
+  new ReplaceGuard(project, backup(), { isShipped });
+/** Everything in the project except the backup folders */
+const projectFiles = async (): Promise<string[]> =>
+  (await filesBelow(project)).filter((path) => !path.startsWith('.omcustom-backup-'));
+const backupFiles = async (): Promise<string[]> =>
+  (await filesBelow(project)).filter((path) => path.startsWith('.omcustom-backup-'));
+
+const failure = (code: string): Error => Object.assign(new Error(`${code}: simulated`), { code });
+
+describe('a replaced file', () => {
+  it('is saved, read back and named, and only then replaced', async () => {
+    await put(project, '.claude/a.md', 'MINE');
+    await chmod(join(project, '.claude/a.md'), 0o600);
+    const g = guard();
+
+    await g.copyFile(source, join(project, '.claude/a.md'));
+
+    expect(await text('.claude/a.md')).toBe('NEW');
+    const saved = join(g.backup.dir, 'claude/a.md');
+    expect(await readFile(saved, 'utf-8')).toBe('MINE');
+    expect((await stat(saved)).mode & 0o777).toBe(0o600);
+    expect(g.replaced).toEqual({
+      folder: g.backup.dir,
+      files: [{ path: '.claude/a.md', backup: 'claude/a.md' }],
+      links: [],
+    });
+    expect(await projectFiles()).toEqual(['.claude/a.md']);
+  });
+
+  it('leaves no folder when the content is the same, new, merged or proven shipped', async () => {
+    await put(project, 'same.md', 'NEW');
+    await put(project, 'shipped.md', 'OLD');
+    await put(project, 'merged.md', 'MINE');
+    const g = guard((path, bytes) => path === 'shipped.md' && bytes.equals(Buffer.from('OLD')));
+
+    for (const name of ['same.md', 'shipped.md', 'new/deep.md']) {
+      await g.copyFile(source, join(project, name));
+    }
+    await g.writeText(join(project, 'merged.md'), 'MINE and NEW', { merged: true });
+
+    expect(g.replaced).toBeUndefined();
+    expect(await projectFiles()).toEqual(['merged.md', 'new/deep.md', 'same.md', 'shipped.md']);
+    expect(await readdir(project)).not.toContainEqual(expect.stringMatching(/backup/));
+  });
+
+  it('is saved once per run: what the run wrote itself is not the user’s', async () => {
+    await put(project, 'a.md', 'MINE');
+    const g = guard();
+
+    await g.writeText(join(project, 'a.md'), 'FIRST');
+    await g.writeText(join(project, 'a.md'), 'SECOND');
+
+    expect(await text('a.md')).toBe('SECOND');
+    expect(await backupFiles()).toHaveLength(1);
+    expect(await readFile(join(g.backup.dir, 'a.md'), 'utf-8')).toBe('MINE');
+    expect(g.replaced?.files).toHaveLength(1);
+  });
+
+  it('two files that want one backup name both get one, and both are named', async () => {
+    const names = ['CLAUDE.md', 'CLAUDE.md.backup', 'CLAUDE.md.backup-1'].map((n) => `x/${n}`);
+    for (const name of names) await put(project, name, `mine: ${name}`);
+    const g = guard();
+
+    for (const name of names) await g.copyFile(source, join(project, name));
+
+    const files = g.replaced?.files ?? [];
+    expect(files.map(({ path }) => path)).toEqual(names);
+    expect(new Set(files.map((file) => file.backup)).size).toBe(3);
+    for (const { path, backup: stored } of files) {
+      expect(await readFile(join(g.backup.dir, stored), 'utf-8')).toBe(`mine: ${path}`);
+      expect(stored).not.toMatch(/\/CLAUDE\.md$/);
+    }
+  });
+
+  it('gets the executable bits of the new one, also when only they differ', async () => {
+    await chmod(source, 0o755);
+    await put(project, 'a.sh', 'MINE');
+    await put(project, 'b.sh', 'NEW');
+    const g = guard();
+    for (const name of ['a.sh', 'b.sh']) await g.copyFile(source, join(project, name));
+    for (const name of ['a.sh', 'b.sh']) {
+      expect((await stat(join(project, name))).mode & 0o777).toBe(0o755);
+    }
+  });
+});
+
+it('a private file stays private while it is being merged', async () => {
+  await put(project, 'a.md', 'MINE');
+  await chmod(join(project, 'a.md'), 0o600);
+  const writeSpy = spyOn(fsPromises, 'writeFile');
+  spies.push(writeSpy);
+
+  await guard().writeText(join(project, 'a.md'), 'MINE and NEW', { merged: true });
+
+  expect(writeSpy.mock.calls.map((call: unknown[]) => call[2])).toEqual([
+    { flag: 'wx', mode: 0o600 },
+  ]);
+  expect((await stat(join(project, 'a.md'))).mode & 0o777).toBe(0o600);
+});
+
+describe('a step that fails leaves the old file, no copy and no claim', () => {
+  const realWriteFile = fsPromises.writeFile;
+  const realRename = fsPromises.rename;
+  const realReadFile = fsPromises.readFile;
+
+  async function expectUntouched(g: ReplaceGuard, reason: string | RegExp): Promise<void> {
+    await expect(g.copyFile(source, join(project, 'a.md'))).rejects.toThrow(reason);
+    expect(await text('a.md')).toBe('MINE');
+    expect(g.replaced).toBeUndefined();
+    expect(await filesBelow(project)).toEqual(['a.md']);
+    expect(await readdir(project)).toEqual(['a.md']);
+  }
+
+  it('the copy cannot be written', async () => {
+    await put(project, 'a.md', 'MINE');
+    spies.push(
+      spyOn(fsPromises, 'writeFile').mockImplementation((async (
+        path: string,
+        ...rest: [string | Buffer]
+      ) => {
+        if (!String(path).includes('-backup-')) return realWriteFile(path, ...rest);
+        await realWriteFile(path, 'MI');
+        throw failure('ENOSPC');
+      }) as typeof realWriteFile)
+    );
+    await expectUntouched(
+      guard(),
+      'a.md: it may hold your edits and could not be backed up (ENOSPC'
+    );
+  });
+
+  it('the copy does not read back as the original', async () => {
+    await put(project, 'a.md', 'MINE');
+    spies.push(
+      spyOn(fsPromises, 'writeFile').mockImplementation((async (
+        path: string,
+        content: string | Buffer,
+        options?: Parameters<typeof realWriteFile>[2]
+      ) =>
+        realWriteFile(
+          path,
+          String(path).includes('-backup-') ? 'MI' : content,
+          options
+        )) as typeof realWriteFile)
+    );
+    await expectUntouched(guard(), 'the backup copy does not match the original');
+  });
+
+  it('the new file is cut short by a full disk', async () => {
+    await put(project, 'a.md', 'MINE');
+    spies.push(
+      spyOn(fsPromises, 'writeFile').mockImplementation((async (
+        path: string,
+        content: string | Buffer,
+        options?: Parameters<typeof realWriteFile>[2]
+      ) => {
+        if (!String(path).endsWith('.tmp')) return realWriteFile(path, content, options);
+        await realWriteFile(path, 'N');
+        throw failure('ENOSPC');
+      }) as typeof realWriteFile)
+    );
+    await expectUntouched(guard(), 'ENOSPC');
+  });
+
+  it('the rename fails', async () => {
+    await put(project, 'a.md', 'MINE');
+    spies.push(
+      spyOn(fsPromises, 'rename').mockImplementation((async (from: string, to: string) => {
+        if (to === join(project, 'a.md')) throw failure('EPERM');
+        return realRename(from, to);
+      }) as typeof realRename)
+    );
+    await expectUntouched(guard(), 'EPERM');
+  });
+
+  it('the file changes while it is being replaced', async () => {
+    await put(project, 'a.md', 'MINE');
+    let changed = false;
+    spies.push(
+      spyOn(fsPromises, 'readFile').mockImplementation((async (
+        path: string,
+        ...rest: [BufferEncoding]
+      ) => {
+        const content = await realReadFile(path, ...rest);
+        if (String(path).includes('-backup-') && !changed) {
+          changed = true;
+          await put(project, 'a.md', 'MINE, edited meanwhile');
+        }
+        return content;
+      }) as typeof realReadFile)
+    );
+    const g = guard();
+    await expect(g.copyFile(source, join(project, 'a.md'))).rejects.toThrow('it changed');
+    expect(await text('a.md')).toBe('MINE, edited meanwhile');
+    expect(g.replaced).toBeUndefined();
+  });
+
+  it.skipIf(asRoot)('the file is read-only', async () => {
+    await put(project, 'a.md', 'MINE');
+    await chmod(join(project, 'a.md'), 0o444);
+    await expectUntouched(guard(), 'it is read-only');
+  });
+
+  it('something else than a file is there', async () => {
+    await mkdir(join(project, 'a.md'));
+    await expect(guard().copyFile(source, join(project, 'a.md'))).rejects.toThrow(
+      'it is not a regular file'
+    );
+  });
+
+  it('the other files of a folder are written, and the error names the ones that are not', async () => {
+    const from = join(project, '..', 'tree');
+    for (let n = 0; n < 9; n++) await put(from, `f${n}.md`, 'NEW');
+    for (let n = 0; n < 7; n++) await mkdir(join(project, 'tree', `f${n}.md`), { recursive: true });
+
+    await expect(guard().copyTree(from, join(project, 'tree'))).rejects.toThrow(
+      /^tree\/f0\.md: .*; tree\/f4\.md: [^;]*; and 2 more$/
+    );
+    expect(await text('tree/f8.md')).toBe('NEW');
+  });
+});
+
+describe('links', () => {
+  it('writes nothing below a link that leads outside, and says which one it is', async () => {
+    const outside = join(project, '..', 'outside');
+    await mkdir(outside);
+    await symlink(outside, join(project, 'guides'));
+
+    const g = guard();
+    await expect(g.copyFile(source, join(project, 'guides/new/a.md'))).rejects.toThrow(
+      `guides/new/a.md: guides is a link to ${outside}, outside the project, and nothing is written there. Replace the link with a folder`
+    );
+    await expect(g.copyTree(project, join(project, 'guides/x'))).rejects.toThrow(
+      'guides is a link'
+    );
+
+    expect(await readdir(outside)).toEqual([]);
+    expect(await outsideFolderReason(project, join(project, 'a/b'))).toBeNull();
+    expect(await outsideFolderReason(project, outside)).toBe('it is outside the project');
+  });
+
+  it('a linked project folder itself is fine', async () => {
+    const link = join(project, '..', 'link');
+    await symlink(project, link);
+    await put(project, 'a.md', 'MINE');
+    const g = new ReplaceGuard(link, new RunBackup(link, '.omcustom-backup-'));
+    await g.copyFile(source, join(link, 'a.md'));
+    expect(await text('a.md')).toBe('NEW');
+    expect(g.replaced?.files).toHaveLength(1);
+  });
+
+  it('writes through a linked folder inside the project, also when the project is reached by a link', async () => {
+    const link = join(project, '..', 'link');
+    await symlink(project, link);
+    for (const root of [project, link]) {
+      await put(project, 'tools/x/a.md', 'MINE');
+      await rm(join(project, 'x'), { force: true });
+      // An absolute link, by the real path or by the other name of the project
+      await symlink(join(root === project ? link : project, 'tools/x'), join(project, 'x'));
+      const g = new ReplaceGuard(root, new RunBackup(root, '.omcustom-backup-'));
+
+      await g.copyFile(source, join(root, 'x/a.md'));
+      await g.copyFile(source, join(root, 'x/new/b.md'));
+
+      expect((await lstat(join(project, 'x'))).isSymbolicLink()).toBe(true);
+      expect(await text('tools/x/a.md')).toBe('NEW');
+      expect(await text('tools/x/new/b.md')).toBe('NEW');
+      expect(g.replaced?.files).toEqual([{ path: 'x/a.md', backup: 'x/a.md' }]);
+      expect(await readFile(join(g.backup.dir, 'x/a.md'), 'utf-8')).toBe('MINE');
+    }
+  });
+
+  it('a file that two paths lead to is saved once and written once', async () => {
+    await put(project, 'a/f.md', 'MINE');
+    await symlink('a', join(project, 'b'));
+    const g = guard();
+    await g.writeText(join(project, 'b/f.md'), 'FIRST');
+    await g.writeText(join(project, 'a/f.md'), 'SECOND');
+    // The path that has the file can write it again
+    expect(await text('a/f.md')).toBe('FIRST');
+    await g.writeText(join(project, 'b/f.md'), 'THIRD');
+    expect(await text('a/f.md')).toBe('THIRD');
+    expect(g.replaced?.files).toEqual([{ path: 'b/f.md', backup: 'b/f.md' }]);
+    expect(await backupFiles()).toHaveLength(1);
+  });
+
+  it('a relative link of the source is copied as it is, or as the place it leads to', async () => {
+    const from = join(project, '..', 'tree');
+    await mkdir(from);
+    await symlink('../b.md', join(from, 'a.md'));
+    await guard().copyTree(from, join(project, 'as-is'));
+    await guard().copyTree(from, join(project, 'absolute'), { absoluteLinks: true });
+    expect(await fsPromises.readlink(join(project, 'as-is/a.md'))).toBe('../b.md');
+    expect(await fsPromises.readlink(join(project, 'absolute/a.md'))).toBe(
+      join(project, '..', 'b.md')
+    );
+  });
+
+  it('a folder whose name only starts like the project is outside', async () => {
+    const other = `${project}-other`;
+    await mkdir(other);
+    await symlink(other, join(project, 'x'));
+    await expect(guard().copyFile(source, join(project, 'x/a.md'))).rejects.toThrow(
+      'outside the project'
+    );
+    expect(await readdir(other)).toEqual([]);
+  });
+
+  it('refuses a broken link on the way', async () => {
+    await symlink(join(project, 'nowhere'), join(project, 'x'));
+    await expect(guard().copyFile(source, join(project, 'x/a.md'))).rejects.toThrow(
+      'x is a broken link to'
+    );
+    expect(await readdir(project)).toEqual(['x']);
+  });
+
+  it('copies a link of the source as a link, and saves the file it takes the place of', async () => {
+    const from = join(project, '..', 'tree');
+    await mkdir(from);
+    await symlink('b.md', join(from, 'a.md'));
+    await put(project, 'tree/a.md', 'MINE');
+    const g = guard();
+    await g.copyTree(from, join(project, 'tree'));
+    expect((await lstat(join(project, 'tree/a.md'))).isSymbolicLink()).toBe(true);
+    expect(await readFile(join(g.backup.dir, 'tree/a.md'), 'utf-8')).toBe('MINE');
+
+    // The same link again: nothing to do
+    const again = guard();
+    await again.copyTree(from, join(project, 'tree'));
+    expect(again.replaced).toBeUndefined();
+  });
+});
+
+describe('the backup folder', () => {
+  it('runs with one time stamp get folders of their own, also at the same moment', async () => {
+    const clock = spyOn(Date.prototype, 'toISOString').mockReturnValue('2026-01-02T03:04:05.678Z');
+    spies.push(clock);
+    const runs = Array.from({ length: 5 }, backup);
+
+    const roots = await Promise.all(runs.map((run) => run.claim()));
+
+    expect(new Set(roots).size).toBe(5);
+    expect(roots.filter((root) => root.endsWith('678Z'))).toHaveLength(1);
+    for (const root of roots) expect(root).toMatch(/\/\.omcustom-backup-[^/]+$/);
+    // The same run asks again
+    expect(await runs[0]?.claim()).toBe(roots[0]);
+  });
+
+  it('works for a folder that is not the current project', async () => {
+    const other = join(project, '..', 'other');
+    await put(other, '.claude/a.md', 'THEIRS');
+    const g = new ReplaceGuard(other, new RunBackup(other, '.claude-backup-'));
+    await g.copyFile(source, join(other, '.claude/a.md'));
+    expect(g.replaced?.folder.startsWith(join(other, '.claude-backup-'))).toBe(true);
+    expect(await readFile(join(g.backup.dir, 'claude/a.md'), 'utf-8')).toBe('THEIRS');
+  });
+
+  it.each([
+    ['.claude\\CLAUDE.md', 'claude/CLAUDE.md.backup'],
+    ['guides\\sub\\AGENTS.md', 'guides/sub/AGENTS.md.backup'],
+    ['guides/sub/claude.local.md', 'guides/sub/claude.local.md.backup'],
+    ['CLAUDE.md', 'CLAUDE.md.backup'],
+  ])('stores %s as %s', (path, stored) => {
+    expect(retiredBackupPath(path)).toBe(stored);
+  });
+
+  it.each(['../a.md', '..\\a.md', 'a/../../b.md', 'a\\..\\..\\b.md'])('refuses %s', (path) => {
+    expect(() => retiredBackupPath(path)).toThrow('leaves the backup folder');
+  });
+});
+
+describe('no other code writes files into a project unseen', () => {
+  /** Every source file that writes, moves or removes files itself, and why it may. */
+  const ALLOWED: Record<string, string> = {
+    'cli/doctor.ts': 'removes broken links, which --fix is documented to do; makes folders',
+    'cli/serve.ts': 'the PID file of the web server, not in a project',
+    'core/backup-layout.ts': 'renames files inside a backup',
+    'core/config.ts': 'a public function that deletes the config',
+    'core/file-preservation.ts': 'init: copies settings and memory out, and back into what it made',
+    'core/hook-registration.ts': 'adds hooks to settings.local.json and keeps the rest',
+    'core/hooks-settings-sync.ts': 'the build of this repository',
+    'core/installer.ts': 'moves folders into the backup; a public copy function',
+    'core/ontology-rag-retirement.ts': '.mcp.json: saved first, then one rename',
+    'core/project-path.ts': 'merged files and records of ours, never through a link that leads out',
+    'core/registry.ts': 'the registry in the home folder',
+    'core/replace-guard.ts': 'the guard itself',
+    'core/rules-index-merge.ts': 'the rules index: merged, saved when in doubt, then one rename',
+    'core/self-update.ts': 'its cache in the home folder',
+    'core/updater.ts':
+      'moves retired files into the backup; deletes RTK files as documented; merges settings; copies --backup; a public write function',
+    'utils/fs.ts': 'the helpers the others call',
+  };
+  const WRITES =
+    /\b(writeFile|writeTextFile|writeJsonFile|appendFile|copyFile|cp|rename|rm|unlink|rmdir|symlink|link|copyDirectory|createWriteStream|writeFileSync|appendFileSync|copyFileSync|cpSync|renameSync|rmSync|unlinkSync|symlinkSync|linkSync|Bun\.write)\(/;
+
+  it('names every source file that does', async () => {
+    const root = join(import.meta.dir, '../../../src');
+    const found: string[] = [];
+    for (const path of await filesBelow(root)) {
+      if (!path.endsWith('.ts')) continue;
+      const code = (await readFile(join(root, path), 'utf-8'))
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+        // Calls that go through the guard
+        .replace(/\bguard\.\w+\(/g, '')
+        .replace(/copyDirectory\([^;]*\bguard\b[^;]*;/g, '');
+      if (WRITES.test(code)) found.push(path);
+    }
+    expect(found.sort()).toEqual(Object.keys(ALLOWED).sort());
+  });
+});

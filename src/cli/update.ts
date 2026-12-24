@@ -26,6 +26,7 @@ import {
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
+import { printReplacedFiles } from './replaced-files.js';
 
 /**
  * CLI options for the update command
@@ -364,6 +365,7 @@ export function reportProjectUpdateResult(
   printOrphanRetirement(result, true);
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
+  printReplacedFiles(result.replacedFiles);
   printHookRegistration(result);
   if (failure !== null) {
     console.log(i18n.t('cli.update.allProjectFailed', { error: failure }));
@@ -784,6 +786,7 @@ export function printUpdateResults(result: UpdateResult): void {
   printOrphanRetirement(result);
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
+  printReplacedFiles(result.replacedFiles);
   printHookRegistration(result);
 
   // Show backup path

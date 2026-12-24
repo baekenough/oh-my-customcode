@@ -4,19 +4,15 @@
 
 import { constants as fsConstants } from 'node:fs';
 import {
-  chmod,
   copyFile,
   link,
   lstat,
-  mkdir,
   readdir,
-  readFile,
   realpath,
   rm,
   rmdir,
   stat,
   unlink,
-  writeFile,
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { dirname as posixDirname } from 'node:path/posix';
@@ -24,7 +20,6 @@ import packageJson from '../../package.json';
 import { i18n } from '../i18n/index.js';
 import {
   copyDirectory,
-  ensureDirectory,
   fileExists,
   readJsonFile,
   readTextFile,
@@ -38,7 +33,6 @@ import { debug, error, info, success, warn } from '../utils/logger.js';
 import {
   backupEntryName,
   ensureBackupGitignore,
-  isInstructionFileName,
   logBackupRestoreHint,
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
@@ -53,7 +47,7 @@ import {
   saveConfig,
 } from './config.js';
 import { normalizePreserveEntry } from './config-validation.js';
-import { mergeEntryDoc, wrapInManagedMarkers } from './entry-merger.js';
+import { mergeEntryDoc, parseEntryDoc, wrapInManagedMarkers } from './entry-merger.js';
 import { isProtectedFile } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
 import { migrateHookCommands } from './hook-command-migration.js';
@@ -73,10 +67,13 @@ import {
   computeFileHash,
   generateAndWriteLockfileForDir,
   isRetiredLockfileComponent,
+  isShippedPath,
+  isTrustedLockfile,
   LOCKFILE_NAME,
   LOCKFILE_VERSION,
   type Lockfile,
   type LockfileEntry,
+  provesShipped,
   readLockfile,
   resolveLockfileComponent,
   writeLockfile,
@@ -89,6 +86,14 @@ import {
   type McpEntryRetirement,
   retireOntologyRagMcpServer,
 } from './ontology-rag-retirement.js';
+import {
+  linkedPathOf,
+  outsideFolderReason,
+  outsideLinkReason,
+  writeProjectFile,
+  writeSettingsFile,
+} from './project-path.js';
+import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
 import {
   isRetirablePath,
   loadRetiredTemplatePaths,
@@ -253,6 +258,11 @@ export interface UpdateResult {
    * existing file was copied into `retiredBackupDir`. Present when either list has an entry.
    */
   protectedFiles?: { keptEdited: string[]; backedUp: string[] };
+  /**
+   * The files this run replaced that may have held edits (#2128), and where their previous versions
+   * are; without the rules that `protectedFiles` names. Also present when the run failed.
+   */
+  replacedFiles?: ReplacedFiles;
   /** Files whose frontmatter name: was synced from upstream */
   namespaceSynced: string[];
   /** True when the target was skipped because it is the source project itself */
@@ -776,65 +786,67 @@ async function retireOrphanFile(
 /** The folder inside a backup that receives retired leftovers (#1938). */
 const RETIRED_BACKUP_SUBDIR = 'retired';
 
-/** The backup directory of one `update()` run (#1938). */
-interface RetiredBackup {
-  /** `<targetDir>/.omcustom-backup-<timestamp>` */
-  root: string;
-  /** `<root>/retired`: the moved files go below it */
-  dir: string;
-  /**
-   * The directories this run created for the backup (absolute). Only these are ever removed
-   * again; the root of this run's `--backup` copy, or anything that existed before, never is.
-   */
-  created: Set<string>;
+/** Prefix of the backup folders of `update`. */
+const BACKUP_PREFIX = '.omcustom-backup-';
+
+/** What one run writes with, shared by all its steps, so that it has one backup folder. */
+interface RunWriter {
+  guard: ReplaceGuard;
+  /** The lockfile the run started with, which proves what holds no edits */
+  lockfile: Lockfile | null;
+  /** Protected files whose origin the lockfile does not know */
+  unknownRules: Set<string>;
 }
 
-/** The `.omcustom-backup-<timestamp>` name part shared with `--backup`. */
-function backupTimestamp(): string {
-  return new Date().toISOString().replace(/[:.]/g, '-');
-}
+const runWriters = new WeakMap<UpdateResult, RunWriter>();
 
 /**
- * Plan (not create) this run's backup for retired leftovers: inside this run's `--backup` copy
- * when there is one, so a run has one backup directory, else a new
+ * This run's writer. Its backup folder (not created before something goes into it) is `retired/`
+ * inside this run's `--backup` copy when there is one, else inside a new
  * `<targetDir>/.omcustom-backup-<timestamp>`.
  */
-function planRetiredBackup(targetDir: string, result: UpdateResult): RetiredBackup {
-  const planned = plannedBackups.get(result);
-  if (planned) return planned;
-  const installationBackup = result.backedUpPaths[0];
-  const root = installationBackup ?? join(targetDir, `.omcustom-backup-${backupTimestamp()}`);
-  const backup: RetiredBackup = {
-    root,
-    dir: join(root, RETIRED_BACKUP_SUBDIR),
-    created: new Set(),
+function writerOf(targetDir: string, result: UpdateResult): RunWriter {
+  const existing = runWriters.get(result);
+  if (existing) return existing;
+  const backup = new RunBackup(
+    targetDir,
+    BACKUP_PREFIX,
+    RETIRED_BACKUP_SUBDIR,
+    result.backedUpPaths[0]
+  );
+  const writer: RunWriter = {
+    lockfile: null,
+    unknownRules: new Set(),
+    guard: new ReplaceGuard(targetDir, backup, {
+      writesToo: isShippedPath,
+      isShipped: (path, bytes) => provesShipped(writer.lockfile, path, bytes),
+      linkAdvice:
+        'Replace the link with a folder, or add it to preserveFiles in .omcustomrc.json to keep it as it is',
+    }),
   };
-  plannedBackups.set(result, backup);
-  return backup;
+  runWriters.set(result, writer);
+  return writer;
 }
 
-/**
- * The backup planned for each run, so orphan leftovers, RTK files and deprecated files share one
- * folder (and one timestamp) however many steps move something.
- */
-const plannedBackups = new WeakMap<UpdateResult, RetiredBackup>();
+const planRetiredBackup = (targetDir: string, result: UpdateResult): RunBackup =>
+  writerOf(targetDir, result).guard.backup;
 
-/**
- * Where a leftover goes inside the backup: its project-relative path, except that a leading dot
- * folder loses its dot (`.claude/skills/x/SKILL.md` -> `claude/skills/x/SKILL.md`), so the backup
- * holds no `.claude` directory for Claude Code to discover skills or agents in. A file named
- * CLAUDE.md, CLAUDE.local.md or AGENTS.md gets a `.backup` suffix at any depth.
- */
-export function retiredBackupPath(path: string): string {
-  const [first = '', ...rest] = path.split('/');
-  // A `..` segment would leave the backup folder; the callers' path validation rejects it first.
-  if ([first, ...rest].includes('..')) throw new Error('backup path leaves the backup folder');
-  const parts = [first.replace(/^\.+/, ''), ...rest];
-  // Instruction files keep no loadable name at any depth (same suffix as the --backup layout).
-  const last = parts.length - 1;
-  if (isInstructionFileName(parts[last] ?? '')) parts[last] = `${parts[last]}.backup`;
-  return parts.join('/');
+/** Report what was replaced: rules of unknown origin in `protectedFiles`, the rest on its own. */
+function reportReplacedFiles(result: UpdateResult): void {
+  const writer = runWriters.get(result);
+  const replaced = writer?.guard.replaced;
+  if (!writer || !replaced) return;
+  if (replaced.files.length > 0) result.retiredBackupDir = replaced.folder;
+  const isRule = ({ path }: { path: string }): boolean => writer.unknownRules.has(path);
+  const rules = replaced.files.filter(isRule).map(({ path }) => path);
+  if (rules.length > 0) {
+    result.protectedFiles = { keptEdited: [], ...result.protectedFiles, backedUp: rules };
+  }
+  const files = replaced.files.filter((file) => !isRule(file));
+  if (files.length > 0 || replaced.links.length > 0) result.replacedFiles = { ...replaced, files };
 }
+
+export { retiredBackupPath };
 
 /**
  * Whether something (a file, a directory or a symlink, even a dangling one) exists at `path`.
@@ -861,22 +873,6 @@ async function presenceOf(path: string): Promise<'present' | 'absent' | 'unknown
   }
 }
 
-/**
- * Remove the directories this run created in the backup that are empty now, deepest first (a
- * child path is longer than its parent). Directories that existed before are never touched.
- */
-async function removeCreatedEmptyDirectories(backup: RetiredBackup): Promise<void> {
-  const dirs = [...backup.created].sort((a, b) => b.length - a.length);
-  for (const dir of dirs) {
-    try {
-      await rmdir(dir);
-      backup.created.delete(dir);
-    } catch {
-      // Not empty (it holds a moved file or a copy that stays) or gone: keep it.
-    }
-  }
-}
-
 /** Remove a copy that must not stay in the backup; a failure leaves it there. */
 async function removeBackupCopy(path: string): Promise<void> {
   try {
@@ -886,33 +882,13 @@ async function removeBackupCopy(path: string): Promise<void> {
   }
 }
 
-/**
- * Create the destination's directory one level at a time from `targetDir`, recording each
- * directory created in `created`. Every level must be a real directory (lstat, no symlink), so
- * nothing is ever created through a symlink; nothing may exist at the destination yet.
- */
-async function prepareBackupDestination(
-  targetDir: string,
-  destination: string,
-  created: Set<string>
-): Promise<void> {
-  let dir = targetDir;
-  for (const part of relative(targetDir, dirname(destination)).split(sep)) {
-    dir = join(dir, part);
-    try {
-      await mkdir(dir);
-      created.add(dir);
-    } catch (err) {
-      // EEXIST: an existing entry, checked below like a created one.
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    }
-    const dirStat = await lstat(dir);
-    if (dirStat.isSymbolicLink()) throw new Error('backup location goes through a symlink');
-    if (!dirStat.isDirectory()) throw new Error('backup location is not a directory');
-  }
+/** The place of `path` in the backup, with its folders; nothing may exist there yet. */
+async function prepareBackupDestination(backup: RunBackup, path: string): Promise<string> {
+  const destination = await backup.place(path);
   if (await pathExists(destination)) {
     throw new Error('a file already exists at the backup location');
   }
+  return destination;
 }
 
 /** The original changed after it was copied (#1938 L3); the move was undone. */
@@ -1016,14 +992,13 @@ async function movedDespiteError(
  */
 async function moveIntoBackup(
   targetDir: string,
-  backup: RetiredBackup,
+  backup: RunBackup,
   result: UpdateResult,
   path: string,
   expectedHash: string
 ): Promise<string> {
   const source = join(targetDir, path);
-  const destination = join(backup.dir, retiredBackupPath(path));
-  await prepareBackupDestination(targetDir, destination, backup.created);
+  const destination = await prepareBackupDestination(backup, path);
   try {
     await moveFile(source, destination, expectedHash);
   } catch (err) {
@@ -1039,13 +1014,13 @@ async function moveIntoBackup(
  * again), unless it disappeared meanwhile. Returns false (not moved).
  */
 async function keepAfterFailedMove(
-  backup: RetiredBackup,
+  backup: RunBackup,
   result: UpdateResult,
   path: string,
   source: string,
   err: unknown
 ): Promise<false> {
-  await removeCreatedEmptyDirectories(backup);
+  await backup.removeEmpty();
   // The file disappeared meanwhile: neither moved nor kept, like a missing file. An unreadable
   // state is not "disappeared": the file is kept.
   if ((await presenceOf(source)) === 'absent') return false;
@@ -1067,7 +1042,7 @@ async function keepAfterFailedMove(
 async function moveOrphanToBackup(
   candidate: OrphanCandidate,
   options: UpdateOptions,
-  backup: RetiredBackup,
+  backup: RunBackup,
   result: UpdateResult
 ): Promise<boolean> {
   const { path } = candidate;
@@ -1203,7 +1178,7 @@ function orphanComponentRoot(component: string, options: UpdateOptions): string 
 async function moveConfirmedOrphans(
   candidates: readonly OrphanCandidate[],
   options: UpdateOptions,
-  backup: RetiredBackup,
+  backup: RunBackup,
   result: UpdateResult
 ): Promise<void> {
   let moved = 0;
@@ -1277,32 +1252,8 @@ async function backupFileCopy(
   mode: number
 ): Promise<McpConfigBackup> {
   const backup = planRetiredBackup(targetDir, result);
-  const destination = join(backup.dir, retiredBackupPath(path));
-  try {
-    await prepareBackupDestination(targetDir, destination, backup.created);
-  } catch (err) {
-    await removeCreatedEmptyDirectories(backup);
-    throw err;
-  }
-  try {
-    await writeFile(destination, original, { flag: 'wx', mode: mode & 0o777 });
-    await chmod(destination, mode & 0o777);
-    if (!(await readFile(destination)).equals(original)) {
-      throw new Error('the backup copy does not match the original');
-    }
-  } catch (err) {
-    // EEXIST: something appeared at the destination meanwhile; it is not ours to remove.
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') await removeBackupCopy(destination);
-    await removeCreatedEmptyDirectories(backup);
-    throw err;
-  }
-  return {
-    path: destination,
-    discard: async () => {
-      await removeBackupCopy(destination);
-      await removeCreatedEmptyDirectories(backup);
-    },
-  };
+  const destination = await backup.save(path, original, mode);
+  return { path: destination, discard: () => backup.discard(destination) };
 }
 
 /** Which kind of {@link deletionPreservedReason} keeps `.mcp.json`, for its own status line. */
@@ -1356,6 +1307,8 @@ interface CarriedOwnership {
    * the old ownership hash (equal to the disk hash), the disk size and the path's component.
    */
   entries: Record<string, LockfileEntry>;
+  /** Whether every entry is known to be content we shipped, not an edit an old lockfile recorded */
+  areShipped: boolean;
   /** Paths with an old lock entry that were evaluated, carried or not. */
   evaluated: string[];
 }
@@ -1408,7 +1361,7 @@ async function collectCarriedOwnership(
   entries: readonly RetiredTemplatePathEntry[] | null,
   result: UpdateResult
 ): Promise<CarriedOwnership> {
-  const carried: CarriedOwnership = { entries: {}, evaluated: [] };
+  const carried: CarriedOwnership = { entries: {}, areShipped: true, evaluated: [] };
   if (lockfile === null) return carried;
 
   const withList = entries !== null && entries.length > 0;
@@ -1423,7 +1376,10 @@ async function collectCarriedOwnership(
     if (!oldEntry || RTK_RETIRED_PATHS.has(path) || (await templatePathExists(path))) continue;
     carried.evaluated.push(path);
     const entry = await carriableEntry(targetDir, path, oldEntry, shipped);
-    if (entry) carried.entries[path] = entry;
+    if (!entry) continue;
+    carried.entries[path] = entry;
+    carried.areShipped &&=
+      isTrustedLockfile(lockfile) || shipped?.includes(entry.templateHash) === true;
   }
 
   const count = Object.keys(carried.entries).length;
@@ -1471,6 +1427,7 @@ async function retireOrphansWithoutUpdates(
       generatorVersion: lockfile.generatorVersion,
       generatedAt: new Date().toISOString(),
       templateVersion: lockfile.templateVersion,
+      ...(lockfile.recordsShipped === true ? { recordsShipped: true } : {}),
       files,
     });
   } catch (err) {
@@ -1640,7 +1597,8 @@ async function processComponentUpdate(
         targetDir,
         component,
         lockfile,
-        overwriteGuard(config, customizations, options)
+        overwriteGuard(config, customizations, options),
+        writerOf(targetDir, result).guard
       );
       result.namespaceSynced.push(...synced);
     }
@@ -1688,20 +1646,6 @@ function getEntryTemplateName(language: 'en' | 'ko'): string {
   const layout = getProviderLayout();
   const baseName = layout.entryFile.replace('.md', '');
   return language === 'ko' ? `${baseName}.md.ko` : `${baseName}.md.en`;
-}
-
-/**
- * Backup a file before overwriting it
- */
-async function backupFile(filePath: string): Promise<void> {
-  const fs = await import('node:fs/promises');
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = `${filePath}.backup-${timestamp}`;
-
-  if (await fileExists(filePath)) {
-    await fs.copyFile(filePath, backupPath);
-    debug('update.file_backed_up', { path: filePath, backup: backupPath });
-  }
 }
 
 /**
@@ -1852,12 +1796,19 @@ async function updateEntryDoc(
   const templateContent = await renderEntryDoc(targetDir, config);
   if (templateContent === null) return;
 
+  const { guard, lockfile } = writerOf(targetDir, result);
   const exists = await fileExists(entryPath);
   let content = wrapInManagedMarkers(templateContent);
+  // --force replaces the document, and it is saved like any other file
+  let merged = false;
   if (exists && !options.force) {
     // Merge: preserve custom sections
-    const mergeResult = mergeEntryDoc(await readTextFile(entryPath), templateContent);
+    const existing = await readTextFile(entryPath);
+    const mergeResult = mergeEntryDoc(existing, templateContent);
     content = mergeResult.content;
+    // Without records nothing says that the text between the markers is ours to replace
+    merged =
+      lockfile !== null || parseEntryDoc(existing).sections.every((s) => s.type !== 'managed');
 
     debug('update.entry_doc_merged', {
       path: layout.entryFile,
@@ -1870,9 +1821,8 @@ async function updateEntryDoc(
   }
 
   try {
-    // Force: overwrite with backup, inside the markers so the next update merges (#1991)
-    if (exists && options.force) await backupFile(entryPath);
-    await writeTextFile(entryPath, content);
+    // Inside the markers, so the next update merges (#1991)
+    await guard.writeText(entryPath, content, { merged });
   } catch (err) {
     markRootWriteFailed(result, layout.entryFile, err);
     return;
@@ -1923,7 +1873,7 @@ async function backfillStatusLineRefreshInterval(
 
   try {
     pending.statusLine.refreshInterval = 10;
-    await writeJsonFile(settingsPath, pending.settings);
+    await writeSettingsFile(settingsPath, JSON.stringify(pending.settings, null, 2));
     debug('update.settings_local_refreshInterval_backfilled', {});
   } catch (err) {
     // Non-blocking: a write failure should not abort the update
@@ -2227,14 +2177,17 @@ async function regenerateLockfile(
   options: UpdateOptions,
   result: UpdateResult,
   retiredPaths: readonly string[],
-  carriedEntries: Readonly<Record<string, LockfileEntry>>,
-  previousLockfile: Lockfile | null
+  carried: CarriedOwnership,
+  previousLockfile: Lockfile | null,
+  rulesIndex?: Buffer
 ): Promise<void> {
   if (options.dryRun) return;
   const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir, {
     retiredPaths,
-    carriedEntries,
-    protectedBaseline: previousLockfile,
+    carriedEntries: carried.entries,
+    carriedAreShipped: carried.areShipped,
+    shippedBaseline: previousLockfile,
+    rulesIndex,
   });
   if (lockfileResult.warning) {
     result.warnings.push(lockfileResult.warning);
@@ -2278,17 +2231,19 @@ async function retireLeftoversAndRegenerateLockfile(
   );
   await retireOntologyRag(options, result, config, deletionCustomizations);
   if (options.dryRun) return;
-  // Before the lockfile is regenerated, so it records the index bytes left on disk (#1992)
+  // Before the lockfile is regenerated, which records the bytes the merge made (#1992)
   const rulesIndexPlan = plannedRulesIndexUpdates.get(result);
+  let rulesIndex: Buffer | undefined;
   if (rulesIndexPlan !== undefined) {
     const outcome = await commitRulesIndexPlan(rulesIndexPlan, result.warnings);
+    if (outcome !== 'kept' && 'content' in rulesIndexPlan) rulesIndex = rulesIndexPlan.content;
     if (rulesIndexPlan.action === 'replace' && outcome === 'kept') {
       markComponentFailed(result, config, 'rules', 'the rules index was not written');
     }
   }
   // Lockfile ownership carried forward; unrelated to the rules index entries carried above
   const carried = await collectCarriedOwnership(options.targetDir, lockfile, retiredList, result);
-  await regenerateLockfile(options, result, retiredPaths, carried.entries, lockfile);
+  await regenerateLockfile(options, result, retiredPaths, carried, lockfile, rulesIndex);
 }
 
 /**
@@ -2329,7 +2284,17 @@ function checkAndInstallCodexAfterUpdate(): void {
  */
 export async function update(options: UpdateOptions): Promise<UpdateResult> {
   const result = createUpdateResult(options);
+  await runUpdate(options, result);
+  // Also after a failure: the user has to know where the previous versions are
+  reportReplacedFiles(result);
+  if (result.replacedFiles || result.protectedFiles?.backedUp.length) {
+    await ensureBackupGitignore(options.targetDir);
+  }
+  return result;
+}
 
+/** The update itself; every outcome, also a failure, goes into `result`. */
+async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<void> {
   try {
     info('update.start', { targetDir: options.targetDir });
 
@@ -2345,11 +2310,11 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
     const { installation, action, decision: versionDecision } = assessment;
     if (action !== 'write') {
       recordNoWrite(result, options.targetDir, installation, action, cliVersion);
-      return result;
+      return;
     }
 
     if (await shouldSkipSelfUpdate(options.targetDir, result)) {
-      return result;
+      return;
     }
 
     const updateCheck = await checkForUpdates(options.targetDir);
@@ -2357,7 +2322,7 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
     if (versionDecision === 'correction' && updateCheck.latestVersion !== cliVersion) {
       result.success = false;
       result.error = `Version correction prevented: CLI is v${cliVersion} but templates are v${updateCheck.latestVersion}. Reinstall the CLI: npm install -g oh-my-customcode@latest`;
-      return result;
+      return;
     }
     result.newVersion = updateCheck.latestVersion;
 
@@ -2385,10 +2350,11 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
     if (!options.dryRun && (hasWork || migrated)) await assertConfigWritable(options.targetDir);
     if (!hasWork) {
       await runWithoutCopies(options, result, context, upToDate, migrated);
-      return result;
+      return;
     }
 
     await handleBackupIfRequested(options.targetDir, !!options.backup && !options.dryRun, result);
+    writerOf(options.targetDir, result).lockfile = lockfile;
 
     // Update all components
     reportKeptFiles(result, upToDate.values());
@@ -2422,8 +2388,6 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
   } catch (err) {
     recordFailure(result, err);
   }
-
-  return result;
 }
 
 /**
@@ -2466,12 +2430,8 @@ export async function applyUpdates(
   targetDir: string,
   updates: { path: string; content: string }[]
 ): Promise<void> {
-  const fs = await import('node:fs/promises');
-
   for (const update of updates) {
-    const fullPath = join(targetDir, update.path);
-    await ensureDirectory(join(fullPath, '..'));
-    await fs.writeFile(fullPath, update.content, 'utf-8');
+    await writeProjectFile(targetDir, join(targetDir, update.path), update.content);
     debug('update.file_applied', { path: update.path });
   }
 }
@@ -2562,71 +2522,35 @@ async function originOf(
   }
 }
 
-/**
- * Copy a protected file of unknown origin into this run's backup (`<backup>/retired/`, under a
- * name that is not loaded as a rule), so it can be updated. Keeping it instead would stop rule
- * updates for good in every installation without a usable lockfile. Returns whether the copy was
- * made; when it was not, the file must be left alone and a warning says why.
- */
-async function backupBeforeUpdate(
-  targetDir: string,
-  path: string,
-  result: UpdateResult
-): Promise<boolean> {
-  const absolute = join(targetDir, path);
-  try {
-    const fileStat = await lstat(absolute);
-    // The update would write through a symlink, to a file that may be shared
-    if (!fileStat.isFile()) throw new Error('it is not a regular file');
-    await backupFileCopy(targetDir, result, path, await readFile(absolute), fileStat.mode);
-    result.retiredBackupDir = planRetiredBackup(targetDir, result).dir;
-    return true;
-  } catch (err) {
-    result.warnings.push(
-      `Did not update ${path}: it may hold your edits and could not be backed up (${errorMessage(err, String(err))})`
-    );
-    return false;
-  }
-}
-
 /** The protected files of a component, relative to its root, by what update does with them. */
 interface ProtectedPlan {
-  /** Left alone: edited by the user, or of unknown origin and not backed up. */
-  skip: string[];
-  /** The part of `skip` the lockfile proves to be edited. */
+  /** Left alone: the lockfile says that the user edited them. */
   edited: string[];
-  /** Of unknown origin, copied to the backup and then updated. */
-  backedUp: string[];
+  /** Of unknown origin: the copy saves them first. Keeping them would stop rule updates for good. */
+  unknown: string[];
   update: string[];
 }
 
 /**
- * Decide about the protected files in a component's source directory (see {@link FileOrigin}) and
- * back up the ones of unknown origin. Files `isKept` names are left out: they are kept anyway.
+ * Decide about the protected files in a component's source directory (see {@link FileOrigin}).
+ * Files `isKept` names are left out: they are kept anyway.
  */
 async function planProtectedFiles(
   srcPath: string,
   componentPath: string,
   lockfile: Lockfile | null,
   targetDir: string,
-  isKept: (path: string) => boolean,
-  result: UpdateResult
+  isKept: (path: string) => boolean
 ): Promise<ProtectedPlan> {
-  const plan: ProtectedPlan = { skip: [], edited: [], backedUp: [], update: [] };
+  const plan: ProtectedPlan = { edited: [], unknown: [], update: [] };
   for (const file of await findProtectedFilesInDir(srcPath, componentPath)) {
     // Lockfile keys use forward-slash paths like ".claude/rules/MUST-safety.md"
     const path = `${componentPath}/${file}`;
     if (isKept(path)) continue;
     const origin = await originOf(join(targetDir, path), join(srcPath, file), path, lockfile);
-    if (origin === 'edited') {
-      plan.skip.push(file);
-      plan.edited.push(file);
-    } else if (origin === 'unknown') {
-      const list = (await backupBeforeUpdate(targetDir, path, result)) ? plan.backedUp : plan.skip;
-      list.push(file);
-    } else {
-      plan.update.push(file);
-    }
+    if (origin === 'edited') plan.edited.push(file);
+    else if (origin === 'unknown') plan.unknown.push(file);
+    else plan.update.push(file);
   }
   return plan;
 }
@@ -2740,24 +2664,18 @@ async function handleProtectedFiles(
     return [];
   }
 
-  const plan = await planProtectedFiles(
-    srcPath,
-    componentPath,
-    lockfile,
-    targetDir,
-    isKept,
-    result
-  );
-  for (const file of plan.skip) warn('update.protected_file_skipped', { file, component });
-  for (const file of [...plan.update, ...plan.backedUp]) {
+  const plan = await planProtectedFiles(srcPath, componentPath, lockfile, targetDir, isKept);
+  for (const file of plan.edited) warn('update.protected_file_skipped', { file, component });
+  for (const file of [...plan.update, ...plan.unknown]) {
     info('update.protected_file_updated', { file, component });
   }
-  if (plan.edited.length > 0 || plan.backedUp.length > 0) {
+  if (plan.edited.length > 0) {
     result.protectedFiles ??= { keptEdited: [], backedUp: [] };
     result.protectedFiles.keptEdited.push(...plan.edited.map((f) => `${componentPath}/${f}`));
-    result.protectedFiles.backedUp.push(...plan.backedUp.map((f) => `${componentPath}/${f}`));
   }
-  return plan.skip;
+  const { unknownRules } = writerOf(targetDir, result);
+  for (const file of plan.unknown) unknownRules.add(`${componentPath}/${file}`);
+  return plan.edited;
 }
 
 /** Files and symlinks below `dir`, relative to it with '/'; symlinked directories are not entered. */
@@ -2830,7 +2748,6 @@ async function updateComponent(
   const componentPath = getComponentPath(component);
   const srcPath = resolveTemplatePath(componentPath);
   const destPath = join(targetDir, componentPath);
-
   const isKept = overwriteGuard(config, customizations, options);
 
   const protectedSkipPaths = await handleProtectedFiles(
@@ -2876,10 +2793,12 @@ async function updateComponent(
   preserved.push(...protectedSkipPaths.map((file) => `${componentPath}/${file}`));
 
   // Update component with skipPaths
-  await copyDirectory(srcPath, destPath, {
-    overwrite: true,
-    skipPaths: uniqueSkipPaths.length > 0 ? uniqueSkipPaths : undefined,
-  });
+  // '' is the whole component: kept, also when it is a link that leads out of the project
+  if (!uniqueSkipPaths.includes('')) {
+    await writerOf(targetDir, result).guard.copyTree(srcPath, destPath, {
+      skipPaths: uniqueSkipPaths,
+    });
+  }
 
   debug('update.component_updated', {
     component,
@@ -3019,9 +2938,17 @@ async function inspectFile(
   const copy = await installedCopy(templatePath, targetPath);
   if (copy !== null) {
     // Without any lockfile there is no record to correct: judged on the file alone (#1935)
-    if (lockfileAbsent) return 'current';
-    return isRecorded(lockfile, path, copy) ? 'current' : 'outdated';
+    if (lockfileAbsent || isRecorded(lockfile, path, copy)) return 'current';
+    // What a link out of the project leads to is not recorded; with this content it stays
+    const isRecordable =
+      (await outsideFolderReason(options.targetDir, dirname(targetPath))) === null &&
+      (!(await lstat(targetPath)).isSymbolicLink() ||
+        (await outsideLinkReason(options.targetDir, targetPath)) === null);
+    return isRecordable ? 'outdated' : 'current';
   }
+  // A link to another shipped file: that one is written, this one is not
+  const linkedPath = await linkedPathOf(options.targetDir, targetPath).catch(() => null);
+  if (linkedPath !== null && (await isShippedPath(linkedPath))) return 'current';
   if (options.forceOverwriteAll || !isEntryProtected(file, componentPath)) return 'outdated';
   const origin = await originOf(targetPath, templatePath, path, lockfile);
   return origin === 'edited' ? 'edited' : 'outdated';
@@ -3243,7 +3170,7 @@ async function rewriteStaleLockfile(
   if (!options.dryRun) {
     const retired = await loadRetiredList(result);
     const carried = await collectCarriedOwnership(options.targetDir, lockfile, retired, result);
-    await regenerateLockfile(options, result, [], carried.entries, lockfile);
+    await regenerateLockfile(options, result, [], carried, lockfile);
   }
   // Listed with the root files, unless the write failed
   if ((result.failedRepairs?.length ?? 0) === failures) {
@@ -3349,7 +3276,7 @@ async function syncRootLevelFiles(
     return { synced: ROOT_LEVEL_FILES, preserved: [] };
   }
 
-  const fs = await import('node:fs/promises');
+  const { guard } = writerOf(targetDir, result);
   const layout = getProviderLayout();
   const synced: string[] = [];
   const preserved: string[] = [];
@@ -3369,13 +3296,8 @@ async function syncRootLevelFiles(
     }
 
     try {
-      await ensureDirectory(join(destPath, '..'));
-      await fs.copyFile(srcPath, destPath);
-
-      // Preserve execute permissions for shell scripts
-      if (fileName.endsWith('.sh')) {
-        await fs.chmod(destPath, 0o755);
-      }
+      if (fileName.endsWith('.sh')) await guard.copyScript(srcPath, destPath);
+      else await guard.copyFile(srcPath, destPath);
 
       synced.push(fileName);
     } catch (err) {
@@ -3536,7 +3458,7 @@ async function moveDeprecatedFile(
       await computeFileHash(join(targetDir, path))
     );
   } catch (err) {
-    await removeCreatedEmptyDirectories(backup);
+    await backup.removeEmpty();
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     const reason = errorMessage(err, String(err));
@@ -3565,7 +3487,8 @@ export function extractFrontmatterName(content: string): string | null {
  */
 async function syncNamespaceInFile(
   targetFilePath: string,
-  upstreamFilePath: string
+  upstreamFilePath: string,
+  guard: ReplaceGuard
 ): Promise<boolean> {
   const targetContent = await readTextFile(targetFilePath);
   const upstreamContent = await readTextFile(upstreamFilePath);
@@ -3582,7 +3505,7 @@ async function syncNamespaceInFile(
 
   if (updated === targetContent) return false;
 
-  await writeTextFile(targetFilePath, updated);
+  await guard.writeText(targetFilePath, updated);
   return true;
 }
 
@@ -3595,7 +3518,8 @@ async function processNamespaceSyncEntry(
   fullSrcPath: string,
   destPath: string,
   componentPath: string,
-  lockfile: Lockfile
+  lockfile: Lockfile,
+  guard: ReplaceGuard
 ): Promise<string | null> {
   const targetFilePath = join(destPath, relPath);
   const lockfileKey = `${componentPath}/${relPath}`.replace(/\\/g, '/');
@@ -3606,7 +3530,7 @@ async function processNamespaceSyncEntry(
 
   if (!(await fileExists(targetFilePath))) return null;
 
-  const didSync = await syncNamespaceInFile(targetFilePath, fullSrcPath);
+  const didSync = await syncNamespaceInFile(targetFilePath, fullSrcPath, guard);
   return didSync ? `${componentPath}/${relPath}` : null;
 }
 
@@ -3618,7 +3542,8 @@ async function applyNamespaceSync(
   targetDir: string,
   component: UpdateComponent,
   lockfile: Lockfile | null,
-  isKept: (path: string) => boolean
+  isKept: (path: string) => boolean,
+  guard: ReplaceGuard
 ): Promise<string[]> {
   // Without a lockfile we cannot verify which files are unmodified — skip entirely
   if (!lockfile) return [];
@@ -3635,7 +3560,8 @@ async function applyNamespaceSync(
       join(srcPath, relPath),
       destPath,
       componentPath,
-      lockfile
+      lockfile,
+      guard
     );
     if (syncedPath) {
       synced.push(syncedPath);
@@ -3661,10 +3587,8 @@ function getComponentPath(component: UpdateComponent): string {
  * Backup the current installation
  */
 async function backupInstallation(targetDir: string): Promise<string> {
-  const backupDir = join(targetDir, `.omcustom-backup-${backupTimestamp()}`);
+  const backupDir = await new RunBackup(targetDir, BACKUP_PREFIX).claim();
   const fs = await import('node:fs/promises');
-
-  await ensureDirectory(backupDir);
 
   // Stored under backupEntryName so nothing in the backup loads as active configuration (#1943)
   const layout = getProviderLayout();
