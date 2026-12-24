@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-detect.sh [--cwd DIR] [--all] [--codex]
 #
 # Reports whether herdr orchestration is active for this session and lists
@@ -15,6 +15,8 @@
 #   then, when active, a tab-separated table:
 #   address  agent  status  cwd-match  cwd
 #   and a final "candidates: N" line (rows with cwd-match=yes, or all with --all).
+#   herdr-idle-advisor.sh and claude-md-reinject.sh parse this: the active line
+#   stays first and, without --codex, "candidates: N" stays last.
 # The cwd of a terminal is its foreground program's cwd (`hc get`
 # .foreground.cwd), else the terminal's .cwd.
 #
@@ -25,8 +27,21 @@
 #   trusted=... sandbox_mode=... network_access=... approval_policy=...
 #   approvals_reviewer=..." plus WARNING lines on stderr. Printed last, also
 #   when inactive (not when disabled or python3 is missing); python older
-#   than 3.11 falls back as hd_codex_python says (never uv; only vetted interpreters outside the cwd). Never writes a
+#   than 3.11 falls back as hd_codex_python says (never uv; only trusted interpreters outside the cwd). Never writes a
 #   config and does not change the exit code. Reads CODEX_HOME (default ~/.codex).
+#
+# Hooks line (#2117), printed right after the first line, active or inactive,
+# and never with a tab (so no parser takes it for a table row): when the
+# project (git root of DIR, else DIR) has .claude/hooks/hooks.json but some of
+# the script file names it uses are missing from the `hooks` key of all of
+# <project>/.claude/settings.json, <project>/.claude/settings.local.json and
+# ~/.claude/settings.json, one line says how many:
+#   hooks: not wired (<n> scripts in hooks.json, 0 registered); run ...
+#   hooks: partly wired (<m> of <n> scripts in hooks.json not registered); run ...
+# A file that is not a regular file, larger than 1 MiB or not valid JSON is
+# named in the line, never its content. Nothing is printed when all are
+# registered, hooks.json is absent, or <project>/.omcustomrc.json turns the
+# registration off (preferences.autoRegisterHooks false). Read-only; never changes the exit code.
 #
 # Exit codes: 0 active, 1 inactive (not inside herdr, hc or python3 missing,
 #             hc ls failed), 2 usage error, 8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off).
@@ -34,9 +49,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: hc-detect.sh [--cwd DIR] [--all] [--codex]   (DIR defaults to the current directory)" >&2
@@ -55,20 +72,98 @@ while [ $# -gt 0 ]; do
     *) echo "hc-detect: unknown argument $1" >&2; usage ;;
   esac
 done
-if [ -z "$CWD" ]; then
-  CWD="$(pwd -P)"
-elif [ ! -d "$CWD" ]; then
-  echo "hc-detect: --cwd is not a directory: $CWD" >&2
-  usage
-fi
+hd_cwd "${CWD:-.}" || { echo "hc-detect: --cwd $HD_CWD_WHY" >&2; usage; }
+[ -n "$HD_CWD" ] || { echo "hc-detect: --cwd is not a directory: $CWD" >&2; usage; }
+CWD="${CWD:-$HD_CWD}"
 
 if hd_disabled; then
   echo "herdr-delegate: disabled (OMCUSTOM_HERDR_ORCHESTRATION=off)"
   exit "$HD_EXIT_DISABLED"
 fi
 
-# finish <exit-code>: the --codex summary (when asked and python3 exists), then exit.
+# hooks_line: the "hooks: ..." line, or nothing (see the header).
+hooks_line() {
+  hd_require_python || return 0
+  python3 -I -c '
+import json, os, re, stat, sys
+CAP = 1 << 20
+SCRIPT = re.compile(r"hooks/(?:[\w.-]+/)*([\w.-]+\.(?:sh|py|js|mjs|cjs|ts))(?![\w.-])")
+root = d = os.path.realpath(sys.argv[1])
+while True:
+    if os.path.lexists(os.path.join(d, ".git")):
+        root = d
+        break
+    up = os.path.dirname(d)
+    if up == d:
+        break
+    d = up
+def load(path):
+    """(the JSON object, None), (None, None) without a file, or (None, why)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, None
+    except OSError:
+        return None, "cannot be opened"
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "is not a regular file"
+        raw = fh.read(CAP + 1)
+    if len(raw) > CAP:
+        return None, "is larger than 1 MiB"
+    try:
+        return dict(json.loads(raw.decode("utf-8"))), None
+    except Exception:
+        return None, "is not valid hooks JSON"
+def names(path):
+    """(script file names in the hooks key, None), or (empty set, why)."""
+    data, why = load(path)
+    if data is None:
+        return set(), why
+    try:
+        hooks = data.get("hooks") or {}
+        found = set()
+        for groups in hooks.values():
+            for group in groups:
+                for hook in group.get("hooks") or []:
+                    words = [hook.get("command")] + list(hook.get("args") or [])
+                    for word in words:
+                        if isinstance(word, str):
+                            found.update(SCRIPT.findall(word))
+        return found, None
+    except Exception:
+        return set(), "is not valid hooks JSON"
+# The user turned the registration off: the repair below would do nothing.
+config = load(os.path.join(root, ".omcustomrc.json"))[0] or {}
+preferences = config.get("preferences")
+if isinstance(preferences, dict) and preferences.get("autoRegisterHooks") is False:
+    sys.exit(0)
+wanted, why = names(os.path.join(root, ".claude/hooks/hooks.json"))
+if why:
+    print(f"hooks: cannot check the wiring: .claude/hooks/hooks.json {why}")
+if why or not wanted:
+    sys.exit(0)
+have, bad = set(), []
+for shown, path in ((".claude/settings.json", os.path.join(root, ".claude/settings.json")),
+                    (".claude/settings.local.json", os.path.join(root, ".claude/settings.local.json")),
+                    ("~/.claude/settings.json", os.path.expanduser("~/.claude/settings.json"))):
+    got, why = names(path)
+    have |= got or set()
+    if why:
+        bad.append(f"{shown} {why}")
+missing = len(wanted - have)
+if missing:
+    note = " [not counted: " + ", ".join(bad) + "]" if bad else ""
+    what = (f"not wired ({len(wanted)} scripts in hooks.json, 0 registered)" if missing == len(wanted)
+            else f"partly wired ({missing} of {len(wanted)} scripts in hooks.json not registered)")
+    print(f"hooks: {what}{note}; run omcustom update or omcustom doctor --fix")
+' "$CWD" 2>/dev/null || return 0
+}
+
+# finish <exit-code>: the hooks line unless active (exit 0) already printed
+# it, the --codex summary (when asked and python3 exists), then exit.
 finish() {
+  [ "$1" -eq "$HD_EXIT_OK" ] || hooks_line
   if [ "$CODEX" -eq 1 ] && hd_require_python; then
     hd_codex_check hc-detect "$CWD"
   fi
@@ -79,11 +174,11 @@ if ! hd_inside_herdr; then
   finish "$HD_EXIT_REFUSED"
 fi
 if ! hd_resolve_hc; then
-  echo "herdr-delegate: inactive (herdr CLI not found: HC, hc on PATH, ~/.local/bin/herdr-core)"
+  echo "herdr-delegate: inactive (herdr CLI not found: HC, hc on PATH, ~/.local/bin/herdr-core$HD_HC_WHY)"
   finish "$HD_EXIT_REFUSED"
 fi
 if ! hd_require_python; then
-  echo "herdr-delegate: inactive (python3 not found)"
+  echo "herdr-delegate: inactive (python3 not found: $HD_PYTHON_WHY)"
   exit "$HD_EXIT_REFUSED"
 fi
 
@@ -93,6 +188,7 @@ if ! LS_OUT="$("$HC_BIN" ls --json 2>/dev/null)"; then
 fi
 
 echo "herdr-delegate: active (hc: $HC_BIN; self: $HC_TERMINAL_ID)"
+hooks_line
 printf '%s' "$LS_OUT" | python3 -I -c '
 import json, os, re, subprocess, sys
 

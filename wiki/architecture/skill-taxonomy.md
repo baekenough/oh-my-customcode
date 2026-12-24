@@ -1,7 +1,7 @@
 ---
 title: Skill Taxonomy
 type: architecture
-updated: 2026-12-14
+updated: 2026-12-24
 sources:
   - .claude/rules/MUST-agent-design.md
   - CLAUDE.md
@@ -77,7 +77,6 @@ Memory persistence uses native auto-memory (per-agent MEMORY.md files) handled b
 - `model-escalation` — advisory model escalation
 - `task-decomposition` — large task splitting
 - `reasoning-sandwich` — pre/post reasoning template
-- `ecomode` contexts — token efficiency management
 
 ## Skill-Agent-Guide Triad Pattern
 
@@ -115,3 +114,4 @@ Skills support optional fields that control behavior:
 - `CLAUDE.md` — slash command list reflects available skills
 
 - `.claude/skills/*/SKILL.md` — current scope declarations and ten fork declarations, counted 2026-10-06
+- Content-drift resync 2026-12-24 (v2.0.44): removed the `ecomode` contexts entry; that context file no longer exists, and ecomode is defined by rule R013.

@@ -101,6 +101,11 @@ export interface UserPreferences {
   confirmPrompts: boolean;
   /** Backup before updates */
   autoBackup: boolean;
+  /**
+   * Whether `omcustom update` and `omcustom doctor --fix` register omcustom hooks that no project
+   * settings file registers (#2117). Only `false` turns it off; `omcustom init` always registers.
+   */
+  autoRegisterHooks?: boolean;
 }
 
 /**
@@ -166,6 +171,7 @@ export function getDefaultPreferences(): UserPreferences {
     showProgress: true,
     confirmPrompts: true,
     autoBackup: true,
+    autoRegisterHooks: true,
   };
 }
 

@@ -135,7 +135,7 @@ A writer and its readers resolve a path with the same expression: the file-speci
 Up to v2.0.34 (e8924055) the following paths stayed under `/tmp` whatever `OMCUSTOM_STATE_DIR` said. From v2.0.35 they follow the state directory like the rows above (in v2.0.35 through v2.0.37 that was `${OMCUSTOM_STATE_DIR:-/tmp}`; the current default is the per-user directory above):
 
 - `claude-tool-count-$PPID` (StrategicCompact counter, written and read by `strategic-compact-advisor.sh` and read by `task-state-precompact.sh`; `OMCUSTOM_COMPACT_COUNTER_FILE` still replaces the whole path);
-- the `mkdir` marker directories `.claude-teams-advisory-shown-$PPID.d` (`agent-teams-advisor.sh`) and `.claude-model-advisory-shown-$PPID.d` (`model-escalation-advisor.sh`), created with mode 700 and used only after the block's `state_dir_ok` accepts them;
+- the `mkdir` marker directories `.claude-teams-advisory-shown-$PPID.d` (`agent-teams-advisor.sh`) and `.claude-model-advisory-shown-$PPID.d` (`model-escalation-advisor.sh`), created with mode 700 and used only after the block's `state_dir_ok` accepts them; the claim itself is the `claim_dir` helper (`# BEGIN omcustom-claim-dir` block), which calls mkdir(2) through `perl` so that only the caller that created the directory gets rc 0. Without `perl` it falls back to `mkdir`, and uutils `mkdir` (Ubuntu 26.04) can then give rc 0 to several concurrent callers (#2115);
 - the `session-reflection.sh` worker, created by `mktemp` with a random name `.claude-reflection-worker-$PPID-$$.XXXXXX` and executed only after the block's `state_ok` accepts it;
 - the `statusline.sh` debug log `.claude-statusline-debug-$PPID.jsonl`, appended through the block's `state_append` only when `STATUSLINE_DEBUG` is set.
 

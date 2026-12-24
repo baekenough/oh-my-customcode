@@ -49,7 +49,7 @@ case "$cmd" in
     st=blocked; [ -f "$L/keys.txt" ] && st=idle
     t=0; [ -f "$L/keys.txt" ] && t=1
     pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
-    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"/x","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$pid" "$st"
+    printf '{"address":"%s","state":"live","turn":%s,"foreground":{"name":"antigravity","cwd":"%s/work","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$last" "$t" "$L" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;

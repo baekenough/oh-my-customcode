@@ -17,5 +17,6 @@
 ## Rules for these files
 
 - `command:` must fit the Mode A option allowlist (SKILL.md, Safety): the bare program name (`claude`, `codex`, `gemini`, `agy`, `antigravity`) followed only by its model option, plus `--no-daemon` for codex. `hc-launch.sh` reads `hc templates --json` and refuses any other template command. It also refuses when `hc templates --json` fails, a template's `command` cannot be read, or the requested name matches a template only case-insensitively or several templates. Agents that need such flags are opened by the user and used through mode B (`scripts/hc-dispatch.sh`).
+- `hc-launch.sh` starts a codex or agy template by its `command:` directly and puts the body before the task line, so it must find the file in `~/.config/herdr-core/templates/` (or `$XDG_CONFIG_HOME/herdr-core/templates/`).
 - Codex must run with `--no-daemon` (hc manual: otherwise its commands execute outside hc); `hc-launch.sh` refuses a codex template without it.
 - Spell out the full intended line in `command:`; shell aliases live in interactive shells and are not part of the template.

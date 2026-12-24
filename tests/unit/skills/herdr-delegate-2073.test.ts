@@ -371,7 +371,9 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073', ()
       const r = launchCodex(lab);
       expect(r.code).toBe(0);
       expect(r.stderr).toContain('WARNING codex');
-      expect(r.stderr).toContain('not trusted');
+      // The trust dialog is answered automatically (#2118): said, but not a warning.
+      expect(r.stdout).toMatch(/not trusted .* which hc-launch\.sh answers automatically/);
+      expect(r.stderr).not.toContain('not trusted');
       expect(r.stderr).toContain('network_access');
       expect(existsSync(join(lab.codex, 'config.toml'))).toBe(false);
       expect(existsSync(join(lab.work, '.codex'))).toBe(false);
@@ -382,7 +384,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073', ()
       const lab = launchLab();
       projectConfig(lab.work, NET_ON);
       const r = launchCodex(lab);
-      expect(r.stderr).toContain('not trusted');
+      expect(r.stdout).toContain('not trusted');
       expect(r.stderr).toMatch(/network_access is off/);
     });
 
@@ -390,8 +392,17 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073', ()
       const lab = launchLab();
       globalConfig(lab, `${NET_ON}${trust(lab.work, 'untrusted')}`);
       const r = launchCodex(lab);
-      expect(r.stderr).toContain('not trusted');
+      expect(r.stderr).toMatch(/not trusted .* a person must answer \(it is set to untrusted\)/);
       expect(r.stderr).not.toMatch(/network_access is off/);
+    });
+
+    test('OMCUSTOM_HERDR_TRUST=0: the trust note is a warning that a person must answer', () => {
+      const lab = launchLab();
+      const env = { ...ID, OMCUSTOM_HERDR_TRUST: '0' };
+      const r = run(lab, 'hc-launch.sh', ['--name', 'v', brief(lab), 'codex', '--no-daemon'], env);
+      expect(r.stderr).toMatch(
+        /not trusted .* a person must answer \(OMCUSTOM_HERDR_TRUST is off\)/
+      );
     });
 
     test('trusted but network off (default, and project false over global true): network warning only', () => {
@@ -455,9 +466,12 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073', ()
         join(lab.dir, 'templates.json'),
         JSON.stringify({ templates: [{ name: 'cx', command: 'codex --no-daemon' }] })
       );
+      const dir = join(lab.dir, '.config', 'herdr-core', 'templates');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'cx.md'), '---\nname: cx\ncommand: codex --no-daemon\n---\nx\n');
       const r = run(lab, 'hc-launch.sh', ['--name', 'v', brief(lab), 'cx'], ID);
       expect(r.code).toBe(0);
-      expect(r.stderr).toContain('not trusted');
+      expect(r.stdout).toContain('not trusted');
     });
   });
 });

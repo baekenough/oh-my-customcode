@@ -137,7 +137,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 **소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 46개, 훅 matcher 60개.
 
-**앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)가 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
+**앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)가 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 이어서 `update`는 `hooks.json`의 훅 중 프로젝트 settings 파일 어디에도 등록되지 않은 훅을 `.claude/settings.local.json`에 등록하고, `omcustom doctor`는 이를 보고하며 `--fix`로 복구합니다(`src/core/hook-registration.ts`). 이 단계는 추가만 하며 `.omcustomrc.json`의 `preferences.autoRegisterHooks: false`로 끕니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
 
 | 이벤트 | 스크립트 / 핸들러 | 목적 |
 |--------|------------------|------|
@@ -219,7 +219,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 ### 4.5 Wiki-RAG Enrichment (R019)
 
-정적 라우팅 신뢰도가 90% 미만이면 라우팅 스킬이 `wiki/index.yaml`에서 관련 에이전트/스킬/가이드 페이지를 조회하고, 그 결과를 스폰되는 에이전트의 프롬프트에 보조 라우팅 컨텍스트로 주입합니다. Enrichment는 advisory 전용입니다: `wiki/index.yaml`이 없거나 조회가 실패하거나 결과가 비어 있으면 무음 스킵하고 라우팅은 그대로 진행됩니다. R019는 Wiki-RAG 전용이며, 이전의 ontology-rag 계층은 v2.0.24에서 제거되었습니다. 추적되는 위키는 278페이지입니다(`git ls-files 'wiki/*.md' 'wiki/**/*.md' | wc -l`로 실측했습니다).
+정적 라우팅 신뢰도가 90% 미만이면 라우팅 스킬이 `wiki/index.yaml`에서 관련 에이전트/스킬/가이드 페이지를 조회하고, 그 결과를 스폰되는 에이전트의 프롬프트에 보조 라우팅 컨텍스트로 주입합니다. Enrichment는 advisory 전용입니다: `wiki/index.yaml`이 없거나 조회가 실패하거나 결과가 비어 있으면 무음 스킵하고 라우팅은 그대로 진행됩니다. R019는 Wiki-RAG 전용이며, 이전의 ontology-rag 계층은 v2.0.24에서 제거되었습니다. 추적되는 위키는 277페이지입니다(`git ls-files 'wiki/*.md' 'wiki/**/*.md' | wc -l`로 실측했습니다).
 
 ---
 
@@ -470,7 +470,7 @@ npm 배포는 CI/CD 파이프라인의 `release/*` 브랜치에서만 트리거�
 
 ### 9.2 템플릿 시스템
 
-`templates/`는 `omcustom`이 모든 프로젝트에 에이전트 시스템을 스캐폴딩할 수 있도록 `.claude/`를 미러링합니다. `manifest.json`은 에이전트, 스킬, 훅, 컨텍스트, 가이드의 카운트를 선언하며, CI가 이 카운트가 파일시스템과 일치하는지 강제합니다. `templates/.claude/contexts/`에는 컨텍스트 `.md` 파일 6개가 포함됩니다.
+`templates/`는 `omcustom`이 모든 프로젝트에 에이전트 시스템을 스캐폴딩할 수 있도록 `.claude/`를 미러링합니다. `manifest.json`은 에이전트, 스킬, 훅, 컨텍스트, 가이드의 카운트를 선언하며, CI가 이 카운트가 파일시스템과 일치하는지 강제합니다. `templates/.claude/contexts/`에는 컨텍스트 `.md` 파일 5개가 포함됩니다.
 
 ### 9.3 패키지
 

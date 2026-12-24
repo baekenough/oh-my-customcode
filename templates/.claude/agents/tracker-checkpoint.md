@@ -1,6 +1,6 @@
 ---
 name: tracker-checkpoint
-description: Pipeline state tracker with checkpoint persistence. Reads/writes <state dir>/.claude-pipeline-*-{PPID}.json; used by dag-orchestration and pipeline-guards.
+description: Pipeline state tracker with checkpoint persistence. Reads/writes .claude-pipeline-*-{PPID}.json for dag-orchestration and pipeline-guards.
 model: haiku
 effort: medium
 tools: [Read, Write, Edit, Bash, Glob, Grep]

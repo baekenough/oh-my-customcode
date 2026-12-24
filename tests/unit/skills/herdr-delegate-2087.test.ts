@@ -71,7 +71,7 @@ case "$cmd" in
     fi
     pid=""; [ -f "$fp" ] && pid=",\\"pid\\":$(cat "$fp")"
     [ -f "$fa" ] && pid="$pid,\\"argv\\":[\\"$(cat "$fa")\\"]"
-    printf '{"address":"%s","state":"%s","turn":%s,"foreground":{"name":"antigravity","cwd":"/x"%s},"status":{"state":"%s","app":"antigravity"}}' "$last" "$live" "$t" "$pid" "$st"
+    printf '{"address":"%s","state":"%s","turn":%s,"foreground":{"name":"antigravity","cwd":"%s/work"%s},"status":{"state":"%s","app":"antigravity"}}' "$last" "$live" "$t" "$L" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;

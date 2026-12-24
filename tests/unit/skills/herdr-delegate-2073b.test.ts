@@ -35,7 +35,7 @@ case "$cmd" in
   get)
     st=blocked; [ -f "$L/keys.txt" ] && st=working
     pid=$(cat "$L/agy.pid" 2>/dev/null || echo null)
-    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$pid" "$st"
+    printf '{"state":"live","turn":0,"foreground":{"name":"antigravity","cwd":"%s/work","pid":%s,"argv":["agy"]},"status":{"state":"%s","app":"antigravity"}}' "$L" "$pid" "$st"
     exit 0 ;;
   read) cat "$L/screen.txt"; exit 0 ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt"; exit 0 ;;
@@ -133,7 +133,7 @@ describe('agy-answer.sh --cwd fail-closed (#2073 L6)', () => {
     const r = answer(l, ['--cwd', '']);
     expect(r.keys).toBe('');
     expect(r.code).toBe(5);
-    expect(r.stdout).toContain('not auto-answerable');
+    expect(r.stdout).toContain('the delegation cwd is not an existing absolute directory');
   });
 
   test('positive: a relative --cwd presses no key (exit 5)', () => {

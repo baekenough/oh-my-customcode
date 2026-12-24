@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-launch.sh --name ROLE [--cwd DIR] [--no-report] [--allow-existing-result] <brief-file> <template|agent> [agent-arg...]
 #
 # Mode A of herdr-delegate (preferred): start a NATIVE hc child with its first
@@ -44,6 +44,14 @@
 # the liveness check below). Not idle within the bound (still blocked
 # included): exit 9, nothing sent; the message names the last status, kind
 # and msg.
+#
+# Folder trust (#2118): the folder-trust dialogs of agy and codex are answered
+# automatically (OMCUSTOM_HERDR_TRUST=0 turns that off), because --cwd is this
+# session's own choice; trust_step says what must hold for the one `enter`. The
+# output says what was trusted and where the program keeps it. Not for /, $HOME
+# or an ancestor of $HOME, and nothing else is ever answered: a sign-in, an
+# update dialog or an unknown screen is a person's (exit 9).
+#
 # The child exits or errors before the send: exit 4 / 5, nothing sent. hc
 # send exit 10 (status changed): exit 6, nothing sent. Any other hc send
 # failure: exit 9 (it may have arrived). gemini keeps the argv prompt.
@@ -117,6 +125,10 @@
 # HERDR_DELEGATE_REPORT_SECONDS (default 15; separate from the launch grace).
 # Still unreported at the bound: exit 9 - the delivery proof is named, the
 # child may be working: read the screen, do not resend, do not kill it yet.
+# When a startup dialog holds the child (hc keeps the status null and a blocked
+# `.records["startup/..."]`, #2118) and it is not the folder-trust dialog, the
+# exit 9 message names it. No key is ever pressed for it: the preselected
+# option of codex's update dialog runs a remote install script.
 # Exit 4 needs positive evidence: finished, gone, a shell in the foreground
 # after the agent was seen, or a shell still there at the bound.
 #
@@ -174,6 +186,7 @@
 #               read the screen before sending anything; never resend blindly.
 # Env: HC (hc binary; tests point it at a stub), HC_TERMINAL_ID (report
 #      target, required), OMCUSTOM_STATE_DIR, OMCUSTOM_HERDR_ORCHESTRATION,
+#      OMCUSTOM_HERDR_TRUST, AGY_SETTINGS,
 #      CODEX_HOME, HERDR_DELEGATE_LAUNCH_GRACE_SECONDS,
 #      HERDR_DELEGATE_IDLE_SECONDS, HERDR_DELEGATE_REPORT_SECONDS.
 #
@@ -183,9 +196,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: hc-launch.sh --name ROLE [--cwd DIR] [--no-report] [--allow-existing-result] <brief-file> <template|agent> [agent-arg...]" >&2
@@ -229,9 +244,10 @@ if [ "$CWD_GIVEN" -eq 1 ] && [ -z "$CWD" ]; then
   echo "hc-launch: --cwd is empty; give a directory or omit --cwd (current directory). Nothing launched." >&2
   usage
 fi
-if [ -z "$CWD" ]; then CWD="$(pwd -P)"; fi
-[ -d "$CWD" ] || { echo "hc-launch: --cwd is not a directory: $CWD" >&2; usage; }
-CWD="$(cd "$CWD" && pwd -P)"
+# Physical: agy takes a symlinked spelling for another, untrusted folder (#2118).
+hd_cwd "${CWD:-.}" || { echo "hc-launch: --cwd $HD_CWD_WHY. Nothing launched." >&2; usage; }
+[ -n "$HD_CWD" ] || { echo "hc-launch: --cwd is not a directory: $CWD" >&2; usage; }
+CWD="$HD_CWD"
 case "${AGENT_ARGV[0]}" in
   ''|-*) echo "hc-launch: the agent argv must start with a template or program name" >&2; usage ;;
 esac
@@ -243,14 +259,22 @@ if [ "$NO_REPORT" -eq 0 ]; then
   hd_valid_terminal "$SELF" || { echo "hc-launch: HC_TERMINAL_ID is not a valid hc address" >&2; usage; }
 fi
 
+hd_require_python || { echo "hc-launch: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
+# As the kernel spells it: on macOS `pwd -P` keeps the letter case and the
+# Unicode form it was given, and the trust dialogs show the kernel's.
+CWD_REAL="$(python3 -I -c '
+import os, sys
+os.chdir(sys.argv[1])
+print(os.getcwd())
+' "$CWD" 2>/dev/null)"
+if [ -n "$CWD_REAL" ] && [ "$CWD_REAL" -ef "$CWD" ]; then CWD="$CWD_REAL"; fi
 if ! hd_check_brief "$BRIEF"; then
   echo "hc-launch: $HD_BRIEF_WHY; nothing launched" >&2
   exit "$HD_EXIT_REFUSED"
 fi
 
 
-hd_resolve_hc || { echo "hc-launch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
-hd_require_python || { echo "hc-launch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_resolve_hc || { echo "hc-launch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)$HD_HC_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 hd_trust_contract_warn hc-launch "$BRIEF_ABS"
 
 if [ "$NO_REPORT" -eq 1 ]; then
@@ -381,6 +405,59 @@ EOF
     exit "$HD_EXIT_REFUSED" ;;
 esac
 
+# A codex or agy template is started as its own command line, with its
+# instructions put before the task (#2118): hc types a template's first message
+# into whatever is on the screen. Measured 2026-12-24 (hc 0.1.23, codex
+# 0.180.0): it typed into the folder-trust dialog, reported sent=true and the
+# task was lost; the same text and Enter would accept codex's update dialog.
+TPL_BODY=""
+case "$KIND:$PROGRAM" in
+  template:codex|template:agy|template:antigravity)
+    if ! TPL_BODY="$(python3 -I -c '
+import os, re, stat, sys
+folder, name, cap = sys.argv[1], sys.argv[2], 64 * 1024
+found = []
+try:
+    entries = sorted(os.listdir(folder))[:500]
+except OSError:
+    sys.exit(1)
+for entry in entries:
+    if not entry.endswith(".md"):
+        continue
+    try:
+        with open(os.open(os.path.join(folder, entry), os.O_RDONLY | os.O_NONBLOCK), "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                continue
+            raw = fh.read(cap + 1)
+    except OSError as e:
+        if entry[:-3] == name:
+            sys.exit(1)
+        shown = "".join(c if c.isprintable() else "?" for c in entry)
+        print(f"hc-launch: WARNING: skipped the template file {shown}: {e.strerror}", file=sys.stderr)
+        continue
+    m = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)", raw.decode("utf-8", "replace").replace("\r\n", "\n"), re.S)
+    if len(raw) > cap or not m:
+        continue
+    named = re.search(r"^name:[ \t]*(.+?)[ \t]*$", m.group(1), re.M)
+    if (named.group(1).strip("\x22\x27") if named else entry[:-3]) == name:
+        found.append(m.group(2).strip())
+if len(found) != 1:
+    sys.exit(1)
+print(found[0])
+' "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates" "$FIRST")"; then
+      echo "hc-launch: refusing: the file of template '$FIRST' was not found in ${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates (at most 64 KiB, with frontmatter), so its instructions cannot be read. Start its command directly instead: ${TPL_WORDS[*]}. Nothing launched." >&2
+      exit "$HD_EXIT_REFUSED"
+    fi
+    echo "hc-launch: template '$FIRST': starting its command (${TPL_WORDS[*]}) directly, with its instructions before the task line"
+    AGENT_ARGV=("${TPL_WORDS[@]}")
+    # Fixed text first: a body that starts with `-` would be read as an option.
+    [ -z "$TPL_BODY" ] || TPL_BODY="Instructions of the template $FIRST:
+
+$TPL_BODY"
+    FIRST="$PROGRAM"
+    KIND=agent ;;
+esac
+
 # agy/antigravity take no positional prompt: launch bare, then hc send once.
 SEND_MODE=0
 if [ "$KIND" = agent ]; then
@@ -402,6 +479,9 @@ else
   fi
   TASK="$(hd_task_line "$BRIEF_ABS" "$REPORT_SCRIPT" "$TOKEN")"
 fi
+if [ -n "$TPL_BODY" ]; then TASK="$TPL_BODY
+
+$TASK"; fi
 
 if [ "$PROGRAM" = codex ]; then
   # The result files go along: warned when the sandbox cannot write one (#2116).
@@ -419,24 +499,50 @@ done <<EOF
 $RESULT_FILES
 EOF
 
-if [ "$NO_REPORT" -eq 1 ]; then REPORT_DESC="none (--no-report)"; else REPORT_DESC="$SELF"; fi
-echo "hc-launch: name=$NAME cwd=$CWD argv=${AGENT_ARGV[*]} brief=$BRIEF_ABS report_to=$REPORT_DESC"
-if [ "$SEND_MODE" -eq 1 ]; then
-  echo "hc-launch: $FIRST takes no positional prompt: launching it without the task line, then sending the task line once with hc send --if idle"
-  RUN_OUT="$("$HC_BIN" run --bg --json --name "$NAME" --cwd "$CWD" -- "${AGENT_ARGV[@]}")"
-else
-  RUN_OUT="$("$HC_BIN" run --bg --json --name "$NAME" --cwd "$CWD" -- "${AGENT_ARGV[@]}" "$TASK")"
-fi
-RUN_RC=$?
-if [ "$RUN_RC" -ne 0 ]; then
-  echo "hc-launch: hc run failed (exit $RUN_RC) - not a refusal, the launch was attempted: $(printf '%s' "$RUN_OUT" | hd_sanitize)" >&2
-  echo "hc-launch: the program may already have started; check hc ls --all before retrying" >&2
-  if [ -n "${HD_CREATED_DIRS:-}" ]; then
-    printf '%s\n' "$HD_CREATED_DIRS" | while IFS= read -r cd_; do
-      echo "hc-launch: the result directory created before hc run was left in place: $cd_" >&2
-    done
+# The folder-trust dialogs of agy and codex are answered by this script (#2118;
+# trust_step below), templates included (see TPL_BODY). TRUST_ROOT is
+# the folder that gets trusted: codex takes the checkout root, or the main
+# checkout of a linked worktree. TRUST_NOTE says why a dialog was left alone.
+TRUST_PROGRAM=""
+trust_root() {
+  if [ "$TRUST_PROGRAM" = codex ]; then
+    python3 -I "$HERE/worktree.py" root "$CWD" 2>/dev/null
+  else
+    printf '%s' "$CWD"
   fi
-  exit "$HD_EXIT_REFUSED"
+}
+TRUST_AUTO=0
+TRUST_NOTE="OMCUSTOM_HERDR_TRUST turns the automatic answer off"
+case "$PROGRAM" in
+  agy|antigravity) TRUST_PROGRAM=agy ;;
+  codex) TRUST_PROGRAM=codex ;;
+esac
+TRUST_ROOT="$(trust_root)"
+if [ -n "$TRUST_PROGRAM" ] && hd_trust_on; then
+  if [ -z "$TRUST_ROOT" ]; then
+    TRUST_NOTE="the folder codex would trust could not be determined"
+  elif hd_broad "$CWD" || hd_broad "$TRUST_ROOT"; then
+    TRUST_NOTE="$TRUST_ROOT is /, \$HOME or an ancestor of \$HOME"
+  else
+    TRUST_AUTO=1
+    TRUST_NOTE=""
+  fi
+fi
+if [ "$TRUST_PROGRAM" = agy ]; then
+  # Said before the launch, read-only (codex: hd_codex_check above).
+  AGY_TRUST="$(hd_agy_folder_trust "$CWD")"
+  case "$AGY_TRUST" in
+    trusted) TRUST_SHOWS="$CWD is in agy's trustedWorkspaces" ;;
+    untrusted) TRUST_SHOWS="$CWD is not in agy's trustedWorkspaces, so agy will show its folder-trust dialog" ;;
+    *) TRUST_SHOWS="cannot decide whether agy trusts $CWD (${AGY_TRUST#unknown }); it may show its folder-trust dialog" ;;
+  esac
+  if [ "$AGY_TRUST" = trusted ]; then
+    echo "hc-launch: agy trust pre-check (read-only): $TRUST_SHOWS"
+  elif [ "$TRUST_AUTO" -eq 1 ]; then
+    echo "hc-launch: agy trust pre-check (read-only): $TRUST_SHOWS; it is answered automatically"
+  else
+    echo "hc-launch: WARNING agy trust pre-check (read-only): $TRUST_SHOWS. A person must answer it: $TRUST_NOTE." >&2
+  fi
 fi
 
 # first_message <task>: prints "<address> <sent:1|0|-> <reason> <argv:1|0|->"
@@ -473,13 +579,122 @@ print(addr, "1" if sent is True else ("0" if sent is False else "-"), reason, av
 ' "$TASK"
 }
 
+# trust_step: after hc_get, answers the folder-trust dialog of the child this
+# launch started (#2118): ONE `enter`, at most once per launch; returns 0 only
+# then. Two looks, each checking every condition, the second one on a new
+# screen and a new hc get right before the key:
+#   trust_same       pid unchanged since the first answer of hc that has one,
+#                    argv[0] and script since the dialog was first seen;
+#                    part of hc_get, so no answer of hc goes unseen
+#   trust_state_ok   hd_trust_state: live, the program's own report of that
+#                    dialog, turn 0, the process hc launched, started as that
+#                    program; and hd_same_cwd
+#   trust_screen_ok  agy-dialog.py --trust: the whole screen is that dialog,
+#                    cursor on the option that trusts, this folder; not a
+#                    broad folder; a genuine, running program
+# and trust_root still gives the folder that the screen names. A refusal keeps its reason in TRUST_NOTE and is tried again at the next hc
+# get (the dialog may still be drawing); a changed process or folder ends it.
+TRUST_PID=""
+TRUST_STARTED=""
+TRUST_SCRIPT=""
+TRUST_VERDICT=""
+TRUST_PRESSED=0
+# trust_same <hc json>: pins and compares the process; sets TRUST_VERDICT.
+trust_same() {
+  local pid started shown
+  read -r pid started shown TRUST_VERDICT <<<"$(hd_trust_state "$TRUST_PROGRAM" "$1")"
+  [ "$pid" != - ] || return 0
+  TRUST_PID="${TRUST_PID:-$pid}"
+  # An npm install is node first and becomes codex: argv counts from the dialog on.
+  [ "$shown" != 1 ] || [ "$started" = - ] || TRUST_STARTED="${TRUST_STARTED:-$started}"
+  [ "$pid" != "$TRUST_PID" ] || [ "$started" != "${TRUST_STARTED:-$started}" ] || return 0
+  TRUST_AUTO=0
+  TRUST_NOTE="the foreground process changed after the launch"
+  return 1
+}
+# hc_get: the only hc get of this script. Sets GET_JSON and GET_RC.
+hc_get() {
+  GET_JSON="$("$HC_BIN" get --json "$ADDR" 2>/dev/null)"
+  GET_RC=$?
+  if [ "$TRUST_AUTO" -eq 1 ] && [ "$TRUST_PRESSED" -eq 0 ]; then trust_same "$GET_JSON" || true; fi
+}
+trust_state_ok() {
+  local same
+  [ "$TRUST_AUTO" -eq 1 ] || return 1
+  case "$TRUST_VERDICT" in
+    trust|"trust /"*) TRUST_SCRIPT="${TRUST_VERDICT#trust}"; TRUST_SCRIPT="${TRUST_SCRIPT# }" ;;
+    *) TRUST_NOTE="$TRUST_VERDICT"; return 1 ;;
+  esac
+  same="$(hd_same_cwd "$GET_JSON" "$CWD")"
+  [ "$same" = same ] || { TRUST_NOTE="$same"; return 1; }
+}
+trust_screen_ok() {
+  local verdict
+  verdict="$("$HC_BIN" read --lines 0 "$ADDR" 2>/dev/null | python3 -I "$HERE/agy-dialog.py" --trust "$TRUST_PROGRAM" --cwd "$CWD" --trust-root "$TRUST_ROOT" --agy-pid "$TRUST_PID" ${TRUST_SCRIPT:+--script "$TRUST_SCRIPT"} 2>/dev/null)"
+  [ "$verdict" != "answer trust $TRUST_ROOT" ] || return 0
+  verdict="${verdict#reject }"
+  TRUST_NOTE="${verdict:-the screen could not be classified}"
+  return 1
+}
+trust_step() {
+  local where
+  [ "$TRUST_AUTO" -eq 1 ] && [ "$TRUST_PRESSED" -eq 0 ] || return 1
+  trust_state_ok && trust_screen_ok && trust_screen_ok || return 1
+  hc_get
+  trust_state_ok || return 1
+  if [ "$(trust_root)" != "$TRUST_ROOT" ]; then
+    TRUST_AUTO=0
+    TRUST_NOTE="the folder that $TRUST_PROGRAM would trust changed after the launch"
+    return 1
+  fi
+  TRUST_PRESSED=1
+  if ! "$HC_BIN" keys "$ADDR" enter >/dev/null 2>&1; then
+    TRUST_NOTE="hc keys failed; it is not pressed again"
+    return 1
+  fi
+  TRUST_NOTE="enter was pressed once and is not pressed again"
+  if [ "$TRUST_PROGRAM" = agy ]; then where="trustedWorkspaces in agy's settings.json"; else where="[projects.\"$TRUST_ROOT\"] in codex's config.toml"; fi
+  echo "hc-launch: answered $TRUST_PROGRAM's folder-trust dialog in $ADDR: $TRUST_ROOT is now trusted, permanently ($where). Off: OMCUSTOM_HERDR_TRUST=0."
+}
+# trust_shown: true while that dialog is still on.
+trust_shown() {
+  local shown
+  [ -n "$TRUST_PROGRAM" ] || return 1
+  read -r _ _ shown _ <<<"$(hd_trust_state "$TRUST_PROGRAM" "$GET_JSON")"
+  [ "$shown" = 1 ]
+}
+
+IDLE_MAX="$(hd_seam "${HERDR_DELEGATE_IDLE_SECONDS:-}" 30)"
+if [ "$NO_REPORT" -eq 1 ]; then REPORT_DESC="none (--no-report)"; else REPORT_DESC="$SELF"; fi
+echo "hc-launch: name=$NAME cwd=$CWD argv=${AGENT_ARGV[*]} brief=$BRIEF_ABS report_to=$REPORT_DESC"
+if [ "$SEND_MODE" -eq 1 ]; then
+  echo "hc-launch: $FIRST takes no positional prompt: launching it without the task line, then sending the task line once with hc send --if idle"
+  RUN_OUT="$("$HC_BIN" run --bg --json --name "$NAME" --cwd "$CWD" -- "${AGENT_ARGV[@]}")"
+  RUN_RC=$?
+else
+  RUN_OUT="$("$HC_BIN" run --bg --json --name "$NAME" --cwd "$CWD" -- "${AGENT_ARGV[@]}" "$TASK")"
+  RUN_RC=$?
+fi
+if [ "$RUN_RC" -ne 0 ]; then
+  echo "hc-launch: hc run failed (exit $RUN_RC) - not a refusal, the launch was attempted: $(printf '%s' "$RUN_OUT" | hd_sanitize)" >&2
+  echo "hc-launch: the program may already have started; check hc ls --all before retrying" >&2
+  if [ -n "${HD_CREATED_DIRS:-}" ]; then
+    printf '%s\n' "$HD_CREATED_DIRS" | while IFS= read -r cd_; do
+      echo "hc-launch: the result directory created before hc run was left in place: $cd_" >&2
+    done
+  fi
+  exit "$HD_EXIT_REFUSED"
+fi
+
+if [ "$TRUST_AUTO" -eq 1 ]; then trust_same "$RUN_OUT" || true; fi
+
 # The argv check proves delivery only for a direct agent argv (the task is
 # the last argv word); a template's task is typed by hc as text, and the
 # agy send mode has no task in argv.
 argv_applies() { [ "$KIND" = agent ] && [ "$SEND_MODE" -eq 0 ]; }
 
-# alive_check <address> [<hc-get-rc> <hc-get-json>]: one hc get --json
-# (hd_probe), or the given hc get result (reused, no second call). Returns 0
+# alive_check [last]: judges a new hc_get, or with `last` the one just made
+# (no second call). Returns 0
 # when the terminal is live, not in error, with an agent in the foreground;
 # 4 when it finished, is gone, or the agent left the foreground (a shell);
 # 5 status error; 2 hc get unreadable; 3 live but not reported (no agent
@@ -487,37 +702,35 @@ argv_applies() { [ "$KIND" = agent ] && [ "$SEND_MODE" -eq 0 ]; }
 # foreground before the agent was ever seen: right after hc run, agy 1.5.32
 # measured "status -, foreground -" while live). A shell foreground after the
 # agent had been seen is 4. Sets ALIVE_WHY, ALIVE_ST (the status),
+# STARTUP_BLOCK (with 3, the blocked startup records, hd_startup_block),
 # ALIVE_NOTFOUND (1 when hc get said not found), ALIVE_SEEN_AGENT (1 once a
 # check returned 0) and, with 3, ALIVE_SHELL (1 for a shell foreground).
 ALIVE_SEEN_AGENT=0
 ALIVE_SHELL=0
+STARTUP_BLOCK=""
 alive_check() {
   local out rc st turn live ec app
-  ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0
-  if [ $# -ge 3 ]; then
-    rc="$2"
-    if [ "$rc" -eq 0 ]; then out="$(hd_probe_json "$3")" || rc=2
-    elif [ "$rc" -ne 3 ]; then rc=2
-    fi
-  else
-    out="$(hd_probe "$1")"
-    rc=$?
+  ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0; STARTUP_BLOCK=""
+  [ "${1:-}" = last ] || hc_get
+  rc="$GET_RC"
+  if [ "$rc" -eq 0 ]; then out="$(hd_probe_json "$GET_JSON")" || rc=2
+  elif [ "$rc" -ne 3 ]; then rc=2
   fi
-  if [ "$rc" -eq 3 ]; then ALIVE_NOTFOUND=1; ALIVE_WHY="terminal $1 no longer exists (hc get: not found)"; return 4; fi
-  if [ "$rc" -ne 0 ]; then ALIVE_WHY="hc get --json $1 could not be read"; return 2; fi
+  if [ "$rc" -eq 3 ]; then ALIVE_NOTFOUND=1; ALIVE_WHY="terminal $ADDR no longer exists (hc get: not found)"; return 4; fi
+  if [ "$rc" -ne 0 ]; then ALIVE_WHY="hc get --json $ADDR could not be read"; return 2; fi
   read -r st turn live ec app _ <<<"$out"
   ALIVE_ST="$st"
   if [ "$live" != live ]; then
-    ALIVE_WHY="terminal $1 has exited (state $live, exit_code $ec)"
+    ALIVE_WHY="terminal $ADDR has exited (state $live, exit_code $ec)"
     return 4
   fi
-  [ "$st" = error ] && { ALIVE_WHY="terminal $1 reports status error"; return 5; }
+  [ "$st" = error ] && { ALIVE_WHY="terminal $ADDR reports status error"; return 5; }
   local shell=0
   case "$app" in
     sh|bash|zsh|fish|dash|ksh|tcsh|csh|login) shell=1 ;;
   esac
   # What a caller reports for a shell in the foreground: the agent is gone.
-  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $1 (status $st, foreground $app)"
+  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $ADDR (status $st, foreground $app)"
   if [ "$shell" -eq 1 ] && [ "$ALIVE_SEEN_AGENT" -eq 1 ]; then
     ALIVE_WHY="$ALIVE_STRICT_WHY"
     return 4
@@ -529,7 +742,9 @@ alive_check() {
         return 0
       fi ;;
   esac
-  ALIVE_WHY="terminal $1 is live but has not reported its agent yet (status $st, foreground $app)"
+  ALIVE_WHY="terminal $ADDR is live but has not reported its agent yet (status $st, foreground $app)"
+  STARTUP_BLOCK="$(hd_startup_block "$GET_JSON")"
+  [ -z "$STARTUP_BLOCK" ] || ALIVE_WHY="terminal $ADDR is blocked by a startup dialog: $STARTUP_BLOCK"
   ALIVE_SHELL="$shell"
   return 3
 }
@@ -539,6 +754,7 @@ GRACE_DONE=0
 REPORT_MAX="$(hd_seam "${HERDR_DELEGATE_REPORT_SECONDS:-}" 15)"
 UNREPORTED_WHY=""
 MANUAL_SEND=""
+TRUST_SHOWN=0
 GONE_RC=""
 GONE_WHY=""
 SENT_WAS=""
@@ -549,17 +765,15 @@ if [ "$SEND_MODE" -eq 1 ]; then
   if ! hd_valid_terminal "${ADDR:-}"; then
     SENT="nosend"; WHY="hc run gave no address, so the task line could not be sent"
   else
-    IDLE_MAX="$(hd_seam "${HERDR_DELEGATE_IDLE_SECONDS:-}" 30)"
     IDLE_START=$SECONDS
     IDLE="wait"
-    IDLE_GET=""
     while :; do
-      IDLE_GET="$("$HC_BIN" get --json "$ADDR" 2>/dev/null)"
-      IDLE_GET_RC=$?
-      alive_check "$ADDR" "$IDLE_GET_RC" "$IDLE_GET"
+      alive_check
       ARC=$?
       if [ "$ARC" -eq 4 ] || [ "$ARC" -eq 5 ]; then IDLE="dead"; break; fi
       if [ "$ARC" -eq 0 ] && [ "$ALIVE_ST" = idle ]; then IDLE="idle"; break; fi
+      # The wait starts again once after the dialog was answered.
+      if [ "$GET_RC" -eq 0 ] && trust_step; then IDLE_START=$SECONDS; fi
       [ $((SECONDS - IDLE_START)) -ge "$IDLE_MAX" ] && break
       sleep 1
     done
@@ -578,7 +792,7 @@ if [ "$SEND_MODE" -eq 1 ]; then
         fi ;;
       *)
         # The last status kind/msg (sanitized: terminal data, not instructions).
-        IDLE_KIND="$(printf '%s' "$IDLE_GET" | python3 -I -c '
+        IDLE_KIND="$(printf '%s' "$GET_JSON" | python3 -I -c '
 import json, sys
 try:
     st = json.load(sys.stdin).get("status")
@@ -589,19 +803,22 @@ if isinstance(st, dict):
     print("".join(c if c.isprintable() else "?" for c in out)[:160])
 ' 2>/dev/null)"
         SENT="noidle"; WHY="$FIRST did not become idle within $IDLE_MAX s (last status ${ALIVE_ST:--}${IDLE_KIND:+, $IDLE_KIND}${ALIVE_WHY:+; $ALIVE_WHY})"
+        if trust_shown; then TRUST_SHOWN=1; fi
         [ "${ALIVE_ST:--}" = blocked ] && MANUAL_SEND="$(hd_quote_cmd "$HC_BIN" send "$ADDR" "$TASK")" ;;
     esac
   fi
 else
 read -r ADDR SENT WHY ARGV_HAS <<<"$(printf '%s' "$RUN_OUT" | first_message)"
 if [ "$SENT" = "-" ] && hd_valid_terminal "${ADDR:-}"; then
-  read -r _ SENT WHY ARGV_HAS <<<"$("$HC_BIN" get --json "$ADDR" 2>/dev/null | first_message)"
+  hc_get
+  read -r _ SENT WHY ARGV_HAS <<<"$(printf '%s' "$GET_JSON" | first_message)"
 fi
 # hc run said sent=false without a foreground: read the argv once from hc get
 # so the conflict check below (argv holds the exact task line -> exit 9) can
 # fire. Only the argv field is taken; hc run's reason stays.
 if [ "$SENT" = 0 ] && argv_applies && [ "${ARGV_HAS:--}" = "-" ] && hd_valid_terminal "${ADDR:-}"; then
-  read -r _ _ _ ARGV_HAS <<<"$("$HC_BIN" get --json "$ADDR" 2>/dev/null | first_message)"
+  hc_get
+  read -r _ _ _ ARGV_HAS <<<"$(printf '%s' "$GET_JSON" | first_message)"
 fi
 if [ "$SENT" = "-" ] && argv_applies && [ "${ARGV_HAS:--}" = 1 ]; then
   SENT="argv"
@@ -613,9 +830,8 @@ fi
 if [ "$SENT" = "-" ] && hd_valid_terminal "${ADDR:-}"; then
   [ "$GRACE" -eq 0 ] || sleep "$GRACE"
   GRACE_DONE=1
-  GRACE_GET="$("$HC_BIN" get --json "$ADDR" 2>/dev/null)"
-  GRACE_GET_RC=$?
-  read -r _ SENT2 WHY2 ARGV2 <<<"$(printf '%s' "$GRACE_GET" | first_message)"
+  hc_get
+  read -r _ SENT2 WHY2 ARGV2 <<<"$(printf '%s' "$GET_JSON" | first_message)"
   if [ "${SENT2:--}" != "-" ]; then
     SENT="$SENT2"; WHY="$WHY2"; ARGV_HAS="${ARGV2:--}"
   elif argv_applies && [ "${ARGV2:--}" = 1 ]; then
@@ -676,20 +892,20 @@ case "$SENT" in
         # The post-grace hc get above is fresh: reuse it (no second call).
         # Not after a screen search: hc read may have blocked for long, so
         # the state it was taken in is stale.
-        alive_check "$ADDR" "$GRACE_GET_RC" "$GRACE_GET"
+        alive_check last
       else
         # After an hc send, wait the grace first (an agent that rejects the
         # line exits within it); hc's own proofs (sent=true, argv) are
         # checked at once, without adding the grace to every launch.
         if [ "$SENT" = send ] && [ "$GRACE" -gt 0 ]; then sleep "$GRACE"; fi
-        alive_check "$ADDR"
+        alive_check
       fi
       ARC=$?
       # Not found is positive evidence of an exit for every delivery proof, but
       # one answer right after the launch is confirmed by a second hc get.
       if [ "$ARC" -eq 4 ] && [ "$ALIVE_NOTFOUND" -eq 1 ]; then
         sleep 1
-        alive_check "$ADDR"
+        alive_check
         ARC=$?
       fi
       # Live but not reported yet: one fresh hc get a second until it reports
@@ -699,9 +915,10 @@ case "$SENT" in
       NR_START=$SECONDS
       while [ "$ARC" -eq 3 ] || { [ "$ARC" -eq 2 ] && [ -n "$UNREPORTED_WHY" ]; }; do
         [ "$ARC" -eq 3 ] && UNREPORTED_WHY="$ALIVE_WHY"
+        if [ -n "$STARTUP_BLOCK" ] && trust_step; then NR_START=$SECONDS; fi
         [ $((SECONDS - NR_START)) -lt "$REPORT_MAX" ] || break
         sleep 1
-        alive_check "$ADDR"
+        alive_check
         ARC=$?
       done
       if [ "$ARC" -eq 3 ] && [ "$ALIVE_SHELL" -eq 1 ]; then
@@ -771,8 +988,16 @@ EOF
       screen) PROOF="$NEEDLE_DESC on the screen" ;;
       *) PROOF="hc send accepted the task line" ;;
     esac
-    echo "hc-launch: not confirmed: $UNREPORTED_WHY; it has not reported a status within $REPORT_MAX s. This is not an exit. Delivery proof: $PROOF, so the child may already be working. Read the screen (hc read $ADDR) and ask hc get $ADDR again. Do not resend the task and do not kill it yet; if it works, collect its result files as after a normal launch." >&2
-    RC="$HD_EXIT_UNCONFIRMED" ;;
+    if [ -n "$STARTUP_BLOCK" ]; then
+      if trust_shown; then
+        echo "hc-launch: this folder-trust dialog was not answered automatically: $TRUST_NOTE." >&2
+      fi
+      echo "hc-launch: not confirmed: terminal $ADDR is blocked by a startup dialog: $STARTUP_BLOCK. Ask the user to answer it in that terminal; do not press a key there yourself: the preselected option of codex's update dialog runs a remote install script. Delivery proof: $PROOF, so the task starts once the dialog is answered: do not resend it and do not kill the child yet; then collect its result files as after a normal launch." >&2
+      RC="$HD_EXIT_UNCONFIRMED"
+    else
+      echo "hc-launch: not confirmed: $UNREPORTED_WHY; it has not reported a status within $REPORT_MAX s. This is not an exit. Delivery proof: $PROOF, so the child may already be working. Read the screen (hc read $ADDR) and ask hc get $ADDR again. Do not resend the task and do not kill it yet; if it works, collect its result files as after a normal launch." >&2
+      RC="$HD_EXIT_UNCONFIRMED"
+    fi ;;
   0)
     if argv_applies && [ "${ARGV_HAS:--}" = 1 ]; then
       # Conflict: hc says not sent, but the task line is the launched argv's
@@ -787,7 +1012,10 @@ EOF
     # nosend has no address: the name is then the only handle.
     if [ "$SENT" = noidle ]; then AT="$ADDR"; else AT="$NAME"; fi
     echo "hc-launch: the task line was NOT sent: $WHY. Nothing was typed into the terminal. Read its screen (hc read $AT) before sending the task line once." >&2
-    if [ -n "$MANUAL_SEND" ]; then
+    if [ "$TRUST_SHOWN" -eq 1 ]; then
+      echo "hc-launch: $FIRST shows its folder-trust dialog for $CWD; it was not answered automatically: $TRUST_NOTE. Ask the user (once for all children that show it): in that terminal, \"Yes, I trust this folder\" trusts the folder permanently. When $FIRST is idle, send the task line once by hand:" >&2
+      echo "hc-launch:   $MANUAL_SEND" >&2
+    elif [ -n "$MANUAL_SEND" ]; then
       echo "hc-launch: $FIRST is still blocked; the status cannot tell a dialog from an empty input box, so read the screen. A sign-in or any other dialog: a person answers it in that terminal, never by a typed line. An empty input box and no dialog: send the task line once by hand:" >&2
       echo "hc-launch:   $MANUAL_SEND" >&2
       echo "hc-launch: hc refuses it (exit 9, nothing typed) while it still reports blocked: then a person submits the line in that terminal; do not add --force." >&2

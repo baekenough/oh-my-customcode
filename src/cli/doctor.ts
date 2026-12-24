@@ -10,6 +10,12 @@ import { parse as parseYaml } from 'yaml';
 import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
 import { loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
+import {
+  AUTO_REGISTER_HOOKS_SETTING,
+  inspectHookRegistration,
+  isHookRegistrationDisabled,
+  registerMissingHooks,
+} from '../core/hook-registration.js';
 import { getProviderLayout } from '../core/layout.js';
 import { computeFileHash, RETIRED_RTK_PATHS, readLockfile } from '../core/lockfile.js';
 import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
@@ -49,6 +55,8 @@ export interface CheckResult {
   status: CheckStatus;
   message: string;
   fixable: boolean;
+  /** `--fix` also repairs this check when its status is 'warn' (default: only 'fail') */
+  fixOnWarn?: boolean;
   fixed?: boolean;
   details?: string[];
 }
@@ -486,7 +494,72 @@ export async function checkGuides(targetDir: string): Promise<CheckResult> {
 }
 
 /**
- * Check if hooks directory exists and has expected files
+ * Compare the hooks hooks.json declares with the ones the project's settings files register
+ * (#2117): Claude Code runs only registered hooks, so files alone do not mean they work. None
+ * registered is a 'fail', some missing a 'warn'; `--fix` repairs both. With automatic registration
+ * turned off the state is reported on a 'pass'.
+ */
+async function checkHookWiring(
+  targetDir: string,
+  rootDir: string,
+  fileCount: number
+): Promise<CheckResult> {
+  const { expected, missing, problem } = await inspectHookRegistration(targetDir, { rootDir });
+  if (problem !== undefined) {
+    return {
+      name: 'Hooks',
+      status: 'fail',
+      message: i18n.t('cli.doctor.checks.hooks.unreadable', { reason: problem }),
+      fixable: false,
+    };
+  }
+  const ok = `Hooks OK (${fileCount} files)`;
+  if (missing.length === 0) {
+    return { name: 'Hooks', status: 'pass', message: ok, fixable: false };
+  }
+
+  const count = String(missing.length);
+  const total = String(expected);
+  const details = missing.map(
+    ({ event, matcher, label }) => `${event}${matcher ? `[${matcher}]` : ''} ${label}`
+  );
+  if (isHookRegistrationDisabled(await loadConfig(targetDir))) {
+    const note = i18n.t('cli.doctor.checks.hooks.registrationOff', {
+      count,
+      total,
+      setting: AUTO_REGISTER_HOOKS_SETTING,
+    });
+    return { name: 'Hooks', status: 'pass', message: `${ok}; ${note}`, fixable: false };
+  }
+  const none = missing.length === expected;
+  return {
+    name: 'Hooks',
+    status: none ? 'fail' : 'warn',
+    message: i18n.t(
+      none ? 'cli.doctor.checks.hooks.notWired' : 'cli.doctor.checks.hooks.partlyWired',
+      { count, total }
+    ),
+    fixable: true,
+    fixOnWarn: true,
+    details,
+  };
+}
+
+/** Create a missing hooks directory, else register the missing hooks. */
+async function fixHooks(targetDir: string, rootDir: string): Promise<boolean> {
+  const hooksDir = path.join(targetDir, rootDir, 'hooks');
+  if (!(await isDirectory(hooksDir))) {
+    return createMissingDirectory(hooksDir);
+  }
+  const { registered, problem } = await registerMissingHooks(targetDir, { rootDir });
+  if (problem !== undefined) {
+    console.warn(i18n.t('cli.doctor.checks.hooks.unreadable', { reason: problem }));
+  }
+  return registered > 0;
+}
+
+/**
+ * Check if hooks directory exists, has expected files, and its hooks are registered
  * @param targetDir - Target directory
  * @returns Check result
  */
@@ -517,12 +590,7 @@ export async function checkHooks(
     };
   }
 
-  return {
-    name: 'Hooks',
-    status: 'pass',
-    message: `Hooks OK (${hookFiles.length} files)`,
-    fixable: false,
-  };
+  return checkHookWiring(targetDir, rootDir, hookFiles.length);
 }
 
 /**
@@ -696,7 +764,7 @@ async function fixSingleIssue(
     Agents: () => createMissingDirectory(path.join(targetDir, rootDir, 'agents')),
     Skills: () => createMissingDirectory(path.join(targetDir, rootDir, 'skills')),
     Guides: () => createMissingDirectory(path.join(targetDir, 'guides')),
-    Hooks: () => createMissingDirectory(path.join(targetDir, rootDir, 'hooks')),
+    Hooks: () => fixHooks(targetDir, rootDir),
     Contexts: () => createMissingDirectory(path.join(targetDir, rootDir, 'contexts')),
     Symlinks: async () => {
       if (!check.details || check.details.length === 0) return false;
@@ -709,6 +777,13 @@ async function fixSingleIssue(
 
   const fixer = fixMap[check.name];
   return fixer ? fixer() : false;
+}
+
+/** Whether `--fix` acts on a check: a fixable failure, or a warning that opted in. */
+function isAutoFixable(check: CheckResult): boolean {
+  return (
+    check.fixable && (check.status === 'fail' || (check.status === 'warn' && !!check.fixOnWarn))
+  );
 }
 
 /**
@@ -725,7 +800,7 @@ export async function fixIssues(
   const fixedChecks: CheckResult[] = [];
 
   for (const check of checks) {
-    if (check.status !== 'fail' || !check.fixable) {
+    if (!isAutoFixable(check)) {
       fixedChecks.push(check);
       continue;
     }
@@ -754,7 +829,8 @@ export function printCheck(check: CheckResult): void {
     fail: '[FAIL]',
   };
 
-  const icon = icons[check.status];
+  // A fixed check passes now; its status still says what was found
+  const icon = icons[check.fixed ? 'pass' : check.status];
   const fixedLabel = check.fixed ? ' (fixed)' : '';
 
   console.log(`  ${icon} ${check.name}: ${check.message}${fixedLabel}`);
@@ -1158,7 +1234,7 @@ export async function doctorCommand(options: DoctorOptions = {}): Promise<Doctor
   // Apply fixes if requested
   let checks: CheckResult[] = checksWithUpdate;
   if (options.fix) {
-    const hasFixableIssues = checksWithUpdate.some((c) => c.status === 'fail' && c.fixable);
+    const hasFixableIssues = checksWithUpdate.some(isAutoFixable);
 
     if (hasFixableIssues) {
       console.log(i18n.t('cli.doctor.applyingFixes'));
@@ -1177,7 +1253,7 @@ export async function doctorCommand(options: DoctorOptions = {}): Promise<Doctor
 
   // Calculate counts
   const passCount = checks.filter((c) => c.status === 'pass' || c.fixed).length;
-  const warnCount = checks.filter((c) => c.status === 'warn').length;
+  const warnCount = checks.filter((c) => c.status === 'warn' && !c.fixed).length;
   const failCount = checks.filter((c) => c.status === 'fail' && !c.fixed).length;
   const fixedCount = checks.filter((c) => c.fixed).length;
 

@@ -15,6 +15,7 @@ import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { fileExists, getPackageRoot, readJsonFile, writeJsonFile } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
+import { isProtectedFile } from './file-preservation.js';
 import { gitChildEnv } from './git-env.js';
 import { getComponentPath, type InstallComponent } from './layout.js';
 
@@ -205,6 +206,13 @@ export interface LockfileWriteOptions extends LockfileGenerationOptions {
    * walk already recorded it. Only `templateHash`, `size` and `component` are written.
    */
   carriedEntries?: Readonly<Record<string, LockfileEntry>>;
+  /**
+   * The lockfile before this run (null: there was none). When given, a protected file
+   * (`isProtectedFile`) that differs from the template keeps its previous entry, or gets none when
+   * it had none. Recording the content on disk instead would make an edited file look unmodified,
+   * and the next update would overwrite it.
+   */
+  protectedBaseline?: Lockfile | null;
 }
 
 const execFileAsync = promisify(execFile);
@@ -738,6 +746,24 @@ export function preserveGeneratedAt(next: Lockfile, previous: Lockfile | null): 
   return { ...next, generatedAt: previous.generatedAt };
 }
 
+/** Applies `LockfileWriteOptions.protectedBaseline` to a freshly walked lockfile, in place. */
+async function keepProtectedBaseline(
+  lockfile: Lockfile,
+  previous: Lockfile | null,
+  templateRoot: string
+): Promise<void> {
+  for (const [path, entry] of Object.entries(lockfile.files)) {
+    if (!isProtectedFile(path)) continue;
+    const templatePath = join(templateRoot, path);
+    // No template counterpart: update never writes it
+    if (!(await fileExists(templatePath))) continue;
+    if (entry.templateHash === (await computeFileHash(templatePath))) continue;
+    const recorded = previous?.files[path];
+    if (recorded) lockfile.files[path] = recorded;
+    else delete lockfile.files[path];
+  }
+}
+
 /**
  * Copy of `lockfile` with the carried entries added (see `LockfileWriteOptions.carriedEntries`):
  * keys that are not canonical component paths, retired paths and keys the walk recorded are
@@ -788,7 +814,7 @@ export async function generateLockfileForDir(
   options: LockfileWriteOptions = {}
 ): Promise<Lockfile> {
   const packageRoot = getPackageRoot();
-  const { templateOwned, carriedEntries, ...generationOptions } = options;
+  const { templateOwned, carriedEntries, protectedBaseline, ...generationOptions } = options;
   const retiredPaths = getRetiredPaths(generationOptions);
   let templateFiles: Set<string> | null = null;
   if (templateOwned !== false) {
@@ -812,6 +838,9 @@ export async function generateLockfileForDir(
     retiredPaths,
     templateFiles
   );
+  if (protectedBaseline !== undefined) {
+    await keepProtectedBaseline(walked, protectedBaseline, join(packageRoot, 'templates'));
+  }
   return addCarriedEntries(walked, carriedEntries, retiredPaths);
 }
 

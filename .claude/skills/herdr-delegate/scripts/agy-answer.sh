@@ -1,9 +1,10 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # agy-answer.sh <terminal> --cwd DIR [--skip-signature SIG] [--agy-tool NAME]...
 #
 # OPT-IN part of herdr-delegate: answers ONE Antigravity (agy) permission
 # dialog. Runs only with OMCUSTOM_HERDR_AGY_AUTOALLOW=1 (off by default).
-# Called by hc-watch.sh; this is the only herdr-delegate script that presses keys.
+# Called by hc-watch.sh. The only other script that presses a key is
+# hc-launch.sh, for the folder-trust dialog (#2118), which this one refuses.
 #
 # What it answers (agy-dialog.py decides; anything else -> a person decides):
 #   - ONLY a tool dialog for an allow-listed tool (agy-allow.sh --list-tools
@@ -14,20 +15,24 @@
 # spaces, so a command padded with spaces and cut at the screen edge looks like
 # a complete one. --cwd DIR (the delegation cwd) is required: without it
 # nothing is pressed (exit 5, not answered; checked before hc is called), and a
-# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. The dialog must be the bottom of the screen, option 1 the
+# --cwd of /, $HOME or an ancestor of $HOME refuses every answer. DIR must also
+# be the terminal's real working directory (#2119): `.foreground.cwd` of the
+# same `hc get --json` answer, compared by device and inode (hc-lib.sh
+# hd_same_cwd); missing, empty, relative, unreadable or different refuses, and
+# the top-level `.cwd` is never used, because it can be stale. The dialog must be the bottom of the screen, option 1 the
 # one-time option under the cursor (`Yes` in the boxed layout, `Yes, grant
 # permission` in the unboxed agy 1.5.x layout of issue #2087), and the screen different from
 # --skip-signature (never twice into an unchanged dialog). Just before
 # pressing, the screen is read again and the terminal probed again: the key
 # is pressed only if the dialog signature is unchanged and the terminal is
-# still live, blocked, on the same turn, with the same foreground pid and
-# argv[0] (narrows the read-to-keys window; it cannot close it).
+# still live, blocked, on the same turn, in the same working directory, with
+# the same foreground pid and argv[0] (narrows the read-to-keys window; it cannot close it).
 # After pressing once it waits (bounded, HERDR_DELEGATE_AGY_SETTLE_SECONDS,
 # default 5) until the status leaves `blocked`, the turn changes, or the
 # screen changes.
 # Identity (issue #2087, every answer, boxed and unboxed): nothing is pressed
 # unless the terminal runs the PINNED agy. The pinned agy is AGY_BIN if set,
-# else `agy` resolved from PATH (absolute only); it is never taken from the
+# else `agy` resolved from the rebuilt PATH (hc-lib.sh hd_clean_path); it is never taken from the
 # terminal, because the foreground program reports its own status (hc
 # derives `blocked` from it) and so could be any binary. This script passes
 # the pinned path, the terminal's foreground pid and the basename of its
@@ -47,9 +52,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: agy-answer.sh <terminal> --cwd DIR [--skip-signature SIG] [--agy-tool NAME]..." >&2
@@ -83,22 +90,26 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TERMINAL" ] || usage
 hd_valid_terminal "$TERMINAL" || { echo "agy-answer: invalid terminal name" >&2; usage; }
+hd_cwd "$CWD_ROOT" || { echo "agy-answer: --cwd $HD_CWD_WHY" >&2; usage; }
 
 hd_agy_autoallow_on || not_answered "agy auto-allow is off (opt-in: OMCUSTOM_HERDR_AGY_AUTOALLOW=1)"
 # Fail closed: no --cwd, no answer (agy-dialog.py refuses it as well).
 [ "$CWD_GIVEN" -eq 1 ] || not_answered "no --cwd (the delegation cwd) was given; nothing is auto-answered"
-hd_resolve_hc || { echo "agy-answer: herdr CLI not found" >&2; exit "$HD_EXIT_USAGE"; }
-hd_require_python || { echo "agy-answer: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_resolve_hc || { echo "agy-answer: herdr CLI not found$HD_HC_WHY" >&2; exit "$HD_EXIT_USAGE"; }
+hd_require_python || { echo "agy-answer: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 SETTLE="$(hd_seam "${HERDR_DELEGATE_AGY_SETTLE_SECONDS:-}" 5)"
 
 STATUS="-"; TURN="0"; LIVE="-"; APP="-"; FG_PID="-"; FG_ARGV0="-"
-# probe: one `hc get --json`: status, turn, live state, app, foreground pid
-# and the basename of the foreground argv[0].
+FG_JSON=""
+# probe: one `hc get --json` (kept in FG_JSON): status, turn, live state, app,
+# foreground pid and the basename of the foreground argv[0].
 probe() {
   local out rc
+  FG_JSON=""
   out="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)"
   rc=$?
   [ "$rc" -eq 0 ] || return 1
+  FG_JSON="$out"
   out="$(printf '%s' "$out" | python3 -I -c '
 import json, re, sys
 try:
@@ -123,17 +134,12 @@ print(f(state), turn, f(d.get("state")), f(app), pid, f(arg0.rsplit("/", 1)[-1])
 ')" || return 1
   read -r STATUS TURN LIVE APP FG_PID FG_ARGV0 <<<"$out"
 }
-# pinned_agy: AGY_BIN if set (even empty), else the absolute `agy` on PATH.
-pinned_agy() {
-  local p
-  if [ -n "${AGY_BIN+set}" ]; then
-    printf '%s' "$AGY_BIN"
-    return
-  fi
-  p="$(command -v agy 2>/dev/null)" || p=""
-  case "$p" in
-    /*) printf '%s' "$p" ;;
-  esac
+# require_same_cwd [<suffix>]: the last probe must show the terminal's
+# foreground program working in --cwd, else nothing is answered.
+require_same_cwd() {
+  local why
+  why="$(hd_same_cwd "$FG_JSON" "$CWD_ROOT")"
+  [ "$why" = same ] || not_answered "$why${1:-}; nothing is auto-answered"
 }
 screen() {
   "$HC_BIN" read --lines 0 "$TERMINAL" 2>/dev/null
@@ -146,6 +152,7 @@ probe || not_answered "terminal not found or hc get failed"
 [ "$LIVE" = live ] || not_answered "terminal is not live"
 [ "$STATUS" = blocked ] || not_answered "status is '$STATUS', not blocked"
 hd_is_agy_app "$APP" || not_answered "app is '$APP', not antigravity/agy"
+require_same_cwd
 
 SCREEN="$(screen)"
 SIG="$(printf '%s' "$SCREEN" | signature)"
@@ -158,7 +165,7 @@ if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
 # empty/relative/nonexistent one. The pinned agy (even empty, then refused),
 # the foreground pid of the first probe and its argv[0] basename feed the
 # unboxed layout's version gate.
-DIALOG_ARGS+=(--cwd "$CWD_ROOT" --agy-bin "$(pinned_agy)" --agy-argv0 "$FG_ARGV0")
+DIALOG_ARGS+=(--cwd "$CWD_ROOT" --agy-bin "$(hd_pinned_agy)" --agy-argv0 "$FG_ARGV0")
 case "$FG_PID" in
   ''|*[!0-9]*) ;;
   *) DIALOG_ARGS+=(--agy-pid "$FG_PID") ;;
@@ -193,6 +200,7 @@ probe || not_answered "hc get failed right before pressing; not pressing"
 [ "$TURN" = "$T0" ] || not_answered "the turn changed between classifying and pressing; not pressing"
 [ "$FG_PID" = "$P_PID" ] && [ "$FG_ARGV0" = "$P_ARGV0" ] ||
   not_answered "the terminal's foreground process changed between classifying and pressing; not pressing"
+require_same_cwd " right before pressing"
 "$HC_BIN" keys "$TERMINAL" "${KEYS[@]}" >/dev/null 2>&1 || not_answered "hc keys failed for $WHAT"
 
 i=0

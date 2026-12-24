@@ -401,11 +401,143 @@ describe('#2097 herdr-idle-advisor.sh lane reminder', () => {
     expect(existsSync(laneFile())).toBe(false);
   });
 
+  // The real hc-detect.sh adds a "hooks: ..." line there; "candidates:" must stay its last line.
+  it('a project whose hooks.json is not wired: the reminder is still shown', () => {
+    setTerminals(NO_CANDIDATE);
+    mkdirSync(join(work, '.claude/hooks'), { recursive: true });
+    writeFileSync(
+      join(work, '.claude/hooks/hooks.json'),
+      JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'bash .claude/hooks/x.sh' }] }] },
+      })
+    );
+    const detect = Bun.spawnSync(
+      [
+        'bash',
+        join(REPO_ROOT, '.claude/skills/herdr-delegate/scripts/hc-detect.sh'),
+        '--cwd',
+        work,
+      ],
+      { env: hookEnv(), cwd: work }
+    );
+    const lines = detect.stdout.toString().trimEnd().split('\n');
+    expect(lines.filter((l) => l.startsWith('hooks: not wired'))).toHaveLength(1);
+    expectLaneLines(contextOf(adviseShown()));
+  });
+
   it('an unusable state dir: the lane reminder is emitted every time (fail open)', () => {
     setTerminals(NO_CANDIDATE);
     const missing = join(root, 'no-such-state');
     expectLaneLines(contextOf(adviseShown({ OMCUSTOM_STATE_DIR: missing })));
     expectLaneLines(contextOf(adviseShown({ OMCUSTOM_STATE_DIR: missing })));
     expect(existsSync(missing)).toBe(false);
+  });
+});
+
+// #2117 item 4: with agy installed but no live agy terminal in this directory, the lane reminder
+// also says that agy can be started (Mode A). "Installed" is a file lookup on absolute PATH
+// entries; agy is never run.
+describe('#2117 herdr-idle-advisor.sh installed-agy sentence', () => {
+  const HINT =
+    'agy is installed but no agy terminal is live here: start one in Mode A (hc-launch.sh) for an independent review, especially of a change Codex wrote.';
+
+  /**
+   * A PATH without the host's own agy: wrappers for jq and the real python3, then the system
+   * directories. `front` entries come first.
+   */
+  function cleanPath(...front: string[]): { PATH: string } {
+    const tools = join(root, 'tools');
+    mkdirSync(tools, { recursive: true });
+    const real = Bun.spawnSync(['python3', '-c', 'import sys; print(sys.executable)']);
+    const wrapped = { jq: Bun.which('jq'), python3: real.stdout.toString().trim() };
+    for (const [name, target] of Object.entries(wrapped)) {
+      expect(target).toBeTruthy();
+      writeFileSync(join(tools, name), `#!/bin/sh\nexec "${target}" "$@"\n`);
+      chmodSync(join(tools, name), 0o755);
+    }
+    return { PATH: [...front, tools, '/usr/bin', '/bin'].join(':') };
+  }
+
+  /** An executable that leaves a marker when something runs it. */
+  function install(dir: string, name = 'agy', mode = 0o755): string {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), `#!/bin/sh\n: > "${join(root, 'agy-ran')}"\n`);
+    chmodSync(join(dir, name), mode);
+    return dir;
+  }
+
+  it.each(['agy', 'antigravity'])('%s installed, none running: the sentence is added', (name) => {
+    setTerminals(NO_CANDIDATE);
+    const env = cleanPath(install(join(root, 'bin'), name));
+    const ctx = contextOf(adviseShown(env));
+    expectLaneLines(ctx);
+    expect(ctx.split(HINT).length - 1).toBe(1);
+    expect(ctx.split('\n').length).toBeLessThanOrEqual(4);
+    expect(existsSync(join(root, 'agy-ran'))).toBe(false);
+    // The detector's two calls only: the install lookup adds no hc call.
+    expect(readFileSync(join(stub, 'calls.log'), 'utf-8')).toBe('ls --json\nget --json t1\n');
+    // Same reminder, same 300 s limit: no second advisory of its own.
+    expectSilent(advise(env));
+  });
+
+  it('installed, idle codex candidate: one advisory with the candidate and the sentence', () => {
+    setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
+    const ctx = contextOf(adviseShown(cleanPath(install(join(root, 'bin')))));
+    expect(ctx).toContain('Idle herdr agents in this project directory (#2065): t1 codex (idle).');
+    expect(ctx.split(HINT).length - 1).toBe(1);
+    expect(ctx).not.toContain('+agy');
+  });
+
+  it.each([
+    ['agy', 'idle'],
+    ['agy', 'working'],
+    ['antigravity', 'blocked'],
+    ['Antigravity', 'done'],
+  ])('installed and running (%s, %s): no sentence', (app, status) => {
+    setTerminals([{ address: 't1', app, status }]);
+    const ctx = contextOf(adviseShown(cleanPath(install(join(root, 'bin')))));
+    expectLaneLines(ctx);
+    expect(ctx).not.toContain('agy is installed');
+  });
+
+  it('a live agy in another directory is not a candidate here: the sentence is added', () => {
+    setTerminals([{ address: 't1', app: 'agy', status: 'idle' }]);
+    writeFileSync(
+      join(stub, 'get-t1.json'),
+      JSON.stringify({
+        address: 't1',
+        state: 'live',
+        status: { state: 'idle', app: 'agy' },
+        cwd: root,
+      })
+    );
+    expect(contextOf(adviseShown(cleanPath(install(join(root, 'bin')))))).toContain(HINT);
+  });
+
+  it('not installed: no sentence', () => {
+    setTerminals(NO_CANDIDATE);
+    const ctx = contextOf(adviseShown(cleanPath()));
+    expectLaneLines(ctx);
+    expect(ctx).not.toContain('agy is installed');
+  });
+
+  it('reachable only through a relative or empty PATH entry: no sentence', () => {
+    setTerminals(NO_CANDIDATE);
+    install(join(work, 'relbin'));
+    install(work); // what an empty entry would resolve to
+    const env = cleanPath('relbin', '', '.');
+    const ctx = contextOf(adviseShown(env));
+    expectLaneLines(ctx);
+    expect(ctx).not.toContain('agy is installed');
+    expect(existsSync(join(root, 'agy-ran'))).toBe(false);
+  });
+
+  it('a non-executable file or a directory named agy: no sentence', () => {
+    setTerminals(NO_CANDIDATE);
+    const plain = install(join(root, 'plain'), 'agy', 0o644);
+    mkdirSync(join(root, 'dirs', 'agy'), { recursive: true });
+    const ctx = contextOf(adviseShown(cleanPath(plain, join(root, 'dirs'))));
+    expectLaneLines(ctx);
+    expect(ctx).not.toContain('agy is installed');
   });
 });

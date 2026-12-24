@@ -9,6 +9,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 
 export interface ImplementationStats {
   agent_count: number;
@@ -825,6 +826,124 @@ async function collectInstructionFiles(): Promise<InstructionFileInput[]> {
   return files;
 }
 
+/**
+ * Description budget (#2078): Claude Code lists every agent and skill `description` in each
+ * session's context, so each one is capped. A value exactly at the cap passes.
+ */
+export const DESCRIPTION_MAX_LENGTH = 150;
+
+export type DescriptionKind = 'agent' | 'skill';
+
+/** A single agent or skill file fed to the description check. */
+export interface DescriptionFileInput {
+  kind: DescriptionKind;
+  file: string;
+  content: string;
+}
+
+export interface DescriptionBudgetResult {
+  /** Number of measured descriptions, and the sum of their lengths, per kind. */
+  totals: Record<DescriptionKind, { count: number; length: number }>;
+  errors: string[];
+}
+
+/**
+ * Pure measuring logic for the description cap. Every input file yields either a measured
+ * description or an error, so none can pass by being unmeasurable. The length is that of the
+ * parsed YAML value (quoted, folded and block scalars count by their value, surrounding
+ * whitespace excluded), in code points. A leading BOM and blanks after a `---` delimiter are
+ * accepted and measured.
+ */
+export function measureDescriptionBudget(
+  files: DescriptionFileInput[],
+  limit: number = DESCRIPTION_MAX_LENGTH,
+): DescriptionBudgetResult {
+  const result: DescriptionBudgetResult = {
+    totals: { agent: { count: 0, length: 0 }, skill: { count: 0, length: 0 } },
+    errors: [],
+  };
+
+  for (const { kind, file, content } of files) {
+    const read = readDescription(content);
+    if ('problem' in read) {
+      result.errors.push(`Description unreadable: ${file}: ${read.problem}`);
+      continue;
+    }
+    const length = [...read.description].length;
+    result.totals[kind].count += 1;
+    result.totals[kind].length += length;
+    if (length > limit) {
+      result.errors.push(`Description too long: ${file}: ${length} chars > ${limit} cap`);
+    }
+  }
+
+  return result;
+}
+
+/** The trimmed frontmatter `description` of one file, or why it cannot be measured. */
+function readDescription(content: string): { description: string } | { problem: string } {
+  const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(
+    content,
+  )?.[1];
+  if (frontmatter === undefined) {
+    return { problem: 'no frontmatter between `---` lines at the start of the file' };
+  }
+
+  let data: unknown;
+  try {
+    data = parseYaml(frontmatter);
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+    return { problem: `invalid YAML frontmatter (${reason})` };
+  }
+  if (typeof data !== 'object' || data === null || !('description' in data)) {
+    return { problem: 'no description in the frontmatter' };
+  }
+
+  const { description } = data;
+  if (typeof description !== 'string') {
+    return { problem: 'description is not a string' };
+  }
+  const trimmed = description.trim();
+  return trimmed === '' ? { problem: 'description is empty' } : { description: trimmed };
+}
+
+/** Reads `.claude/agents/*.md` and `.claude/skills/<name>/SKILL.md` under `baseDir`. */
+export function collectDescriptionFiles(baseDir: string = '.'): DescriptionFileInput[] {
+  const list = (dir: string): string[] => {
+    const full = path.join(baseDir, dir);
+    return fs.existsSync(full) ? fs.readdirSync(full).sort() : [];
+  };
+  const agents = list(path.join('.claude', 'agents'))
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => ({ kind: 'agent' as const, file: path.join('.claude', 'agents', name) }));
+  const skills = list(path.join('.claude', 'skills'))
+    .map((name) => ({
+      kind: 'skill' as const,
+      file: path.join('.claude', 'skills', name, 'SKILL.md'),
+    }))
+    .filter(({ file }) => fs.existsSync(path.join(baseDir, file)));
+
+  return [...agents, ...skills].map((entry) => ({
+    ...entry,
+    content: fs.readFileSync(path.join(baseDir, entry.file), 'utf-8'),
+  }));
+}
+
+/** Prints the totals and every violation of the description cap. */
+function printDescriptionBudget(result: DescriptionBudgetResult): void {
+  const { agent, skill } = result.totals;
+  console.log(
+    `📏 Description budget: agents ${agent.length.toLocaleString()} chars across ${agent.count} files | skills ${skill.length.toLocaleString()} chars across ${skill.count} files (cap ${DESCRIPTION_MAX_LENGTH} chars each)`,
+  );
+  for (const error of result.errors) {
+    console.log(`❌ ${error}`);
+  }
+  if (result.errors.length === 0) {
+    console.log('✅ Description budget: within cap');
+  }
+}
+
 export async function collectImplementationStats(): Promise<ImplementationStats> {
   const stats: ImplementationStats = {
     agent_count: 0,
@@ -1194,6 +1313,7 @@ function printProgrammaticResults(
   hookCountMismatches: HookCountMismatch[] = [],
   svgCountMismatches: SvgCountMismatch[] = [],
   developerPathHits: DeveloperPathHit[] = [],
+  descriptionBudget?: DescriptionBudgetResult,
 ): boolean {
   console.log('📋 Programmatic Validation Results');
 
@@ -1208,7 +1328,8 @@ function printProgrammaticResults(
     hookCountMismatches.length > 0 ||
     svgCountMismatches.length > 0 ||
     developerPathHits.length > 0 ||
-    (instructionBudget !== undefined && instructionBudget.errors.length > 0);
+    (instructionBudget !== undefined && instructionBudget.errors.length > 0) ||
+    (descriptionBudget !== undefined && descriptionBudget.errors.length > 0);
 
   // Agent count line
   const agentMismatch = validation.countMismatches.find((m) => m.field === 'agents');
@@ -1348,6 +1469,10 @@ function printProgrammaticResults(
     }
   }
 
+  if (descriptionBudget) {
+    printDescriptionBudget(descriptionBudget);
+  }
+
   return !hasProgrammaticIssues;
 }
 
@@ -1373,6 +1498,7 @@ async function main() {
     const developerPathHits = validateDeployedDeveloperPaths();
     const instructionFiles = await collectInstructionFiles();
     const instructionBudget = measureInstructionBudget(instructionFiles);
+    const descriptionBudget = measureDescriptionBudget(collectDescriptionFiles());
 
     if (programmaticOnly) {
       const passed = printProgrammaticResults(
@@ -1384,6 +1510,7 @@ async function main() {
         hookCountMismatches,
         svgCountMismatches,
         developerPathHits,
+        descriptionBudget,
       );
       const status = passed ? 'PASS' : 'FAIL';
       console.log(`\n<!-- VALIDATION_STATUS: ${status} -->`);
@@ -1448,6 +1575,7 @@ async function main() {
     for (const error of instructionBudget.errors) {
       console.log(`❌ ${error}`);
     }
+    printDescriptionBudget(descriptionBudget);
 
     // Determine pass/fail from programmatic validation and LLM output
     const hasProgrammaticIssues =
@@ -1461,7 +1589,8 @@ async function main() {
       hookCountMismatches.length > 0 ||
       svgCountMismatches.length > 0 ||
       developerPathHits.length > 0 ||
-      instructionBudget.errors.length > 0;
+      instructionBudget.errors.length > 0 ||
+      descriptionBudget.errors.length > 0;
     // Check for explicit LLM verdict first, fall back to marker detection
     const hasExplicitFail = /최종 판정[\s\S]*?\*\*(❌\s*)?FAIL\*\*/i.test(result);
     const hasExplicitPass = /최종 판정[\s\S]*?\*\*(✅\s*)?PASS\*\*/i.test(result);

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-lib.sh - shared helpers for the herdr-delegate scripts. Sourced, not run.
 #
 # Compatible with macOS /bin/bash 3.2: no associative arrays, no ${var,,},
@@ -14,6 +14,330 @@
 HD_EXIT_OK=0 HD_EXIT_REFUSED=1 HD_EXIT_USAGE=2 HD_EXIT_MAXTIME=3 HD_EXIT_GONE=4 \
   HD_EXIT_NEEDS_PERSON=5 HD_EXIT_NOT_STARTED=6 HD_EXIT_HC_FAILING=7 HD_EXIT_DISABLED=8 \
   HD_EXIT_UNCONFIRMED=9
+
+# --- Trusted program lookup (#2119) ------------------------------------------
+# One invariant, set up while this file is being sourced and before any
+# external program runs: no program is ever taken from a relative or empty PATH
+# entry, or from inside a folder a delegated child can write. That is defined
+# once: hd_child_folders fills HD_ROOTS for the caller's current directory and
+# every `--cwd DIR` of the entry script, and hd_walk is the only containment
+# check (agy-dialog.py calls it too).
+#   - PATH is rebuilt without such entries (and exported, so every tool these
+#     scripts and hc start by name follows the same rule); /usr/bin and /bin
+#     are always added at the end.
+#   - `python3` is a function that runs one vetted absolute path (HD_PYTHON).
+#   - hc and agy are looked up in the same entries.
+# Containment is compared by device and inode at every step from / to the real
+# file, links included, never by string. Until PATH is rebuilt, only shell
+# builtins and the absolute /usr/bin/readlink (or /bin/readlink) and /bin/ls
+# run; so entry scripts must
+# source this file first, use no external program before it, and keep the
+# absolute #!/bin/bash (`env bash` would itself search the unchecked PATH).
+# Not covered: see SKILL.md "Program lookup".
+HD_SYSTEM_PATH=/usr/bin:/bin
+HD_PATH_GIVEN="${PATH-}"
+HD_ROOTS=()
+HD_ROOTS_WHY=""
+HD_PYTHON="" HD_PYTHON_WHY="" HD_PYTHON_SKIPPED=""
+
+# hd_is_root <path>: true when the path is a protected folder (device, inode).
+hd_is_root() {
+  local r
+  for r in ${HD_ROOTS[@]+"${HD_ROOTS[@]}"}; do
+    [ "$1" -ef "$r" ] && return 0
+  done
+  return 1
+}
+
+# hd_is_git_dir <path>: true for a git directory, by name (.git) or content.
+# No program belongs in one, and a child can write its repository's: this holds
+# even when it has changed the pointer files that hd_child_folders follows.
+hd_is_git_dir() {
+  case "${1##*/}" in .[gG][iI][tT]) return 0 ;; esac
+  { [ -e "$1/HEAD" ] || [ -L "$1/HEAD" ]; } && { [ -d "$1/objects" ] || [ -e "$1/commondir" ]; }
+}
+
+# hd_walk <absolute path>: resolves the path one component and one link at a
+# time, so a step through a protected folder is seen even when the path starts
+# and ends outside it. Sets HD_REAL, or returns 1 with HD_WHY when a step is a
+# protected folder or a git directory, or cannot be resolved.
+hd_walk() {
+  local rest="$1" cur="" part t r n=0
+  HD_REAL=""
+  if [ -n "$HD_ROOTS_WHY" ]; then HD_WHY="$HD_ROOTS_WHY"; return 1; fi
+  HD_WHY="inside the delegation cwd or its git root"
+  hd_is_root / && return 1
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    case "$part" in
+      ''|.) continue ;;
+      ..) cur="${cur%/*}"; continue ;;
+    esac
+    cur="$cur/$part"
+    hd_is_root "$cur" && return 1
+    if hd_is_git_dir "$cur"; then HD_WHY="inside a git directory"; return 1; fi
+    [ -L "$cur" ] || continue
+    n=$((n + 1))
+    t=""
+    if [ "$n" -le 40 ]; then
+      for r in /usr/bin/readlink /bin/readlink; do
+        if [ -x "$r" ]; then t="$("$r" "$cur" 2>/dev/null)"; break; fi
+      done
+    fi
+    [ -n "$t" ] || { HD_WHY="could not be resolved"; return 1; }
+    case "$t" in /*) cur="" ;; *) cur="${cur%/*}" ;; esac
+    rest="$t${rest:+/$rest}"
+  done
+  # The kernel must agree that this is the same file.
+  [ "${cur:-/}" -ef "$1" ] || { HD_WHY="could not be resolved"; return 1; }
+  HD_REAL="${cur:-/}"
+}
+
+# hd_owned <path> <file|directory>: owned by root or this user and not group or
+# world writable (the rule of agy-dialog.py trusted_executable_reason), else
+# HD_WHY and 1. `ls -ldn` is the only spelling BSD and GNU share.
+hd_owned() {
+  local IFS=' ' what="$2" out
+  out="$(LC_ALL=C /bin/ls -ldn "$1" 2>/dev/null)" || { HD_WHY="could not be inspected"; return 1; }
+  # shellcheck disable=SC2086  # split into the mode, link count and uid fields
+  set -- $out
+  case "${3:-}" in
+    0|"$EUID") ;;
+    *) HD_WHY="$what owned by another user"; return 1 ;;
+  esac
+  case "$1" in
+    ?????w*|????????w*) HD_WHY="$what is group or world writable"; return 1 ;;
+  esac
+  return 0
+}
+
+# hd_find <name> <any|python> <path list>: the first acceptable executable
+# <name> in the absolute entries of the list. Prints three parts, one per
+# line: the path as found, its real path, and "<name> (<why>); ..." for every
+# candidate skipped on the way; the first two are empty (and it returns 1)
+# when none qualifies. A last line `.` keeps $(...) from trimming. `any`: outside the protected folders. `python`: also a
+# regular file named python* or pypy* whose file and directory pass hd_owned
+# (a version-manager shim that resolves to its manager is not an interpreter).
+# Runs in a subshell.
+hd_find() (
+  set -f
+  skipped=""
+  IFS=:
+  for e in $3; do
+    [ -z "$HD_ROOTS_WHY" ] || { skipped="$1 ($HD_ROOTS_WHY)"; break; }
+    case "$e" in /*) ;; *) continue ;; esac
+    p="${e%/}/$1"
+    { [ -f "$p" ] && [ -x "$p" ]; } || continue
+    if hd_walk "$p"; then
+      HD_WHY=""
+      case "$p$HD_REAL" in *'
+'*) HD_WHY="path has a line break" ;; esac
+      if [ -z "$HD_WHY" ] && [ "$2" = python ]; then
+        case "${HD_REAL##*/}" in
+          python*|pypy*) hd_owned "$HD_REAL" file && hd_owned "${HD_REAL%/*}/" directory ;;
+          *) HD_WHY="resolves to a file that is not named python*" ;;
+        esac
+      fi
+      if [ -z "$HD_WHY" ]; then
+        printf '%s\n%s\n%s\n.' "$p" "$HD_REAL" "$skipped"
+        exit 0
+      fi
+    fi
+    case "; $skipped; " in
+      *"; $1 ($HD_WHY); "*) ;;
+      *) skipped="${skipped:+$skipped; }$1 ($HD_WHY)" ;;
+    esac
+  done
+  printf '\n\n%s\n.' "$skipped"
+  exit 1
+)
+
+# hd_lookup <name> <any|python> <path list>: hd_find into HD_FOUND (as found),
+# HD_FOUND_REAL and HD_FOUND_SKIPPED.
+hd_lookup() {
+  local out rc nl='
+'
+  out="$(hd_find "$@")"
+  rc=$?
+  HD_FOUND="${out%%"$nl"*}"
+  out="${out#*"$nl"}"
+  HD_FOUND_REAL="${out%%"$nl"*}"
+  out="${out#*"$nl"}"
+  HD_FOUND_SKIPPED="${out%"$nl".}"
+  return "$rc"
+}
+
+# hd_clean_path: prints the PATH this process was started with, without
+# relative, empty, unusable and protected entries, plus HD_SYSTEM_PATH. Never
+# empty: an empty PATH would mean the current directory. Runs in a subshell.
+hd_clean_path() (
+  set -f
+  IFS=:
+  out=""
+  if [ -z "$HD_ROOTS_WHY" ]; then
+    for e in $HD_PATH_GIVEN; do
+      case "$e" in /*) ;; *) continue ;; esac
+      while [ "$e" != / ] && [ "${e%/}" != "$e" ]; do e="${e%/}"; done
+      case ":$out:" in *":$e:"*) continue ;; esac
+      { [ -d "$e" ] && hd_walk "$e"; } || continue
+      out="$out${out:+:}$e"
+    done
+  fi
+  for e in $HD_SYSTEM_PATH; do
+    case ":$out:" in *":$e:"*) ;; *) out="$out${out:+:}$e" ;; esac
+  done
+  printf '%s' "$out"
+)
+
+# hd_add_root <dir> [itself]: appends its physical path to HD_ROOTS and sets
+# HD_ADDED; 1 when it is not a directory that can be entered. A broad folder
+# (hd_broad) is left out, as every program installed for this user would be
+# refused, unless it is the delegation folder `itself`.
+hd_add_root() {
+  HD_ADDED="$(CDPATH='' cd -P -- "$1" >/dev/null 2>&1 && printf '%s/' "$PWD")" || return 1
+  HD_ADDED="${HD_ADDED%/}"
+  HD_ADDED="${HD_ADDED:-/}"
+  [ "$HD_ADDED" -ef "$1" ] || return 1
+  if [ "${2:-}" != itself ] && hd_broad "$HD_ADDED"; then return 0; fi
+  HD_ROOTS+=("$HD_ADDED")
+}
+
+# hd_pointer <file> <prefix>: sets HD_POINTER to the path in the first line of
+# a git pointer file after <prefix>, made absolute against the file's folder.
+# Reads at most 4096 characters, of a regular file only (a FIFO is refused).
+hd_pointer() {
+  local line="" space
+  space="$(printf ' \t')"
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  IFS= read -r -n 4096 line <"$1" 2>/dev/null || [ -n "$line" ] || return 1
+  [ "${#line}" -lt 4096 ] || return 1
+  case "$line" in "$2"*) line="${line#"$2"}" ;; *) return 1 ;; esac
+  line="${line#"${line%%[!$space]*}"}"
+  line="${line%"$(printf '\r')"}"
+  case "$line" in
+    '') return 1 ;;
+    /*) HD_POINTER="$line" ;;
+    *) HD_POINTER="${1%/*}/$line" ;;
+  esac
+}
+
+# hd_broad <dir>: true for /, $HOME and every ancestor of $HOME.
+hd_broad() {
+  local d="${HOME:-/}"
+  case "$d" in /*) ;; *) d=/ ;; esac
+  while :; do
+    [ "${d:-/}" -ef "$1" ] && return 0
+    [ -n "$d" ] && [ "$d" != / ] || return 1
+    d="${d%/*}"
+  done
+}
+
+# hd_child_folders <existing dir>: THE definition of what a child working in
+# <dir> can write, added to HD_ROOTS (shell builtins only): the folder, and
+# every folder above it that holds a `.git` of any type, with its git
+# directory (hd_add_checkout), up to but not including $HOME or an ancestor of
+# it (hd_broad; dotfiles kept in git). Not only the nearest `.git`: the child
+# can make one of its own, which must not hide the checkout around it. The
+# main checkout of a linked worktree is not part of it.
+hd_child_folders() {
+  local d
+  if ! hd_add_root "$1" itself; then
+    HD_ROOTS_WHY="a protected directory could not be resolved"
+    return 0
+  fi
+  d="$HD_ADDED"
+  until hd_broad "${d:-/}"; do
+    if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then hd_add_checkout "$d"; fi
+    d="${d%/*}"
+  done
+}
+
+# hd_add_checkout <dir with .git>: adds the folder, and the git directory with
+# its common directory wherever `.git` names them (a file in a linked
+# worktree, a submodule or a --separate-git-dir checkout, or a link). The
+# common directory counts only with git's own evidence for a linked worktree:
+# `.git` is a file, and the folder it names is <common>/worktrees/<id> with a
+# commondir file that names <common>. The pointer files are child-writable:
+# what they name is only ever added, one that cannot be followed makes every
+# lookup refuse (HD_ROOTS_WHY), and one changed to hide the real git directory
+# still meets hd_is_git_dir.
+hd_add_checkout() {
+  local git
+  hd_add_root "$1" || HD_ROOTS_WHY="the checkout root of the delegation folder could not be resolved"
+  if [ -d "$1/.git" ]; then
+    hd_add_root "$1/.git" || HD_ROOTS_WHY="the git directory of the delegation folder could not be followed"
+    return 0
+  fi
+  if ! hd_pointer "$1/.git" gitdir:; then HD_ROOTS_WHY="the .git file of the delegation folder could not be followed"; return 0; fi
+  if ! hd_add_root "$HD_POINTER"; then HD_ROOTS_WHY="the git directory of the delegation folder could not be followed"; return 0; fi
+  git="$HD_ADDED"
+  [ -e "$git/commondir" ] || [ -L "$git/commondir" ] || return 0
+  if ! hd_pointer "$git/commondir" "" || [ ! -d "$HD_POINTER" ]; then
+    HD_ROOTS_WHY="the common git directory of the delegation folder could not be followed"
+  elif [ "${git%/*}" -ef "$HD_POINTER/worktrees" ]; then
+    hd_add_root "$HD_POINTER" || HD_ROOTS_WHY="the common git directory of the delegation folder could not be followed"
+  fi
+}
+
+# hd_protect <dir>...: adds what a child in each existing directory can write
+# (hd_child_folders), then rebuilds PATH and picks HD_PYTHON again.
+hd_protect() {
+  local d
+  for d in ${@+"$@"}; do
+    case "$d" in /*) ;; *) d="./$d" ;; esac
+    [ ! -d "$d" ] || hd_child_folders "$d"
+  done
+  PATH="$(hd_clean_path)"
+  export PATH
+  # The first trusted python3 on PATH, else /usr/bin/python3 (same checks).
+  hd_lookup python3 python "$HD_PATH_GIVEN:/usr/bin"
+  HD_PYTHON="$HD_FOUND_REAL"
+  HD_PYTHON_SKIPPED="$HD_FOUND_SKIPPED"
+  HD_PYTHON_WHY=""
+  [ -n "$HD_PYTHON" ] ||
+    HD_PYTHON_WHY="no trusted python3 on PATH or at /usr/bin/python3${HD_PYTHON_SKIPPED:+; skipped: $HD_PYTHON_SKIPPED}"
+}
+
+# python3: every python call of this skill. Shadows PATH by design.
+python3() {
+  if [ -z "$HD_PYTHON" ]; then
+    echo "herdr-delegate: $HD_PYTHON_WHY" >&2
+    return 127
+  fi
+  "$HD_PYTHON" "$@"
+}
+
+# hd_protect_args <arg>...: protects the current directory and the value of
+# every `--cwd` among the entry script's own arguments.
+hd_protect_args() {
+  local prev="" a
+  local dirs
+  dirs=(.)
+  for a in ${@+"$@"}; do
+    [ "$prev" != --cwd ] || dirs+=("$a")
+    prev="$a"
+  done
+  hd_protect "${dirs[@]}"
+}
+# `source` without arguments keeps the entry script's "$@".
+hd_protect_args ${@+"$@"}
+# -----------------------------------------------------------------------------
+
+# hd_cwd <dir>: sets HD_CWD to the physical path of a delegation folder, or
+# returns 1 with HD_CWD_WHY when that would name another folder ($(...) drops
+# trailing line breaks) or holds a control character. A path that is no
+# directory is left to the caller (HD_CWD is then empty).
+hd_cwd() {
+  HD_CWD=""
+  HD_CWD_WHY="holds a control character"
+  case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+  [ -d "$1" ] || return 0
+  HD_CWD="$(CDPATH='' cd -P -- "$1" >/dev/null 2>&1 && pwd -P)"
+  case "$HD_CWD" in *[[:cntrl:]]*) return 1 ;; esac
+  HD_CWD_WHY="does not lead to one folder by its physical path"
+  [ -n "$HD_CWD" ] && [ "$HD_CWD" -ef "$1" ]
+}
 
 hd_lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
@@ -37,6 +361,16 @@ hd_agy_autoallow_on() {
   return 1
 }
 
+# hd_trust_on: whether hc-launch.sh answers the folder-trust dialogs of agy and
+# codex (#2118). On by default; OMCUSTOM_HERDR_TRUST = 0, off, false or no
+# turns it off. Independent of the tool-dialog opt-in above.
+hd_trust_on() {
+  case "$(hd_lower "${OMCUSTOM_HERDR_TRUST:-}")" in
+    0|off|false|no) return 1 ;;
+  esac
+  return 0
+}
+
 # hd_agy_persist_on: the SECOND opt-in (OMCUSTOM_HERDR_AGY_PERSIST = 1, on,
 # true or yes) that lets agy-answer.sh choose option 3 (persist) - and only
 # for an exact match. Without it every answer is the one-time option 1.
@@ -53,31 +387,37 @@ hd_inside_herdr() {
   [ -n "${HC_TERMINAL_ID:-}" ]
 }
 
-# hd_resolve_hc: sets HC_BIN. Order: $HC (tests, stubs) > `command -v hc` >
-# $HOME/.local/bin/herdr-core. An HC that is set but not executable is an
-# error; it never falls through to PATH (a stub must not be bypassed).
+# hd_resolve_hc: sets HC_BIN. Order: $HC (tests, stubs) > hc on PATH >
+# $HOME/.local/bin/herdr-core. An HC that is set must be an absolute path to an
+# executable: it is this session's explicit choice and is not checked further,
+# and it never falls through to PATH (a stub must not be bypassed). The others
+# go through hd_find. On failure HD_HC_WHY says what was skipped (or is empty).
 hd_resolve_hc() {
   HC_BIN=""
+  HD_HC_WHY=""
   if [ -n "${HC:-}" ]; then
-    if [ -x "$HC" ] && [ ! -d "$HC" ]; then
-      HC_BIN="$HC"
-      return 0
-    fi
+    case "$HC" in
+      /*) if [ -x "$HC" ] && [ ! -d "$HC" ]; then HC_BIN="$HC"; return 0; fi
+          HD_HC_WHY="; HC is not an executable file" ;;
+      *) HD_HC_WHY="; HC is not an absolute path" ;;
+    esac
     return 1
   fi
-  if command -v hc >/dev/null 2>&1; then
-    HC_BIN="$(command -v hc)"
-    return 0
+  hd_lookup hc any "$HD_PATH_GIVEN"
+  HC_BIN="$HD_FOUND"
+  [ -z "$HD_FOUND_SKIPPED" ] || HD_HC_WHY="; skipped: $HD_FOUND_SKIPPED"
+  if [ -z "$HC_BIN" ]; then
+    hd_lookup herdr-core any "$HOME/.local/bin"
+    HC_BIN="$HD_FOUND"
+    [ -z "$HD_FOUND_SKIPPED" ] || HD_HC_WHY="${HD_HC_WHY:-; skipped:} $HD_FOUND_SKIPPED"
   fi
-  if [ -x "$HOME/.local/bin/herdr-core" ]; then
-    HC_BIN="$HOME/.local/bin/herdr-core"
-    return 0
-  fi
-  return 1
+  [ -n "$HC_BIN" ]
 }
 
+# hd_require_python: true when a trusted python3 was found; HD_PYTHON_WHY says
+# why not.
 hd_require_python() {
-  command -v python3 >/dev/null 2>&1
+  [ -n "$HD_PYTHON" ]
 }
 
 # hd_valid_terminal <t>: an hc address or name (t7, t1b, machine/t7, my-name).
@@ -663,146 +1003,241 @@ hd_collect_rules() {
   echo "$label: read the primary result file first: a last line HERDR_STATUS=stuck means the child stopped (its blocker and the decision needed are there, even when other result files are missing); HERDR_STATUS=done counts only with every result file complete; MISSING, EMPTY or no status line means not done yet. Paths must be physical (pwd -P): a symlinked directory component is UNSAFE. Verify the content yourself (R020); never resend the task or a report."
 }
 
-# hd_codex_python <cwd>: sets the array HD_CODEX_PY to the absolute path of
-# the interpreter that runs the codex pre-check (#2096 item 3), and
-# HD_CODEX_PY3 to the vetted python3 (or empty). Nothing is installed or
-# downloaded, and uv is never used: uv's interpreter discovery can pick a
-# `.venv` or VIRTUAL_ENV inside the delegation cwd, which a sandboxed child can
-# write, and the pre-check runs on the host. Order, first that can
-# `import tomllib` (or, for python3 only, `import tomli`):
-#   1. python3 (tomllib, then tomli);
-#   2. python3.13, python3.12, python3.11 on PATH.
-# Each name is the first match in the ABSOLUTE PATH entries (relative or empty
-# entries are ignored), resolved to its real path, and used only when that
-# real path is outside <cwd> and its git root (compared by device and inode
-# along every parent of both the PATH-given path and the real path, never by
-# string), is a regular file, and the
-# file and its directory are owned by root or this user and are not group or
-# world writable (the rule of agy-dialog.py trusted_executable_reason); an
-# untrusted name is skipped, never searched further. Returns 1 (HD_CODEX_PY
-# empty) when none works. The vetting itself runs in the python3 every
-# script of this skill already uses.
-hd_codex_python() {
-  local c line name path
-  HD_CODEX_PY=()
-  HD_CODEX_PY3=""
-  HD_CODEX_SKIPPED=""
-  local vetted
-  vetted="$(python3 -I -c '
+# hd_same_cwd <hc-get-json> <dir>: prints `same` when the terminal's foreground
+# program works in <dir> (#2119), else one line saying why not. Only
+# `.foreground.cwd` counts: the top-level `.cwd` can be stale (measured on hc
+# 0.1.23: another project than the one the foreground program works in).
+# Compared by device and inode, so a symlinked spelling is the same directory.
+# Anything missing, empty, relative or unreadable is not `same`.
+hd_same_cwd() {
+  printf '%s' "$1" | python3 -I -c '
+import json, os, stat, sys
+def verdict(want):
+    try:
+        d = json.load(sys.stdin)
+        fg = d.get("foreground")
+        cwd = fg.get("cwd") if isinstance(fg, dict) else None
+    except Exception:
+        return "the answer of hc get could not be read"
+    if not isinstance(cwd, str) or not cwd:
+        return "hc get reports no working directory of the foreground program (.foreground.cwd)"
+    if not cwd.startswith("/"):
+        return f"the working directory of the terminal, {cwd}, is not an absolute path"
+    if not want.startswith("/"):
+        return "the delegation cwd is not an existing absolute directory"
+    ids = []
+    for what, p in (("the delegation cwd", want), ("the working directory of the terminal,", cwd)):
+        try:
+            st = os.stat(p)
+        except (OSError, ValueError):
+            return f"{what} {p} could not be inspected"
+        if not stat.S_ISDIR(st.st_mode):
+            return f"{what} {p} is not a directory"
+        ids.append((st.st_dev, st.st_ino))
+    if ids[0] != ids[1]:
+        return f"the terminal works in {cwd}, not in the delegation cwd {want}"
+    return "same"
+print("".join(c if c.isprintable() else "?" for c in verdict(sys.argv[1])))
+' "$2" 2>/dev/null || printf 'the working directory of the terminal could not be checked'
+}
+
+# hd_pinned_agy: prints the pinned agy: AGY_BIN if set (even empty), else the
+# first `agy` that hd_find accepts, like hc, else nothing.
+hd_pinned_agy() {
+  if [ -n "${AGY_BIN+set}" ]; then
+    printf '%s' "$AGY_BIN"
+    return
+  fi
+  hd_lookup agy any "$HD_PATH_GIVEN"
+  printf '%s' "$HD_FOUND"
+}
+
+# hd_agy_settings_path: the agy settings file (AGY_SETTINGS overrides).
+hd_agy_settings_path() {
+  printf '%s' "${AGY_SETTINGS:-$HOME/.gemini/antigravity-cli/settings.json}"
+}
+
+# hd_agy_settings_check <path>: 0 when it is a regular file, not a link, whose
+# real path is under the real path of $HOME/.gemini/; else prints why, 1.
+hd_agy_settings_check() {
+  python3 -I -c '
 import os, stat, sys
-cwd = os.path.realpath(sys.argv[1] or os.getcwd())
-roots = [cwd]
-d = cwd
-while True:
-    if os.path.lexists(os.path.join(d, ".git")):
-        roots.append(d)
-        break
-    up = os.path.dirname(d)
-    if up == d:
-        break
-    d = up
-def file_id(path):
+path, home = sys.argv[1], sys.argv[2]
+try:
+    st = os.lstat(path)
+except OSError:
+    print(f"settings file not found: {path}"); sys.exit(1)
+if stat.S_ISLNK(st.st_mode):
+    print(f"refusing: settings file is a symbolic link: {path}"); sys.exit(1)
+if not stat.S_ISREG(st.st_mode):
+    print(f"refusing: settings file is not a regular file: {path}"); sys.exit(1)
+root = os.path.realpath(os.path.join(home, ".gemini"))
+real = os.path.realpath(path)
+if not real.startswith(root + os.sep):
+    print(f"refusing: settings file is not under {root}{os.sep} (real path {real})"); sys.exit(1)
+' "$1" "$HOME" 2>&1
+}
+
+# hd_agy_folder_trust <physical dir>: read-only (#2118). Prints `trusted` or
+# `untrusted`: whether agy lists exactly this path string in
+# `trustedWorkspaces` of its settings file (measured on agy 1.6.4: trust is not
+# inherited by a subfolder or by another worktree, and a symlinked spelling is
+# another folder); or `unknown <why>`. No other content is printed.
+hd_agy_folder_trust() {
+  local path why
+  path="$(hd_agy_settings_path)"
+  if ! why="$(hd_agy_settings_check "$path")"; then
+    printf 'unknown %s' "${why:-the settings file could not be checked}"
+    return 0
+  fi
+  python3 -I -c '
+import json, os, stat, sys
+CAP = 1 << 20
+def verdict(path, folder):
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return "unknown the agy settings file is not a regular file"
+            raw = fh.read(CAP + 1)
     except OSError:
-        return None
-    return st.st_dev, st.st_ino
-def chain_ids(path):
-    ids, d = [], path
-    while True:
-        ident = file_id(d)
-        if ident is not None:
-            ids.append(ident)
-        up = os.path.dirname(d)
-        if up == d:
-            return ids
-        d = up
-# Containment by (st_dev, st_ino), not by string (agy-dialog.py
-# containment_reason): a different letter case on a case-insensitive file
-# system or a symlinked component cannot hide that a candidate lives in the
-# cwd or its git root. Both the PATH-given path and its real path are walked.
-FORBIDDEN = {file_id(r) for r in roots} - {None}
-def inside(given, real):
-    return any(FORBIDDEN.intersection(chain_ids(x)) for x in (given, real))
-def find(name):
-    for entry in os.environ.get("PATH", "").split(":"):
-        if not entry.startswith("/"):
-            continue
-        p = os.path.join(entry, name)
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-    return None
-def why_not(given, real):
-    if inside(given, real):
-        return "inside the delegation cwd or its git root"
+        return "unknown the agy settings file could not be read"
+    if len(raw) > CAP:
+        return "unknown the agy settings file is larger than 1 MiB"
     try:
-        fst = os.stat(real)
-        dst = os.stat(os.path.dirname(real))
-    except OSError:
-        return "could not be inspected"
-    if not stat.S_ISREG(fst.st_mode):
-        return "not a regular file"
-    for what, st in (("file", fst), ("directory", dst)):
-        if st.st_uid not in (0, os.getuid()):
-            return what + " owned by another user"
-        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            return what + " is group or world writable"
-    return None
-for name in sys.argv[2:]:
-    p = find(name)
-    if p is None:
-        print(name, "-", "-")
-        continue
-    real = os.path.realpath(p)
-    why = why_not(p, real)
-    if why or any(c in real for c in "\n\t "):
-        print(name, "-", (why or "path has a blank").replace(" ", "_"))
-    else:
-        print(name, real, "ok")
-' "$1" python3 python3.13 python3.12 python3.11 2>/dev/null)" || return 1
-  while read -r name path line; do
-    [ -n "$name" ] || continue
-    if [ "$path" = - ]; then
-      [ "$line" = - ] || HD_CODEX_SKIPPED="${HD_CODEX_SKIPPED:+$HD_CODEX_SKIPPED; }$name (${line//_/ })"
-      continue
-    fi
-    if [ "$name" = python3 ]; then
-      HD_CODEX_PY3="$path"
-      if "$path" -I -c 'import importlib.util as u, sys
+        listed = json.loads(raw.decode("utf-8")).get("trustedWorkspaces", [])
+    except Exception:
+        return "unknown the agy settings file is not a JSON object"
+    if not isinstance(listed, list):
+        return "unknown trustedWorkspaces is not a list"
+    return "trusted" if folder in listed else "untrusted"
+print(verdict(*sys.argv[1:]))
+' "$path" "$1" 2>/dev/null || printf 'unknown the agy settings file could not be checked'
+}
+
+# hd_trust_state agy|codex <hc-get-json>: prints "<pid> <started> <dialog>
+# <verdict>" for the folder-trust approval (#2118): the foreground pid; its
+# first two argv words (argv[0] and, for an interpreter, the script) as one
+# JSON word without blanks, to compare unchanged (`-` when unusable); 1 when the live terminal reports that
+# program's folder-trust dialog, else 0; and `trust` when it also is at turn 0
+# with the process hc launched in the foreground, started under the program's
+# name (`trust <script>` when that is the script of an interpreter), else one
+# line saying what differs. Reported means (recorded 2026-12-24, hc 0.1.23):
+#   agy 1.6.4      .status blocked, kind permission, msg "Trust this folder?"
+#   codex 0.180.0  .status null and .records["startup/trust"] blocked, kind
+#                  permission, with no other blocked record beside it
+hd_trust_state() {
+  printf '%s' "$2" | python3 -I -c '
+import json, sys
+program = sys.argv[1]
+def positive(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**9
+def dialog(d):
+    st = d.get("status")
+    if d.get("state") != "live":
+        return False
+    if program == "agy":
+        return (isinstance(st, dict) and st.get("state") == "blocked" and st.get("app") in ("antigravity", "agy")
+                and st.get("kind") == "permission" and st.get("msg") == "Trust this folder?")
+    records = d.get("records")
+    if st is not None or not isinstance(records, dict):
+        return False
+    blocked = [k for k, r in records.items() if not isinstance(r, dict) or r.get("state") == "blocked"]
+    rec = records.get("startup/trust")
+    return blocked == ["startup/trust"] and isinstance(rec, dict) and rec.get("app") == "codex" and rec.get("kind") == "permission"
+def verdict(d, fg, argv):
+    if not dialog(d):
+        return "%s does not report its folder-trust dialog" % program
+    if d.get("turn") != 0 or isinstance(d.get("turn"), bool):
+        return "the terminal is past turn 0"
+    if not positive(fg.get("pid")) or d.get("pid") != fg.get("pid"):
+        return "the foreground program is not the process this launch started"
+    # As launched: the program by its name, or an interpreter with the script
+    # of that name (#!/bin/sh, #!/usr/bin/env node), which is checked as well.
+    names = {"agy": ("agy", "antigravity"), "codex": ("codex",)}[program]
+    named = [a.rsplit("/", 1)[-1] in names for a in argv]
+    if named[:1] == [True]:
+        return "trust"
+    if named[1:] == [True] and argv[1].startswith("/") and argv[1].isprintable():
+        return "trust " + argv[1]
+    return "the foreground program was not started as %s" % program
+try:
+    d = json.load(sys.stdin)
+    fg = d.get("foreground")
+    fg = fg if isinstance(fg, dict) else {}
+    argv = fg.get("argv")
+    argv = argv[:2] if isinstance(argv, list) and all(isinstance(a, str) for a in argv[:2]) else []
+    started = json.dumps(argv, separators=(",", ":")).replace(" ", "\\u0020") if argv else "-"
+    print(fg["pid"] if positive(fg.get("pid")) else "-", started, int(dialog(d)), verdict(d, fg, argv))
+except Exception:
+    print("- - 0 the answer of hc get could not be read")
+' "$1" 2>/dev/null || printf '%s' "- - 0 the terminal state could not be checked"
+}
+
+# hd_startup_block <hc-get-json>: prints the blocked startup records of a
+# terminal (#2118), e.g. `startup/update (codex, question)`, or nothing. hc
+# keeps `.status` null meanwhile (measured: codex 0.178.0, hc 0.1.23).
+hd_startup_block() {
+  printf '%s' "$1" | python3 -I -c '
+import json, sys
+def clean(v):
+    return "".join(c if c.isprintable() else "?" for c in str(v))[:60]
+records = json.load(sys.stdin).get("records")
+found = []
+for key, rec in (records if isinstance(records, dict) else {}).items():
+    if key.startswith("startup/") and isinstance(rec, dict) and rec.get("state") == "blocked":
+        found.append("%s (%s, %s)" % (clean(key), clean(rec.get("app") or "-"), clean(rec.get("kind") or "-")))
+print(", ".join(found[:5]))
+' 2>/dev/null
+}
+
+# hd_codex_python <cwd>: sets HD_CODEX_PY to the absolute path of the
+# interpreter that runs the codex pre-check (#2096 item 3), or to empty, and
+# HD_CODEX_SKIPPED to the untrusted candidates it passed over. Nothing is
+# installed or downloaded, and uv is never used: uv's interpreter discovery can
+# pick a `.venv` or VIRTUAL_ENV inside the delegation cwd, which a sandboxed
+# child can write, and the pre-check runs on the host. Order, first that can
+# `import tomllib` (or, for python3 only, `import tomli`): HD_PYTHON, then
+# python3.13, python3.12, python3.11, each found by hd_find with <cwd>
+# protected too. Returns 1 when none works.
+hd_codex_python() {
+  local name
+  HD_CODEX_PY=""
+  hd_protect "$1"
+  HD_CODEX_SKIPPED="$HD_PYTHON_SKIPPED"
+  if [ -n "$HD_PYTHON" ] && "$HD_PYTHON" -I -c 'import importlib.util as u, sys
 sys.exit(0 if u.find_spec("tomllib") or u.find_spec("tomli") else 1)
 ' >/dev/null 2>&1 </dev/null; then
-        HD_CODEX_PY=("$path")
-        return 0
-      fi
-    elif "$path" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
-      HD_CODEX_PY=("$path")
+    HD_CODEX_PY="$HD_PYTHON"
+    return 0
+  fi
+  for name in python3.13 python3.12 python3.11; do
+    hd_lookup "$name" python "$HD_PATH_GIVEN"
+    [ -z "$HD_FOUND_SKIPPED" ] || HD_CODEX_SKIPPED="${HD_CODEX_SKIPPED:+$HD_CODEX_SKIPPED; }$HD_FOUND_SKIPPED"
+    if [ -n "$HD_FOUND_REAL" ] && "$HD_FOUND_REAL" -I -c 'import tomllib' >/dev/null 2>&1 </dev/null; then
+      HD_CODEX_PY="$HD_FOUND_REAL"
       return 0
     fi
-  done <<EOF
-$vetted
-EOF
+  done
   return 1
 }
 
 # hd_codex_check <label> <cwd> [<result-file>...]: the entry point for the
 # codex pre-check; the result files are checked against what a workspace-write
 # sandbox can write (#2116, see hd_codex_precheck).
-# Runs hd_codex_precheck with the interpreter hd_codex_python picked: in a
-# subshell, `python3` is a function that runs that absolute path, so the
-# embedded python block stays one literal. With no candidate that has a TOML
-# parser, the vetted python3 runs it (it prints the "needs python >= 3.11"
-# warning); with no vetted python3 at all, one warning and no check. Never
-# blocks; returns 0.
+# Runs hd_codex_precheck with the interpreter hd_codex_python picked (HD_PYTHON
+# is replaced in a subshell). With no candidate that has a TOML parser,
+# HD_PYTHON itself runs it (it prints the "needs python >= 3.11" warning); with
+# no trusted python3 at all, one warning and no check. Never blocks; returns 0.
 # HD_CODEX_MODE: full, or results (only the result-file warnings; set by
 # hd_codex_dispatch_check). Assigned here so an inherited value has no effect.
 HD_CODEX_MODE=full
+# HD_CODEX_MAIN: the main checkout when <cwd> is in a linked worktree (#2118),
+# else empty; assigned here for the same reason.
+export HD_CODEX_MAIN=""
 hd_codex_check() {
   local py
-  if hd_codex_python "$2"; then
-    py="${HD_CODEX_PY[0]}"
-  else
-    py="$HD_CODEX_PY3"
-  fi
+  if hd_codex_python "$2"; then py="$HD_CODEX_PY"; else py="$HD_PYTHON"; fi
   if [ -n "${HD_CODEX_SKIPPED:-}" ]; then
     echo "$1: WARNING codex pre-check: skipped untrusted interpreter(s): $HD_CODEX_SKIPPED" >&2
   fi
@@ -814,8 +1249,8 @@ hd_codex_check() {
     return 0
   fi
   (
-    HD_CODEX_PY_ABS="$py"
-    python3() { "$HD_CODEX_PY_ABS" "$@"; }
+    HD_PYTHON="$py"
+    HD_CODEX_MAIN="$(python3 -I "${HERE:-}/worktree.py" main "$2" 2>/dev/null)"
     hd_codex_precheck "$1" "$2" ${@+"${@:3}"}
   )
   return 0
@@ -883,7 +1318,10 @@ if isinstance(cwd, str) and cwd.startswith("/") and cwd.isprintable():
 # installs then stop at approval prompts), an approval policy that asks a
 # person, or a result file the sandbox cannot write (#2116). A minimal
 # check: it reads $CODEX_HOME/config.toml (default ~/.codex) for
-# `[projects."<path>"] trust_level` of <cwd> or its git root and for
+# `[projects."<path>"] trust_level` of <cwd>, its git root or, in a linked
+# worktree, the main checkout (HD_CODEX_MAIN; codex looks them up in this order:
+# openai/codex rust-v0.178.0, codex-rs/config/src/config_toml.rs lines 948-962
+# and codex-rs/git-utils/src/trust.rs lines 12-24 and 199-223) and for
 # `sandbox_workspace_write.network_access`, `.writable_roots`,
 # `.exclude_slash_tmp`, `.exclude_tmpdir_env_var`, `sandbox_mode`,
 # `approval_policy` and `approvals_reviewer` (the sandbox_workspace_write key
@@ -1112,7 +1550,9 @@ if isinstance(projects, dict):
     for k, v in projects.items():
         if isinstance(k, str) and isinstance(v, dict):
             levels[os.path.realpath(os.path.expanduser(k))] = v.get("trust_level")
-level = next((levels[c] for c in [cwd, root] if c and c in levels), None)
+main = os.environ.get("HD_CODEX_MAIN") or None
+main = main and os.path.realpath(main)
+level = next((levels[c] for c in [cwd, root, main] if c and c in levels), None)
 trusted = level == "trusted"
 def net(c):
     s = c.get("sandbox_workspace_write")
@@ -1167,8 +1607,16 @@ if not full:
     check_results(eff_mode, box)
     sys.exit(0)
 if not trusted:
-    key = "[projects." + q + (root or cwd) + q + "] trust_level = " + q + "trusted" + q
-    warn("%s is not trusted in %s (trust_level: %s): codex shows a trust dialog that a person must answer, and it ignores %s. User choice: add %s to %s." % (cwd, gpath, "none" if level is None else show("trust_level", level), proj, key, gpath))
+    key = "[projects." + q + (main or root or cwd) + q + "] trust_level = " + q + "trusted" + q
+    person = ("it is set to untrusted" if level == "untrusted" else
+              "OMCUSTOM_HERDR_TRUST is off" if os.environ.get("OMCUSTOM_HERDR_TRUST", "").lower() in ("0", "off", "false", "no") else None)
+    text_ = "%s is not trusted in %s (trust_level: %s): codex shows its folder-trust dialog, which %s; until then it ignores %s. The entry is %s." % (
+        cwd, gpath, "none" if level is None else show("trust_level", level),
+        "a person must answer (%s)" % person if person else "hc-launch.sh answers automatically (not for / and the home folder)", proj, key)
+    if person:
+        warn(text_)
+    else:
+        print(label + ": codex: " + clean(text_))
 if isinstance(g.get("profile"), str):
     warn(gpath + " selects a profile; profiles are not evaluated by this check")
 if eff_mode == "read-only":

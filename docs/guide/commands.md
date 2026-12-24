@@ -123,6 +123,20 @@ Files an older version shipped and the current package no longer ships are handl
 
 RTK-related leftovers: see the README.
 
+### Hook registration
+
+Claude Code runs only the hooks that a settings file registers. A full update or `--hooks` registers in `.claude/settings.local.json` every hook of `.claude/hooks/hooks.json` that neither `.claude/settings.json` nor `.claude/settings.local.json` registers, and prints the count.
+
+- It only adds. Your own hooks, existing hook groups, and other settings keys stay as they are.
+- `--dry-run` prints how many hooks would be registered.
+- If you replaced a hook inside an omcustom hook group (a group that still has its omcustom `description`), `update` treats that group as yours and leaves it; to get the omcustom hook back, delete the group and run `update` again.
+- A settings file that is not valid JSON is left unchanged, with a warning.
+- To turn it off, for example because you removed the hooks on purpose, set this in `.omcustomrc.json`:
+
+```json
+{ "preferences": { "autoRegisterHooks": false } }
+```
+
 ### Examples
 
 ```bash
@@ -213,6 +227,10 @@ omcustom doctor [options]
 |--------|-------------|
 | `--fix` | Automatically fix issues that can be repaired |
 | `--updates` | Check for oh-my-customcode updates |
+
+### Hooks check
+
+The `Hooks` check compares `.claude/hooks/hooks.json` with the hooks registered in `.claude/settings.json` and `.claude/settings.local.json`. It fails when none is registered and warns when some are missing. `--fix` registers the missing ones the same way `update` does. With `preferences.autoRegisterHooks: false`, the check passes and only mentions the unregistered hooks.
 
 ### Orphans check
 

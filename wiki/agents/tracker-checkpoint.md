@@ -1,7 +1,7 @@
 ---
 title: "tracker-checkpoint"
 type: agent
-updated: 2026-12-14
+updated: 2026-12-24
 sources:
   - .claude/agents/tracker-checkpoint.md
 related:

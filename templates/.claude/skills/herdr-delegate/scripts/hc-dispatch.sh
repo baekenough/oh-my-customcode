@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # hc-dispatch.sh [--force] [--no-watch] [--no-report] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]
 #
 # Mode B of herdr-delegate: dispatch a brief to a USER-OPENED hc terminal (one
@@ -51,7 +51,9 @@
 # blocks).
 # Antigravity (app antigravity/agy): with the opt-in
 # OMCUSTOM_HERDR_AGY_AUTOALLOW=1, `agy-allow.sh --check` (read-only) reports
-# missing grants; it never writes while agy runs.
+# missing grants; it never writes while agy runs. It also warns (never refuses)
+# when the terminal does not work in this shell's directory: the watcher then
+# auto-answers nothing there (#2119).
 #
 # Exit codes: 1 refused or send failed (nothing resent), 2 usage error,
 #             HC_TERMINAL_ID unset, or a --no-report result-file refusal
@@ -63,9 +65,11 @@
 set -u
 
 # shellcheck source-path=SCRIPTDIR
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Builtins only up to here: hc-lib.sh rebuilds PATH first (#2119).
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; esac
+HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
-. "$HERE/hc-lib.sh"
+. "$HERE/hc-lib.sh" || exit 2
 
 usage() {
   echo "usage: hc-dispatch.sh [--force] [--no-watch] [--no-report] [--max-minutes M] [--agy-tool NAME]... <terminal> <brief-file> [<result-file>...]" >&2
@@ -111,13 +115,13 @@ hd_valid_terminal "$TERMINAL" || { echo "hc-dispatch: invalid terminal name" >&2
 RESULTS=()
 if [ "${#POS[@]}" -gt 2 ]; then RESULTS=("${POS[@]:2}"); fi
 
+hd_require_python || { echo "hc-dispatch: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 if ! hd_check_brief "${POS[1]}"; then
   echo "hc-dispatch: $HD_BRIEF_WHY; nothing sent" >&2
   exit "$HD_EXIT_REFUSED"
 fi
 
-hd_resolve_hc || { echo "hc-dispatch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)" >&2; exit "$HD_EXIT_USAGE"; }
-hd_require_python || { echo "hc-dispatch: python3 not found" >&2; exit "$HD_EXIT_USAGE"; }
+hd_resolve_hc || { echo "hc-dispatch: herdr CLI not found (HC, hc on PATH, ~/.local/bin/herdr-core)$HD_HC_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 hd_trust_contract_warn hc-dispatch "$BRIEF_ABS"
 if [ "$(grep -c '{{' "$BRIEF_ABS")" -gt "$HD_CONTRACT_OPEN" ]; then
   echo "hc-dispatch: WARNING brief still contains '{{' (an unfilled template placeholder?)" >&2
@@ -192,6 +196,10 @@ if [ "$P_SELF" = 1 ] || [ "$TERMINAL" = "$SELF" ]; then
   exit "$HD_EXIT_REFUSED"
 fi
 
+# The delegation cwd: with the opt-in, the watcher auto-answers nothing when it
+# is /, $HOME or an ancestor of $HOME, or not the terminal's own directory.
+hd_cwd . || { echo "hc-dispatch: the current directory $HD_CWD_WHY; nothing sent" >&2; exit "$HD_EXIT_USAGE"; }
+DISPATCH_CWD="$HD_CWD"
 WATCH_AGY_ARGS=()
 if hd_is_agy_app "$APP"; then
   for t in ${AGY_TOOLS[@]+"${AGY_TOOLS[@]}"}; do WATCH_AGY_ARGS+=(--agy-tool "$t"); done
@@ -199,6 +207,10 @@ if hd_is_agy_app "$APP"; then
     if ! CHECK_OUT="$("$HERE/agy-allow.sh" --check ${AGY_TOOLS[@]+"${AGY_TOOLS[@]}"} 2>&1)"; then
       printf '%s\n' "$CHECK_OUT" | hd_sanitize >&2
       echo "hc-dispatch: WARNING agy grants are missing. agy-allow.sh never writes while agy runs: quit agy in $TERMINAL, run agy-allow.sh, restart agy. Until then the watcher may answer allow-listed dialogs (opt-in)." >&2
+    fi
+    CWD_WHY="$(hd_same_cwd "$PROBE_JSON" "$DISPATCH_CWD")"
+    if [ "$CWD_WHY" != same ]; then
+      echo "hc-dispatch: WARNING agy auto-answer will not happen for $TERMINAL: $CWD_WHY. A person must answer every dialog there; to use auto-answer, run this from the terminal's directory. The dispatch continues." >&2
     fi
   fi
 fi
@@ -240,9 +252,6 @@ if [ "$(hd_lower "$APP")" = codex ]; then
   done
   hd_codex_dispatch_check hc-dispatch "$TERMINAL" "$PROBE_JSON" ${CHECK_RESULTS[@]+"${CHECK_RESULTS[@]}"}
 fi
-# The delegation cwd: with the opt-in, the watcher auto-answers nothing when it
-# is /, $HOME or an ancestor of $HOME.
-DISPATCH_CWD="$(pwd -P)"
 
 TOKEN=""
 if [ "$NO_REPORT" -eq 1 ]; then

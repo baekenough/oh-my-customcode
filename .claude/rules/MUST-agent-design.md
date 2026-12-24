@@ -20,7 +20,7 @@ Location: `.claude/agents/{name}.md` (single file, kebab-case)
 
 ```yaml
 name: agent-name           # kebab-case, unique
-description: Brief desc    # one-line summary
+description: Brief desc    # one-line summary, max 150 chars
 model: sonnet              # Tier 1 alias or Tier 2 full ID
 tools: [Read, Write, ...]  # allowed tools
 ```
@@ -520,7 +520,7 @@ Location: `.claude/skills/{name}/SKILL.md`
 
 ### Required Fields
 
-`name`, `description`.
+`name`, `description`. `description`은 에이전트·스킬 모두 150자 이하입니다(`validate-docs.ts` 검사).
 
 ### Optional Fields
 

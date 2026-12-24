@@ -222,17 +222,27 @@ fi
 # Prints file $1 without its BLOCK comments (#2078); leading and trailing blank lines are dropped.
 # A comment opens only on a line outside a fenced block that has 0-3 spaces and then `<!--` as its
 # first characters, and ends at the first `-->`. That `<!--` is text when written `<!-->` or
-# `<!--->`, when no `-->` follows, or when another line-start `<!--` comes first. Everything else
+# `<!--->`, when no `-->` follows, when another line-start `<!--` comes first, or when it is
+# indented 2-3 spaces under a possible list and a less indented line comes first. Everything else
 # stays. Inline code does not protect such a line: in CommonMark it starts an HTML block and
 # interrupts the paragraph, so removing it is correct. A UTF-8 BOM at the very start of the file is
 # dropped from the output, so the first line is classified like any other.
 strip_comments() {
   LC_ALL=C awk '
     # Returns 1 when line s belongs to a fenced block; a doubtful line counts as inside. Fences on
-    # list items and quoted lines are tracked too. Once a line suggests that the container of the
-    # fence may have ended (less indented, or less quoted), nothing closes it any more.
-    function fenced(s,   q, t, ind, col, c, n, rest) {
+    # list items and quoted lines are tracked too. A fence can sit in a list item (held) only when it
+    # starts in column 2 or later with a list marker on its line or above, and no unindented text
+    # after a blank line since; a start beyond column 3 is doubtful and treated the same. Other
+    # fences close by CommonMark: 0-3 spaces, whatever the indentation of the content. Once a line
+    # suggests that the container may have ended (less indented than a held fence, or less quoted),
+    # nothing closes the fence any more. Tab columns are not computed: a tab before the run of an
+    # opener or of a possible closer, or before the text of a line in a held fence, is such a doubt.
+    function fenced(s,   q, t, ind, col, c, n, rest, run, deepest, tab) {
+      if (s ~ /^[ \t>]*([-*+]|[0-9]+[.)])([ \t\r]|$)/) listed = 1
+      else if (gap && s ~ /^[^ \t\r]/) listed = 0
+      gap = s ~ /^[ \t\r]*$/
       if (!len && !index(s, "```") && !index(s, "~~~")) return 0
+      tab = s ~ /^[-+*>.)0-9 \t]*\t/
       gsub(/\t/, "    ", s)
       q = 0
       while (match(s, /^ *> ?/)) { s = substr(s, RLENGTH + 1); q++ }
@@ -246,9 +256,14 @@ strip_comments() {
       if (c == "`" || c == "~") while (substr(t, n + 1, 1) == c) n++
       rest = substr(t, n + 1)
       if (len) {
-        if (!stuck && q == quote && c == mark && n >= len && col == ind && col >= column &&
-            col <= (column > 3 ? column + 3 : 3) && rest ~ /^[ \r]*$/) len = 0
-        else if (s !~ /^[ \r]*$/ && (q < quote || ind < column)) stuck = 1
+        # A run that could close the block. Beyond column 3 (or the opener, when that is deeper) a
+        # held one may close it or be code, so nothing closes the block after it.
+        run = q == quote && c == mark && n >= len && col == ind && rest ~ /^[ \r]*$/
+        deepest = column > 3 ? column : 3
+        if (tab && c == mark && n >= len) stuck = 1
+        else if (!stuck && run && col <= deepest && (!held || col >= column)) len = 0
+        else if (held && run && col > deepest && col <= column + 3) stuck = 1
+        else if (s !~ /^[ \r]*$/ && (q < quote || (held && (tab || ind < column)))) stuck = 1
         return 1
       }
       if (n < 3 || (c == "`" && index(rest, "`"))) return 0
@@ -256,7 +271,8 @@ strip_comments() {
       len = n
       quote = q
       column = col
-      stuck = doubt
+      held = col > 3 || (col > 1 && listed)
+      stuck = doubt || tab
       return 1
     }
     NR == 1 { sub(/^\357\273\277/, "") }
@@ -271,6 +287,10 @@ strip_comments() {
             for (j = i; j <= NR; j++) {
               # CommonMark reads on as an HTML block here, so later fences are doubtful.
               if (j > i && L[j] ~ /^ ? ? ?<!--/) { doubt = 1; break }
+              # Indented in a possible list item: a less indented line ends the item and the
+              # HTML block with it, so what follows may be code.
+              if (j > i && listed && at > 2 && L[j] !~ /^[ \t\r]*$/ && match(L[j], /[^ ]/) &&
+                  (RSTART < at || L[j] ~ /^ *\t/)) { doubt = 1; break }
               c = index(substr(L[j], from), "-->")
               if (c) { s = substr(s, 1, at - 1) substr(L[j], from + c + 2); i = j; break }
               from = 1

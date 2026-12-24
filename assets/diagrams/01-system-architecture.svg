@@ -1318,16 +1318,16 @@ opened. The complete license is preserved in
         <text x="675" y="82" class="t-muted" font-size="10.5" text-anchor="middle">10 declare context: fork</text>
         </g>
 
-        <g id="node-guides" data-node-id="guides" data-node-label="56 guides · 6 contexts" tabindex="0" role="button" aria-label="Focus 56 guides · 6 contexts, wiki/ holds 278 pages, Context engineering" aria-pressed="false" data-node-kind="database" data-node-sublabel="wiki/ holds 278 pages" data-node-context="Context engineering">
-          <title>56 guides · 6 contexts · wiki/ holds 278 pages · Context engineering</title>
+        <g id="node-guides" data-node-id="guides" data-node-label="56 guides · 5 contexts" tabindex="0" role="button" aria-label="Focus 56 guides · 5 contexts, wiki/ holds 277 pages, Context engineering" aria-pressed="false" data-node-kind="database" data-node-sublabel="wiki/ holds 277 pages" data-node-context="Context engineering">
+          <title>56 guides · 5 contexts · wiki/ holds 277 pages · Context engineering</title>
           <rect x="310" y="40" width="230" height="56" rx="8" class="c-mask"/>
           <rect x="310" y="40" width="230" height="56" rx="8" class="c-database" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(316 46) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" x="425" y="66" class="t-primary" font-size="13.7" font-weight="600" text-anchor="middle">56 guides · 6 contexts</text>
-        <text x="425" y="82" class="t-muted" font-size="10.5" text-anchor="middle">wiki/ holds 278 pages</text>
+          <text data-node-label="" x="425" y="66" class="t-primary" font-size="13.7" font-weight="600" text-anchor="middle">56 guides · 5 contexts</text>
+        <text x="425" y="82" class="t-muted" font-size="10.5" text-anchor="middle">wiki/ holds 277 pages</text>
         </g>
 
         <g id="node-hooks" data-node-id="hooks" data-node-label="46 hook scripts" tabindex="0" role="button" aria-label="Focus 46 hook scripts, hooks.json compiled by sync:hooks, Enforcement" aria-pressed="false" data-node-kind="security" data-node-sublabel="hooks.json compiled by sync:hooks" data-node-context="Enforcement">

@@ -1,7 +1,7 @@
 ---
 title: Stack Diagram Integration
 type: skill
-updated: 2026-12-22
+updated: 2026-12-24
 sources:
   - .claude/skills/stack-diagram-integration/SKILL.md
 related:
@@ -45,3 +45,4 @@ Execution goes to `general-purpose` (Bash available), as [[arch-documenter]] and
 
 - `.claude/skills/stack-diagram-integration/SKILL.md` — skill definition
 - Content-drift resync 2026-12-22 (v2.0.43): pin v0.12.0; draw.io output and codebase-diagram secret handling.
+- Content-drift resync 2026-12-24 (v2.0.44): the SKILL.md frontmatter `description` was shortened to fit the 150-character cap ([[r006]]); no behaviour change.

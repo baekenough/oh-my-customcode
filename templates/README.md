@@ -54,7 +54,7 @@ templates/
 │   ├── hooks/
 │   │   ├── hooks.json               # 훅 이벤트 설정 (PreToolUse/PostToolUse 등)
 │   │   └── scripts/                 # 훅 셸 스크립트 (46개)
-│   └── contexts/                    # 컨텍스트 설정 파일 (ecomode 등)
+│   └── contexts/                    # 컨텍스트 설정 파일 (위임·커밋 팩 등)
 └── guides/                          # 레퍼런스 문서 디렉토리 (56개)
 ```
 

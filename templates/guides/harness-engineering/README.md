@@ -71,7 +71,7 @@ Deep Insight가 제안하는 4계층 구조는 oh-my-customcode에 이미 구현
 | Task-type budget | R013 SHOULD-ecomode.md | Per-agent dimension 추가 — 동일 태스크라도 에이전트 모델(haiku vs opus)에 따라 예산 차등 적용 검토 |
 | Artifact transfer | R006 Artifact Output Convention | "Channel Protocol" 용어 명문화 — 스킬 간 핸드오프 규약 표준화 |
 | Compression | `result-aggregation` + ecomode `concise` 출력 스타일 | Channel read pattern 추가 — 아티팩트 파일을 직접 읽는 패턴과 집약된 요약만 수신하는 패턴 구분 |
-| Compaction guard | SessionStart hook (matcher `compact`; PostCompact 배선은 유지되나 효과 미보장) | 구현됨 (#1617, `claude-md-reinject.sh`: 컴팩션 직후 CLAUDE.md 원문 재주입) — 제안: 컴팩션 감지 시 MEMORY.md 로드 추가 (해당 스크립트의 `MEMORY` 문자열 `grep -c` = 0건) |
+| Compaction guard | SessionStart hook (matcher `compact`; PostCompact 배선은 유지되나 효과 미보장) | 구현됨 (#1617, `claude-md-reinject.sh`: 컴팩션 직후 CLAUDE.md 재주입, 블록 HTML 주석은 제거) — 제안: 컴팩션 감지 시 MEMORY.md 로드 추가 (해당 스크립트의 `MEMORY` 문자열 `grep -c` = 0건) |
 
 ---
 

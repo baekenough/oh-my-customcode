@@ -334,11 +334,11 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
       const lab = noFieldLab();
       writeFileSync(
         join(lab.dir, 'templates.json'),
-        JSON.stringify({ templates: [{ name: 'cx', command: 'codex --no-daemon' }] })
+        JSON.stringify({ templates: [{ name: 'cx', command: 'claude' }] })
       );
       term(
         lab,
-        [{ foreground: { name: 'codex', argv: ['codex', '--no-daemon'] } }],
+        [{ foreground: { name: 'claude', argv: ['claude'] } }],
         screenWord('token', '› --token ', ' "r"')
       );
       const r = run(lab, 'hc-launch.sh', ['--name', 'v', brief(lab), 'cx'], ID);

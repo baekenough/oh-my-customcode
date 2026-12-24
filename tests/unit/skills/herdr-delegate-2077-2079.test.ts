@@ -869,6 +869,11 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2077/#207
         writeFileSync(join(lab.dir, 'run.json'), JSON.stringify({ address: 't9' }));
         writeFileSync(join(lab.dir, 'send.out'), '{"started":true,"status":"idle","turn":0}');
         const b = brief(lab, [join(lab.dir, 'out', 'r.md')]);
+        // A folder agy trusts: the pre-check of #2118 has nothing to warn about.
+        const agyDir = join(lab.dir, '.gemini', 'antigravity-cli');
+        mkdirSync(agyDir, { recursive: true });
+        const trusted = JSON.stringify({ trustedWorkspaces: [lab.work] });
+        writeFileSync(join(agyDir, 'settings.json'), trusted);
         const r = run(lab, 'hc-launch.sh', ['--name', 'v', '--no-report', b, 'agy'], {
           HERDR_DELEGATE_IDLE_SECONDS: '10',
         });

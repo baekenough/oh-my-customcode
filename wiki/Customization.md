@@ -24,6 +24,10 @@ User (natural language)
 
 Claude Code's routing system analyzes your request, routes it to the appropriate skill and agent, and the sub-agent handles everything automatically.
 
+## Preserving Customizations
+
+`omcustom update` keeps what you list in `preserveFiles` in `.omcustomrc.json` (a file, or a directory with everything below it, relative to the project root; not a glob) and the customization manifest's preserve rules. Edited `MUST-*.md` rules are also kept when the lockfile proves the edit; a `MUST` rule of unknown origin is backed up into `.omcustom-backup-<timestamp>/` and updated. See [[CLI Reference]].
+
 ---
 
 **See also:** [[Sub Agent Model]] | [[Built-in Commands]]

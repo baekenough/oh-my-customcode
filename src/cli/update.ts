@@ -308,6 +308,10 @@ export function reportProjectUpdateResult(
   }
   printOrphanRetirement(result, true);
   printOntologyRagRetirement(result);
+  printProtectedFiles(result);
+  printHookRegistration(result);
+  // `--all` prints no other warnings, and unregistered hooks do not run
+  if (result.hookRegistration?.problem) console.warn(result.hookRegistration.problem);
   return outcome;
 }
 
@@ -591,6 +595,46 @@ function printOntologyRagRetirement(result: UpdateResult): void {
   if (retirement.venvHasOntologyRag) console.log(i18n.t('cli.update.ontologyRagVenvNotice'));
 }
 
+/** Print `paths` below a header like {@link printPathGroup}, but at most five, then a count. */
+function printFewPaths(header: string, paths: readonly string[]): void {
+  const shown = 5;
+  printPathGroup(header, paths.slice(0, shown));
+  if (paths.length > shown) {
+    console.log(`  ${i18n.t('cli.update.andMore', { count: String(paths.length - shown) })}`);
+  }
+}
+
+/**
+ * Print which MUST rules stay on their old text because the user edited them, with how to get the
+ * new version, and which were updated after a backup because their origin is unknown.
+ */
+function printProtectedFiles(result: UpdateResult): void {
+  const { keptEdited = [], backedUp = [] } = result.protectedFiles ?? {};
+  printFewPaths(
+    i18n.t('cli.update.protectedBackedUp', {
+      count: String(backedUp.length),
+      path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
+    }),
+    backedUp
+  );
+  printFewPaths(
+    i18n.t('cli.update.protectedKept', { count: String(keptEdited.length) }),
+    keptEdited
+  );
+  if (keptEdited.length > 0) console.log(i18n.t('cli.update.protectedKeptHint'));
+}
+
+/** Print how many missing hooks update registered, or would register on a dry run (#2117). */
+function printHookRegistration(result: UpdateResult): void {
+  const { registered = 0, wouldRegister = 0 } = result.hookRegistration ?? {};
+  if (registered > 0) {
+    console.log(i18n.t('cli.update.hooksRegistered', { count: String(registered) }));
+  }
+  if (wouldRegister > 0) {
+    console.log(i18n.t('cli.update.hooksWouldRegister', { count: String(wouldRegister) }));
+  }
+}
+
 /**
  * Print update results
  */
@@ -624,6 +668,8 @@ export function printUpdateResults(result: UpdateResult): void {
 
   printOrphanRetirement(result);
   printOntologyRagRetirement(result);
+  printProtectedFiles(result);
+  printHookRegistration(result);
 
   // Show backup path
   if (result.backedUpPaths.length > 0) {

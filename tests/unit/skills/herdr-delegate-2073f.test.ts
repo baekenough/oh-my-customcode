@@ -372,7 +372,7 @@ describe('herdr-delegate #2073 round 6', () => {
       const d = deepRepo(lab);
       projectConfig(d.c, dotted(32_000));
       const r = precheck(lab, d.c, { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' });
-      expect(r.stderr).toContain('not trusted');
+      expect(r.stdout).toContain('not trusted');
       expect(r.stderr).not.toContain('took too long');
       expect(r.stdout).toContain('trusted=no');
     });
@@ -408,14 +408,14 @@ describe('herdr-delegate #2073 round 6', () => {
       noSpoofText(r);
     });
 
-    test('a spoofing trust_level prints unrecognized(<n> chars) in the not-trusted warning', () => {
+    test('a spoofing trust_level prints unrecognized(<n> chars) in the not-trusted note', () => {
       const lab = newLab();
       writeFileSync(
         join(lab.codex, 'config.toml'),
         trust(lab.work).replace('"trusted"', `"${SPOOF}"`)
       );
       const r = precheck(lab, lab.work);
-      expect(r.stderr).toContain(`(trust_level: unrecognized(${SPOOF.length} chars))`);
+      expect(r.stdout).toContain(`(trust_level: unrecognized(${SPOOF.length} chars))`);
       expect(r.stdout).toContain('trusted=no');
       noSpoofText(r);
     });

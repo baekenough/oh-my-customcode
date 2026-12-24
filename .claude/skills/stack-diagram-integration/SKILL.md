@@ -1,6 +1,6 @@
 ---
 name: stack-diagram-integration
-description: Thin wrapper for the external stack-diagram skill (caru-ini/stack-diagram) — tech-stack, infra, and service-topology diagrams with official vendor logos, delivered as self-contained HTML/PNG or an editable draw.io file. Routing, install pin, version check, output location, and upgrade procedure only.
+description: Wrapper for external stack-diagram. Tech-stack, infra, service-topology diagrams with official vendor logos as HTML/PNG or editable draw.io.
 scope: package
 version: 0.1.0
 source:

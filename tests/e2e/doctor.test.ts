@@ -4,7 +4,16 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { access, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawn } from 'bun';
@@ -409,6 +418,24 @@ invalid yaml content:
       expect(await pathExists(join(tempDir, '.claude', 'skills'))).toBe(true);
     });
 
+    it('should register hooks that are in no settings file with --fix (#2117)', async () => {
+      await initProject();
+      const settingsPath = join(tempDir, '.claude', 'settings.local.json');
+      const installed = JSON.parse(await readFile(settingsPath, 'utf-8'));
+      const { hooks, ...withoutHooks } = installed;
+      await writeFile(settingsPath, JSON.stringify(withoutHooks, null, 2));
+
+      const broken = await runCli('doctor');
+      expect(broken.stdout).toContain('[FAIL] Hooks:');
+
+      const fixed = await runCli('doctor', '--fix');
+      expect(fixed.exitCode).toBe(0);
+      expect(fixed.stdout).toContain('[PASS] Hooks:');
+      expect(fixed.stdout).not.toContain('[FAIL]');
+      expect(JSON.parse(await readFile(settingsPath, 'utf-8'))).toEqual({ ...withoutHooks, hooks });
+      expect((await runCli('doctor')).stdout).toContain('[PASS] Hooks:');
+    });
+
     it('should remove broken symlinks with --fix', async () => {
       await initProject();
 
@@ -495,7 +522,6 @@ invalid: [[[
       expect(output.toLowerCase()).toContain('agent');
 
       // The invalid content should still be invalid
-      const { readFile } = await import('node:fs/promises');
       const fileContent = await readFile(agentFile, 'utf-8');
       expect(fileContent).toBe(invalidContent);
     });

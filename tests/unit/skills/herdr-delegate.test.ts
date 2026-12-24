@@ -459,7 +459,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(hits).toEqual([]);
     });
 
-    test('hc subcommands: keys only in agy-answer.sh, run/templates only in hc-launch.sh, never kill/interrupt/rm', () => {
+    test('hc subcommands: keys only in agy-answer.sh and once in hc-launch.sh, run/templates only in hc-launch.sh, never kill/interrupt/rm', () => {
       const where = new Map<string, Set<string>>();
       for (const s of SHELL_SCRIPTS) {
         for (const sub of hcSubcommands(readFileSync(join(SCRIPTS, s), 'utf8'))) {
@@ -476,7 +476,12 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         'templates',
         'wait',
       ]);
-      expect([...(where.get('keys') ?? [])]).toEqual(['agy-answer.sh']);
+      expect([...(where.get('keys') ?? [])].sort()).toEqual(['agy-answer.sh', 'hc-launch.sh']);
+      // hc-launch.sh presses one key, `enter`, on agy's folder-trust dialog only (#2118).
+      const launch = readFileSync(join(SCRIPTS, 'hc-launch.sh'), 'utf8');
+      expect(launch.match(/"\$HC_BIN" keys [^\n]*/g)).toEqual([
+        '"$HC_BIN" keys "$ADDR" enter >/dev/null 2>&1; then',
+      ]);
       expect([...(where.get('run') ?? [])]).toEqual(['hc-launch.sh']);
       expect([...(where.get('templates') ?? [])]).toEqual(['hc-launch.sh']);
       // hc-launch.sh types the task line into agy/antigravity once (#2086).
@@ -760,6 +765,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
             { name: 'bad-flags', command: 'claude --dangerously-skip-permissions' },
             { name: 'no-daemon', command: 'codex --model m' },
             { name: 'broken', error: 'invalid frontmatter' },
+            { name: 'claude-role', command: 'claude' },
           ],
         })
       );
@@ -771,8 +777,25 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(code(['broken'])).toBe(1);
       expect(code(['codex-verifier', '--extra'])).toBe(2);
       expect(calls(lab)).not.toMatch(/^run/m);
+      expect(code(['claude-role'])).toBe(0);
+      expect(lines(labFile(lab, 'run-args.txt')).slice(6, 8)).toEqual(['--', 'claude-role']);
+      // A codex or agy template is started by its command, with its file's body (#2118).
+      expect(code(['codex-verifier'])).toBe(1);
+      const dir = join(lab.dir, '.config', 'herdr-core', 'templates');
+      mkdirSync(dir, { recursive: true });
+      const text = '---\nname: codex-verifier\ncommand: codex --no-daemon --model m\n---\nBody.\n';
+      writeFileSync(join(dir, 'codex-verifier.md'), text);
       expect(code(['codex-verifier'])).toBe(0);
-      expect(lines(labFile(lab, 'run-args.txt')).slice(6, 8)).toEqual(['--', 'codex-verifier']);
+      expect(lines(labFile(lab, 'run-args.txt')).slice(6, 14)).toEqual([
+        '--',
+        'codex',
+        '--no-daemon',
+        '--model',
+        'm',
+        'Instructions of the template codex-verifier:',
+        '',
+        'Body.',
+      ]);
     });
 
     test('R3 M2: template check fails closed (hc templates fails, non-JSON, missing or unparsable command, M1 bypass)', () => {
@@ -1268,7 +1291,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       'opt-in agy auto-allow: one-time answer, then the watch continues to exit 0',
       () => {
         const lab = newLab();
-        const agy = { app: 'antigravity' };
+        const agy = { app: 'antigravity', fgCwd: lab.work };
         term(
           lab,
           't2',
@@ -1650,7 +1673,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
         join(lab.dir, 'templates.json'),
         JSON.stringify({
           templates: [
-            { name: 'Reviewer', command: 'agy --model m' },
+            { name: 'Reviewer', command: 'claude --model m' },
             { name: 'dup', command: 'agy --model m' },
             { name: 'dup', command: 'codex --no-daemon' },
           ],
@@ -1838,7 +1861,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
           templates: [
             { name: 'cfg', command: 'codex --no-daemon -c profile=work' },
             { name: 'yolo', command: 'agy --yolo=true' },
-            { name: 'ok', command: 'codex --no-daemon -m gpt-5' },
+            { name: 'ok', command: 'claude --model m' },
           ],
         })
       );
@@ -2117,8 +2140,9 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       'R7 L3: a delegation cwd that is /, $HOME or an ancestor of $HOME answers nothing',
       () => {
         const lab = newLab();
-        const agy = { app: 'antigravity', fgCwd: realpathSync(lab.work) };
         const answered = (cwd: string) => {
+          // The terminal really works there (#2119), so only the breadth of the cwd refuses.
+          const agy = { app: 'antigravity', fgCwd: cwd };
           term(
             lab,
             't5',

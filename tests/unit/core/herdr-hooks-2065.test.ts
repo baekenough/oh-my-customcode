@@ -729,6 +729,19 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
     );
   });
 
+  it('a project whose hooks.json is not wired: the herdr block is still there', () => {
+    setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
+    mkdirSync(join(sb.work, '.claude/hooks'), { recursive: true });
+    writeFileSync(
+      join(sb.work, '.claude/hooks/hooks.json'),
+      JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'bash .claude/hooks/x.sh' }] }] },
+      })
+    );
+    const ctx = contextOf(reinject(), 'SessionStart');
+    expect(ctx.endsWith(herdrBlock('- t1 codex idle'))).toBe(true);
+  });
+
   it('outside herdr: no herdr block, hc never called', () => {
     setTerminals(IDLE_SET);
     const ctx = contextOf(reinject({}, false), 'SessionStart');

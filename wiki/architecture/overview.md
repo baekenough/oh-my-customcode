@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-22
+updated: 2026-12-24
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -56,7 +56,7 @@ The main Claude Code conversation acts as the **sole orchestrator**. It uses fou
 ├── skills/          # 115 skill directories (each with SKILL.md)
 ├── rules/           # R000-R023 rule files
 ├── hooks/           # PreToolUse/PostToolUse enforcement scripts
-├── contexts/        # Context files (ecomode, L2 event packs: delegation, commit-release)
+├── contexts/        # 5 context files (dev, review, research; L2 packs: delegation, commit-release)
 └── agent-memory*/   # Per-agent persistent memory
 
 guides/              # 56 reference topic directories
@@ -76,3 +76,4 @@ guides/              # 56 reference topic directories
 - Count resync 2026-08-05: "57 guides" corrected to "56 guides" (measured: `find guides -mindepth 1 -maxdepth 1 -type d` = 56 topic directories) and the File System Map's "R000-R021 rule files" comment corrected to "R000-R023" (measured highest rule ID). Other counts in this page (agent/skill/guide figures inside the Three-Layer Structure table and File System Map, e.g. "47 specialist definitions", "103 workflow definitions", "36 reference documents", "33 reference topic directories") were left untouched — out of scope for this pass, not re-verified here. This paragraph records that earlier limited update; the current counts above are resynchronized on 2026-10-06.
 
 - Current file inventory on 2026-12-14: 49 agent definitions (the `agora-runner` agent was removed together with the `agora` skill, which `herdr-delegate` replaced in the skill count), 115 SKILL.md files, 23 rule files, and 56 direct guide topic directories. Highest rule ID R023 does not imply every number from R000 through R023 is present.
+- Content-drift resync 2026-12-24 (v2.0.44): the `ecomode` context file was removed; `.claude/contexts/` holds 5 context files (plus `index.yaml`).
