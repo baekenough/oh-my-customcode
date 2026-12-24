@@ -4,7 +4,7 @@
 
 ## Core Rule
 
-`[Done]` 선언 전 작업 유형별 기준으로 완료를 검증합니다 — actual outcome ≠ attempt. 성공·실패·중단 보고는 어느 것도 그 자체로 ground-truth가 아닙니다. 위임서 세부는 `.claude/contexts/delegation.md`, 커밋·릴리즈 판정 세부는 `.claude/contexts/commit-release.md`가 담습니다.
+`[Done]` 선언 전 작업 유형별 기준으로 완료를 검증합니다 — actual outcome ≠ attempt. 성공·실패·중단 보고는 어느 것도 그 자체로 ground-truth가 아닙니다(세부: `.claude/contexts/`의 위임 `delegation.md`, 커밋·릴리즈 `commit-release.md`).
 
 <!-- DETAIL: Core Rule original wording
 Before declaring any task `[Done]`, verify completion against task-type-specific criteria. False completion declarations erode trust and cause downstream failures.
@@ -30,7 +30,7 @@ Before declaring any task `[Done]`, verify completion against task-type-specific
 
 ## Self-Check (Before Declaring Done)
 
-(1) 시도가 아니라 실제 결과를 확인했는가 (2) 유형별 기준을 확인했는가 (3) 미확인 항목이 없는가 (4) $100을 걸 수 있는가. 선택 도구는 4-metric 정량 증거뿐이며 Read 도구로 DETAIL을 열람합니다. [Done] 선언 시 [Contract]/[Done] 기준-증거 쌍과 흔한 거짓 완료 패턴 표(DETAIL)를 참조합니다. 자율 모드 진입 시 첫 동작 전 워크플로우·최근 run·publish 대상·수동 지점·작업이 트리거할 워크플로우 인벤토리는 필수입니다(commit-release). required 파라미터 확인은 R008 소관입니다.
+(1) 시도가 아닌 실제 결과 (2) 유형별 기준 (3) 미확인 항목 없음 (4) $100을 걸 수 있는지 확인합니다. [Done]에는 기준별 검증 증거를 붙입니다(형식, 거짓 완료 패턴, 선택 사항인 4-metric 증거는 이 파일의 DETAIL을 Read). 자율 모드 진입 시 첫 동작 전 워크플로우·최근 run·publish 대상·수동 지점·작업이 트리거할 워크플로우 인벤토리는 필수입니다.
 
 <!-- DETAIL: Self-Check box
 1. Did I verify ACTUAL outcome? "I ran the command" ≠ "the command succeeded" → YES: Continue / NO: Verify first
@@ -167,7 +167,7 @@ Origin: #1595 #3 (v1.1.48 세션 — checkout 거부 메시지에 대해 mgr-git
 
 ### Verification-Delegation Non-Termination
 
-판정 위임의 결과는 clause가 아니라 오케스트레이터의 직접 ground-truth 실측으로 판정합니다(증상만으로 결과를 넘겨짚지 않는다는 원칙).
+판정 위임의 결과는 위임서 clause나 증상이 아니라 오케스트레이터의 직접 ground-truth 실측으로 판정합니다.
 
 <!-- DETAIL: Verification-Delegation clause explanation
 구조 검증(mgr-sauron R017)·판정·품질 게이트를 서브에이전트에 위임할 때, 위임 프롬프트에 **"최종 PASS/FAIL 판정 없이 turn을 종료하지 말라"**를 명시한다 — 단 이 clause는 **보조 수단**일 뿐 1차 방어선이 아니다. clause를 명시해도 mid-step 종료가 **누적 14회** 재발했다(v1.1.13/14/17/18/19 … v1.1.44, 아래 Origin 참조). **예방의 1차 방어선은 위임 경계 분할**(아래 「위임 경계를 Phase 개수로 설계」)이고, **사후 1차 방어선은 오케스트레이터의 직접 ground-truth 실측**이다.
@@ -207,7 +207,7 @@ Cross-reference: R018 (Member Completion Verification), `feedback_release_delega
 
 #### maxTurns 절단 실증
 
-oh-my-customcode 기본 에이전트는 `maxTurns`를 두지 않으므로(v2.0.26) 턴 산술로 위임 크기를 제한하지 않습니다. 절단(`maxTurns`가 있는 에이전트의 partial 표시, 출력 토큰·컨텍스트·네트워크 절단)과 "대기 중" 보고·중간 종료는 ground-truth로 판정합니다(delegation).
+oh-my-customcode 기본 에이전트에는 `maxTurns`가 없으므로 턴 산술로 위임 크기를 제한하지 않습니다. `maxTurns`가 있는 에이전트의 partial 표시, 출력 토큰·컨텍스트·네트워크 절단과 "대기 중" 보고·중간 종료는 ground-truth로 판정합니다.
 
 <!-- DETAIL: maxTurns 절단 실증 상세
 (superseded v2.0.26 — maxTurns removed; turn arithmetic no longer applies)
@@ -323,7 +323,7 @@ Origin: #1266 ④. 예: 24MB INFO 로그를 읽기 전 "error loop"로 단정하
 
 ### Self-Violation Counting Is Also Diagnosis
 
-위반 횟수와 심각도는 기억이 아니라 transcript 파싱 실측으로 보고하며, 계수를 생략했다면 그 사실을 밝힙니다.
+위반 횟수·심각도는 기억이 아니라 transcript 파싱 실측으로 보고하고, 계수를 생략했으면 밝힙니다.
 
 <!-- DETAIL: 자기위반 계수 intro (표와 중복)
 **자기 위반 횟수를 세는 것도 진단이다.** 회고·자가 보고에서 "몇 번 위반했는가"를 기억(recall)으로 세면 체계적으로 **과소 계상**된다 — 위반 순간은 정의상 자각 없이 지나간 순간이므로, 기억에는 나중에 스스로 알아챈 소수만 남는다. 위반 횟수는 추정하지 말고 **transcript를 실제로 파싱해** 센다(예: 응답 시작 라인에 R007 헤더 패턴이 없는 assistant turn 수를 grep/스크립트로 집계).
@@ -343,7 +343,7 @@ Origin: #1266 ④. 예: 24MB INFO 로그를 읽기 전 "error loop"로 단정하
 
 #### 자율 루프 세션의 턴 경계 정의
 
-`.message.role` 필터를 먼저 적용하고, 경계 = `tool_result` 블록이 없는 user 메시지로 확정한 뒤 셉니다. 확정 전에는 횟수를 단정하지 않고, 재구성 실패는 "위반 없음"이 아니라 경계 무관 지표(헤더 총량, tool_use 대 announce 비율)로 보고합니다.
+`.message.role`로 먼저 거르고, 경계(`tool_result` 블록이 없는 user 메시지)를 확정하기 전에는 횟수를 단정하지 않습니다. 재구성에 실패하면 "위반 없음"이 아니라 경계 무관 지표(헤더 총량, tool_use 대 announce 비율)로 보고합니다.
 
 <!-- DETAIL: 자율루프 턴 경계 정의 상세
 위 파싱 레시피는 **"사용자 프롬프트 = 턴 경계"**를 암묵 전제한다. `/fsd` 같은 자율 루프는 사용자 프롬프트가 거의 없어(실측: 사용자 프롬프트 4개 대 assistant 응답 30여 회) 이 전제로는 경계 재구성이 실패하고, 계수 자체가 성립하지 않는다. 자율 루프 transcript를 셀 때는 **두 단계를 순서대로** 수행하고, 완료 전에는 **위반 횟수를 단정하지 않는다**.
@@ -354,7 +354,7 @@ Origin: #1266 ④. 예: 24MB INFO 로그를 읽기 전 "error loop"로 단정하
 
 #### 자가 계수는 advisor 판정식을 재현한다
 
-자체 패턴 대신 `r007-r008-drift-advisor.sh` 판정식을 그대로 재현합니다.
+자체 패턴 대신 `r007-r008-drift-advisor.sh` 판정식을 그대로 씁니다.
 
 <!-- DETAIL: 자가계수 intro (표와 중복)
 자체 해석 패턴으로 위반을 세지 말고, `.claude/hooks/scripts/r007-r008-drift-advisor.sh`의 판정식을 **1:1 재현**한다. 실증: 자체 announce 패턴을 advisor보다 좁게 잡아(번호 매긴 병렬 스폰 라인 `[N] agent:model → desc` 형식을 announce로 미포함) R008 위반을 과대 계상했다 — advisor 스크립트 자체를 참조하지 않고 "그럴듯한 정의"로 재구현하면 같은 종류의 오차가 반복된다.
@@ -366,7 +366,7 @@ Origin: #1574 (v1.1.44 세션 — 자율 루프에서 R007 헤더 누락 계수�
 
 ### Proxy Signal vs Canonical Ground-Truth
 
-파일 프록시보다 canonical store를 먼저 조회하고, 한 경로의 실패를 전체 차단으로 일반화하기 전에 모든 경로의 최종 적재 수를 확인합니다. 헬스·API 확인은 상태 코드와 함께 Content-Type·기대 JSON 필드를 대조하고, 프록시 경유면 대상 서비스에 직접 확인합니다(SPA 폴백도 200, #2091).
+파일 프록시보다 canonical store를 먼저 조회하고, 한 경로의 실패를 전체 차단으로 보기 전에 모든 경로의 최종 적재 수를 확인합니다. 헬스·API는 상태 코드와 함께 Content-Type·기대 JSON 필드를 대조하고, 프록시 경유면 대상 서비스에 직접 확인합니다(SPA 폴백도 200, #2091).
 
 <!-- DETAIL: Origin #1336
 > Origin: #1336 ①② — transcription was alarmed as "stopped" because `.txt` files looked stale, but the canonical DB had transcripts current to 06-09 21:30 (.txt is not the whisper collector's output — it emits only to the DB). Separately, SMS was over-diagnosed as "fully blocked" from one empty OneDrive XML path + a single 401, while the DB held 17 SMS rows ingested via the app path.
@@ -399,7 +399,7 @@ Origin: #1290 (session 109 retrospective).
 
 ### Config-Schema-Before-Edit
 
-override 체인에 걸린 설정은 전체 스키마와 우선순위를 읽고 변경이 닿는 모든 필드(base_url 포함)를 열거한 뒤 계획합니다. 재빌드·재배포 전에는 편집 범위와 무관하게 파이프라인 파라미터(베이스 이미지·태그·env)를 채우는 코드 경로를 추적해 계산값을 읽기 전용 조회로 확인하고, 방금 편집한 설정을 입력으로 가정하지 않습니다.
+override 체인에 걸린 설정은 전체 스키마와 우선순위를 읽고 변경이 닿는 모든 필드(base_url 포함)를 열거한 뒤 계획합니다. 재빌드·재배포 전에는 편집 범위와 무관하게 파이프라인 파라미터(베이스 이미지·태그·env)를 채우는 코드 경로를 추적해 계산값을 읽기 전용으로 확인하고, 방금 편집한 설정이 입력이라고 가정하지 않습니다.
 
 <!-- DETAIL: Origin #1327
 > Origin: #1327 찐빠 #2 — a provider switch (to DeepSeek) planned a 3-command edit (auth + provider + default) but omitted `base_url`, which stayed pointed at the previous provider (openrouter.ai) — traffic would have mis-routed. The config's base_url override-precedence was never read before planning the edits.
@@ -471,8 +471,9 @@ redaction 등 완결성 주장은 텍스트 grep 외에 렌더 이미지·바이
 -->
 
 ### CI Publish-Step Error vs Published-Artifact Ground Truth
+### CI Job Conclusion vs Actual Execution
 
-publish 로그 오류만으로 실패를 선언하지 않고 게시 산출물을 확인합니다(commit-release).
+publish 로그 오류만으로 실패를, conclusion=success만으로 잡 실행을 단정하지 않고 게시 산출물과 실제 실행을 확인합니다(commit-release).
 
 <!-- DETAIL: Origin #1332
 > Origin: #1332 — `npm publish --provenance` emitted a Sigstore `TLOG_CREATE_ENTRY_ERROR` 409, but the publish step's `|| npm view <pkg>@<ver>` fallback recovered (the package WAS published) and release.yml succeeded on all jobs. A subagent read the tlog error in the logs and prematurely declared the run "failed", recommending a re-run; deterministic ground-truth (`npm view`, `gh release view`) showed the release had fully succeeded.
@@ -481,10 +482,6 @@ publish 로그 오류만으로 실패를 선언하지 않고 게시 산출물을
 <!-- DETAIL: publish-domain extension 설명
 This is the publish-domain extension of Read-Before-Characterize ("actual outcome ≠ attempt"). Re-running a publish that actually succeeded risks duplicate-publish errors; permanently changing a workflow on a misdiagnosis is worse (cf. #1217 — npm E403 misdiagnosed as a `--provenance` conflict → wrong workflow change → repeated failure; real cause was token scope).
 -->
-
-### CI Job Conclusion vs Actual Execution
-
-conclusion=success만으로 잡이 실행됐다고 보지 않습니다(commit-release).
 
 <!-- DETAIL: Origin #1503
 > Origin: #1503 찐빠 #2 (FSD 3릴리즈 세션 회고) — v1.1.23 릴리즈에서 서브에이전트가 PR CI의 "Test/Rust Tests: SUCCESS"를 "두 잡 실행됨"으로 특성화했으나, 실측(job duration 5초 + "Docs-only skip notice" step 로그) 결과 v1.1.22 docs-only path-filter가 code=false로 판정해 두 잡이 skip-notice만 돌고 success를 보고한 것이었다.
@@ -498,6 +495,17 @@ conclusion=success만으로 잡이 실행됐다고 보지 않습니다(commit-re
 Cross-reference: 위 CI Publish-Step Error vs Published-Artifact Ground Truth, R023 (skip이 있는 verification ladder).
 -->
 
-## Integration
-
-R003 [Done] 형식에 검증 증거 포함, R010 서브에이전트 완료 주장 검증, R017 구조 변경 커밋 전·모든 push 직전 sauron 검증.
+<!-- DETAIL: visible wording replaced in v2.0.45 (#2078)
+- 「Core Rule」: 위임서 세부는 `.claude/contexts/delegation.md`, 커밋·릴리즈 판정 세부는 `.claude/contexts/commit-release.md`가 담습니다.
+- 「Self-Check (Before Declaring Done)」: (1) 시도가 아니라 실제 결과를 확인했는가 (2) 유형별 기준을 확인했는가 (3) 미확인 항목이 없는가 (4) $100을 걸 수 있는가. 선택 도구는 4-metric 정량 증거뿐이며 Read 도구로 DETAIL을 열람합니다. [Done] 선언 시 [Contract]/[Done] 기준-증거 쌍과 흔한 거짓 완료 패턴 표(DETAIL)를 참조합니다. … 인벤토리는 필수입니다(commit-release). required 파라미터 확인은 R008 소관입니다.
+- 「Verification-Delegation Non-Termination」: 판정 위임의 결과는 clause가 아니라 오케스트레이터의 직접 ground-truth 실측으로 판정합니다(증상만으로 결과를 넘겨짚지 않는다는 원칙).
+- 「maxTurns 절단 실증」: oh-my-customcode 기본 에이전트는 `maxTurns`를 두지 않으므로(v2.0.26) 턴 산술로 위임 크기를 제한하지 않습니다. 절단(`maxTurns`가 있는 에이전트의 partial 표시, 출력 토큰·컨텍스트·네트워크 절단)과 "대기 중" 보고·중간 종료는 ground-truth로 판정합니다(delegation).
+- 「Self-Violation Counting Is Also Diagnosis」: 위반 횟수와 심각도는 기억이 아니라 transcript 파싱 실측으로 보고하며, 계수를 생략했다면 그 사실을 밝힙니다.
+- 「자율 루프 세션의 턴 경계 정의」: `.message.role` 필터를 먼저 적용하고, 경계 = `tool_result` 블록이 없는 user 메시지로 확정한 뒤 셉니다. 확정 전에는 횟수를 단정하지 않고, 재구성 실패는 "위반 없음"이 아니라 경계 무관 지표(헤더 총량, tool_use 대 announce 비율)로 보고합니다.
+- 「자가 계수는 advisor 판정식을 재현한다」: 자체 패턴 대신 `r007-r008-drift-advisor.sh` 판정식을 그대로 재현합니다.
+- 「Proxy Signal vs Canonical Ground-Truth」: … 한 경로의 실패를 전체 차단으로 일반화하기 전에 모든 경로의 최종 적재 수를 확인합니다. 헬스·API 확인은 상태 코드와 함께 Content-Type·기대 JSON 필드를 대조하고, …
+- 「Config-Schema-Before-Edit」: … 파이프라인 파라미터(베이스 이미지·태그·env)를 채우는 코드 경로를 추적해 계산값을 읽기 전용 조회로 확인하고, 방금 편집한 설정을 입력으로 가정하지 않습니다.
+- 「CI Publish-Step Error vs Published-Artifact Ground Truth」: publish 로그 오류만으로 실패를 선언하지 않고 게시 산출물을 확인합니다(commit-release).
+- 「CI Job Conclusion vs Actual Execution」: conclusion=success만으로 잡이 실행됐다고 보지 않습니다(commit-release).
+- 「Integration」 (section removed; each norm is visible in its own rule): R003 [Done] 형식에 검증 증거 포함, R010 서브에이전트 완료 주장 검증, R017 구조 변경 커밋 전·모든 push 직전 sauron 검증.
+-->

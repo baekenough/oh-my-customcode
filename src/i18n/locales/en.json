@@ -1,4 +1,8 @@
 {
+  "config": {
+    "unwritable": "Cannot write {{path}}: {{reason}}. Nothing was changed. Make the file writable and run the command again.",
+    "unreadable": "Cannot read {{path}}: {{reason}}. Nothing was changed. Fix the file and run the command again. Moving it away also works, but drops its preserveFiles list and your other settings."
+  },
   "common": {
     "success": "Success",
     "error": "Error",
@@ -61,6 +65,7 @@
       "langOption": "Language for templates (en or ko)",
       "start": "Initializing oh-my-customcode v{{version}}...",
       "noAgentTeamsOption": "Do not enable Claude Code Agent Teams (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS) in .claude/settings.json",
+      "forceOption": "Install even over a project that is newer than this CLI (a backup is still made)",
       "exists": "Existing {{rootDir}} directory found.",
       "backing_up": "Creating backup...",
       "backedUp": "Backed up existing installation to: {{path}}",
@@ -129,6 +134,10 @@
       "dryRunHeader": "Dry run - no changes will be made:",
       "componentUpdated": "✓ {{component}} updated",
       "componentSkipped": "- {{component}} skipped (no changes)",
+      "summaryWithFailures": "Update finished with errors: {{updated}} updated, {{skipped}} skipped, {{failed}} failed",
+      "repairFailed": "✗ not written: {{repair}}",
+      "rootFilesWritten": "Root files written ({{count}}):",
+      "rootFilesWouldWrite": "Root files that would be written ({{count}}):",
       "componentFailed": "✗ {{component}} failed: {{error}}",
       "preservedFiles": "Preserved {{count}} user-customized files",
       "protectedBackedUp": "Updated {{count}} rule(s) that differed from the shipped version and are not recorded in the lockfile, so they may have held your edits. The previous files are in {{path}}:",
@@ -163,16 +172,23 @@
       "summaryFailed": "Update failed: {{error}}",
       "hardOption": "Sync namespace (name: field) in unmodified files from upstream",
       "namespaceSynced": "↻ Namespace synced: {{count}} file(s)",
-      "allOption": "Batch update all outdated projects found by project discovery",
+      "allOption": "Batch update every registered project",
       "yesOption": "Move retired template files that match a shipped version to a backup without asking",
       "allScanning": "Scanning for oh-my-customcode projects...",
       "allNoneFound": "No oh-my-customcode projects found.",
-      "allNoneOutdated": "All projects are up to date.",
-      "allOutdatedFound": "Found {{count}} outdated project(s). Updating...",
+      "allFoundUnregistered": "  ℹ found, not registered (nothing written): {{path}} (run `omcustom update` in that folder to update and register it)",
+      "allProjectsFound": "Found {{count}} project(s). Checking each...",
+      "allProjectUpToDate": "  = up to date",
+      "allProjectUpdatedComponents": "  ✓ updated: {{components}}",
+      "allProjectRepaired": "  ✓ repaired (no component copied)",
+      "allProjectWouldUpdate": "  ~ would update (components: {{components}})",
+      "allProjectSkippedNewer": "  ℹ skipped: {{error}}",
+      "allProjectNotInstalled": "  ℹ registered, but no installation found here (nothing written): {{path}} (run `omcustom init` in that folder, or `omcustom unregister {{path}}`)",
+      "allDryRunDone": "Dry run complete: {{updated}} would be updated, {{unchanged}} up to date, {{failed}} failed.",
       "allProjectUpdating": "  [{{current}}/{{total}}] {{name}}",
       "allProjectUpdated": "  ✓ updated ({{from}} → {{to}})",
       "allProjectFailed": "  ✗ failed: {{error}}",
-      "allDone": "Batch update complete: {{updated}} updated, {{failed}} failed.",
+      "allDone": "Batch update complete: {{updated}} updated, {{unchanged}} up to date, {{failed}} failed.",
       "interactiveSelect": "Select projects to update:",
       "interactiveNoneSelected": "No projects selected. Exiting.",
       "interactiveUpdating": "Updating selected projects...",
@@ -208,6 +224,7 @@
       "showAll": "Showing all agents"
     },
     "doctor": {
+      "notFixedUnreadableConfig": "Not fixed: {{name}}. The config file cannot be read, so what it allows is unknown.",
       "description": "Check and fix configuration issues",
       "fixOption": "Automatically fix issues that can be fixed",
       "updatesOption": "Check for oh-my-customcode updates",
@@ -250,6 +267,10 @@
       "repaired": "Issues repaired successfully",
       "repairFailed": "Failed to repair some issues",
       "checks": {
+        "config": {
+          "componentsNotChecked": "Custom components were not checked: the config file cannot be read.",
+          "unreadable": "Cannot read {{path}}: {{reason}}. Fix the file and run doctor again; until then --fix does not register hooks or remove links."
+        },
         "claudeMd": {
           "pass": "CLAUDE.md exists",
           "fail": "CLAUDE.md not found"

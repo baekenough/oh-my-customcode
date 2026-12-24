@@ -4,12 +4,26 @@
 
 ## Core Policy
 
+**advisory-first** 강제 모델이며, 대부분의 규칙은 프롬프트(CLAUDE.md, rules/)로 강제합니다. R007/R008/R009/R010/R018은 압축 뒤 `SessionStart`(matcher `compact`)로 재주입됩니다(PostCompact는 효과 미보장). 위반은 규칙 갱신을 트리거합니다(R016).
+
+<!-- DETAIL: Core Policy, footnote, Why Advisory-First and Integration, visible wording until v2.0.44
 **advisory-first** 강제 모델입니다. 대부분의 규칙은 hard block이 아니라 프롬프트(CLAUDE.md, rules/, `SessionStart` 재주입[^postcompact])로 강제하며, 에이전트 유연성을 보존하려는 의도적 설계입니다.
+
+[^postcompact]: 재주입 보장 경로는 `SessionStart`(matcher `compact`)이며 PostCompact는 효과 미보장입니다.
+
+hard block은 복구 불능 상태를 만들 수 있고 의존성 누락에도 세션이 유지되어야 하므로 advisory를 우선합니다. R007/R008/R009/R010/R018은 compaction 후 `SessionStart`로 재주입됩니다.
+
+| Rule | Interaction |
+|------|-------------|
+| R010 | git-delegation-guard.sh는 모델에 보이는 advisory입니다 (#1885) |
+| R016 | 위반은 규칙 갱신을 트리거합니다 |
+| SessionStart (compact) | 압축 후 핵심 규칙을 재주입합니다 |
+-->
+
 <!-- DETAIL: Core Policy (line 7) original wording
 oh-my-customcode uses an **advisory-first enforcement model**. Most rules are enforced through prompt engineering (CLAUDE.md, rules/, `SessionStart` re-injection[^postcompact]) rather than hard-blocking hooks. This is intentional — it preserves agent flexibility while maintaining behavioral standards.
 -->
 
-[^postcompact]: 재주입 보장 경로는 `SessionStart`(matcher `compact`)이며 PostCompact는 효과 미보장입니다.
 <!-- DETAIL: footnote (line 9) original wording
 [^postcompact]: 재주입 보장 경로는 `SessionStart`(matcher `compact`, `claude-md-reinject.sh`)다. PostCompact 배선은 유지되나 `additionalContext` 미정의로 효과 미보장. Origin: #1619 #7. 상세는 Read 도구로 열람.
 -->
@@ -20,6 +34,12 @@ oh-my-customcode uses an **advisory-first enforcement model**. Most rules are en
 
 ## Enforcement Tiers
 
+- Hard Block: PreToolUse 훅 exit 2 — 도구 실행 차단
+- Soft Block: Stop 훅 프롬프트 — 자동 수행 후 승인
+- Conversation Block: PostToolUse 훅 + `continueOnBlock`, exit 2 — 거부 사유를 전달하고 계속 진행
+- Advisory: Pre/PostToolUse·SubagentStop·UserPromptSubmit 훅 — `additionalContext` 경고, 차단 없음(R007/R008 drift advisor, R010 git-delegation-guard 등)
+
+<!-- DETAIL: Enforcement Tiers, visible table until v2.0.44
 | Tier | Mechanism | Behavior |
 |------|-----------|----------|
 | Hard Block | PreToolUse hook, exit 2 | 도구 실행 차단 |
@@ -27,6 +47,8 @@ oh-my-customcode uses an **advisory-first enforcement model**. Most rules are en
 | Conversation Block | PostToolUse hook + `continueOnBlock`, exit 2 | 거부 사유를 대화에 전달, 계속 진행 |
 | Advisory | Pre/PostToolUse·SubagentStop·UserPromptSubmit hooks | `additionalContext` 경고, 차단 없음 |
 | Prompt-based | CLAUDE.md + rules/ + `SessionStart` 재주입 | 컨텍스트 내 행동 지침 |
+-->
+
 <!-- DETAIL: Enforcement Tiers table (lines 17-26) original wording
 | Tier | Mechanism | Rules | Behavior |
 |------|-----------|-------|----------|
@@ -40,7 +62,7 @@ oh-my-customcode uses an **advisory-first enforcement model**. Most rules are en
 | Prompt-based | CLAUDE.md + rules/ + `SessionStart` 재주입(matcher `compact`; PostCompact 이벤트 배선은 유지되나 효과 미보장[^postcompact]) | All MUST rules | Behavioral guidance in context |
 -->
 
-훅 배선: `.claude/hooks/hooks.json`은 CC가 직접 로드하지 않으며 로드되는 것은 `.claude/settings.json`(+로컬+templates 미러)입니다. 편집 후 `bun run sync:hooks`(또는 `bun run build`)로 재생성해야 하며 누락하면 변경이 발화에 반영되지 않습니다(#1623).
+훅 배선: CC는 `.claude/hooks/hooks.json`이 아니라 `.claude/settings.json`(+로컬+templates 미러)을 로드합니다. `hooks.json`을 편집하면 `bun run sync:hooks`(또는 `bun run build`)로 재생성해야 하며, 누락하면 변경이 발화에 반영되지 않습니다(#1623).
 <!-- DETAIL: 훅 배선 paragraph (line 28) original wording
 훅 배선: `.claude/hooks/hooks.json`은 CC가 직접 로드하지 않는다 — 로드되는 것은 `.claude/settings.json`(+로컬+templates 미러)이며 `hooks-settings.ts`가 변환한다. 편집 후 재생성(빌드) 필수 — 누락 시 변경이 발화에 반영되지 않는다. Origin: #1623 (v1.1.53). 상세는 Read 도구로 열람.
 -->
@@ -98,7 +120,8 @@ oh-my-customcode uses an **advisory-first enforcement model**. Most rules are en
 
 ## Why Advisory-First
 
-hard block은 복구 불능 상태를 만들 수 있고 의존성 누락에도 세션이 유지되어야 하므로 advisory를 우선합니다. R007/R008/R009/R010/R018은 compaction 후 `SessionStart`로 재주입됩니다.
+hard block은 복구 불능 상태를 만들 수 있고 의존성 누락에도 세션이 유지되어야 하므로, advisory를 우선합니다.
+
 <!-- DETAIL: Why Advisory-First items (lines 78-81) original wording
 1. **Agent flexibility**: Hard blocks can trap agents in unrecoverable states
 2. **Graceful degradation**: Missing dependencies (jq, etc.) don't break the session
@@ -108,7 +131,14 @@ hard block은 복구 불능 상태를 만들 수 있고 의존성 누락에도 �
 
 ## Hard Enforcement Candidates
 
+hard block 승격에는 측정 위반율·사용자 승인·롤백 계획이 필요합니다. 승격 완료: `rule-deletion-guard.sh`.
+
+<!-- DETAIL: Hook wiring and Hard Enforcement Candidates, visible wording until v2.0.44
+훅 배선: `.claude/hooks/hooks.json`은 CC가 직접 로드하지 않으며 로드되는 것은 `.claude/settings.json`(+로컬+templates 미러)입니다. 편집 후 `bun run sync:hooks`(또는 `bun run build`)로 재생성해야 하며 누락하면 변경이 발화에 반영되지 않습니다(#1623).
+
 R007/R008 advisory는 구현·발화 중이며, hard block 승격에는 측정 위반율·사용자 승인·롤백 계획이 필요합니다. 승격 완료: `rule-deletion-guard.sh`.
+-->
+
 <!-- DETAIL: Hard Enforcement Candidates (line 83) original wording
 ## Hard Enforcement Candidates — R007/R008 advisory **implemented & firing** (#1229 UserPromptSubmit, proactive) + **#1545 SubagentStop** (covers subagent stops) + **#1553 PostToolUse** + retroactive Stop-hook (#1190); `additionalContext` 전달 경로는 #1547(v1.1.40)에서 구현됐으나 파서 셀렉터 결함으로 v1.1.42까지 **양 계층 모두 미발화**였고, **v1.1.43에서 수정 완료·발화 확인**(#1553); hard-block variant still candidate if advisory insufficient (#1096). Promoted: rule-deletion-guard.sh (2026-04-08). See details via Read tool.
 -->
@@ -130,13 +160,6 @@ Promotion requires: (1) measured violation rate data, (2) user approval, (3) rol
 | `rule-deletion-guard.sh` | 2026-04-08 | User-requested: rule files must require individual confirmation before deletion. Prevents accidental bulk deletion of project rules. |
 -->
 
-## Integration
-
-| Rule | Interaction |
-|------|-------------|
-| R010 | git-delegation-guard.sh는 모델에 보이는 advisory입니다 (#1885) |
-| R016 | 위반은 규칙 갱신을 트리거합니다 |
-| SessionStart (compact) | 압축 후 핵심 규칙을 재주입합니다 |
 <!-- DETAIL: Integration rows (lines 106-108) original wording
 | R010 | git-delegation-guard.sh is model-visible advisory (#1885) |
 | R016 | Violations trigger rule updates, not enforcement changes |

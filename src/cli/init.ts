@@ -5,6 +5,8 @@
 
 import { join } from 'node:path';
 import packageJson from '../../package.json';
+import { loadConfig } from '../core/config.js';
+import { initRefusal } from '../core/installation.js';
 import { type InstallResult as InstallerResult, install } from '../core/installer.js';
 import { getProviderLayout } from '../core/layout.js';
 import { registerProject } from '../core/registry.js';
@@ -95,9 +97,47 @@ function logSuccessDetails(installedPaths: string[], skippedComponents: string[]
 function createFailureResult(errorMessage: string): InitResult {
   return {
     success: false,
+    failed: true,
     message: i18n.t('cli.init.failed'),
     errors: [errorMessage],
   };
+}
+
+/** Write the version into the lock file and the registry; neither may block init. */
+async function recordInstall(targetDir: string): Promise<void> {
+  // Update lock file with installed version (non-blocking)
+  try {
+    const existing = await readLockFile(targetDir);
+    await writeLockFile(targetDir, packageJson.version, existing);
+  } catch {
+    // Lock file write is informational only — never block init
+  }
+
+  // Register project in the local registry (non-blocking)
+  try {
+    await registerProject(targetDir, packageJson.version);
+  } catch {
+    // Registry write is informational only — never block init
+  }
+}
+
+/** A component that failed to install is a failure of init, though the rest is in place. */
+function createSuccessResult(
+  installedPaths: string[],
+  { failedComponents }: InstallerResult
+): InitResult {
+  return {
+    success: true,
+    ...(failedComponents ? { failed: true as const } : {}),
+    message: i18n.t('cli.init.success'),
+    installedPaths,
+  };
+}
+
+/** Say why init may not write; nothing was changed. */
+function stopBeforeWriting(message: string): InitResult {
+  console.error(message);
+  return createFailureResult(message);
 }
 
 /**
@@ -147,6 +187,16 @@ export async function initFromSnapshot(
   return installFromSnapshot(targetDir, snapshotPath, options);
 }
 
+/** Never over a project newer than this CLI, unless told to; null when init may write. */
+async function refuseNewerProject(
+  targetDir: string,
+  options: InitOptions
+): Promise<InitResult | null> {
+  const refusal = await initRefusal(targetDir, packageJson.version);
+  if (refusal === null || options.allowNewer || options.force) return null;
+  return stopBeforeWriting(refusal);
+}
+
 /**
  * Execute the init command
  * @param options - Init command options
@@ -155,6 +205,13 @@ export async function initFromSnapshot(
 export async function initCommand(options: InitCommandOptions): Promise<InitResult> {
   const targetDir = process.cwd();
 
+  // Before the two install paths part, and before the wizard: an unreadable config stops both
+  try {
+    await loadConfig(targetDir);
+  } catch (error) {
+    return stopBeforeWriting(error instanceof Error ? error.message : String(error));
+  }
+
   // Snapshot mode: skip wizard and install from pre-configured snapshot.
   // The Agent Teams env is intentionally NOT written here: a snapshot is a verbatim copy of a
   // team's own .claude/ (including its settings.json) and bypasses install() entirely, so
@@ -162,6 +219,10 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
   if (options.fromSnapshot) {
     return installFromSnapshot(targetDir, options.fromSnapshot, options);
   }
+
+  // Before the wizard and the first write
+  const refused = await refuseNewerProject(targetDir, options);
+  if (refused !== null) return refused;
 
   const resolved = await resolveOptions(options);
   if (!resolved) {
@@ -190,28 +251,15 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
     });
 
     if (!installResult.success) {
-      return createFailureResult(installResult.error || 'Unknown error');
+      const reason = installResult.error || 'Unknown error';
+      return installResult.configError ? stopBeforeWriting(reason) : createFailureResult(reason);
     }
 
     const installedPaths = buildInstalledPaths(targetDir, installResult.installedComponents);
     logInstallResultInfo(installResult);
     logSuccessDetails(installedPaths, installResult.skippedComponents);
 
-    // Update lock file with installed version (non-blocking)
-    try {
-      const existing = await readLockFile(targetDir);
-      await writeLockFile(targetDir, packageJson.version, existing);
-    } catch {
-      // Lock file write is informational only — never block init
-    }
-
-    // Register project in the local registry (non-blocking)
-    try {
-      await registerProject(targetDir, packageJson.version);
-    } catch {
-      // Registry write is informational only — never block init
-    }
-
+    await recordInstall(targetDir);
     console.log('');
     console.log('Required plugins (install manually):');
     console.log('  /plugin marketplace add obra/superpowers-marketplace');
@@ -222,16 +270,19 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
     console.log('');
     console.log('See CLAUDE.md "외부 의존성" section for details.');
 
-    return {
-      success: true,
-      message: i18n.t('cli.init.success'),
-      installedPaths,
-    };
+    return createSuccessResult(installedPaths, installResult);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(i18n.t('cli.init.failed'), errorMessage);
     return createFailureResult(errorMessage);
   }
+}
+
+/** `init` as the CLI runs it: a failure after it started sets a non-zero exit code. */
+export async function initAction(options: InitCommandOptions): Promise<InitResult> {
+  const result = await initCommand(options);
+  if (result.failed) process.exitCode = 1;
+  return result;
 }
 
 export default initCommand;

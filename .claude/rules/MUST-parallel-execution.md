@@ -50,7 +50,7 @@ Origin: #1518 (찐빠 #1 — git 에이전트 2개 근접 실행으로 작업 �
 > **★ v2.1.246+**: `/ultrareview` 실행과 클라우드 세션을 **같은 저장소(여러 worktree 포함)에서 동시에 시작**하면, 한 실행이 다른 실행의 **커밋되지 않은 변경분과 함께 시작**되던 결함이 수정되었습니다. 이는 위 조항이 경고하는 시나리오가 **CC 플랫폼 자체에서 실증된 사례**입니다 — 이 조항은 이 저장소의 경험(#1518)에서 나왔는데, 플랫폼이 독립적으로 같은 결함을 겪고 고쳤다는 사실이 조항의 일반성을 뒷받침합니다. 구버전에서는 병렬 실행이 **서로의 uncommitted 변경분을 상속**했으므로, 과거 세션의 설명되지 않는 오염을 이 원인으로 재해석할 수 있습니다.
 -->
 
-#### 파일 disjoint ≠ 자원 disjoint (Origin: #1598)
+#### 파일 disjoint ≠ 자원 disjoint
 
 <!-- DETAIL: 파일 disjoint ≠ 자원 disjoint — intro paragraph
 git 상태 외에도 병렬 에이전트가 경합하는 공유 자원이 있다 — **검증 명령이 만지는 저장소 파일**, **CPU**, **`$TMPDIR`**. 편집 파일이 disjoint하다는 사실은 이 셋 중 어느 것도 보장하지 않는다.
@@ -98,7 +98,7 @@ Origin: #1598. Cross-ref: R010 「Parallel Delegation — Sibling-Agent Disclosu
 
 ## Agent Teams Gate (R018)
 
-Agent Teams 기준 확인 후 스폰 — 미확인은 위반. 3+ 에이전트/리뷰사이클/2+이슈 배치 → Agent Teams(R018).
+R018 기준을 확인한 뒤 스폰합니다 — 미확인은 위반입니다. 3+ 에이전트/리뷰사이클/2+이슈 배치 → Agent Teams. 3+ 배치는 게이트 결과를 announce하고, Agent Teams 부분 스폰은 R018 「Spawn Completeness Check」를 따릅니다.
 
 <!-- DETAIL: Agent Teams Gate blockquote — full text
 > Before spawning 2+ parallel agents, evaluate Agent Teams eligibility.
@@ -111,7 +111,8 @@ Agent Teams 기준 확인 후 스폰 — 미확인은 위반. 3+ 에이전트/�
 
 ## Self-Check
 
-다중 파일 편집 전 확인합니다: (1) 독립적이면 병렬 에이전트(순차 Write/Edit 2+ 금지) (2) 전문 에이전트가 있으면 general-purpose를 쓰지 않음 (3) R018 확인 후 스폰, 3+ 배치는 게이트 결과 announce (4) 대기·정체 시 남는 자리 즉시 채움 (5) 산문 announce는 N(announce)==N(tool_use) 대조 후 발화
+다중 파일 편집이 독립적이면 병렬 에이전트를 씁니다(순차 Write/Edit 2+ 금지). 산문 announce는 N(announce)==N(tool_use)를 대조한 뒤 발화합니다.
+
 <!-- DETAIL: Self-Check items 1-3 (lines 94-97) original wording
 Before writing/editing multiple files:
 1. Are files independent? → YES: spawn parallel agents
@@ -206,7 +207,6 @@ Reference: #1320 (fix), #1321 (session 113 retrospective 찐빠 #1), `feedback_l
 ✓ CORRECT: Agent(lang-kotlin-expert→usecase commands) + Agent(lang-kotlin-expert→usecase queries) + Agent(be-springboot-expert→persistence) + Agent(be-springboot-expert→security) — all spawned together
 -->
 
-Agent Teams 부분 스폰: R018 「Spawn Completeness Check」.
 <!-- DETAIL: partial spawn (line 173) original wording
 Agent Teams partial spawn → R018 (MUST-agent-teams.md) "Spawn Completeness Check".
 -->
@@ -224,7 +224,8 @@ Agent Teams partial spawn → R018 (MUST-agent-teams.md) "Spawn Completeness Che
 
 ## Execution Rules
 
-최대 5 동시(기본 4, hard cap 5); 오케스트레이터는 싱글턴; 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며, herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다. 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다.
+최대 5 동시(기본 4, hard cap 5); 오케스트레이터는 싱글턴; 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다. herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다.
+
 <!-- DETAIL: Execution Rules table (lines 188-193) original wording
 | Rule | Detail |
 |------|--------|
@@ -256,7 +257,8 @@ Fable 5는 long-lived subagent 재사용에 강함 — `guides/claude-code/16-fa
 
 ## Adaptive Parallel Splitting
 
-정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다. 정체가 아니어도 대기 중 남는 자리는 바로 채우고, 보고 수신·상태 질문·10분 대기 때마다 노는 레인을 셉니다. Hot-File Single Owner ≠ Single Lane: 단일 소유는 그 파일만 직렬화합니다 — 나머지는 병렬로 띄우고, 의존하면 소유자가 인터페이스 명세를 먼저 씁니다.
+정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 ground-truth로 판정합니다(R020). 정체가 아니어도 대기 중 남는 자리는 바로 채우고, 보고 수신·상태 질문·10분 대기 때마다 노는 레인을 셉니다. Hot-File Single Owner ≠ Single Lane: 단일 소유는 그 파일만 직렬화합니다 — 나머지는 병렬로 띄우고, 의존하면 소유자가 인터페이스 명세를 먼저 씁니다.
+
 <!-- DETAIL: Adaptive Parallel Splitting (lines 215-217) original wording
 Runtime detection and splitting of stalled parallel agents. Complements pre-execution parallelization.
 
@@ -344,7 +346,8 @@ When testing 5 concurrent agents (above the soft default of 4):
 ```
 -->
 
-`[N] {subagent_type}:{model}` 형식(1-indexed, Agent `description` 접두사와 일치)을 쓰며 단일 스폰은 `[N]`을 쓰지 않습니다.
+`[N] {subagent_type}:{model}` — `[N]`은 Agent `description` 접두사와 일치하며, 세부는 R008 「Parallel Spawn Prefix Rule」을 따릅니다.
+
 <!-- DETAIL: Display Format sentence (line 290) original wording
 `[N] {subagent_type}:{model}` 형식 사용 — `[N]`은 1-indexed이며 Agent 도구 `description` 파라미터 접두사와 일치해야 Running display가 상관된다.
 -->
@@ -359,7 +362,8 @@ Single agent spawns do NOT use the `[N]` prefix.
 
 ## Narrative Announcement Format (Before Spawn)
 
-병렬 dispatch 산문 announce는 줄 시작에 대괄호 숫자가 오는 리터럴 형식이며 리스트 마커·백틱은 금지입니다(R008 정규식).
+병렬 dispatch 산문 announce는 줄 시작이 대괄호 숫자인 리터럴 형식이며 리스트 마커·백틱은 금지입니다(R008).
+
 <!-- DETAIL: Narrative intro (line 300) original wording
 병렬 dispatch 산문 announce는 줄 시작에 대괄호 숫자가 오는 리터럴 형식을 쓴다 — 리스트 마커·백틱 금지(R008 판정 정규식 요구). 상세는 Read 도구로 열람.
 -->
@@ -382,7 +386,8 @@ Single agent spawns do NOT use the `[N]` prefix.
 | 화살표 없이 콜론만으로 연결 | 에이전트타입:모델 다음에 화살표 필수 |
 -->
 
-형식을 바꿀 때는 advisor 정규식(`r007-r008-drift-advisor.sh`)을 같은 커밋에서 갱신합니다(R016 Rule Wiring Check).
+형식을 바꾸면 `r007-r008-drift-advisor.sh` 정규식도 같은 커밋에서 갱신합니다(R016).
+
 <!-- DETAIL: Narrative closing (line 318) original wording
 형식을 바꿀 때는 advisor 정규식(`r007-r008-drift-advisor.sh`)을 같은 커밋에서 갱신한다(R016 Rule Wiring Check). 상세는 Read 도구로 열람.
 -->
@@ -464,4 +469,15 @@ Per-subagent "build green" does NOT guarantee integrated runtime correctness. Wh
 
 <!-- DETAIL: Cross-reference (line 388) original wording
 Cross-reference: R020 (actual outcome ≠ attempt; completion verification).
+-->
+
+<!-- DETAIL: visible wording replaced in v2.0.45 (#2078)
+- Heading tail removed: 「파일 disjoint ≠ 자원 disjoint (Origin: #1598)」
+- 「Agent Teams Gate (R018)」: Agent Teams 기준 확인 후 스폰 — 미확인은 위반. 3+ 에이전트/리뷰사이클/2+이슈 배치 → Agent Teams(R018).
+- 「Self-Check」: 다중 파일 편집 전 확인합니다: (1) 독립적이면 병렬 에이전트(순차 Write/Edit 2+ 금지) (2) 전문 에이전트가 있으면 general-purpose를 쓰지 않음 (3) R018 확인 후 스폰, 3+ 배치는 게이트 결과 announce (4) 대기·정체 시 남는 자리 즉시 채움 (5) 산문 announce는 N(announce)==N(tool_use) 대조 후 발화. Items (2), (3) and (4) stay visible in R010 「Delegation Rules」, 「Agent Teams Gate (R018)」 and 「Adaptive Parallel Splitting」.
+- Line after 「LLM Batch Output Token Budget」: Agent Teams 부분 스폰: R018 「Spawn Completeness Check」.
+- 「Execution Rules」 (sentence order only): 이 상한은 Claude 서브에이전트 몫이며, herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다. 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다.
+- 「Adaptive Parallel Splitting」: 정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다.
+- 「Display Format」: `[N] {subagent_type}:{model}` 형식(1-indexed, Agent `description` 접두사와 일치)을 쓰며 단일 스폰은 `[N]`을 쓰지 않습니다.
+- 「Narrative Announcement Format (Before Spawn)」: 병렬 dispatch 산문 announce는 줄 시작에 대괄호 숫자가 오는 리터럴 형식이며 리스트 마커·백틱은 금지입니다(R008 정규식). … 형식을 바꿀 때는 advisor 정규식(`r007-r008-drift-advisor.sh`)을 같은 커밋에서 갱신합니다(R016 Rule Wiring Check).
 -->

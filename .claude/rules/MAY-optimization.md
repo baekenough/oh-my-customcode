@@ -4,7 +4,31 @@
 
 ## Efficiency
 
+병렬(독립 I/O 3+), 캐싱, 지연 로딩, 묶음·변경분 처리를 쓰고 필요한 정보만 요약해 담습니다. 대상이 겹치는 쓰기는 병렬로 하지 않고, 요청 한도가 있는 외부 호출은 조절합니다. 반복 작업·명확한 병목·측정 가능한 이득일 때만 최적화합니다(가독성 > 최적화).
+
+<!-- DETAIL: Efficiency, visible wording until v2.0.44 (first line, zsh word-splitting line, and the three sections merged into the first line)
 병렬(독립 I/O 3+), 캐싱(반복 접근 재사용), 지연 로딩(필요한 파일만)을 씁니다.
+
+zsh 단어분할(#1683 #5): 미인용 `$var`는 분할되지 않으니 `${=var}`·배열·`read -r a b c <<< "$line"`을 쓰고, 즉석 순회는 `xargs`·배열·`bash -c`, 띄운 프로세스는 `pgrep -f <패턴> | wc -l`로 잔여 0을 확인합니다. `zsh -c`·CC 2.1.328 미만 Bash 도구에서 `=`로 시작하는 단어(`===A`)는 `=cmd` 확장입니다("`==A not found`" 2026-11-14 세션 관측). `${x:+--label "$x"}`도 한 단어로 남으니 배열을 쓰고, `Q=<(…)`는 대입 직후 fd가 닫히니 파일이나 파이프로 넘깁니다(#1984 #5).
+
+### Capability-Aware Tool Scheduling
+
+| Capability | Parallelizable? |
+|-----------|----------------|
+| Read-only | Yes |
+| Write, independent targets | Yes |
+| Write, shared target | No |
+| External, rate limits | Throttle |
+
+## Token Optimization
+
+필요한 정보만 포함·요약하고, 유사 작업은 묶고(Batch) 변경분만 처리합니다(Incremental).
+
+## When to Optimize
+
+반복 작업·명확한 병목·측정 가능한 이득일 때만 최적화합니다. 가독성 > 최적화.
+-->
+
 <!-- DETAIL: Efficiency table (lines 7-11) original wording
 | Strategy | When | Example |
 |----------|------|---------|
@@ -13,7 +37,20 @@
 | Lazy Loading | Large datasets, partial use | Read only needed files, stream results |
 -->
 
+도구 가용성이 확인되지 않았으면 `Bash`(`find`/`grep`)로 먼저 탐색하고(#1307) CLI는 `command -v`로 확인합니다. 샌드박스에는 `curl`/`wget`/`nc`가 없을 수 있으니 HTTP는 `WebFetch`를 씁니다. macOS는 `timeout` 대신 `gtimeout`을 쓰고, BSD sed의 `\?`는 무음 실패하므로 POSIX 수단(`cut` 등)을 씁니다.
+
+<!-- DETAIL: tool lines, visible wording until v2.0.44 (merged into the lines above and below)
 도구 가용성 미확인 시(#1307): `Bash`(`find`/`grep`)로 먼저 탐색합니다.
+플랫폼별 도구 변형(#1327): macOS는 `timeout` 대신 `gtimeout`을 씁니다.
+BSD sed(#1413): `\?`는 무음 실패하므로 POSIX 수단(`cut` 등)을 씁니다.
+샌드박스(#1401 #4): `curl`/`wget`/`nc`가 없을 수 있으니 HTTP는 `WebFetch`, CLI는 `command -v`로 확인합니다.
+zsh `echo`(#1625): JSON 전달은 `printf '%s' "$var"`를 씁니다.
+로컬 실행 옵션(#1455 #2): 제시 전 env/CLI/인증 가용성을 확인합니다(저장소 secret ≠ 로컬 env).
+출력 파싱(#1401 #3): 구조화 출력은 `python3 -c`로 파싱합니다.
+`ls | tail`(#1417): 최신 파일은 `ls -t`나 `find -newermt`로 판단합니다.
+`readdir`(#1599): 순서 비보장 — 정렬 키를 명시하고 디렉토리는 `withFileTypes`+`isDirectory()`로 판별합니다.
+-->
+
 <!-- DETAIL: tool availability (line 13) original wording
 도구 가용성 미확인 시(#1307): 미확인 도구셋에서는 Glob 등 존재를 가정하지 말고 `Bash`(`find`/`grep`)로 먼저 탐색합니다.
 -->
@@ -22,7 +59,6 @@
 > **Tool-availability assumption (#1307 찐빠 #3)**: On first exploration, do NOT assume a tool (e.g., `Glob`) is available without confirming. Prefer `Bash` (`find`/`grep`) for initial search when the available-tool set is unconfirmed, to avoid "No such tool available" round-trips.
 -->
 
-플랫폼별 도구 변형(#1327): macOS는 `timeout` 대신 `gtimeout`을 씁니다.
 <!-- DETAIL: platform variants (line 19) original wording
 플랫폼별 도구 변형(#1327): 도구명은 플랫폼마다 다르므로(macOS는 GNU `timeout` 대신 `gtimeout`) 사용 전 가용성을 확인합니다.
 -->
@@ -31,7 +67,6 @@
 > **Platform tool variants (#1327 찐빠 #5)**: tool names differ by platform — e.g., macOS lacks GNU `timeout` (use `gtimeout` from coreutils). Confirm platform-specific tool availability before use.
 -->
 
-BSD sed(#1413): `\?`는 무음 실패하므로 POSIX 수단(`cut` 등)을 씁니다.
 <!-- DETAIL: BSD sed (line 25) original wording
 BSD sed `\?` 미지원(#1413): macOS BSD sed는 `\?`를 해석하지 않아 무음 실패하므로, POSIX 호환 대안(`cut` 등)을 사용합니다.
 -->
@@ -40,7 +75,6 @@ BSD sed `\?` 미지원(#1413): macOS BSD sed는 `\?`를 해석하지 않아 무�
 > **BSD sed `\?` 미지원 (#1413)**: macOS BSD sed는 `\?`(optional 메타문자, GNU 확장)를 해석하지 않아 `sed 's|https\?://||'` 치환이 무음 실패한다. URL 도메인 추출 등은 `cut -d'/' -f3` 같은 POSIX 호환 수단을 사용한다.
 -->
 
-샌드박스(#1401 #4): `curl`/`wget`/`nc`가 없을 수 있으니 HTTP는 `WebFetch`, CLI는 `command -v`로 확인합니다.
 <!-- DETAIL: sandbox gaps (line 31) original wording
 샌드박스 도구 공백(#1401 #4): `curl`/`wget`/`nc`는 샌드박스에 없을 수 있으니 HTTP는 `WebFetch`를 우선하고 CLI는 `command -v`로 사전 확인합니다.
 -->
@@ -49,7 +83,8 @@ BSD sed `\?` 미지원(#1413): macOS BSD sed는 `\?`를 해석하지 않아 무�
 > **Sandbox/container tool gaps (#1401 찐빠 #4)**: `curl`, `wget`, `nc` 등 공통 CLI 도구는 샌드박스·컨테이너 환경에서 미설치일 수 있다. HTTP 요청에는 `WebFetch` 도구를 우선 사용하고, CLI 도구 사용 전 `command -v <tool>` 으로 가용성을 사전 확인한다.
 -->
 
-zsh `echo`(#1625): JSON 전달은 `printf '%s' "$var"`를 씁니다.
+JSON 전달은 zsh `echo` 대신 `printf '%s' "$var"`를, 구조화 출력 파싱은 `python3 -c`를 씁니다.
+
 <!-- DETAIL: zsh echo (line 37) original wording
 zsh 내장 `echo`는 이스케이프를 확장합니다(#1625) — JSON 문자열 전달은 `printf '%s' "$var"`를 표준으로 합니다.
 -->
@@ -58,7 +93,7 @@ zsh 내장 `echo`는 이스케이프를 확장합니다(#1625) — JSON 문자�
 > **zsh 내장 `echo`는 이스케이프를 확장한다 (#1625)**: zsh(이 저장소 Bash 도구 실행 셸)의 내장 `echo`는 `\n` 등 백슬래시 이스케이프를 기본 확장하므로, JSON 문자열을 파이프에 실을 때 `echo "$var"`를 쓰면 valid JSON을 스스로 깨뜨려 하류 파서 오진을 유발한다(v1.1.53 세션 훅 오진의 실제 원인). JSON/구조화 문자열 전달은 `printf '%s' "$var"`를 표준으로 한다.
 -->
 
-zsh 단어분할(#1683 #5): 미인용 `$var`는 분할되지 않으니 `${=var}`·배열·`read -r a b c <<< "$line"`을 쓰고, 즉석 순회는 `xargs`·배열·`bash -c`, 띄운 프로세스는 `pgrep -f <패턴> | wc -l`로 잔여 0을 확인합니다. `zsh -c`·CC 2.1.328 미만 Bash 도구에서 `=`로 시작하는 단어(`===A`)는 `=cmd` 확장입니다("`==A not found`" 2026-11-14 세션 관측). `${x:+--label "$x"}`도 한 단어로 남으니 배열을 쓰고, `Q=<(…)`는 대입 직후 fd가 닫히니 파일이나 파이프로 넘깁니다(#1984 #5).
+zsh 단어분할(#1683 #5): 미인용 `$var`는 분할되지 않으니 `${=var}`·배열·`read -r a b c <<< "$line"`을 쓰고, 즉석 순회는 `xargs`·배열·`bash -c`, 띄운 프로세스는 `pgrep -f <패턴> | wc -l`로 잔여 0을 확인합니다. `zsh -c`·CC 2.1.328 미만 Bash 도구에서 `=`로 시작하는 단어(`===A`)는 `=cmd` 확장입니다. `${x:+--label "$x"}`도 한 단어로 남으니 배열을 쓰고, `Q=<(…)`는 대입 직후 fd가 닫히니 파일이나 파이프로 넘깁니다(#1984 #5).
 <!-- DETAIL: zsh conditional-option expansion and process-substitution assignment (Origin: #1984 #5, v2.0.32)
 Two further variants of the zsh no-splitting family above. (a) `cmd ${x:+--label "$x"}` is the bash idiom for "pass the option only when x is set"; zsh does not split the result, so the command receives one argument `--label value` instead of two and rejects or misreads it. Build an array instead: `args=(); [ -n "$x" ] && args+=(--label "$x"); cmd "${args[@]}"`. (b) `Q=<(cmd)` stores a `/dev/fd/N` path, but the descriptor belongs to the assignment and is closed as soon as it completes, so a later `reader "$Q"` reads nothing or fails. Write the output to a file (`mktemp`) or pipe it straight into the reader. Reported in #1984 #5 (first variant and the "second variant", r1 M3); the exact zsh error text is not reproduced here.
 -->
@@ -70,7 +105,8 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 > **zsh는 미인용 `$var`를 단어 분할하지 않는다 (#1683 #5)**: bash에서 관용적인 `for l in $list` / `set -- $line` 은 zsh(이 저장소 Bash 도구 실행 셸)에서 변수 전체를 **한 단어**로 취급하므로, `set -u`와 결합하면 `$2` 접근이 `parameter not set`으로 즉시 종료됩니다. 단어 분할이 필요하면 `${=var}`(zsh 전용) 또는 배열(`arr=(a b c); for x in "${arr[@]}"`)을 사용하고, 여러 필드가 든 문자열은 `read -r a b c <<< "$line"`으로 분해합니다. Origin: #1683 찐빠 #5 (v1.1.64 세션 — pre-triage 라벨 부트스트랩 스니펫이 1턴 실패 후 명시 인자로 재실행). Cross-ref: 위 zsh `echo` 노트, 파이프 `$?` 노트(#1540 zsh 변형) — 같은 "이 저장소의 셸은 zsh" 계열입니다.
 -->
 
-로컬 실행 옵션(#1455 #2): 제시 전 env/CLI/인증 가용성을 확인합니다(저장소 secret ≠ 로컬 env).
+로컬 실행 옵션은 제시 전에 env/CLI/인증 가용성을 확인합니다(저장소 secret ≠ 로컬 env).
+
 <!-- DETAIL: local exec resources (line 49) original wording
 로컬 실행 옵션 자원 선확인(#1455 #2): 로컬 실행 옵션 제시 전 필요한 env/CLI/인증 가용성을 먼저 확인합니다 — 저장소 secret 존재가 로컬 env 존재를 보장하지 않습니다.
 -->
@@ -79,7 +115,6 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 > **로컬 실행 옵션 제시 전 자원 가용성 선확인 (#1455 #2)**: 로컬 실행에 의존하는 검증 옵션(로컬 스모크 테스트, 로컬 스크립트 실행 등)을 사용자에게 제시하기 **전에**, 그 실행에 필요한 로컬 자원(env 키, CLI 도구, 인증 상태)의 가용성을 먼저 확인한다. **저장소 secret 존재 ≠ 로컬 셸 env 존재** — `gh secret list`로 저장소 secret을 확인해도 로컬 셸에 해당 env가 있으리라 단정하지 말 것. 자원 부재 시 옵션에 전제조건을 명시하거나 옵션에서 제외하여, 사용자가 실행 불가한 옵션을 선택했다가 되돌리는 왕복(AskUserQuestion 재질문)을 방지한다. Cross-ref: R020(사전 검증). Origin: #1455 #2 (Session 127 회고 찐빠 #2) — 사용자가 "로컬 스모크 테스트 먼저"를 선택했으나 로컬 셸에 ANTHROPIC_API_KEY 부재로 실행 불가 → "스킵, 바로 커밋" 재선택, AskUserQuestion 왕복 1회 발생.
 -->
 
-출력 파싱(#1401 #3): 구조화 출력은 `python3 -c`로 파싱합니다.
 <!-- DETAIL: shell output parsing (line 55) original wording
 셸 출력 파싱(#1401 #3): 구조화된 출력 파싱은 `read`+`grep -o` 대신 Python(`python3 -c`)을 사용합니다.
 -->
@@ -88,7 +123,8 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 > **Shell output parsing — use Python, not read/grep (#1401 찐빠 #3)**: adb bounds rect, 좌표쌍, JSON 분할 등 구조화된 출력 파싱은 `read`+`grep -o` 파이프라인 대신 Python (`python3 -c "..."`) 을 사용한다. `read`+`grep -o` 조합은 공백 차이에 취약해 헛값을 산출한다. SSH 원격 `bash -c` 인자에 소괄호 포함 금지 — `ssh host "cmd; cmd2"` 형식 사용.
 -->
 
-`ls | tail`(#1417): 최신 파일은 `ls -t`나 `find -newermt`로 판단합니다.
+최신 파일은 `ls | tail`이 아니라 `ls -t`나 `find -newermt`로 판단합니다. `readdir`는 순서를 보장하지 않으므로 정렬 키를 명시하고, 디렉토리는 `withFileTypes`+`isDirectory()`로 판별합니다.
+
 <!-- DETAIL: ls tail (line 61) original wording
 `ls | tail` 시계열 오판(#1417): `ls`는 알파벳순 정렬이므로 최신 파일 판단에는 `ls -t`나 `find -newermt`를 사용합니다.
 -->
@@ -97,7 +133,6 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 > **`ls | tail` 시계열 오판 (#1417)**: `ls`는 파일명을 알파벳/사전순으로 정렬하므로 `ls <dir> | tail`로 "가장 최근 파일"을 판단하면 오판한다(파일명 순서 ≠ mtime 순서). 시계열 최신 판단은 `ls -t`, `find <dir> -newermt <ts>`, 또는 stat/timestamp 기반 정렬을 명시한다. `tail`만으로 "최신" 단정 금지. Origin: #1417 (외부 통화녹음 진단 세션 — `ls TPhoneCallRecords | tail -6`이 알파벳순이라 최신을 6/18로 오판 → `find -newermt`로 6/19~20 파일 발견해 정정).
 -->
 
-`readdir`(#1599): 순서 비보장 — 정렬 키를 명시하고 디렉토리는 `withFileTypes`+`isDirectory()`로 판별합니다.
 <!-- DETAIL: readdir (line 67) original wording
 `readdir` 순서 비보장(#1599): 디렉토리 열거 순서는 정렬·생성순이 아니므로 정렬 키를 명시하거나 필터로 유일성을 보장하고, 추가로 각 항목이 디렉토리인지는 `withFileTypes`+`isDirectory()`로 판별합니다.
 -->
@@ -127,7 +162,11 @@ Line-based `grep -c -F` cannot find a phrase that a YAML or Markdown file wraps 
 계수/매칭 방법 확인(#1521): 카운트 대조 전 비교 대상의 계수 방법(glob vs `find`, 부분매칭, 확장자 필터, 머지커밋 diff 생략 등)을 먼저 확인합니다.
 -->
 
+<!-- DETAIL: git grep and tool-name lines, visible wording until v2.0.44 (merged into one line below)
 `git grep -E`(#1760): 일부 플랫폼(macOS git 2.52.0 확인)에서 `\b`·`\d`·`\s` 미지원(0건 오반환) — `git grep -P`나 python을 씁니다.
+도구 이름 ≠ 그 프로그램(#1590): `type <tool>`로 실체를 확인하고 전수조사는 `git grep`을 씁니다(`grep`은 `.gitignore`를 존중하는 셸 함수).
+-->
+
 <!-- DETAIL: git grep ERE (line 81) original wording
 `git grep -E`(POSIX ERE)는 `\b`·`\d`·`\s`를 지원하지 않으며 오류 없이 0건을 반환할 수 있습니다(#1760, 플랫폼 의존 — macOS git 2.52.0에서 확인, GNU/glibc ERE는 확장으로 지원) — 이식 가능한 PCRE가 필요하면 `git grep -P` 또는 python을 사용합니다.
 -->
@@ -136,7 +175,7 @@ Line-based `grep -c -F` cannot find a phrase that a YAML or Markdown file wraps 
 > **계수/매칭 방법 확인 (#1521)**: 카운트를 대조하기 전에 **비교 대상이 무엇을 어떻게 세는지** 먼저 확인한다 — 같은 지표라도 계수 방법이 다르면 값이 달라진다. 대표 함정 4종: (a) glob(`ls *.md`, 최상위만) vs 재귀 `find`(하위 디렉토리 포함), (b) 부분 문자열 grep(`grep "sdd"`가 `sdd-dev`까지 매칭), (c) 확장자 필터(`--include='*.md'`가 `CLAUDE.md.en`을 미매칭), (d) **머지 커밋 diff 기본 생략** — `git show --name-only <머지커밋>`은 diff를 기본적으로 출력하지 않아 변경 파일 0개로 오독된다. 머지 커밋의 변경 파일을 세려면 `--first-parent`(1차 부모 대비) 또는 `-m`(각 부모별 diff)을 명시한다. 검증 스크립트와 대조할 때는 **스크립트의 실제 계수 로직을 읽고** 같은 방법으로 센다. 위 `ls | tail` 시계열 오판(#1417)과 동류로, 도구의 기본 동작을 확인하지 않은 채 결과를 해석해 오탐에 이르는 패턴이다. Origin: #1521 (2026-07-20 세션에서 3회 반복; 두 서브에이전트가 독립적으로 동일 오탐에 도달); (d)는 #1553 찐빠 #4 (2026-07-30 세션에서 머지 커밋 `--name-only` 0파일을 "변경 없음"으로 오독).
 -->
 
-도구 이름 ≠ 그 프로그램(#1590): `type <tool>`로 실체를 확인하고 전수조사는 `git grep`을 씁니다(`grep`은 `.gitignore`를 존중하는 셸 함수).
+도구 이름 ≠ 그 프로그램(#1590): `type <tool>`로 실체를 확인하고, 전수조사는 `.gitignore`를 존중하는 셸 함수 `grep` 대신 `git grep`을 씁니다. `-E`는 일부 플랫폼(macOS git 2.52.0 확인)에서 `\b`·`\d`·`\s`를 0건으로 오반환하므로 `-P`나 python을 씁니다(#1760).
 
 rule-deletion-guard(#1954): 분석 불가 구문(`eval`·`$(…)`·백틱·`sh -c`·`source`·파싱 실패)에서는 `rm`/`mv`/`unlink` 토큰과 `.claude/rules` 경로 공존만으로 차단합니다 — 그런 데이터는 Write로 파일에 쓰고 우회하지 않습니다.
 
@@ -217,18 +256,10 @@ Bash `cd`는 세션 cwd로 남습니다(#1778, #1767): 훅 명령은 `CLAUDE_PRO
 > **v2.1.252+/v2.1.257+**: (252) 일부 Mac에서 Bash 명령이 "task output swap refused (tasks dir moved or linked)"로 실패하던 결함 수정 — Darwin이 이 저장소 기본 실행 환경이므로 직접 해당하며, 구버전에서 이 문구의 Bash 실패는 명령 결함이 아니라 플랫폼 tasks 디렉토리 처리 결함이었습니다(R020 Read-Before-Characterize). (257) `timeout`/`setsid`로 셸에서 분리된 background 명령이 task stop·CC 종료 후에도 살아남던 결함 수정, background 명령을 tasks 패널에서 중지하면 이제 Claude에 통지됨, `claude -p --input-format stream-json`에 비-JSONL 입력 시 무한 메모리 증가 대신 즉시 실패. 위 macOS `gtimeout` 노트(#1327)와 결합하면, `gtimeout`으로 감싼 백그라운드 명령이 세션 종료 후 잔존하던 관측은 이 결함의 산물일 수 있습니다.
 -->
 
-### Capability-Aware Tool Scheduling
-
 <!-- DETAIL: Capability-Aware lead (line 163) original wording
 When dispatching parallel tool calls, consider per-tool capabilities to optimize scheduling:
 -->
 
-| Capability | Parallelizable? |
-|-----------|----------------|
-| Read-only | Yes |
-| Write, independent targets | Yes |
-| Write, shared target | No |
-| External, rate limits | Throttle |
 <!-- DETAIL: Capability table (lines 165-170) original wording
 | Capability | Parallelizable? | Example |
 |-----------|----------------|---------|
@@ -244,9 +275,6 @@ This aligns with R009 (parallel execution) detection criteria and extends it wit
 Inspired by [ouroboros PR #353](https://github.com/Q00/ouroboros/pull/353) capability graph pattern.
 -->
 
-## Token Optimization
-
-필요한 정보만 포함·요약하고, 유사 작업은 묶고(Batch) 변경분만 처리합니다(Incremental).
 <!-- DETAIL: Token and Task Optimization (lines 176-184) original wording
 ## Token Optimization
 
@@ -259,9 +287,6 @@ Inspired by [ouroboros PR #353](https://github.com/Q00/ouroboros/pull/353) capab
 - **Incremental**: Process only changed parts
 -->
 
-## When to Optimize
-
-반복 작업·명확한 병목·측정 가능한 이득일 때만 최적화합니다. 가독성 > 최적화.
 <!-- DETAIL: When to Optimize (lines 188-192) original wording
 | Do | Don't |
 |----|-------|
@@ -272,7 +297,12 @@ Readability > Optimization. No optimization without measurement.
 
 ## Context Optimization via HTML Comments (v2.1.72+)
 
+자동 주입되는 .md(CLAUDE.md, rules/*.md)에서는 줄 맨 앞에서 여는 HTML 주석만 모델에서 숨겨지고 Read로 보입니다. 줄 중간이나 코드 펜스 안에서 연 주석, 닫는 표시 뒤에서 열려 다음 줄로 이어지는 주석은 모델에 전달됩니다. 빈 줄 다음 줄의 맨 앞에서 열고, 닫는 표시 뒤에는 같은 줄에서 끝나는 주석도 쓰지 않습니다(validate-docs 오류).
+
+<!-- DETAIL: HTML comments, visible wording until v2.0.44 (wrong: it said that every comment is hidden; corrected in v2.0.45, #2078)
 자동 주입되는 .md(CLAUDE.md, rules/*.md)의 HTML 주석은 모델에서 숨겨지고 Read로만 보입니다.
+-->
+
 <!-- DETAIL: HTML comments intro (line 196) original wording
 HTML comments in all auto-injected .md files (CLAUDE.md and rules/*.md) are hidden from the model during auto-injection but visible via Read tool.
 -->

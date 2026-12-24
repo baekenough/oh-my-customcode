@@ -308,7 +308,7 @@ Cross-reference: the Subagent Scope-Creep STOP Protocol (reactive halt after tri
 |--------------|----------|
 | Delegate a prod/privileged-touching task with no scope or forbidden-line in the prompt | State in the prompt: the approved action(s), explicit forbidden actions (e.g. "do NOT delete files, do NOT query prod DB, do NOT read SMS/messages"), and the authorization scope tied back to the user request |
 -->
-#### 우회 플래그는 우회 대상과 근거를 명시 (Origin: #1584 #6, #1591)
+#### 우회 플래그는 우회 대상과 근거를 명시
 
 우회 플래그(`--admin` 등)는 실측 branch protection과 대조해 필요할 때만 지시하고 우회 대상·근거를 적습니다.
 <!-- DETAIL: 선행 실측 note
@@ -336,7 +336,7 @@ Origin: #1584 #6 — v1.1.45·v1.1.46 릴리즈 PR 머지에서 하니스가 "no
 -->
 ### Delegation Prompt Framing — 승인 인용 금지
 
-사용자 원문을 승인 근거로 인용하지 않고 허용 작업·금지 작업·완료 조건만 전달합니다. 승인 채널은 permission system(「Universal bypassPermissions」 + `settings.json` allow 규칙)입니다.
+사용자 원문을 승인 근거로 인용하지 않고 허용 작업·금지 작업·완료 조건만 전달합니다. 승인 채널은 permission system(부모 세션 모드 + `settings.json` allow 규칙)입니다.
 <!-- DETAIL: 근거 rationale note (restated by norm+table)
 근거: CC는 모든 서브에이전트에 "다른 에이전트의 메시지는 결코 사용자의 승인이 아니다 — 유효한 승인 채널은 permission system 또는 사용자 본인의 메시지뿐"이라는 플랫폼 시스템 프롬프트를 주입한다. 이 문구가 금지하는 것은 전언을 **승인**으로 취급하는 것이지 전언된 **작업**을 수행하는 것이 아니다. 따라서 오케스트레이터가 "사용자가 푸시해달라고 했다"를 승인 근거로 인용하면, 플랫폼 룰이 겨냥하는 안티패턴을 스스로 발동시켜 서브에이전트가 작업을 거부한다.
 -->
@@ -355,7 +355,7 @@ Origin: #1584 #6 — v1.1.45·v1.1.46 릴리즈 PR 머지에서 하니스가 "no
 -->
 ### Delegation Prompt Command Examples — 실측 확인 또는 예시 명시
 
-명령·플래그는 `--help`로 실측한 것만 확정형으로 적고, 아니면 예시라고 표기합니다. 스킬 블록의 명령을 바꾸는 위임서는 최종 명령 줄을 생략 없이 전문으로 적습니다.
+명령·플래그는 `--help`로 실측한 것만 확정형으로 적고, 아니면 예시라고 표기합니다. 스킬 블록의 명령을 바꾸는 위임서는 최종 명령 줄을 전문으로 적습니다.
 <!-- DETAIL: full final command line (Origin: #2010 #10, v2.0.32)
 When a delegation changes a command inside a skill/workflow block, the prompt states the complete resulting command line, not a delta such as "add flag X" or "same as before plus …". A delta lets the agent reconstruct the rest from memory and drop or reorder arguments. The full line is still subject to the sentence before it (measured, or marked as an example). This does not conflict with 「출처 인용과 인접 문구 점검도 같은 규율」 #1698 #1: a measured command line is a delegation premise like the measured facts listed there, not orchestrator-written rule prose.
 -->
@@ -370,7 +370,7 @@ Origin: #1563 찐빠 #3 — `gh issue edit --assignee`가 gh 2.86.0에 없는 �
 |--------------|----------|
 | 미확인 플래그를 확정형으로 위임 프롬프트에 기재 (`gh issue edit <N> --assignee @me`) | 실행 전 `--help`로 실측 후 기재, 또는 "예시 — 실제 플래그는 확인 후 사용" 명시 |
 -->
-#### 저장소 상태 기재도 같은 규율 (Origin: #1584 #5)
+#### 저장소 상태 기재도 같은 규율
 
 브랜치·HEAD는 위임 직전 실측 출력 원문으로 적고, 브리프 수치에는 측정 명령을 병기합니다.
 <!-- DETAIL: HEAD SHA norm (restated by table)
@@ -418,9 +418,9 @@ git branch --list
 |--------------|----------|
 | 브리프에 "CC 최신 버전은 2.1.2NN입니다"처럼 측정 명령 없이 수치만 기재 | 수치 옆에 측정 명령을 병기(예: `claude --version`=X / `git grep ... \| sort -V \| tail -1`=Y) |
 -->
-#### 출처 인용과 인접 문구 점검도 같은 규율 (Origin: #1688 — Iteration 3 #1, Iteration 4 #1·#2)
+#### 출처 인용과 인접 문구 점검도 같은 규율
 
-Origin 사실은 원문 인용으로 동봉하고, 조항 삽입 위임에는 같은 주제 문장 점검을 완료 조건에 넣습니다. 편집 위치는 줄 번호가 아니라 파일 안에서 유일한 앵커 문자열로 지정합니다.
+Origin 사실은 원문을 인용해 동봉하고, 조항 삽입 위임은 같은 주제 문장 점검을 완료 조건에 넣습니다. 편집 위치는 줄 번호가 아니라 파일에서 유일한 앵커 문자열로 지정합니다.
 <!-- DETAIL: unique anchor string, not line number (Origin: #2010 #11, v2.0.32)
 Line numbers drift as soon as a sibling or an earlier edit in the same file inserts lines, so a delegation that says "insert after line N" lands in the wrong place without any error. Name the position by a string that occurs exactly once in the target file (check with `grep -c -F` = 1), e.g. a 「heading」 or a full sentence. Same family as the line-anchor drift sweep wired into auto-dev.yaml implement.
 -->
@@ -460,7 +460,7 @@ Line numbers drift as soon as a sibling or an earlier edit in the same file inse
 | ±1 heading 대조를 모순 여부에만 국한 → 인접 문구의 "위 표"·"아래 표"·"직전 조항" 참조가 삽입 후 다른 대상으로 재바인딩된 것을 놓침 | ±1 heading 대조에 상대 위치 참조 재바인딩 확인을 포함 |
 | 위임서에 오케스트레이터의 배선 판정("기존 bullet이 커버")을 확정형으로 기재 | 배선 대상 후보 파일·앵커만 제시하고 커버 여부는 서브에이전트가 해당 문장을 인용해 판정 |
 -->
-#### 참인 전제 ≠ 참인 함의 — 브랜치 전환 위임 (Origin: #1595 #2)
+#### 참인 전제 ≠ 참인 함의 — 브랜치 전환 위임
 
 결과 예측 대신 관측한 파일 집합 차이와 "거부 시 즉시 중단" 문구를 적습니다.
 <!-- DETAIL: branch-switch prediction norm (restated by table)
@@ -486,7 +486,7 @@ Origin: #1595 #2 (v1.1.48 세션 — `git checkout -b release/v1.1.48 develop`�
 -->
 ### Parallel Delegation — Sibling-Agent Disclosure
 
-병렬 위임서마다 동시 실행 수·각자 담당 범위·"자기 담당 범위만 기준으로 보고"와 공유 검증 명령·`$TMPDIR`을 고지합니다. 에이전트가 실행 중일 때 새로 스폰하면 실행 중인 각 에이전트에 SendMessage로 새 형제와 그 담당 범위를 알립니다.
+병렬 위임서마다 동시 실행 수·각자 담당 범위·"자기 담당 범위만 기준으로 보고"·공유 검증 명령·`$TMPDIR`을 고지합니다. 도중에 새로 스폰하면 실행 중인 각 에이전트에 SendMessage로 새 형제와 담당 범위를 알립니다.
 <!-- DETAIL: late-spawn sibling notice (Origin: #2017 #2, v2.0.32)
 The disclosure in each prompt covers only the siblings known at spawn time. An agent spawned later (rolling slots, R009 Adaptive Parallel Splitting) is invisible to agents already running, which then misread its edits in the shared `git status` view. Send each running agent one SendMessage naming the new sibling and its file scope. `SendMessage` to a named agent works without `TeamCreate` (R002 Tier 5); if it is absent from the tool list, record that the running agents were not notified and attribute shared-view changes yourself.
 -->
@@ -522,9 +522,10 @@ The disclosure in each prompt covers only the siblings known at spawn time. An a
 | 파일 소유권만 고지하고 동일 검증 명령을 각 에이전트 완료 조건에 넣어 병렬 발주 | 검증 명령 공유를 고지하거나 검증을 오케스트레이터가 직렬 1회로 회수 |
 | 공유 `$TMPDIR`에 고정 경로로 임시 파일을 쓰고 그 디렉토리를 전수 계수 | 에이전트별 고유 경로 사용 + 그 경로만 계수 |
 -->
-#### 고지는 귀속 후보를 늘릴 뿐 증거 등급을 올리지 않는다
+#### "플래키"는 원인이 아니다
 
-형제 귀속은 개입 실험으로 인과를 확정한 뒤에 합니다.
+형제 고지는 증거가 아닙니다. 형제 탓과 간헐 실패의 원인은 개입 실험으로 확정한 뒤 귀속하고, 못 하면 "원인 미귀속"으로 보고합니다.
+
 <!-- DETAIL: 정황귀속 note (restated by table)
 형제 고지를 받았더라도 **정황 귀속(형제 탓)은 여전히 오답을 낸다** — 오히려 고지가 그럴듯한 오귀속 대상을 제공한다. 공유 뷰의 이상 징후는 형제 고지 여부와 무관하게 **개입 실험**(캐시 제거·복원, `bash -x` 추적, 변경 되돌려 재현)으로 귀속해야 한다.
 -->
@@ -550,9 +551,7 @@ The disclosure in each prompt covers only the siblings known at spawn time. An a
 |--------------|----------|
 | 병렬 그룹 위임서에 "전 그룹 공통 결과" 서술 작업 포함 → 기재 시점 참이 완료 순서에 따라 거짓화 | 교차 서술은 전 그룹 완료 실측 후 오케스트레이터 대조 또는 후속 위임으로 |
 -->
-##### "플래키"는 원인이 아니다 (Origin: #1598)
 
-간헐 실패는 개입 실험으로 귀속하고, 못 하면 "원인 미귀속"으로 보고합니다.
 <!-- DETAIL: 플래키 note (restated by table)
 간헐 실패에 **"플래키"·"부하 의존"이라는 판정을 결론으로 쓰지 않는다** — 그것은 "재현 조건을 아직 못 찾았다"는 뜻이지 "원인이 무작위"라는 뜻이 아니다. 각 서브에이전트는 격리 컨텍스트라 **형제가 같은 스위트를 동시에 도는 것을 구조적으로 볼 수 없으므로**, 형제 경합이 원인인 실패에 대해 각자 합리적이지만 틀린 "부하 의존 플래키" 결론에 도달한다. 간헐 실패는 개입 실험(단독 재실행 / 격리 `$TMPDIR` 재측정 / 형제 완료 후 재현)으로 귀속하고, 귀속에 실패하면 **"원인 미귀속 — 재현 조건 미확보"로 보고**한다.
 -->
@@ -566,14 +565,12 @@ Origin: #1598 (형제 병렬 배치의 위양성 4종 중 3종이 각 에이전�
 -->
 ## Universal bypassPermissions
 
-permission mode 지침의 canonical 단일 출처입니다(R002·R006 참조).
-
 | CC | Per-call `mode` |
 |---|---|
 | < 2.1.212 | **Required** — 생략 시 기본 `acceptEdits`가 frontmatter를 덮음 |
 | ≥ 2.1.212 | Ignored — 부모 세션 모드 상속, frontmatter `permissionMode`가 덮을 수 있음 |
 
-`mode`는 계속 넘기되 무인 실행의 증거로 보지 않고, 프롬프트는 부모 유효 모드와 frontmatter `permissionMode`로 진단합니다. 버전별 근거는 `guides/claude-code/15-version-compatibility.md`에 둡니다.
+`mode`는 계속 넘기되 무인 실행의 증거로 보지 않고, 프롬프트는 부모 유효 모드와 frontmatter `permissionMode`로 진단합니다(버전별 근거: `guides/claude-code/15-version-compatibility.md`). `bypassPermissions`에서 `.claude/**` 직접 Write/Edit/Bash가 허용되며 `/tmp/*.sh` 우회는 폐기합니다.
 <!-- DETAIL (applies to CC < 2.1.212 only, #1818): Agent tool default explanation
 The Agent tool defaults to `mode: "acceptEdits"`, which overrides agent frontmatter `permissionMode` and causes permission prompts during unattended execution. This is a CC platform behavior, not a configuration error.
 -->
@@ -597,7 +594,7 @@ Keep passing `mode` on every Agent call for compatibility (harmless on 2.1.212+)
 -->
 ### Self-Check (MUST)
 
-1. 무인 실행 전 **유효 permission mode 실측** — `jq -r '.permissions.defaultMode // "unset"' ~/.claude/settings.json .claude/settings.json .claude/settings.local.json`(user·project·local 순)과 managed·실행 플래그를 확인합니다. 우선순위는 local > project > user이고 project/local `bypassPermissions`는 (CC 2.1.257+) 무시되어 그 범위가 `default`로 귀결되고 bypass가 아닌 user 값을 덮습니다(user가 `bypassPermissions`이면 결과도 `bypassPermissions`, 키가 없으면 user 값 유지; #1828). 유효 모드가 bypassPermissions가 아니면 프롬프트 발생을 전제로 계획하며, CC 2.1.326+에서는 bypassPermissions에서도 일부 호출이 승인을 묻거나 응답할 사람이 없으면 거부되므로 무인 실행의 거부는 다른 경로로 재시도하지 않고 보고합니다.
+1. 무인 실행 전 **유효 permission mode 실측** — `jq -r '.permissions.defaultMode // "unset"' ~/.claude/settings.json .claude/settings.json .claude/settings.local.json`(user·project·local 순)과 managed·실행 플래그를 확인합니다. 우선순위는 local > project > user입니다. CC 2.1.257+는 project/local `bypassPermissions`를 무시해 그 범위가 `default`가 되고, bypass가 아닌 user 값을 덮습니다(user가 `bypassPermissions`이거나 project/local 키가 없으면 user 값 유지; #1828). 유효 모드가 bypassPermissions가 아니면 프롬프트를 전제로 계획합니다. CC 2.1.326+는 bypassPermissions에서도 일부 호출에 승인을 묻고 응답자가 없으면 거부하므로, 무인 실행의 거부는 다른 경로로 재시도하지 않고 보고합니다.
 <!-- DETAIL: defaultMode ignored measurement evidence
    실측(2026-09-03, `claude -p --debug-file`): `[WARN] settings defaultMode "bypassPermissions"
    ignored — only policy/user/flag settings may grant bypass mode (projectSettings and
@@ -638,7 +635,7 @@ Before unattended execution (item 1) and when authoring a skill that spawns agen
 -->
 ### Background Agent Permission Mode (`/bg` flow)
 
-`/bg`·`←←` 백그라운드 에이전트는 현재 세션 모드를 유지하고, Agent 호출은 위 표를 따릅니다.
+`/bg`·`←←`는 현재 세션 모드를 유지합니다.
 <!-- ARCHIVED CC version note (historical):
 > **v2.1.141+**: Background agents launched via `/bg` or `←←` now preserve the current session's permission mode instead of reverting to default. Previously, detaching a session could cause `bypassPermissions` to be lost, triggering unexpected permission prompts in unattended flows.
 -->
@@ -806,9 +803,9 @@ Tool lists alone do not show every refusal: an agent's frontmatter `limitations:
 | Agent | Limitation | Workaround |
 |---|---|---|
 | `arch-documenter` | Bash 금지(`gh`·`diff`/`md5`/`verify-*.sh` 불가) | 사전 수집 또는 Bash 부분만 `general-purpose`로; 그 실행을 완료 조건에 넣지 않음 |
-| `arch-documenter`, `fe-design-expert`, `mgr-supplier`, `qa-planner`, `qa-writer`, `sys-naggy` | Bash 없음 — 검색은 `tools:`의 `Grep`/`Glob`뿐(`sys-naggy`는 `Grep`만) | `Grep`/`Glob`을 `tools:`에서 빼지 않음 |
-| `qa-engineer` | (verify each invocation) | — |
-| `mgr-updater` | `limitations:` "cannot modify rules" — `.claude/rules/**` 편집 불가 | 룰 편집은 arch-documenter 등 다른 에이전트에 위임 |
+| 위와 `fe-design-expert`, `mgr-supplier`, `qa-planner`, `qa-writer`, `sys-naggy` | Bash 없음 — 검색은 `tools:`의 `Grep`/`Glob`뿐(`sys-naggy`는 `Grep`만) | 둘을 `tools:`에서 빼지 않음 |
+| `qa-engineer` | 호출마다 확인 | — |
+| `mgr-updater` | `.claude/rules/**` 편집 불가 | arch-documenter 등에 위임 |
 <!-- DETAIL: Known Limitations Common Violation example (moved from visible text; heading "### Common Violation")
 ```
 ❌ WRONG: Delegate `gh issue view` to arch-documenter without pre-check
@@ -835,9 +832,7 @@ Reference issues: #1202 item #2, `feedback_arch_documenter_no_bash.md`.
 ✓ CORRECT: Pre-check arch-documenter.disallowedTools → collect data first → pass as content
 ```
 -->
-## Sensitive Path Handling (Historical: pre-CC v2.1.121)
 
-`bypassPermissions`에서 `.claude/**` 직접 Write/Edit/Bash가 허용되며 `/tmp/*.sh` 우회는 폐기합니다.
 <!-- DETAIL: Sensitive Path Handling status (historical)
 > **Status**: Deprecated as of CC v2.1.121 (2026-04-28) and further relaxed in v2.1.126 (2026-05-01). Direct Write/Edit/Bash on `.claude/`, `.git/`, `.vscode/` works without prompts under `bypassPermissions` mode in CC v2.1.121+ (issue #1101).
 -->
@@ -852,7 +847,7 @@ Current CC versions (>=2.1.121): direct Write/Edit/Bash on `.claude/**` paths ar
 -->
 ## Session Continuity
 
-After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. Never write code directly from orchestrator.
+재시작·압축 뒤 CLAUDE.md를 다시 읽고 위임 규칙을 그대로 지킵니다.
 <!-- DETAIL: Session Continuity original wording (pre-#1970 visible text)
 After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. Never write code directly from orchestrator.
 -->
@@ -867,12 +862,12 @@ After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. N
 | 언어·프레임워크 | `lang-*`/`be-*`/`fe-*` 전문가 |
 | 아키텍처 문서 · 테스트 전략 | arch-documenter · qa-planner |
 | Docker/인프라·서버 배포·상태 변경 · AWS · DB 스키마 | infra-docker-expert · infra-aws-expert · db-supabase-expert |
-| 매칭 없음 | mgr-creator 동적 생성 |
+| 매칭 전문가 없음 | mgr-creator로 생성하고 지식을 연결한 뒤 사용 |
 
-- 오케스트레이터는 읽기 전용 도구(Read, Glob/Grep 또는 `git grep`/`find`)만 쓰며, 작은 변경도 예외가 아닙니다.
+- 오케스트레이터는 읽기 전용 도구(Read, Glob/Grep 또는 `git grep`/`find`)만 씁니다.
 - 전문 에이전트가 있으면 general-purpose를 쓰지 않습니다.
-- 구현자와 다른 모델 계열의 코딩 에이전트(herdr 터미널의 Codex·agy 등, `herdr-delegate` 스킬)를 쓸 수 있으면 같은 변경의 검증·리뷰는 그 에이전트에 맡깁니다. 없으면 기존 방식을 따릅니다.
-- PR 생성·머지와 로컬 git 상태 변경은 mgr-gitnerd 소유입니다. 다른 산출물의 번호·SHA를 인용하는 GitHub 기록은 참조 대상을 먼저 만들고 그 출력의 번호를 인용합니다(#1803).
+- 구현자와 다른 모델 계열의 코딩 에이전트(herdr의 Codex·agy 등, `herdr-delegate` 스킬)를 쓸 수 있으면 같은 변경의 검증·리뷰는 그 에이전트에 맡깁니다. 없으면 기존 방식을 따릅니다.
+- 다른 산출물의 번호·SHA를 인용하는 GitHub 기록은 참조 대상을 먼저 만들고 그 출력의 번호를 인용합니다(#1803).
 <!-- DETAIL: Delegation Rules original wording (pre-#1970 visible text)
 | Task Type | Required Agent |
 |-----------|---------------|
@@ -938,7 +933,11 @@ The following paths MUST be created or structurally modified ONLY through `mgr-c
 -->
 ### Root Meta-File Delegation
 
-루트 메타 파일은 규모와 무관하게 직접 편집 금지 — `.gitignore`·`.gitattributes`·`CODEOWNERS`는 mgr-gitnerd, `.editorconfig`·`.prettierrc*`·`.eslintrc*`·`.npmrc`·`.nvmrc`·`package.json`(버전 외)·`package-lock.json`은 mgr-updater, `README*.md`·`CHANGELOG.md`·`LICENSE`·`NOTICE`는 arch-documenter, 루트 `CLAUDE.md`는 arch-documenter(내용)/mgr-updater(카운트)에 위임합니다.
+루트 메타 파일은 규모와 무관하게 직접 편집 금지이며 다음에 위임합니다.
+
+- mgr-gitnerd: `.gitignore`·`.gitattributes`·`CODEOWNERS`
+- mgr-updater: `.editorconfig`·`.prettierrc*`·`.eslintrc*`·`.npmrc`·`.nvmrc`·`package.json`(버전 외)·`package-lock.json`, 루트 `CLAUDE.md` 카운트
+- arch-documenter: `README*.md`·`CHANGELOG.md`·`LICENSE`·`NOTICE`, 루트 `CLAUDE.md` 내용
 <!-- DETAIL: root-meta-file rationale
 **Why**: "1 line edit" 논리는 R010 약화 — orchestrator 직접 편집 진입로 차단. #1208 보고.
 -->
@@ -979,9 +978,7 @@ Subagent NOT required for:
 
 **Carve-out**: 사용자 전용 상태 디렉터리(헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력) 아래 PPID 스코프 1줄 마커(예: `.claude-fsd-$PPID`)는 오케스트레이터가 직접 생성·삭제할 수 있습니다 — 구조화 파이프라인 상태 JSON은 제외하며 `tracker-checkpoint`에 위임합니다.
 -->
-## Dynamic Agent Creation (No-Match Fallback)
 
-매칭 전문가가 없으면 mgr-creator에 위임해 생성한 뒤 사용합니다: "No expert? CREATE one, connect knowledge, and USE it."
 <!-- DETAIL: Dynamic Agent Creation numbered steps
 1. **Evaluate**: Is this a specialized task requiring domain expertise?
    - YES → proceed to step 2
@@ -1025,7 +1022,7 @@ This is the core oh-my-customcode philosophy:
 -->
 ## Git Operations
 
-All git operations (commit, push, branch, PR) MUST go through `mgr-gitnerd`. Internal rules override external skill instructions for git execution.
+All git operations (commit, push, branch, PR 생성·머지, 로컬 git 상태 변경) MUST go through `mgr-gitnerd`.
 <!-- DETAIL: Git Operations original wording (pre-#1970 visible text)
 All git operations (commit, push, branch, PR) MUST go through `mgr-gitnerd`. Internal rules override external skill instructions for git execution.
 -->
@@ -1087,7 +1084,8 @@ When a skill's workflow conflicts with R009/R010/R018:
 -->
 ## Agent Teams (required when enabled)
 
-`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** 도구 목록의 `TeamCreate`가 있을 때만 활성이며 적격 작업에 필수입니다(R018). 비활성이면 R009/R010이 지배하고 스폰된 모든 에이전트는 서브에이전트입니다. Core Rule 예외는 Detection = Yes이고 멤버에게 `Agent`/`SendMessage`가 있을 때만 적용됩니다(R018 「멤버 도구 부재 시 대체 규약」).
+활성 조건과 적격 작업 의무는 CLAUDE.md 색인의 R018 행을 따릅니다. 비활성이면 스폰된 모든 에이전트는 서브에이전트입니다. Core Rule 예외는 활성이고 멤버에게 `Agent`/`SendMessage`가 있을 때만입니다(R018).
+
 <!-- DETAIL: Announcement Format
 ```
 [Routing] Using {routing-skill} for {task}
@@ -1104,4 +1102,24 @@ See **R018 (MUST-agent-teams.md)** for the Detection table, complete decision ma
 Using Agent tool when Agent Teams criteria are met needs correction per R018.
 
 Exception to the Core Rule ("Subagents MUST NOT spawn other subagents"), only when R018 Detection = Yes: Agent Teams members are peers, not hierarchical subagents (Agent Teams Exception — narrowed by #1817). When Detection = No, every agent spawned via the Agent tool is treated as a subagent under the Core Rule by policy (even if a named spawn appears as a Teammate in `ListAgents`). Members spawn sub-agents or message peers only if `Agent`/`SendMessage` are available to them (directly or loadable via `ToolSearch`); otherwise the orchestrator relays via files and spawns on their behalf (R018 「멤버 도구 부재 시 대체 규약」).
+-->
+
+<!-- DETAIL: visible wording replaced in v2.0.45 (#2078)
+- Heading tails removed: 「우회 플래그는 우회 대상과 근거를 명시 (Origin: #1584 #6, #1591)」, 「저장소 상태 기재도 같은 규율 (Origin: #1584 #5)」, 「출처 인용과 인접 문구 점검도 같은 규율 (Origin: #1688 — Iteration 3 #1, Iteration 4 #1·#2)」, 「참인 전제 ≠ 참인 함의 — 브랜치 전환 위임 (Origin: #1595 #2)」, 「"플래키"는 원인이 아니다 (Origin: #1598)」
+- 「Delegation Prompt Framing — 승인 인용 금지」: 승인 채널은 permission system(「Universal bypassPermissions」 + `settings.json` allow 규칙)입니다.
+- 「Delegation Prompt Command Examples」: 스킬 블록의 명령을 바꾸는 위임서는 최종 명령 줄을 생략 없이 전문으로 적습니다.
+- 「출처 인용과 인접 문구 점검도 같은 규율」: Origin 사실은 원문 인용으로 동봉하고, 조항 삽입 위임에는 같은 주제 문장 점검을 완료 조건에 넣습니다. 편집 위치는 줄 번호가 아니라 파일 안에서 유일한 앵커 문자열로 지정합니다.
+- 「Parallel Delegation — Sibling-Agent Disclosure」: 병렬 위임서마다 동시 실행 수·각자 담당 범위·"자기 담당 범위만 기준으로 보고"와 공유 검증 명령·`$TMPDIR`을 고지합니다. 에이전트가 실행 중일 때 새로 스폰하면 실행 중인 각 에이전트에 SendMessage로 새 형제와 그 담당 범위를 알립니다.
+- 「고지는 귀속 후보를 늘릴 뿐 증거 등급을 올리지 않는다」 (heading merged into 「"플래키"는 원인이 아니다」): 형제 귀속은 개입 실험으로 인과를 확정한 뒤에 합니다.
+- 「"플래키"는 원인이 아니다」: 간헐 실패는 개입 실험으로 귀속하고, 못 하면 "원인 미귀속"으로 보고합니다.
+- 「Universal bypassPermissions」: permission mode 지침의 canonical 단일 출처입니다(R002·R006 참조). … 버전별 근거는 `guides/claude-code/15-version-compatibility.md`에 둡니다.
+- 「Self-Check (MUST)」 1: 우선순위는 local > project > user이고 project/local `bypassPermissions`는 (CC 2.1.257+) 무시되어 그 범위가 `default`로 귀결되고 bypass가 아닌 user 값을 덮습니다(user가 `bypassPermissions`이면 결과도 `bypassPermissions`, 키가 없으면 user 값 유지; #1828). 유효 모드가 bypassPermissions가 아니면 프롬프트 발생을 전제로 계획하며, CC 2.1.326+에서는 bypassPermissions에서도 일부 호출이 승인을 묻거나 응답할 사람이 없으면 거부되므로 무인 실행의 거부는 다른 경로로 재시도하지 않고 보고합니다.
+- 「Background Agent Permission Mode (`/bg` flow)」: `/bg`·`←←` 백그라운드 에이전트는 현재 세션 모드를 유지하고, Agent 호출은 위 표를 따릅니다.
+- 「Known Limitations (Active Cache)」 rows: Six agents without Bash | Bash 없음 — 검색은 `tools:`의 `Grep`/`Glob`뿐(`sys-naggy`는 `Grep`만) | `Grep`/`Glob`을 `tools:`에서 빼지 않음. `qa-engineer` | (verify each invocation). `mgr-updater` | `limitations:` "cannot modify rules" — `.claude/rules/**` 편집 불가 | 룰 편집은 arch-documenter 등 다른 에이전트에 위임.
+- 「Sensitive Path Handling (Historical: pre-CC v2.1.121)」 (section folded into 「Universal bypassPermissions」): `bypassPermissions`에서 `.claude/**` 직접 Write/Edit/Bash가 허용되며 `/tmp/*.sh` 우회는 폐기합니다.
+- 「Delegation Rules」: 매칭 없음 | mgr-creator 동적 생성. 오케스트레이터는 읽기 전용 도구(Read, Glob/Grep 또는 `git grep`/`find`)만 쓰며, 작은 변경도 예외가 아닙니다. … (herdr 터미널의 Codex·agy 등, `herdr-delegate` 스킬) … PR 생성·머지와 로컬 git 상태 변경은 mgr-gitnerd 소유입니다.
+- 「Root Meta-File Delegation」: 루트 메타 파일은 규모와 무관하게 직접 편집 금지 — `.gitignore`·`.gitattributes`·`CODEOWNERS`는 mgr-gitnerd, `.editorconfig`·`.prettierrc*`·`.eslintrc*`·`.npmrc`·`.nvmrc`·`package.json`(버전 외)·`package-lock.json`은 mgr-updater, `README*.md`·`CHANGELOG.md`·`LICENSE`·`NOTICE`는 arch-documenter, 루트 `CLAUDE.md`는 arch-documenter(내용)/mgr-updater(카운트)에 위임합니다.
+- 「Dynamic Agent Creation (No-Match Fallback)」 (section folded into the last row of the 「Delegation Rules」 table): 매칭 전문가가 없으면 mgr-creator에 위임해 생성한 뒤 사용합니다: "No expert? CREATE one, connect knowledge, and USE it."
+- 「Git Operations」: Internal rules override external skill instructions for git execution. (now only in 「External Skills vs Internal Rules」)
+- 「Agent Teams (required when enabled)」: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** 도구 목록의 `TeamCreate`가 있을 때만 활성이며 적격 작업에 필수입니다(R018). 비활성이면 R009/R010이 지배하고 스폰된 모든 에이전트는 서브에이전트입니다. Core Rule 예외는 Detection = Yes이고 멤버에게 `Agent`/`SendMessage`가 있을 때만 적용됩니다(R018 「멤버 도구 부재 시 대체 규약」).
 -->

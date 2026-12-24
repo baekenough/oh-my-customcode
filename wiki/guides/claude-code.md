@@ -1,7 +1,7 @@
 ---
 title: "Claude Code Guide"
 type: guide
-updated: 2026-12-24
+updated: 2026-12-25
 sources:
   - guides/claude-code/01-overview.md
   - guides/claude-code/03-tools.md
@@ -122,7 +122,7 @@ related:
 
 **v2.1.355 (#2121) / v2.1.356 (#2124) / v2.1.357 (#2123)** — each release note is the single line "Bug fixes and reliability improvements", so the guide records no repository action.
 
-**v2.1.358** — (358) Windows auto mode checks an `rm` in Git Bash whose target is not written out, instead of asking or refusing; the guide records no repository action (no corresponding issue at the time of writing).
+**v2.1.358** — (358) Windows auto mode checks an `rm` in Git Bash whose target is not written out, instead of asking or refusing; the guide records no repository action (#2126).
 
 **Positional `$N` substitution (#1879, `04-agent-skills.md`)** — observed on Claude Code 2.1.310 by invoking a skill with three arguments (`alpha beta gamma`): in-range indexes in `SKILL.md` (observed `$0`~`$2`) were replaced by the argument values in bash fenced code blocks, double quotes, function bodies and prose (`"$1"` became `"beta"`). `${1}` was not replaced — a second observation (omcustom-feedback loaded via the Skill tool with the same arguments, CC 2.1.310) left `"${1}"`, `[ -f "${1}" ]` and `kind="${2}"` literal — so skill shell code should write positional parameters as `${1}`. An index known to be out of range was observed only as prose `$5` (left literal), no-argument invocations were not replaced, and `$10` stayed literal in a three-argument call (whether only single digits are recognized was not determined `[가설]`). In argument-bearing invocations an amount such as `$5` in prose can be replaced under the same rule, so the guide recommends writing amounts as `USD 5`.
 
@@ -159,3 +159,4 @@ See also: [Token Efficiency guide](token-efficiency.md), [[cc-token-saver]], [[a
 - Content-drift resync 2026-12-22 (v2.0.42, #2105, #2107): added the v2.1.352-v2.1.354 paragraphs and moved the current default Opus/Sonnet and API-example statements to 5.6, following `13-cli-flags.md`, `03-tools.md`, `06-mcp.md`, `15-version-compatibility.md` and `16-fable5-prompting.md`.
 - Content-drift resync 2026-12-22 (v2.0.43): `15-version-compatibility.md` changed two existing sentences only: the `.husky/pre-commit` anchor now names the `COVERAGE_OUTPUT=` line instead of line numbers, and the compaction re-read instruction is now cited from R010 「Session Continuity」 instead of CLAUDE.md. No version section was added.
 - Content-drift resync 2026-12-24 (v2.0.44): `15-version-compatibility.md` gained `## v2.1.355–v2.1.357` (#2121, #2124, #2123) and `## v2.1.358`, linked its v2.1.354 section to #2122 and SHA-qualified two `CLAUDE.md` line anchors.
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): `15-version-compatibility.md` linked v2.1.358 to #2126 and re-pointed two citations to existing headings.

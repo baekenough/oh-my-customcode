@@ -1,7 +1,7 @@
 ---
 title: Result Aggregation
 type: skill
-updated: 2026-10-05
+updated: 2026-12-25
 sources:
   - .claude/skills/result-aggregation/SKILL.md
 related:
@@ -33,3 +33,4 @@ Collects outputs from parallel agent runs, deduplicates overlapping findings, re
 ## Sources
 
 - `.claude/skills/result-aggregation/SKILL.md` — skill definition
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): the R013 reference in `SKILL.md` now cites 「Behaviors」.

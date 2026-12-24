@@ -9,6 +9,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
+import { parseJsonWithoutBom } from '../utils/fs.js';
 import { resolveHomeDir } from '../utils/home.js';
 
 /**
@@ -126,7 +127,7 @@ function emptyRegistry(): Registry {
 async function readRegistryRaw(): Promise<Registry> {
   try {
     const content = await readFile(registryPath(), 'utf-8');
-    const parsed = JSON.parse(content) as unknown;
+    const parsed = parseJsonWithoutBom(content);
     if (
       typeof parsed === 'object' &&
       parsed !== null &&
@@ -255,7 +256,7 @@ const SCAN_SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git']);
 async function parseLockFile(lockPath: string): Promise<RegistryEntry | null> {
   try {
     const content = await readFile(lockPath, 'utf-8');
-    const lock = JSON.parse(content) as Record<string, unknown>;
+    const lock = parseJsonWithoutBom(content) as Record<string, unknown>;
     const version =
       typeof lock.version === 'string'
         ? lock.version

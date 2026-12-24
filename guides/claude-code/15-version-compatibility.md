@@ -1471,7 +1471,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 **Action items**:
 - 19건 모두 CC 플랫폼 신뢰성·안전장치 보강이며 즉각적인 harness 변경(룰 수정)은 불필요합니다.
-- 위 dangerous rm 2분 타임아웃(권한 · rm 프롬프트 · sandbox 3번째 항목)은 `/fsd` 등 무인 루프가 rm을 직접 실행하지 않는 한(R010 Sensitive Path Handling상 `.claude/**` 조작은 rm이 아닌 Write/Edit) 이 저장소에는 즉시 영향이 없으나, 향후 무인 루프에 rm이 포함될 경우 이 타임아웃을 전제로 설계해야 합니다.
+- 위 dangerous rm 2분 타임아웃(권한 · rm 프롬프트 · sandbox 3번째 항목)은 `/fsd` 등 무인 루프가 rm을 직접 실행하지 않는 한(R006 「Sensitive Path Handling」상 `.claude/**` 조작은 rm이 아닌 Write/Edit) 이 저장소에는 즉시 영향이 없으나, 향후 무인 루프에 rm이 포함될 경우 이 타임아웃을 전제로 설계해야 합니다.
 - 2.1.282 CHANGELOG의 harness 관련 항목(예: 2.1.281 "재전송 changed form" resume 결함의 추가 사례 수정)은 별도 이슈에서 2.1.282 섹션으로 다룹니다.
 
 ---
@@ -1500,7 +1500,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 ### 권한 · 압축 · thinking 복구
 
 - CHANGELOG 원문: "Fixed Bash permission rules with a mid-pattern `:*` being skipped in settings files while `--allowedTools` honored them; they now work from every source, with a startup warning on how they match"
-  (282) settings 파일에서 중간에 `:*`가 들어간 Bash permission rule이 건너뛰어지던 결함이 수정되어 이제 모든 출처에서 동일하게 매칭되고, 매칭 방식에 대한 시작 경고도 추가됩니다 — R002 Deny Rule Glob Patterns 표가 다루는 glob 매칭 신뢰성이 개선됩니다.
+  (282) settings 파일에서 중간에 `:*`가 들어간 Bash permission rule이 건너뛰어지던 결함이 수정되어 이제 모든 출처에서 동일하게 매칭되고, 매칭 방식에 대한 시작 경고도 추가됩니다 — `.claude/rules/MUST-permissions.md`의 DETAIL 주석 「Deny Rule Glob Patterns (CC v2.1.166+) original wording」이 다루는 glob 매칭 신뢰성이 개선됩니다.
 - CHANGELOG 원문: "Fixed compaction failing when the summarization request is refused; it now retries on a fallback model"
   (282) 요약 요청이 거부되어 compaction이 실패하던 결함이 수정되어 이제 폴백 모델로 재시도합니다 — R013 Context Budget Management가 전제하는 compaction 신뢰성이 개선됩니다.
 - CHANGELOG 원문: "Fixed sessions failing on every turn with an \"Invalid `data` in `redacted_thinking` block\" API error; Claude Code now drops the conversation's thinking blocks and retries once"
@@ -5128,7 +5128,8 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 ## v2.1.358 (2026-12-24)
 
-> (358) GitHub Release 게시 시각은 `2026-12-24T03:55:01Z`이고, 작성 시점에 대응 이슈는 없습니다. (358)
+> Issue: #2126 — Claude Code v2.1.358
+> (358) GitHub Release 게시 시각은 `2026-12-24T03:55:01Z`입니다. (358)
 
 - CHANGELOG 원문: "Windows: Improved auto mode to check an `rm` in Git Bash whose target isn't written out, such as `cd out && rm -rf *`, instead of asking or refusing"
   (358) Windows의 auto mode는 Git Bash에서 `cd out && rm -rf *`처럼 대상이 적혀 있지 않은 `rm`을 만나면 묻거나 거부하는 대신 검사하도록 개선되었습니다. (358) 원문이 Windows의 Git Bash에 한정하므로 다른 환경으로 넓혀 읽지 않으며, 이 릴리즈는 저장소에 필요한 조치가 없습니다. (358)

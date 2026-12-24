@@ -4,12 +4,19 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, cp } from 'node:fs/promises';
+import { copyFile, cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import packageJson from '../../package.json';
 import { readLockFile, writeLockFile } from '../cli/projects.js';
 import { i18n } from '../i18n/index.js';
 import { fileExists } from '../utils/fs.js';
+import {
+  backupEntryName,
+  ensureBackupGitignore,
+  renameNestedInstructionFilesDetailed,
+} from './backup-layout.js';
+import { loadConfig, readUserConfig, saveConfig } from './config.js';
+import { initRefusal } from './installation.js';
 import { getProviderLayout } from './layout.js';
 import { registerProject } from './registry.js';
 
@@ -21,6 +28,8 @@ export interface InitOptions {
   lang?: 'en' | 'ko';
   /** Whether to overwrite existing files */
   force?: boolean;
+  /** Install even over a project that is newer than this CLI (`init --force` on the CLI) */
+  allowNewer?: boolean;
   /**
    * Install only agents for the specified domain.
    * Valid values: backend, frontend, data-engineering, devops.
@@ -41,15 +50,62 @@ export interface InitResult {
   message: string;
   installedPaths?: string[];
   errors?: string[];
+  /** True when init started and something failed: the CLI then exits non-zero (#2127) */
+  failed?: true;
 }
 
 /**
- * Check if provider root directory already exists
+ * Copy what the snapshot is about to overwrite, in two folders so that no two originals can share a
+ * path: the provider directory into `.claude-backup-<timestamp>`, and `guides/` and the entry doc,
+ * which live outside it, into `.omcustom-backup-<timestamp>` (#2127).
  */
-async function checkExistingInstallation(targetDir: string): Promise<boolean> {
+async function backupBeforeSnapshot(targetDir: string, snapshotPath: string): Promise<void> {
   const layout = getProviderLayout();
-  const rootDir = join(targetDir, layout.rootDir);
-  return fileExists(rootDir);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -1);
+  const inside = (await fileExists(join(targetDir, layout.rootDir)))
+    ? join(targetDir, `.claude-backup-${stamp}`)
+    : null;
+  const outside: string[] = [];
+  for (const name of ['guides', layout.entryFile]) {
+    if (existsSync(join(snapshotPath, name)) && (await fileExists(join(targetDir, name)))) {
+      outside.push(name);
+    }
+  }
+  if (inside === null && outside.length === 0) return;
+
+  console.log(i18n.t('cli.init.exists', { rootDir: layout.rootDir }));
+  console.log(i18n.t('cli.init.backing_up'));
+  if (inside !== null) {
+    await cp(join(targetDir, layout.rootDir), inside, { recursive: true });
+    console.log(`  Backed up to: ${inside}`);
+  }
+  if (outside.length > 0) {
+    const folder = join(targetDir, `.omcustom-backup-${stamp}`);
+    await mkdir(folder, { recursive: true });
+    for (const name of outside) {
+      await cp(join(targetDir, name), join(folder, backupEntryName(name)), { recursive: true });
+    }
+    await renameNestedInstructionFilesDetailed(folder);
+    console.log(`  Backed up to: ${folder}`);
+  }
+  await ensureBackupGitignore(targetDir);
+}
+
+/**
+ * Before the first write: stop on an unreadable config, refuse a project newer than this CLI
+ * (unless told to), and back up what the snapshot overwrites. Returns the refusal, or null.
+ */
+async function prepareTarget(
+  targetDir: string,
+  snapshotPath: string,
+  options: InitOptions
+): Promise<string | null> {
+  await loadConfig(targetDir);
+  const refusal = await initRefusal(targetDir, packageJson.version);
+  if (refusal !== null && !(options.allowNewer || options.force)) return refusal;
+  // A forced downgrade keeps the backup that `force` otherwise skips
+  if (!options.force || refusal !== null) await backupBeforeSnapshot(targetDir, snapshotPath);
+  return null;
 }
 
 /**
@@ -64,6 +120,7 @@ export async function installFromSnapshot(
   if (!existsSync(snapshotPath)) {
     return {
       success: false,
+      failed: true,
       message: i18n.t('cli.init.failed'),
       errors: [`Snapshot path not found: ${snapshotPath}`],
     };
@@ -74,6 +131,7 @@ export async function installFromSnapshot(
   if (!existsSync(snapshotClaude)) {
     return {
       success: false,
+      failed: true,
       message: i18n.t('cli.init.failed'),
       errors: [`Invalid snapshot: missing ${layout.rootDir}/ directory in ${snapshotPath}`],
     };
@@ -82,18 +140,15 @@ export async function installFromSnapshot(
   console.log(`Installing from snapshot: ${snapshotPath}`);
 
   try {
-    // Backup existing installation if present
-    const exists = await checkExistingInstallation(targetDir);
-    if (exists && !options.force) {
-      console.log(i18n.t('cli.init.exists', { rootDir: layout.rootDir }));
-      console.log(i18n.t('cli.init.backing_up'));
-
-      const backupDir = join(
-        targetDir,
-        `.claude-backup-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, -1)}`
-      );
-      await cp(join(targetDir, layout.rootDir), backupDir, { recursive: true });
-      console.log(`  Backed up to: ${backupDir}`);
+    const refusal = await prepareTarget(targetDir, snapshotPath, options);
+    if (refusal !== null) {
+      console.error(refusal);
+      return {
+        success: false,
+        failed: true,
+        message: i18n.t('cli.init.failed'),
+        errors: [refusal],
+      };
     }
 
     // Copy .claude/ from snapshot
@@ -125,6 +180,16 @@ export async function installFromSnapshot(
       // Non-blocking
     }
 
+    // A normal install also records the version in the config; a snapshot install creates none
+    try {
+      if ((await readUserConfig(targetDir)) !== null) {
+        const config = await loadConfig(targetDir);
+        await saveConfig(targetDir, { ...config, version: packageJson.version });
+      }
+    } catch {
+      // Non-blocking, like the lock file
+    }
+
     // Register project in the local registry (non-blocking)
     try {
       await registerProject(targetDir, packageJson.version);
@@ -144,6 +209,7 @@ export async function installFromSnapshot(
     console.error(i18n.t('cli.init.failed'), errorMessage);
     return {
       success: false,
+      failed: true,
       message: i18n.t('cli.init.failed'),
       errors: [errorMessage],
     };

@@ -194,4 +194,4 @@ paths = [
 ### 참조
 
 - R006 `MUST-agent-design.md` Artifact Channel Protocol (source contract)
-- R013 `SHOULD-ecomode.md` Deep Insight Context Handoff Pattern (budget 맥락)
+- R013 `SHOULD-ecomode.md` 「Behaviors」 (핸드오프·per-agent budget, 상세는 같은 파일의 DETAIL 「Deep Insight Context Handoff Pattern」)

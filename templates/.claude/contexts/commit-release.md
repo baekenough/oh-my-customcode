@@ -15,7 +15,7 @@
 
 ## 2. 릴리즈 착수 전
 
-- 분기 전 `git pull origin develop`로 최신화합니다(stale이면 PR CONFLICTING, ≥3회 재발). PR 생성 후 mergeStateStatus를 확인하고 CONFLICTING이면 재해결합니다. (R017 「Pre-Branch Freshness Gate」)
+- 원격 머지 후 분기 전 `git checkout develop && git pull origin develop`로 최신화합니다(stale이면 PR CONFLICTING, ≥3회 재발). PR 생성 후 mergeStateStatus를 확인하고 CONFLICTING이면 재해결합니다. (R017 「Pre-Branch Freshness Gate」)
 - target 버전은 `git tag`+`npm view`의 max+patch로 확정하며 메모리 스냅샷은 참고용입니다. (R017 「릴리즈 착수 전 실측 게이트」)
 - NPM_TOKEN 만료 가능성을 `gh secret list` 갱신일 90일 경과 여부로 확인합니다(메타데이터만, R001). npm publish 인증 실패가 404로 위장될 수 있으므로 `npm view` 확정 → 비파괴 재실행 → 재현 시 토큰 검증 순서로 진단합니다. (R017 「릴리즈 착수 전 실측 게이트」)
 - npm publish가 E403인데 토큰이 유효하면 `npm token list --json`의 권한·범위를 패키지 이름과 대조합니다(`@scope` 범위 토큰은 unscoped 패키지에 쓸 수 없음). 토큰 값은 출력하지 않습니다. (R001 「Credential & Privileged-Scope Guardrails」, #2001)
@@ -25,7 +25,7 @@
 
 ## 3. 커밋 스테이징과 버전 범프
 
-- 릴리즈 커밋 스테이징은 양방향 검증입니다: (a) `git diff --cached --name-only`로 `dist/` 부재 확인, (b) `bun run build` 후 tracked 변경 잔존 = 누락, (c) 위임 직전 `git status --short | grep '^??'`로 포함/제외 경로 명시. 광범위 `git add`는 gitignored `dist/` force-add 위험이 있으므로 커밋 직전 `git diff --cached --name-only`를 실측합니다. (R017 「Release Commit Staging Hygiene」)
+- 릴리즈 커밋과 `bun run build`를 수행한 모든 커밋의 스테이징은 양방향 검증입니다: (a) `git diff --cached --name-only`로 `dist/` 부재 확인, (b) `bun run build` 후 tracked 변경 잔존 = 누락, (c) 위임 직전 `git status --short | grep '^??'`로 포함/제외 경로 명시. 광범위 `git add`는 gitignored `dist/` force-add 위험이 있으므로 커밋 직전 `git diff --cached --name-only`를 실측합니다. (R017 「Release Commit Staging Hygiene」)
 - 버전 파일 3종(package.json, templates/manifest.json, 빌드 파생물 `.omcustom.lock.json`)은 원자적으로 갱신합니다: package.json+manifest 동시 범프 → `bun run build` → lockfile 스테이징(수동 범프 아님). 범프 위임 프롬프트에는 3파일을 전부 열거합니다. (R017 「버전 범프 원자 순서」)
 
 ## 4. 테스트·CI·릴리즈 완료 판정

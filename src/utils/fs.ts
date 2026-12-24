@@ -270,7 +270,12 @@ async function copyTree(
 export async function readJsonFile<T>(path: string): Promise<T> {
   const fs = await import('node:fs/promises');
   const content = await fs.readFile(path, 'utf-8');
-  return JSON.parse(content) as T;
+  return parseJsonWithoutBom(content) as T;
+}
+
+/** `JSON.parse` rejects a leading UTF-8 BOM, which some editors write. */
+export function parseJsonWithoutBom(content: string): unknown {
+  return JSON.parse(content.replace(/^\uFEFF/, ''));
 }
 
 /**

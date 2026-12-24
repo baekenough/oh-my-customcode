@@ -13,11 +13,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   buildPrompt,
+  CLAUDE_MD_TEMPLATE_LENGTH_LIMIT,
+  CLAUDE_MD_TEMPLATES,
+  checkClaudeMdTemplates,
   collectDescriptionFiles,
   collectImplementationStats,
   countHookScripts,
   DESCRIPTION_MAX_LENGTH,
   DEVELOPER_PATH_ALLOWLIST,
+  deliveredText,
   extractHookCountClaims,
   extractNamesFromReadme,
   extractSlashCommandsFromReadme,
@@ -35,6 +39,7 @@ import {
   listDeployedFiles,
   measureDescriptionBudget,
   measureInstructionBudget,
+  measureRepositoryInstructions,
   programmaticValidation,
   type SlashCommandValidation,
   stripHtmlComments,
@@ -966,7 +971,8 @@ describe('collectImplementationStats', () => {
 });
 
 // ---------------------------------------------------------------------------
-// stripHtmlComments / measureInstructionBudget — instruction budget gate (#1717)
+// stripHtmlComments / deliveredText / measureInstructionBudget — instruction budget gate
+// (#1717, #2078)
 // ---------------------------------------------------------------------------
 
 describe('stripHtmlComments', () => {
@@ -1000,22 +1006,63 @@ describe('stripHtmlComments', () => {
   });
 });
 
+describe('deliveredText', () => {
+  // Expected values follow the content/rawContent pairs Claude Code stores in transcripts.
+  test.each([
+    ['text then comment', 'text<!-- a -->\nnext\n', 'text<!-- a -->\nnext\n'],
+    ['text then multi-line comment', 'text<!-- a\nb\n-->\nnext\n', 'text<!-- a\nb\n-->\nnext\n'],
+    ['own-line comment', 'text\n\n<!-- a -->\n\nnext\n', 'text\n\nnext\n'],
+    ['own-line multi-line comment', 'text\n\n<!-- a\n\nb\n-->\nnext\n', 'text\n\nnext\n'],
+    ['comment opened behind -->', '<!-- a\n--><!-- b\nc\n-->\nnext\n', '<!-- b\nc\n-->\nnext\n'],
+    ['two complete comments on one line', '<!-- a --><!-- b -->\n\nnext\n', 'next\n'],
+    ['text after -->', '<!-- a --> tail\nnext\n', ' tail\nnext\n'],
+    ['comment in a table row', '| x | <!-- a --> |\n', '| x | <!-- a --> |\n'],
+    ['comment in a backtick fence', '```\n<!-- a -->\n```\n', '```\n<!-- a -->\n```\n'],
+    ['comment in a tilde fence', '~~~\n```\n<!-- a -->\n~~~\n', '~~~\n```\n<!-- a -->\n~~~\n'],
+    ['comment after a closed fence', '```\nx\n```\n<!-- a -->\ny\n', '```\nx\n```\ny\n'],
+    ['shorter fence does not close', '````\n```\n<!-- a -->\n', '````\n```\n<!-- a -->\n'],
+    ['inline code is not a fence', '```a``` b\n<!-- a -->\nc\n', '```a``` b\nc\n'],
+    ['fence inside a hidden comment', '<!--\n```\n-->\n<!-- a -->\nx\n', 'x\n'],
+    ['four spaces are a code block', '    <!-- a -->\n', '    <!-- a -->\n'],
+    ['unclosed comment', 'x\n<!-- a\ny\n', 'x\n<!-- a\ny\n'],
+    ['comment closed at once', '<!-->\nx\n-->\n', '<!-->\nx\n-->\n'],
+    ['nested comment', '<!-- a <!-- b --> c -->\n', ' c -->\n'],
+    ['frontmatter and the blank line after it', '---\npaths: x\n---\n\n# T\n', '# T\n'],
+    ['frontmatter then comment', '---\npaths: x\n---\n<!-- a -->\n# T\n', '# T\n'],
+    ['empty frontmatter', '---\n---\nA\n---\nC\n', 'A\n---\nC\n'],
+    ['blank header line', '---\n\n---\nA\n---\nC\n', 'A\n---\nC\n'],
+    ['no frontmatter keeps leading blank lines', '\n\nA\n', '\n\nA\n'],
+    ['indentation after the frontmatter stays', '---\na: b\n---\n\n  A\n', '  A\n'],
+    ['opening line with a trailing blank', '--- \na: b\n---\nA\n', '--- \na: b\n---\nA\n'],
+    ['closing line with a suffix', '---\na: b\n---x\nA\n', '---\na: b\n---x\nA\n'],
+    ['closing line with a trailing blank', '---\na: b\n--- \nA\n', '---\na: b\n--- \nA\n'],
+    ['suffixed line before the real closing line', '---\na: b\n---x\n---\nA\n', 'A\n'],
+    ['CRLF frontmatter', '---\r\na: b\r\n---\r\n\r\nA\r\n', 'A\r\n'],
+    ['CRLF', 'x\r\n<!-- a\r\n-->\r\n\r\ny\r\n', 'x\r\ny\r\n'],
+  ])('%s', (_label, content, expected) => {
+    expect(deliveredText(content)).toBe(expected);
+  });
+});
+
 describe('measureInstructionBudget', () => {
   const makeFiles = (entries: Array<[string, string]>): InstructionFileInput[] =>
     entries.map(([file, content]) => ({ file, content }));
 
-  test('comment-stripped measurement ignores HTML comments', () => {
-    const files = makeFiles([
-      ['CLAUDE.md', 'visible text<!-- this comment is not counted at all -->more visible'],
-    ]);
-    const result = measureInstructionBudget(files);
+  test('the visible length leaves out own-line comments and frontmatter', () => {
+    const content = '---\nname: x\n---\nvisible\n\n<!-- not counted -->\n\nmore\n';
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', content]]));
 
-    expect(result.files[0].rawLength).toBe(
-      'visible text<!-- this comment is not counted at all -->more visible'.length
-    );
-    expect(result.files[0].visibleLength).toBe('visible textmore visible'.length);
-    expect(result.totalVisibleLength).toBe('visible textmore visible'.length);
-    expect(result.totalVisibleLength).toBeLessThan(result.totalRawLength);
+    expect(result.files[0].rawLength).toBe(content.length);
+    expect(result.files[0].visibleLength).toBe('visible\n\nmore'.length);
+    expect(result.totalVisibleLength).toBe('visible\n\nmore'.length);
+    expect(result.errors).toEqual([]);
+  });
+
+  test('a comment the model receives counts toward the visible length', () => {
+    const content = 'visible text<!-- delivered -->';
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', content]]));
+
+    expect(result.files[0].visibleLength).toBe(content.length);
   });
 
   test('reports no errors/warnings when total is well under the warn limit', () => {
@@ -1027,17 +1074,17 @@ describe('measureInstructionBudget', () => {
     expect(result.totalVisibleLength).toBe(1000);
   });
 
-  // A path-conditional rule file: `paths:` frontmatter, padded so the whole file is
-  // exactly `visibleLength` visible chars (no HTML comments, so raw === visible).
+  // A path-conditional rule file with exactly `visibleLength` delivered chars (frontmatter is
+  // not delivered).
   const PATHS_HEADER = '---\npaths:\n  - "src/**/*.ts"\n---\n';
   const conditionalRule = (visibleLength: number): string =>
-    PATHS_HEADER + 'a'.repeat(visibleLength - PATHS_HEADER.length);
+    PATHS_HEADER + 'a'.repeat(visibleLength);
   const hasMessage = (messages: string[], needle: string): boolean =>
     messages.some((m) => m.includes(needle));
 
   test('limits are the session-decided two-tier values', () => {
-    expect(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT).toBe(50_000);
-    expect(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_ERROR_LIMIT).toBe(60_000);
+    expect(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT).toBe(38_000);
+    expect(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_ERROR_LIMIT).toBe(40_000);
     expect(INSTRUCTION_VISIBLE_LENGTH_TOTAL_WARN_LIMIT).toBe(120_000);
     expect(INSTRUCTION_VISIBLE_LENGTH_TOTAL_ERROR_LIMIT).toBe(140_000);
   });
@@ -1100,17 +1147,17 @@ describe('measureInstructionBudget', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  test('always-loaded > 60,000 produces an always-tier error (total tier under limit)', () => {
-    const files = makeFiles([['CLAUDE.md', 'a'.repeat(60_001)]]);
+  test('always-loaded > 40,000 produces an always-tier error (total tier under limit)', () => {
+    const files = makeFiles([['CLAUDE.md', 'a'.repeat(40_001)]]);
     const result = measureInstructionBudget(files);
 
-    expect(result.alwaysVisibleLength).toBe(60_001);
+    expect(result.alwaysVisibleLength).toBe(40_001);
     expect(hasMessage(result.errors, 'Instruction budget exceeded (always-loaded tier')).toBe(true);
     expect(hasMessage(result.errors, 'total tier')).toBe(false);
     expect(result.warnings).toEqual([]);
   });
 
-  test('always-loaded exactly at 60,000 does not error (boundary is exclusive) but warns', () => {
+  test('always-loaded exactly at 40,000 does not error (boundary is exclusive) but warns', () => {
     const files = makeFiles([
       ['CLAUDE.md', 'a'.repeat(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_ERROR_LIMIT)],
     ]);
@@ -1122,18 +1169,18 @@ describe('measureInstructionBudget', () => {
     );
   });
 
-  test('always-loaded in (50,000, 60,000] range produces an always-tier warning only', () => {
-    const files = makeFiles([['CLAUDE.md', 'a'.repeat(50_001)]]);
+  test('always-loaded in (38,000, 40,000] range produces an always-tier warning only', () => {
+    const files = makeFiles([['CLAUDE.md', 'a'.repeat(38_001)]]);
     const result = measureInstructionBudget(files);
 
-    expect(result.alwaysVisibleLength).toBe(50_001);
+    expect(result.alwaysVisibleLength).toBe(38_001);
     expect(result.errors).toEqual([]);
     expect(hasMessage(result.warnings, 'Instruction budget warning (always-loaded tier')).toBe(
       true
     );
   });
 
-  test('always-loaded exactly at 50,000 does not warn (boundary is exclusive)', () => {
+  test('always-loaded exactly at 38,000 does not warn (boundary is exclusive)', () => {
     const files = makeFiles([
       ['CLAUDE.md', 'a'.repeat(INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT)],
     ]);
@@ -1153,7 +1200,7 @@ describe('measureInstructionBudget', () => {
     expect(result.files[1].alwaysLoaded).toBe(false);
     expect(result.alwaysVisibleLength).toBe(100);
     expect(result.totalVisibleLength).toBe(70_100);
-    // 70,000 visible chars would breach the 60,000 always error if it were counted.
+    // 70,000 visible chars would breach the 40,000 always error if it were counted.
     expect(result.errors).toEqual([]);
   });
 
@@ -1182,7 +1229,7 @@ describe('measureInstructionBudget', () => {
     const result = measureInstructionBudget(makeFiles([['.claude/rules/MUST-g.md', content]]));
 
     expect(result.files[0].alwaysLoaded).toBe(true);
-    expect(result.alwaysVisibleLength).toBe(content.length);
+    expect(result.alwaysVisibleLength).toBe(100);
   });
 
   test('`paths:` text outside the frontmatter does not make a file conditional', () => {
@@ -1213,6 +1260,143 @@ describe('measureInstructionBudget', () => {
     expect(hasPathsFrontmatter('---\r\npaths: a\r\n---\r\nbody')).toBe(true);
     expect(hasPathsFrontmatter('---\nglobs: a\n---\nbody')).toBe(false);
     expect(hasPathsFrontmatter('body only')).toBe(false);
+  });
+
+  test('hasPathsFrontmatter reads the header that deliveredText removes', () => {
+    expect(hasPathsFrontmatter('---\npaths: x\n---suffix\nbody')).toBe(false);
+    expect(hasPathsFrontmatter('---\npaths: x\n--- \nbody')).toBe(false);
+    expect(hasPathsFrontmatter('---\npaths: x\nbody')).toBe(false);
+    expect(hasPathsFrontmatter('--- \npaths: x\n---\nbody')).toBe(false);
+    expect(hasPathsFrontmatter('---\n---\npaths: x\n---\nbody')).toBe(false);
+    expect(hasPathsFrontmatter('---\na: b\n---x: c\npaths: x\n---\nbody')).toBe(true);
+    expect(hasPathsFrontmatter('---\npaths: x\n---')).toBe(true);
+  });
+
+  test('only a plain top-level `paths:` key makes a rule conditional', () => {
+    for (const key of [
+      'paths: x',
+      'paths:\n  x',
+      'paths: [x, y]',
+      'a: b\npaths:\n  - x\n  - "**/*.ts"',
+    ]) {
+      expect({ key, paths: hasPathsFrontmatter(`---\n${key}\n---\nbody`) }).toEqual({
+        key,
+        paths: true,
+      });
+    }
+    for (const key of [
+      'paths:example: true',
+      '"paths": x\npaths:example: true',
+      'paths : x',
+      '"paths": x',
+      "'paths': x",
+      ' paths: x',
+      'a:\n  paths: x',
+      '{ paths: x }',
+      'paths:[x]',
+      '# paths: x',
+      // A line that starts with `paths:` without being the top-level key.
+      '{description: "line\npaths: x"}',
+      '{a: {\npaths: x}}',
+      'description: "line\npaths: x"',
+      // Values and headers that name no glob.
+      'paths:',
+      'paths: null',
+      'paths: ""',
+      'paths: " "',
+      'paths: []',
+      'paths: [x, ""]',
+      'paths: [x, 1]',
+      'paths: 1',
+      'paths: true',
+      'paths:\n  a: x',
+      'paths: x\npaths: y',
+      'paths: **/*.ts',
+      'paths: [x',
+    ]) {
+      expect({ key, paths: hasPathsFrontmatter(`---\n${key}\n---\nbody`) }).toEqual({
+        key,
+        paths: false,
+      });
+    }
+
+    const content = `---\npaths:example: true\n---\n${'x'.repeat(40_001)}`;
+    const result = measureInstructionBudget(makeFiles([['.claude/rules/MUST-x.md', content]]));
+    expect(result.alwaysVisibleLength).toBe(40_001);
+    expect(hasMessage(result.errors, 'Instruction budget exceeded (always-loaded tier')).toBe(true);
+  });
+
+  test('`paths:` text in a block scalar or a comment is not the key', () => {
+    for (const yaml of ['description: |\n  paths: x', 'a: b\n# paths:\n#   - x']) {
+      expect(hasPathsFrontmatter(`---\n${yaml}\n---\nbody`)).toBe(false);
+    }
+  });
+
+  test('the conditional rules of this repository and their mirrors stay conditional', () => {
+    for (const dir of ['.claude/rules', 'templates/.claude/rules']) {
+      const conditional = readdirSync(join(REPO_ROOT, dir))
+        .filter((name) => name.endsWith('.md'))
+        .filter((name) => hasPathsFrontmatter(readFileSync(join(REPO_ROOT, dir, name), 'utf-8')));
+
+      expect(conditional.sort()).toEqual([
+        'MUST-agent-design.md',
+        'MUST-agent-teams.md',
+        'MUST-continuous-improvement.md',
+        'MUST-sync-verification.md',
+        'SHOULD-hud-statusline.md',
+        'SHOULD-ontology-rag-routing.md',
+        'SHOULD-verification-ladder.md',
+        'SHOULD-wiki-sync.md',
+      ]);
+    }
+  });
+
+  test('an empty frontmatter hides neither the size nor the comments of the body', () => {
+    const long = `---\n---\n${'x'.repeat(40_001)}\n---\nC`;
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', long]]));
+    expect(result.alwaysVisibleLength).toBe(40_007);
+    expect(hasMessage(result.errors, 'Instruction budget exceeded (always-loaded tier')).toBe(true);
+    expect(checkClaudeMdTemplates([{ file: 't', content: long }])).toEqual([
+      't: 40007 delivered chars > 4500 cap',
+    ]);
+
+    const marked = '---\n---\ntext<!-- c -->\n---\nC';
+    expect(measureInstructionBudget(makeFiles([['CLAUDE.md', marked]])).errors).toEqual([
+      expect.stringContaining(
+        'stray HTML comment marker (--> or <!--) reaches the model at line 3'
+      ),
+    ]);
+  });
+
+  test('a rule whose header never closes is counted as always-loaded', () => {
+    const content = `---\npaths: x\n---suffix\n${'z'.repeat(40_001)}`;
+    const result = measureInstructionBudget(makeFiles([['.claude/rules/MUST-x.md', content]]));
+
+    expect(result.files[0].alwaysLoaded).toBe(true);
+    expect(result.alwaysVisibleLength).toBe(content.length);
+    expect(hasMessage(result.errors, 'Instruction budget exceeded (always-loaded tier')).toBe(true);
+  });
+
+  test.each([
+    ['one-line comments', '<!-- a --><!-- b -->\nC\n', 1],
+    ['no-break space between', '<!-- a -->\u00a0<!-- b -->\nC\n', 1],
+    ['U+FEFF between', '<!-- a -->\ufeff<!-- b -->\nC\n', 1],
+    ['after a multi-line comment', 'x\n\n<!-- a\n--> <!-- b -->\nC\n', 4],
+  ])('a second comment after --> is an error although it is hidden: %s', (_label, content, line) => {
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', content]]));
+
+    expect(result.files[0].hasStrayCommentMarker).toBe(false);
+    expect(result.errors).toEqual([
+      expect.stringContaining(`CLAUDE.md: second comment after --> at line ${line} `),
+    ]);
+  });
+
+  test('blanks after --> are not a second comment', () => {
+    const result = measureInstructionBudget(
+      makeFiles([['CLAUDE.md', '<!-- a --> \t\u00a0\ufeff\r\nC\n']])
+    );
+
+    expect(result.errors).toEqual([]);
   });
 
   test('respects custom alwaysErrorLimit/alwaysWarnLimit options', () => {
@@ -1248,15 +1432,60 @@ describe('measureInstructionBudget', () => {
     ).toBe(true);
   });
 
-  test('clean nested-looking but properly closed comments do not error', () => {
-    // A single well-formed comment with no interior "-->" — not the nested-defect case.
-    const files = makeFiles([
-      ['CLAUDE.md', 'visible<!-- just one comment, nothing tricky -->text'],
+  // Each defect next to the form that repairs it.
+  test.each([
+    ['text then comment', 'a\n\ntext<!-- c -->\n', 'line 3 (10 chars'],
+    ['comment opened behind -->', '<!-- a\n--><!-- b\nc\n-->\n', 'lines 2, 4 (12 chars'],
+    ['comment before text on one line', 'x <!-- c --> y\n', 'line 1 (10 chars'],
+    ['comment in a table row', '| x | <!-- c --> |\n', 'line 1 (10 chars'],
+    ['comment in a list item', '- <!-- c -->\n', 'line 1 (10 chars'],
+    ['comment in a fence', '---\npaths: x\n---\n```\n<!-- c -->\n```\n', 'line 5 (10 chars'],
+    ['unclosed comment', 'x\n<!-- c\n', 'line 2 (0 chars'],
+  ])('a delivered comment is an error with its place and size: %s', (_label, content, place) => {
+    const result = measureInstructionBudget(makeFiles([['.claude/rules/MUST-x.md', content]]));
+
+    expect(result.files[0].hasStrayCommentMarker).toBe(true);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain('.claude/rules/MUST-x.md: stray HTML comment marker');
+    expect(result.errors[0]).toContain(place);
+  });
+
+  test('text after --> is an error even though no marker is delivered', () => {
+    const content = '<!-- a\n--> tail\n';
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', content]]));
+
+    expect(result.files[0].hasStrayCommentMarker).toBe(false);
+    expect(result.errors).toEqual([expect.stringContaining('CLAUDE.md: text after --> at line 2')]);
+  });
+
+  test('an indented comment is an error', () => {
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', 'x\n\n  <!-- a -->\n']]));
+
+    expect(result.errors).toEqual([
+      expect.stringContaining('CLAUDE.md: indented HTML comment at line 3'),
     ]);
-    const result = measureInstructionBudget(files);
+  });
+
+  test('own-line comments do not error', () => {
+    const content = 'text\n\n<!-- one -->\n\n<!-- two\n```\nx\n-->\n\n```\ncode\n```\n';
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', content]]));
 
     expect(result.files[0].hasStrayCommentMarker).toBe(false);
     expect(result.errors).toEqual([]);
+  });
+
+  test('a path-conditional rule is checked for delivered comments too', () => {
+    const content = `${PATHS_HEADER}text<!-- c -->\n`;
+    const result = measureInstructionBudget(makeFiles([['.claude/rules/MUST-c.md', content]]));
+
+    expect(result.files[0].alwaysLoaded).toBe(false);
+    expect(result.errors).toEqual([expect.stringContaining('line 5')]);
+  });
+
+  test('more than five places are counted, not listed', () => {
+    const result = measureInstructionBudget(makeFiles([['CLAUDE.md', 'x<!-- c -->\n'.repeat(7)]]));
+
+    expect(result.errors).toEqual([expect.stringContaining('lines 1, 2, 3, 4, 5 and 2 more')]);
   });
 
   test('computes total across multiple files and sorts topFiles by visible size descending', () => {
@@ -1289,6 +1518,64 @@ describe('measureInstructionBudget', () => {
     expect(result.topFiles).toEqual([]);
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([]);
+  });
+});
+
+describe('checkClaudeMdTemplates', () => {
+  const file = 'templates/CLAUDE.md.en';
+
+  test('the cap is exclusive and counts delivered characters only', () => {
+    const atCap = `${'a'.repeat(CLAUDE_MD_TEMPLATE_LENGTH_LIMIT)}\n\n<!-- hidden -->\n`;
+
+    expect(CLAUDE_MD_TEMPLATE_LENGTH_LIMIT).toBe(4_500);
+    expect(checkClaudeMdTemplates([{ file, content: atCap }])).toEqual([]);
+    expect(checkClaudeMdTemplates([{ file, content: `a${atCap}` }])).toEqual([
+      `${file}: 4501 delivered chars > 4500 cap`,
+    ]);
+  });
+
+  test('a delivered comment and a missing file are errors', () => {
+    expect(checkClaudeMdTemplates([{ file, content: 'x<!-- c -->\n' }])).toEqual([
+      expect.stringContaining(`${file}: stray HTML comment marker`),
+    ]);
+    expect(checkClaudeMdTemplates([{ file, content: '' }])).toEqual([
+      `${file}: missing or empty CLAUDE.md template`,
+    ]);
+  });
+});
+
+describe('measureRepositoryInstructions', () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'validate-docs-budget-'));
+    mkdirSync(join(dir, '.claude/rules'), { recursive: true });
+    mkdirSync(join(dir, 'templates'));
+    writeFileSync(join(dir, 'CLAUDE.md'), 'root');
+    writeFileSync(join(dir, '.claude/rules/MUST-a.md'), 'rule');
+    for (const file of CLAUDE_MD_TEMPLATES) {
+      writeFileSync(join(dir, file), `${file}<!-- c -->\n`);
+    }
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('checks every CLAUDE.md template without adding it to a tier', async () => {
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const result = await measureRepositoryInstructions();
+
+      expect(result.files.map((f) => f.file)).toEqual(['CLAUDE.md', '.claude/rules/MUST-a.md']);
+      expect(result.totalVisibleLength).toBe('rootrule'.length);
+      expect(result.errors).toEqual(
+        CLAUDE_MD_TEMPLATES.map((file) => expect.stringContaining(`${file}: stray HTML comment`))
+      );
+    } finally {
+      process.chdir(previousCwd);
+    }
   });
 });
 
@@ -1566,6 +1853,9 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     for (const name of ['a.sh', 'b.sh', 'c.sh']) {
       writeFileSync(join(scripts, name), '');
     }
+    for (const file of CLAUDE_MD_TEMPLATES) {
+      writeFileSync(join(root, file), '# Template\n');
+    }
     initFixtureRepo(root);
   });
 
@@ -1629,6 +1919,22 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
       expect(stdout).toContain('VALIDATION_STATUS: FAIL');
     } finally {
       rmSync(join(root, 'assets'), { recursive: true, force: true });
+    }
+  });
+
+  test('a comment delivered from a CLAUDE.md template fails the run', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const template = join(root, 'templates', 'CLAUDE.md.ko');
+    writeFileSync(template, '# Template<!-- c -->\n');
+
+    try {
+      const { exitCode, stdout } = run();
+
+      expect(exitCode).toBe(1);
+      expect(stdout).toContain('templates/CLAUDE.md.ko: stray HTML comment marker');
+      expect(stdout).toContain('VALIDATION_STATUS: FAIL');
+    } finally {
+      writeFileSync(template, '# Template\n');
     }
   });
 

@@ -12,6 +12,22 @@
 
 | Tier | Tools | Policy |
 |------|-------|--------|
+| 1: Always | Read, Glob‡, Grep‡, ToolSearch§ | 읽기 전용, 자유 사용 |
+| 2: Default | Write, Edit, NotebookEdit | 상태 변경을 명시하고, 중요한 파일은 수정 전에 알립니다 |
+| 3: Context | Agent, Skill, Enter/ExitPlanMode, Enter/ExitWorktree, LSP, Monitor, TodoWrite†, AskUserQuestion, PushNotification | 맥락에 따름, 승인 불요 |
+| 4: Approval | Bash, PowerShell, WebFetch, WebSearch | 첫 사용 시 사용자 승인을 요청합니다 |
+| 5: Conditional | TeamCreate/Delete†, TaskCreate/Get/List/Update†, TaskStop, SendMessage | Agent Teams 활성 시. 이름 있는 에이전트에 보내는 `SendMessage`는 `TeamCreate` 없이도 동작합니다 |
+| 6: MCP | MCP 리소스 도구, CronCreate/Delete/List, RemoteTrigger | 서버가 구성된 경우 |
+
+이 표는 가용성 보증이 아니므로, 도구 호출을 의무화하기 전에 도구 목록/`ToolSearch`로 실측합니다.
+
+> **‡** 네이티브 빌드에서는 frontmatter `tools:`에 명시해야 제공됩니다(CC 2.1.289 1건 실측). 없으면 읽기 전용 Bash(`git grep`·`find`)로 대체하며 Tier 4 정책(첫 사용 시 승인)을 적용받습니다. Bash도, 명시된 검색 도구도 없을 때에만 오케스트레이터가 사전 수집해 전달합니다(R010 「Known Limitations (Active Cache)」).
+
+> **§** 멤버 환경에 없을 수 있으며, 없으면 지연 도구는 부재로 취급합니다(R018 「멤버 도구 부재 시 대체 규약」).
+
+<!-- DETAIL: Tool Permission Tiers, visible wording until v2.0.44
+| Tier | Tools | Policy |
+|------|-------|--------|
 | 1: Always | Read, Glob‡, Grep‡, ToolSearch§ | Free use, read-only |
 | 2: Default | Write, Edit, NotebookEdit | State changes explicitly, notify before modifying important files |
 | 3: Context | Agent, Skill, EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, LSP, Monitor, TodoWrite†, AskUserQuestion, PushNotification | Context-dependent, no user approval needed |
@@ -24,6 +40,7 @@
 > **‡** 전용 `Glob`/`Grep`은 네이티브 빌드에서 frontmatter `tools:`에 명시해야 제공됩니다(1건 실측, CC 2.1.289; 일반화는 추정). 없으면 읽기 전용 Bash(`git grep`·`find`)로 대체하며(R005 #1307, #1590) Tier 4 정책(첫 사용 시 승인)을 적용받습니다. Bash도, 명시된 검색 도구도 없을 때(예: `sys-naggy`는 Grep만 명시 — Glob 검색)에만 오케스트레이터가 사전 수집해 전달합니다(R010 「Known Limitations (Active Cache)」).
 
 > **§** `ToolSearch`도 멤버 환경에 없을 수 있으며(#1817) 없으면 지연 도구는 부재로 취급합니다(R018 「멤버 도구 부재 시 대체 규약」).
+-->
 
 <!-- DETAIL: Tool Permission Tiers original wording
 ## Tool Permission Tiers
@@ -46,6 +63,9 @@
 
 ## File Access
 
+읽기는 모든 소스·설정·문서에 허용합니다. 쓰기는 소스 코드·신규 프로젝트 파일·`.claude/**`(`bypassPermissions`)에 허용하고 .env, .git/config, 프로젝트 밖 경로에는 금지합니다. 삭제는 에이전트가 만든 임시 파일에 허용하고, 요청 없는 기존 파일 삭제와 디렉토리 전체 삭제는 금지합니다(파괴적 작업의 승인은 R001). `bypassPermissions`에서 `.claude/`·`.git/`·`.vscode/`는 프롬프트 없이 쓸 수 있으며 파괴적 작업은 계속 차단됩니다.
+
+<!-- DETAIL: File Access, visible wording until v2.0.44
 | Operation | Allowed | Prohibited |
 |-----------|---------|-----------|
 | Read | All source, configs, docs | - |
@@ -53,6 +73,7 @@
 | Delete | Temp files created by agent | Existing files (without request), entire directories |
 
 `.claude/`·`.git/`·`.vscode/`는 `bypassPermissions`에서 프롬프트 없이 쓸 수 있으며 파괴적 작업은 계속 차단됩니다.
+-->
 
 <!-- DETAIL: File Access original wording
 ## File Access
@@ -89,10 +110,12 @@ Approve?
 On insufficient permission: do not attempt, notify user, suggest alternative.
 -->
 
-## Deny Rule Glob Patterns (CC v2.1.166+)
+allow 규칙의 glob은 MCP 도구에만 쓸 수 있고, `"*"` deny와 allow 규칙을 함께 두면 deny-by-default가 됩니다.
 
+<!-- DETAIL: Deny Rule Glob Patterns, visible wording until v2.0.44
 deny 규칙 tool-name은 glob을 지원하고(`"*"` = 전체 거부), allow 규칙은 MCP glob만 허용하며, 알 수 없는 도구는 시작 경고입니다.
 `"*"` deny + 허용 규칙으로 deny-by-default를 구성하며 플랫폼이 독립 평가합니다.
+-->
 
 <!-- DETAIL: Deny Rule Glob Patterns (CC v2.1.166+) original wording
 ## Deny Rule Glob Patterns (CC v2.1.166+)
@@ -110,6 +133,9 @@ Use a `"*"` deny rule in `settings.json` to enforce a deny-by-default posture, t
 
 ### Todo/Task 도구 기본 제거 (v2.1.233+) — 위 표의 †
 
+† 도구는 기본 실행 환경에 없고, `TaskOutput`은 제거되었으므로(v2.1.277+) 출력은 Read로 직접 읽습니다. 규칙은 존재하지 않는 도구의 호출을 의무화하지 않으며, 도구 의존 의무에는 부재 시 대체 규약을 함께 규정합니다(R018 Member TaskUpdate Discipline). `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` 설정도 규칙이 전제하지 않습니다.
+
+<!-- DETAIL: Todo/Task default removal, visible wording until v2.0.44
 | 상태 | 도구 |
 |------|------|
 | 미등록 | `TodoWrite`, `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`; 별도 게이팅: `TeamCreate`, `TeamDelete` |
@@ -117,6 +143,7 @@ Use a `"*"` deny rule in `settings.json` to enforce a deny-by-default posture, t
 | 제거됨 (v2.1.277+) | `TaskOutput` — Read로 직접 읽습니다 |
 
 규칙은 존재하지 않는 도구의 호출을 의무화하지 않으며, 도구 의존 의무에는 부재 시 대체 규약을 함께 규정합니다(R018 Member TaskUpdate Discipline). `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` 설정도 규칙이 전제하지 않습니다. Origin: #1582.
+-->
 
 <!-- DETAIL: Todo/Task 도구 기본 제거 (v2.1.233+) — 위 표의 † original wording
 ### Todo/Task 도구 기본 제거 (v2.1.233+) — 위 표의 †

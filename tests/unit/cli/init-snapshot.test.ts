@@ -134,6 +134,67 @@ describe('installFromSnapshot', () => {
   });
 
   describe('backup behavior', () => {
+    it.each([
+      ['an existing installation', true],
+      ['guides and an entry doc without .claude/', false],
+    ])('backs up what it overwrites outside .claude/: %s', async (_name, installed) => {
+      for (const dir of ['.claude', 'guides/own']) {
+        await mkdir(join(snapshotDir, dir), { recursive: true });
+      }
+      await writeFile(join(snapshotDir, 'guides/own/README.md'), 'from the snapshot\n');
+      await writeFile(join(snapshotDir, 'CLAUDE.md'), 'from the snapshot\n');
+      if (installed) await mkdir(join(targetDir, '.claude'), { recursive: true });
+      await mkdir(join(targetDir, 'guides/own'), { recursive: true });
+      await writeFile(join(targetDir, 'guides/own/README.md'), 'my guide\n');
+      await writeFile(join(targetDir, 'CLAUDE.md'), 'my entry doc\n');
+
+      expect((await installFromSnapshot(targetDir, snapshotDir, {})).success).toBe(true);
+
+      const folder =
+        (await readdir(targetDir)).find((e) => e.startsWith('.omcustom-backup-')) ?? '';
+      expect(await readFile(join(targetDir, folder, 'guides/own/README.md'), 'utf-8')).toBe(
+        'my guide\n'
+      );
+      expect(await readFile(join(targetDir, folder, 'CLAUDE.md.backup'), 'utf-8')).toBe(
+        'my entry doc\n'
+      );
+    });
+
+    it('keeps every original when paths under .claude/ match paths outside it', async () => {
+      // Each pair would share one path in a single backup folder
+      const originals = [
+        '.claude/guides/agent-eval/README.md',
+        'guides/agent-eval/README.md',
+        '.claude/CLAUDE.md.backup',
+        'CLAUDE.md',
+        '.claude/CLAUDE.md',
+        'guides/agent-eval/CLAUDE.md',
+        'guides/agent-eval/CLAUDE.md.backup',
+      ];
+      for (const [root, who] of [
+        [targetDir, 'mine'],
+        [snapshotDir, 'theirs'],
+      ]) {
+        for (const path of originals) {
+          await mkdir(join(root, path, '..'), { recursive: true });
+          await writeFile(join(root, path), `${who}: ${path}\n`);
+        }
+      }
+
+      expect((await installFromSnapshot(targetDir, snapshotDir, {})).success).toBe(true);
+
+      const found: string[] = [];
+      async function collect(directory: string): Promise<void> {
+        for (const entry of await readdir(directory, { withFileTypes: true })) {
+          const path = join(directory, entry.name);
+          if (entry.isDirectory()) await collect(path);
+          else found.push(await readFile(path, 'utf-8'));
+        }
+      }
+      await collect(targetDir);
+      for (const path of originals) expect(found).toContain(`mine: ${path}\n`);
+    });
+
     it('backs up existing .claude/ when installation is present and force is not set', async () => {
       // Pre-install an existing .claude/ in target
       const existingClaudeDir = join(targetDir, '.claude', 'agents');

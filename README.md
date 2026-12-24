@@ -272,7 +272,7 @@ omcustom doctor                # Verify installation
 omcustom doctor --fix          # Auto-fix issues
 omcustom security              # Scan for security issues
 omcustom projects              # List managed projects with version status
-omcustom update --all          # Batch update all outdated projects
+omcustom update --all          # Check every registered installation, write only where something differs
 omcustom serve                 # Start built-in Web UI
 omcustom serve-stop            # Stop Web UI
 ```

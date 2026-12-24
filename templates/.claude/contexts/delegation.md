@@ -207,7 +207,7 @@ git branch --list
 - Anti-pattern: 병렬 스폰 프롬프트에 형제 에이전트 고지 없이 위임 → 공유 뷰 출력을 오독하거나 원인을 "외부 프로세스"로 오귀속 → Required: 각 프롬프트에 동시 실행 에이전트 수 + 각자 담당 범위 + "자기 담당 범위만 기준으로 보고" 지시 명시 (R010 「Parallel Delegation — Sibling-Agent Disclosure」)
 - Anti-pattern: 파일 소유권만 고지하고 동일 검증 명령을 각 에이전트 완료 조건에 넣어 병렬 발주 → Required: 검증 명령 공유를 고지하거나 검증을 오케스트레이터가 직렬 1회로 회수 (R010 「Parallel Delegation — Sibling-Agent Disclosure」)
 - Anti-pattern: 공유 `$TMPDIR`에 고정 경로로 임시 파일을 쓰고 그 디렉토리를 전수 계수 → Required: 에이전트별 고유 경로 사용 + 그 경로만 계수 (R010 「Parallel Delegation — Sibling-Agent Disclosure」)
-- Anti-pattern: 고지받은 형제의 담당 범위와 겹친다는 정황만으로 실패 원인을 형제에 귀속 → Required: 개입 실험(제거→재현 / 복원→소멸)으로 인과를 확정한 뒤 귀속 (R010 「고지는 귀속 후보를 늘릴 뿐 증거 등급을 올리지 않는다」)
+- Anti-pattern: 고지받은 형제의 담당 범위와 겹친다는 정황만으로 실패 원인을 형제에 귀속 → Required: 개입 실험(제거→재현 / 복원→소멸)으로 인과를 확정한 뒤 귀속 (R010 「"플래키"는 원인이 아니다」)
 - Anti-pattern: 병렬 그룹 위임서에 "전 그룹 공통 결과" 서술 작업 포함 → 기재 시점 참이 완료 순서에 따라 거짓화 → Required: 교차 서술은 전 그룹 완료 실측 후 오케스트레이터 대조 또는 후속 위임으로 (R010 「형제 결과의 교차 서술 금지」)
 - Anti-pattern: 간헐 실패를 "플래키"·"부하 의존"으로 판정하고 종료 → Required: 개입 실험으로 귀속; 실패 시 "원인 미귀속"으로 보고(무작위라 단정 금지) (R010 「"플래키"는 원인이 아니다」)
 - Before delegating a task to a subagent, MUST verify the target agent's tool capabilities against the task requirements. Failure to pre-check causes round-trip waste (delegation → failure → re-delegation). (R010 「Agent Capability Pre-Check」)
@@ -318,7 +318,7 @@ git branch --list
 ## 4. 병렬 위임
 
 - 각 프롬프트에 동시 실행 에이전트 수 + 각자 담당 범위 + "자기 담당 범위만 기준으로 보고"를 명시합니다. 같은 검증 명령을 각 완료 조건에 넣어 병렬 발주하지 않고(공유 고지 또는 오케스트레이터 직렬 1회 회수), 임시 파일은 에이전트별 고유 경로만 씁니다. 병렬 그룹 위임서에 "전 그룹 공통 결과" 서술을 넣지 않습니다. (R010 「Parallel Delegation — Sibling-Agent Disclosure」, 「형제 결과의 교차 서술 금지」)
-- 정황만으로 원인을 형제에 귀속하지 않고 개입 실험(제거→재현 / 복원→소멸)으로 확정합니다. 간헐 실패를 "플래키"로 종결하지 않고 "원인 미귀속"으로 보고합니다. (R010 「고지는 귀속 후보를 늘릴 뿐」, 「"플래키"는 원인이 아니다」)
+- 정황만으로 원인을 형제에 귀속하지 않고 개입 실험(제거→재현 / 복원→소멸)으로 확정합니다. 간헐 실패를 "플래키"로 종결하지 않고 "원인 미귀속"으로 보고합니다. (R010 「"플래키"는 원인이 아니다」)
 - git 상태변경 에이전트는 편집 파일이 disjoint해도 동시 1개로 직렬화합니다. 검증 명령은 tracked 파일 이동·초 단위 타임아웃에 의존하지 않을 때만 병렬이며, 초 단위 타임아웃 테스트는 동시 실행 금지, 테스트가 tracked 파일을 `cp`→`rm`→`finally` 복구하지 않고 고유 임시 디렉토리 사본을 씁니다. (R009 「File-Disjoint ≠ Independent」, 「파일 disjoint ≠ 자원 disjoint」)
 - 가변 크기 리스트의 LLM 배치는 ≤40개 청크 분할 + 항목당 길이 제약(max_tokens만 올리면 불충분). 병렬 병합 후에는 통합 빌드 + 런타임/스모크 게이트를 오케스트레이터가 먼저 실행합니다. (R009 「LLM Batch Output Token Budget」, 「Parallel Feature Integration Gate」)
 - 구체적 `subagent_type`과 `model`을 쓰고, 독립 단위는 같은 메시지의 별도 Agent 호출로 보냅니다. (R009 「Agent Tool Requirements」)

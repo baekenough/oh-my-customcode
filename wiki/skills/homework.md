@@ -1,7 +1,7 @@
 ---
 title: Homework
 type: skill
-updated: 2026-12-22
+updated: 2026-12-25
 sources:
   - .claude/skills/homework/SKILL.md
 related:
@@ -17,7 +17,7 @@ On session cleanup ("세션 정리") or `/homework` invocation, analyze the curr
 
 ## Overview
 
-Dedicated entry point for [[R011]]'s "Session-End Retrospective Feedback (Model-Drafted)" pattern. Analyzes the current (and optionally previous) session transcripts to identify rule violations, scope-creep, hallucinations, premature hypotheses, and missed conventions. Categorizes findings by severity and drafts a structured feedback issue via [[omcustom-feedback]]'s Phase 4A preview + confirmation gate. The model can draft but cannot publish without explicit user approval.
+Dedicated entry point for [[R011]]'s model-drafted retrospective (「Session-End Self-Check (MANDATORY)」 item 2). Analyzes the current (and optionally previous) session transcripts to identify rule violations, scope-creep, hallucinations, premature hypotheses, and missed conventions. Categorizes findings by severity and drafts a structured feedback issue via [[omcustom-feedback]]'s Phase 4A preview + confirmation gate. The model can draft but cannot publish without explicit user approval.
 
 Formalizes the retrospective workflow that produced issue #1266.
 
@@ -103,3 +103,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content-drift resync 2026-12-08 (v2.0.35, #2044): added the post-summary scratch cleanup list (existing outside-project scratch/probe/verdict paths, one explicit user-run `!` command, no agent deletion per R001, R001 #1947 conditions for user-chosen delegated deletion, verdict directories held until the push delegation reads them).
 - Content-drift resync 2026-12-14 (#2068): the scratch cleanup example in the source now branches on `command -v trash` (`! trash <path-1> <path-2>` with no options; otherwise `! rm -r -- <path-1> <path-2>`) and forbids `command rm`, `\rm` and `/bin/rm`.
 - Content-drift resync 2026-12-22 (v2.0.43): transcript search targets this project's `<slug>/<uuid>.jsonl` main sessions instead of `session-*` names, with a BSD/GNU-compatible cut-off.
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): the R011 citation follows the renamed section.

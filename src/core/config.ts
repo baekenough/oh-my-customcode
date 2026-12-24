@@ -2,15 +2,20 @@
  * Configuration management module
  */
 
+import { constants as fsConstants } from 'node:fs';
+import { access, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { i18n } from '../i18n/index.js';
 import {
   ensureDirectory,
   fileExists,
-  readJsonFile,
+  parseJsonText,
+  readTextFile,
   validatePreserveFilePath,
   writeJsonFile,
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
+import { findConfigProblem } from './config-validation.js';
 
 /**
  * Main configuration for oh-my-customcode
@@ -182,43 +187,117 @@ export function getConfigPath(targetDir: string): string {
   return join(targetDir, CONFIG_FILE);
 }
 
-/**
- * Load configuration from target directory
- */
-export async function loadConfig(targetDir: string): Promise<OmccConfig> {
-  const configPath = getConfigPath(targetDir);
-
-  if (await fileExists(configPath)) {
-    try {
-      const config = await readJsonFile<Partial<OmccConfig>>(configPath);
-      const merged = mergeConfig(getDefaultConfig(), config, targetDir);
-
-      // Migrate if needed
-      if (merged.configVersion < CURRENT_CONFIG_VERSION) {
-        const migrated = migrateConfig(merged);
-        await saveConfig(targetDir, migrated);
-        return migrated;
-      }
-
-      return merged;
-    } catch (err) {
-      warn('config.load_failed', { error: String(err) });
-      return getDefaultConfig();
-    }
+/** A problem with the config file that stops a run before it changes anything. */
+export class ConfigError extends Error {
+  constructor(
+    message: string,
+    readonly configPath: string
+  ) {
+    super(message);
+    this.name = 'ConfigError';
   }
+}
 
-  debug('config.not_found', { path: configPath });
-  return getDefaultConfig();
+/** The config file exists but cannot be used, so nothing may be decided from defaults. */
+export class ConfigUnreadableError extends ConfigError {
+  constructor(
+    configPath: string,
+    readonly reason: string,
+    /** The offending field, when the file was read and parsed */
+    readonly field?: string
+  ) {
+    super(i18n.t('config.unreadable', { path: configPath, reason }), configPath);
+    this.name = 'ConfigUnreadableError';
+  }
+}
+
+/** The config file cannot be written, and the run would have to write it. */
+export class ConfigNotWritableError extends ConfigError {
+  constructor(configPath: string, reason: string) {
+    super(i18n.t('config.unwritable', { path: configPath, reason }), configPath);
+    this.name = 'ConfigNotWritableError';
+  }
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The one reader of the config file: null when there is none, else its validated content. A byte
+ * order mark, as some editors write, is accepted.
+ *
+ * @throws {ConfigUnreadableError} for a file that is there but cannot be read, parsed or used
+ */
+export async function readUserConfig(targetDir: string): Promise<Partial<OmccConfig> | null> {
+  const configPath = getConfigPath(targetDir);
+  let parsed: unknown;
+  try {
+    // lstat: a symlink that points nowhere is a file that is there and cannot be read
+    await lstat(configPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new ConfigUnreadableError(configPath, errorText(err));
+  }
+  try {
+    parsed = parseJsonText<unknown>(await readTextFile(configPath)).data;
+  } catch (err) {
+    throw new ConfigUnreadableError(configPath, errorText(err));
+  }
+  const found = findConfigProblem(parsed, targetDir);
+  if (found !== null) throw new ConfigUnreadableError(configPath, found.reason, found.field);
+  return parsed as Partial<OmccConfig>;
 }
 
 /**
- * Save configuration to target directory
+ * The config of `targetDir`: the defaults when there is no file, else the file over the defaults,
+ * migrated in memory. `migrated` says the file holds an older format; nothing is written here.
+ *
+ * @throws {ConfigUnreadableError} see {@link readUserConfig}
+ */
+export async function readConfig(
+  targetDir: string
+): Promise<{ config: OmccConfig; migrated: boolean }> {
+  const user = await readUserConfig(targetDir);
+  if (user === null) {
+    debug('config.not_found', { path: getConfigPath(targetDir) });
+    return { config: getDefaultConfig(), migrated: false };
+  }
+  const merged = mergeConfig(getDefaultConfig(), user);
+  merged.version = String(merged.version);
+  const migrated = merged.configVersion < CURRENT_CONFIG_VERSION;
+  return { config: migrated ? migrateConfig(merged) : merged, migrated };
+}
+
+/**
+ * Load configuration from target directory, without writing (see {@link readConfig})
+ */
+export async function loadConfig(targetDir: string): Promise<OmccConfig> {
+  return (await readConfig(targetDir)).config;
+}
+
+/**
+ * Throws when the config file, or the directory a new one would go into, cannot be written. Call
+ * before the first change of a run that writes the config at its end.
+ */
+export async function assertConfigWritable(targetDir: string): Promise<void> {
+  const configPath = getConfigPath(targetDir);
+  try {
+    await access((await fileExists(configPath)) ? configPath : targetDir, fsConstants.W_OK);
+  } catch (err) {
+    // A project directory that does not exist yet is created by the run itself
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new ConfigNotWritableError(configPath, errorText(err));
+  }
+}
+
+/**
+ * Save configuration to target directory. Refuses to replace a config file that cannot be read.
  */
 export async function saveConfig(targetDir: string, config: OmccConfig): Promise<void> {
   const configPath = getConfigPath(targetDir);
 
   // Ensure directory exists
   await ensureDirectory(targetDir);
+  await readUserConfig(targetDir);
 
   // Update last updated timestamp
   config.lastUpdated = new Date().toISOString();
@@ -306,26 +385,12 @@ export function mergeConfig(
 }
 
 /**
- * Migrate configuration to current version
+ * Migrate configuration to current version. Every value the file held is kept: `config` already has
+ * the defaults for what it did not hold, so a new format only changes `configVersion`.
  */
 function migrateConfig(config: OmccConfig): OmccConfig {
-  const migrated = { ...config };
-
-  // Migration from version 0 to 1
-  if (config.configVersion < 1) {
-    migrated.configVersion = 1;
-    migrated.preferences = getDefaultPreferences();
-    migrated.autoUpdate = {
-      enabled: false,
-      checkIntervalHours: 24,
-      autoApplyMinor: false,
-    };
-  }
-
-  // Future migrations can be added here as needed
-
-  migrated.configVersion = CURRENT_CONFIG_VERSION;
-  return migrated;
+  // Future format changes convert their fields here, never reset them
+  return { ...config, configVersion: CURRENT_CONFIG_VERSION };
 }
 
 /**

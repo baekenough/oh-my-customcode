@@ -9,7 +9,7 @@
 
 ## Activation
 
-병렬 작업 4개 이상, 배치 작업, 컨텍스트 사용률 80% 이상, 또는 명시적 "ecomode on"이면 자동 활성화됩니다.
+병렬 작업 4개 이상, 배치 작업, 컨텍스트 사용률 80% 이상, 또는 명시적 "ecomode on"이면 자동 활성화됩니다. "ecomode off", "verbose mode", "show full details"로 해제합니다.
 
 <!-- DETAIL: ## Activation original wording
 ## Activation
@@ -18,7 +18,7 @@ Auto-activates when: 4+ parallel tasks, batch operations, 80%+ context usage, or
 
 ## Behaviors
 
-에이전트는 `status + summary(1-2문장) + key_data`만 반환합니다. 파일 목록은 5개 미만이 아니면 개수만, 오류 트레이스는 앞/뒤 3줄, 코드는 `path:line` 참조만 씁니다. 집계: `[Batch Complete] {n}/{total}` + 에이전트별 ✓/✗/⚠ 요약.
+에이전트는 `status + summary(1-2문장) + key_data`만 반환합니다(`max_result_length: 200`). 파일 목록은 5개 미만이 아니면 개수만, 오류 트레이스는 앞/뒤 3줄, 코드는 `path:line` 참조만 씁니다. 집계: `[Batch Complete] {n}/{total}` + 에이전트별 ✓/✗/⚠ 요약. 핸드오프 시 context window 한계는 per-agent budget과 artifact channel 전달로 극복합니다(R006).
 
 <!-- DETAIL: ## Behaviors original wording
 ## Behaviors
@@ -33,7 +33,7 @@ Auto-activates when: 4+ parallel tasks, batch operations, 80%+ context usage, or
 **Compression**: File lists -> count only (unless < 5), error traces -> first/last 3 lines, code -> path:line ref only.
 -->
 
-## Config
+<!-- DETAIL: Config, Override and Pruning Transparency, visible wording until v2.0.44
 ```yaml
 ecomode:
   threshold: 4
@@ -41,24 +41,21 @@ ecomode:
   max_result_length: 200
 ```
 
+"ecomode off", "verbose mode", "show full details"로 해제합니다.
+
+압축한 내용을 보고합니다: 입력 가지치기 후 `[Pruned] {n} chunks, ~{tokens} tokens saved | Retained: {m} | Summarized: {k} | Dropped: {j}`, 출력 압축 후 `[Compressed]` 줄, 요청 시 전체 원장. advisory이며 "hide pruning"으로 끕니다.
+-->
+
 <!-- DETAIL: ## Example original wording
 ## Example
 Normal: Full agent header + step-by-step analysis + detailed results.
 Ecomode: `[lang-golang-expert] ✓ src/main.go reviewed: 1 naming issue (handle_error -> handleError)`
 -->
 
-## Override
-
-"ecomode off", "verbose mode", "show full details"로 해제합니다.
-
 <!-- DETAIL: ## Override original wording
 ## Override
 Disable with: "ecomode off", "verbose mode", or "show full details".
 -->
-
-## Pruning Transparency
-
-압축한 내용을 보고합니다: 입력 가지치기 후 `[Pruned] {n} chunks, ~{tokens} tokens saved | Retained: {m} | Summarized: {k} | Dropped: {j}`, 출력 압축 후 `[Compressed]` 줄, 요청 시 전체 원장. advisory이며 "hide pruning"으로 끕니다.
 
 <!-- DETAIL: ## Pruning Transparency original wording
 ## Pruning Transparency
@@ -79,9 +76,11 @@ Pruning transparency is advisory — it adds ~1 line per pruning event. Disable 
 
 ## Input Context Pruning
 
-무관한 내용을 능동 제거합니다. 명세는 Read 도구로 확인하십시오.
+무관한 내용을 능동 제거하고(명세는 Read로 확인) 압축한 내용을 보고합니다: 가지치기 후 `[Pruned] {n} chunks, ~{tokens} tokens saved | Retained: {m} | Summarized: {k} | Dropped: {j}`, 출력 압축 후 `[Compressed]` 줄, 요청 시 전체 원장. advisory이며 "hide pruning"으로 끕니다.
 
 <!-- DETAIL: Input Context Pruning
+
+무관한 내용을 능동 제거합니다. 명세는 Read 도구로 확인하십시오. (visible until v2.0.44)
 
 Active removal of irrelevant retrieved content from agent context. Complements output compression by managing the input side of token budget.
 
@@ -117,7 +116,11 @@ Active removal of irrelevant retrieved content from agent context. Complements o
 
 ## Context Budget Management
 
+작업 유형별 임계값(창 대비 백분율)은 research 40%, implementation 50%, review 60%, management 70%, general 80%입니다. 절대 토큰량은 창 크기 설정에 따라 달라지므로 창 크기를 먼저 확인합니다(상태줄 CTX%는 v2.1.336+에서 auto-compact 창 대비). auto-compact 창 수치(`guides/claude-code/15-version-compatibility.md`)는 의존하기 전에 실측합니다. `bashOutputMaxChars`는 pass/fail 라인이 잘리는 검증에서만 올립니다(R005 #1492). 전체 명세는 Read로 확인합니다.
+
+<!-- DETAIL: Context Budget Management, visible wording until v2.0.44
 작업 유형별 임계값은 research 40%, implementation 50%, review 60%, management 70%, general 80%입니다. 임계값은 창 대비 백분율이므로(상태줄 CTX%로 읽으면 v2.1.336+는 auto-compact 창 대비) 절대 토큰량은 창 크기 설정에 따라 달라집니다 — 창 크기를 먼저 확인하십시오. auto-compact 창 수치는 `guides/claude-code/15-version-compatibility.md`의 「R013 — SHOULD-ecomode.md」에 CHANGELOG 근거로 기록되어 있으므로 의존하기 전에 실측합니다. `bashOutputMaxChars`는 pass/fail 라인이 잘리는 검증에서만 올립니다(R005 #1492). 전체 명세는 Read 도구로 확인하십시오.
+-->
 
 <!-- DETAIL: v2.1.269/273/274+ compaction/meter fix notes (version narration)
 > **v2.1.269/273+**: (269) auto-compaction이 요약할 완전한 이전 대화 교환이 없을 때(주로 매우 큰 프롬프트를 쓰는 SDK 세션) "Prompt is too long"으로 세션이 영구적으로 멈추던 결함이 수정되었습니다. (273) context meter와 auto-compact가 advisor-tool 턴을 실제 컨텍스트 크기의 약 **2배**로 계산해 auto-compact가 실제 창의 약 **절반** 지점에서 발동하던 결함이 수정되었습니다 — 이 규칙의 백분율 임계값에 대한 함의: 273 이전 2.1.2xx에서 advisor tool을 쓴 세션은 CTX% 수치와 auto-compact 시점이 최대 2배 부풀려져, 그 수치에 근거한 예산 판단이 의도치 않게 보수적이었습니다; 273+에서는 미터를 다시 신뢰할 수 있습니다(cross-ref R012 statusline CTX 세그먼트).
@@ -178,11 +181,9 @@ The `context-budget-advisor.sh` hook monitors context usage and emits warnings w
 > **v2.1.261+**: 컨텍스트 비용 진단 도구 2종이 추가되었습니다. `/skill-doctor`는 로드된 스킬 중 사용되지 않는 것과 그 컨텍스트 비용을 표시해 가지치기 대상을 알려줍니다 — 이 저장소의 115개 스킬 열거 블록과 `profile` 스킬의 플러그인 세트 전환에 직접 관련됩니다. `bashOutputMaxChars`/`taskOutputMaxChars` 설정은 command·background-task 출력이 파일로 저장되기 전 모델에 인라인 전달되는 상한을 올릴 수 있습니다(최대 128K자). **v2.1.277+**: `taskOutputMaxChars`는 `TaskOutput` 도구 제거로 더 이상 효과가 없습니다(상세는 `guides/claude-code/15-version-compatibility.md`). 지침: `bashOutputMaxChars`는 기본값으로 올리지 않습니다 — 이 규칙의 압축 원칙(파일 목록 → 개수, 오류 트레이스 → 앞/뒤 줄)이 작은 인라인 출력을 선호하므로, pass/fail 라인이 잘리는 특정 검증에 한해서만 올리고 그 외에는 독립적인 exit-code 조회(R005 #1492)를 우선합니다.
 -->
 
-## Deep Insight Context Handoff Pattern
-
-per-agent budget + artifact channel 전달로 핸드오프 시 context window 한계를 극복합니다.
-
 <!-- DETAIL: Deep Insight Context Handoff Pattern
+
+per-agent budget + artifact channel 전달로 핸드오프 시 context window 한계를 극복합니다. (visible until v2.0.44)
 
 에이전트 간 핸드오프 시 context window 한계를 극복하기 위한 패턴. 기존 task-type threshold에 **per-agent budget** 차원을 추가합니다.
 
@@ -215,9 +216,11 @@ task-type threshold와 곱연산 — 예: research 40% × 전문가 30% = 실질
 
 ## Token Guardian Coexistence
 
-R013 context budget(사용량 기반)과 cc-token-saver Token Guardian(시간 기반)은 동시에 실행될 수 있습니다.
+cc-token-saver Token Guardian(시간 기반)과 함께 실행될 수 있습니다.
 
 <!-- DETAIL: Token Guardian Coexistence (cc-token-saver)
+
+R013 context budget(사용량 기반)과 cc-token-saver Token Guardian(시간 기반)은 동시에 실행될 수 있습니다. (visible until v2.0.44)
 
 | Component | Trigger | Scope |
 |-----------|---------|-------|

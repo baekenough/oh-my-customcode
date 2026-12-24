@@ -9,13 +9,9 @@ Agent header (R007), tool prefix (R008), parallel execution (R009), and delegati
 
 ---
 
-## Global Rules (MUST comply)
+## Global Rules (MUST comply) and Rule Loading
 
-Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) gives their strength. For conditional rules, see "Rule Loading" below.
-
-## Rule Loading (Lazy-Loading Index)
-
-Always loaded (15 in total): R000–R005, R007–R011, R013, R015, R020, R021. The 8 below are conditional, with a `paths:` frontmatter. These counts cover the rules oh-my-customcode ships; rules a project adds are not counted. In the CC 2.1.325 probe measurement they are not loaded at session start; they are loaded only into the context of the agent that Reads or Writes a file matching their glob. Reloading after compaction has not been measured. If needed, open the rule file directly with Read.
+Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) gives their strength. Always loaded (15 in total): R000–R005, R007–R011, R013, R015, R020, R021. The 8 below are conditional, with a `paths:` frontmatter (counting only the rules oh-my-customcode ships, not those a project adds). Conditional rules are not loaded at session start; they are loaded only into the context of the agent that Reads or Writes a file matching their glob (measured on CC 2.1.325). After compaction they may not be loaded again, so Read the rule file again when you need it.
 
 | ID | Core Norm (1 line) | Load Condition |
 |----|--------------------|----------------|
@@ -23,20 +19,16 @@ Always loaded (15 in total): R000–R005, R007–R011, R013, R015, R020, R021. T
 | R012 | Applies when editing the statusline, settings, or hook wiring. | statusline.sh, settings*.json, hooks.json |
 | R016 | When a rule violation is pointed out, Read `MUST-continuous-improvement.md`, then update the rule → commit → continue the original task. | rules/**, CLAUDE.md (a conversational trigger, so file access alone is insufficient) |
 | R017 | Every push, whatever paths it changes, happens only after a full `mgr-sauron:watch` PASS run on the clean committed HEAD being pushed. After changing agents, skills, guides, or rules it must also pass before commit. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
-| R018 | If `TeamCreate` is in the tool list, Read `MUST-agent-teams.md` and apply it. | Only when reading that file itself |
+| R018 | If `TeamCreate` is in the tool list, Read `MUST-agent-teams.md`. Active only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` holds as well, and then mandatory for qualifying tasks. Otherwise follow R009/R010. | Only when reading that file itself |
 | R019 | When routing confidence is below 90%, look up `wiki/index.yaml` (advisory). Whether a Skill invocation loads it has not been measured, so Read it if needed. | The 4 routing skills, intent-detection, wiki/index.yaml |
 | R022 | When agents, skills, rules, or guides change, update the wiki pages and re-seed the manifest. | wiki, agents, skills, rules, guides |
 | R023 | Escalate verification from deterministic Tier 1 upward in cost order. | hooks, scripts, tests, .github, skills, src |
 
-The 2 L2 event packs are injected by the hook `.claude/hooks/scripts/context-pack-injector.sh` once per session and agent, at PreToolUse (just before the tool runs).
-- `.claude/contexts/delegation.md`: immediately before Agent, Task, and SendMessage calls
-- `.claude/contexts/commit-release.md`: immediately before `git commit`·`git push`, `gh pr create`·`gh pr merge`, `gh release`, and `npm publish`
-
-The markers are reset at compaction (SessionStart compact), so the packs are injected again after compaction. Disable with `OMCUSTOM_CONTEXT_PACKS=off`.
+The hook `context-pack-injector.sh` injects 2 event packs once per session and agent, just before the tool runs (PreToolUse), and again after compaction. Disable with `OMCUSTOM_CONTEXT_PACKS=off`.
+- `.claude/contexts/delegation.md`: Agent, Task, and SendMessage calls
+- `.claude/contexts/commit-release.md`: `git commit`·`git push`, `gh pr create`·`gh pr merge`, `gh release`, `npm publish`
 
 ## Commands
-
-### Slash Commands (from Skills)
 
 <!-- METADATA (command catalog, advisory only — use /omcustom:lists for the live full list):
 | Command | Description |
@@ -68,27 +60,20 @@ The markers are reset at compaction (SessionStart compact), so the packs are inj
 | `/omcustom:help` | Show help information |
 -->
 
-> Full command list (60+ commands): run `/omcustom:lists`
+For the full command list (60+ commands), run `/omcustom:lists`.
 
 ## Project Structure
 
 ```
-project/
-+-- CLAUDE.md                    # Entry point
-+-- .claude/
-|   +-- agents/                  # Subagent definitions (49 files)
-|   +-- skills/                  # Skills (115 directories)
-|   +-- rules/                   # Global rules (including project rules)
-|   +-- hooks/                   # Hook scripts (security, validation, HUD)
-|   +-- contexts/                # Context files (delegation/commit packs, etc.)
-+-- guides/                      # Reference docs (56 topics)
+.claude/agents/    # Subagent definitions (49 files)
+.claude/skills/    # Skills (115 directories)
+.claude/rules/     # Rules; hooks/ hooks; contexts/ context packs
+guides/            # Reference docs (56 topics)
 ```
 
 ## Orchestration
 
 The main conversation is the sole orchestrator and delegates through the routing skills (secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing). When no expert matches, create one with mgr-creator and use it (R010). Keep skills (source) separate from agents (build artifacts) (R006).
-
-## Agents Summary
 
 <!-- METADATA (agent roster by type, advisory only — see .claude/agents/ for the live full catalog):
 | Type | Count | Agents |
@@ -108,36 +93,9 @@ The main conversation is the sole orchestrator and delegates through the routing
 | **Total** | **49** | |
 -->
 
-**49** agents in total (per-type table in the HTML comment above; definition files in `.claude/agents/`)
-
-## Agent Teams (MUST when enabled)
-
-Active only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` and `TeamCreate` is in the tool list; then it is mandatory for qualifying tasks (R018). Otherwise follow R009/R010.
-
-## Quick Reference
-
-```bash
-# Project analysis
-/omcustom:analysis
-
-# Show all commands
-/omcustom:lists
-
-# Agent management
-/omcustom:create-agent my-agent
-/omcustom:update-docs
-/omcustom:audit-agents
-
-# Code review
-/dev-review src/main.go
-
-# Verification
-/omcustom:sauron-watch
-```
-
 ## External Dependencies
 
-The required-plugin table and the install commands are one-time setup information, preserved in the HTML comment below (readable with the Read tool). Summary: 5 required plugins (superpowers, superpowers-developing-for-claude-code, elements-of-style, obsidian-skills, context7).
+The 5 required plugins and the install commands are in the HTML comment below (visible with Read).
 
 <!-- METADATA (plugin/MCP catalog + install commands, advisory only — one-time setup, not needed every session):
 

@@ -48,7 +48,7 @@ If an old global CLI cannot update itself, install the latest once with `npm ins
 
 ## init
 
-Initialize the agent system in your current project.
+Initialize the agent system in your current project. An `init` that fails after it started, also on a single component, exits with a non-zero code. With `--from-snapshot`, what it overwrites is backed up first, also with `--force`: `.claude/` into `.claude-backup-<timestamp>/`, `guides/` and `CLAUDE.md` into `.omcustom-backup-<timestamp>/`. It records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
 
 ```bash
 omcustom init [options]
@@ -64,6 +64,9 @@ omcustom init [options]
 | `--from-snapshot <path>` | Install from a pre-configured team snapshot directory |
 | `--no-agent-teams` | Do not enable Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) in `.claude/settings.json` |
 | `--skip-self` | Skip self-update of the oh-my-customcode package |
+| `--force` | Install even over a project that is newer than this CLI. A backup is still made. With `--from-snapshot`, a later `update` can still refuse the project, because newer versions stay recorded |
+
+Without `--force`, `init` (with or without `--from-snapshot`) refuses a project that is newer than the CLI, writes nothing and exits with code `1`.
 
 By default `init` writes `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` into the `env` block of `.claude/settings.json` (merged with existing settings). `--no-agent-teams` leaves it out.
 
@@ -106,9 +109,40 @@ omcustom update [options]
 | `--guides` | Update only guides |
 | `--hooks` | Update only hooks |
 | `--contexts` | Update only contexts |
-| `--all` | Update all outdated projects found by project discovery in one batch |
+| `--all` | Update every registered project in one batch |
 | `--yes` | Move files that oh-my-customcode no longer ships (identical to the shipped copy) to a backup without asking |
 | `--skip-self` | Skip self-update of the oh-my-customcode package |
+
+### What is updated and what is skipped
+
+`update` compares content, not only version numbers. A component is skipped when its recorded version is current and copying it would change nothing: every file it would write is already there with the same content and executable bits, and the lockfile records it. A missing or changed file is written again, also at the same version. Files you keep (preserve settings, edited `MUST-*.md` rules) do not count.
+
+- A run with nothing to do writes nothing in the project. It can still repair what is wrong: root files and `CLAUDE.md`, hook registrations, old hook commands, and retired files.
+- `--backup` makes the backup before the first write. A run that writes nothing makes none.
+- `--dry-run` names the components, the preserved file count, the kept rules, and the root files that would be written, without writing.
+- A component that fails (a `rules/index.yaml` that cannot be written counts for `rules`) is listed as failed with the reason, and the summary says so. The exit code stays `0`; the next run tries that component again.
+- A repair that cannot be written (hook registration, `statusLine.refreshInterval`, an old hook command, a retired file, a root file, `CLAUDE.md`, the lockfile) is reported the same way, with the same exit code. It is not counted as repaired or updated, and the next run finds it again.
+- `--all` runs the update on every registered project, whatever version it states: the content decides. An unchanged project is reported as up to date and nothing is written in it. A project newer than the CLI is skipped. So a failed, partial or interrupted run is repaired by the next one. `--all` writes only to registered projects. With an empty registry it also searches the current and parent folder; what it finds there is named as `found, not registered` and nothing is written to it or to the registry. To update and register such a project, run `omcustom update` in its folder.
+- The project's version is what the last run was made with. It and the component records are written last.
+- A project newer than the CLI is never written by `update`: `--all`, `--dry-run`, `--force` and `--force-overwrite-all` all refuse it.
+
+Before the first write, `update` looks at what the folder is. An installation is a folder with a config or a lockfile; a registry entry alone is no evidence. Its version is the highest one recorded in the config (version and components), the lockfile and the registry. JSON files may start with a BOM.
+
+| The folder | `update --all` | `update` |
+|------------|----------------|----------|
+| no config and no lockfile | nothing written; reported as registered without an installation (run `omcustom init` there, or `omcustom unregister <path>`) | installs into the current folder |
+| the config cannot be read | failed, nothing written | stops, nothing written |
+| the config can be read, its `version` is not a version | failed, nothing written; the message says to run `omcustom update` in that folder | goes on and writes a valid version |
+| the lockfile cannot be read or holds no version, another record gives one | failed, nothing written | goes on and writes the lockfile again |
+| the lockfile cannot be read or holds no version, no other record does | failed, nothing written | stops, nothing written |
+| any readable record is newer than the CLI, whatever else is unusable | nothing written | refused |
+| otherwise | updated | updated |
+
+A config without a `version` key counts as an installation.
+- A missing lockfile is not by itself a reason to copy; it is written again with the next component that is.
+- A missing `.omcustomrc.json` is normal. One that exists is checked field by field. If it cannot be read or parsed, or a setting or preserve entry is of the wrong kind (for example a number in `preserveFiles`, a path outside the project, or `"autoRegisterHooks": "false"`), `update` and `init` stop before any write and name the file and field, with a non-zero exit code, also with `--dry-run` and `init --from-snapshot`. With `--all`, the other projects are still updated. Entries that name nothing (`""`, `"/"`, `"./"`) are ignored.
+- An older config format is converted in memory and written at the end of a run, after the backup; every setting is kept. If the file cannot be written and the run would have to write it, the run stops before the first change.
+- `--backup` also copies `.omcustomrc.json` and `.omcustom.lock.json`.
 
 ### Retired files
 
@@ -233,6 +267,8 @@ omcustom doctor [options]
 The `Hooks` check compares `.claude/hooks/hooks.json` with the hooks registered in `.claude/settings.json` and `.claude/settings.local.json`. It fails when none is registered and warns when some are missing. `--fix` registers the missing ones the same way `update` does. With `preferences.autoRegisterHooks: false`, the check passes and only mentions the unregistered hooks.
 
 ### Orphans check
+
+The `Config` check appears when `.omcustomrc.json` exists but cannot be used. It names the file and the reason. Until the file is fixed, `--fix` does not register hooks or remove broken links, because the file may forbid either (`preferences.autoRegisterHooks`, `preserveFiles`). It still creates missing directories and installs a missing Codex CLI.
 
 The `Orphans` check finds files on disk that an older version shipped and the current package no longer ships. Each one is reported as `update` would treat it: moved to a backup, kept (not owned by the lockfile, or preserved by your settings), or modified (review and delete manually). Your own custom files are never flagged. The check is never auto-fixable: removal belongs to `omcustom update`.
 
