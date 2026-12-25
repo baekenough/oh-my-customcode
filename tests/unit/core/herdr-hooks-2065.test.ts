@@ -706,10 +706,11 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
     return dir;
   }
 
+  /** Runs the hook with the CLAUDE.md body opted in (#2133), unless `extra` says otherwise. */
   function reinject(extra: Record<string, string> = {}, inside = true): Run {
     return run(
       REINJECT,
-      hookEnv({ CLAUDE_PROJECT_DIR: project(), ...extra }, inside),
+      hookEnv({ CLAUDE_PROJECT_DIR: project(), OMCUSTOM_CLAUDEMD_REINJECT: '1', ...extra }, inside),
       JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact', cwd: sb.work })
     );
   }

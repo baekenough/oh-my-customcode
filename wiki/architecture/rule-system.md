@@ -17,7 +17,7 @@ related:
 
 # Rule Enforcement System
 
-oh-my-customcode uses an **advisory-first enforcement model**: most behavioral rules are enforced through prompt engineering and `SessionStart` (matcher `compact`) context re-injection rather than hard-blocking hooks. This preserves agent flexibility while maintaining behavioral standards.
+oh-my-customcode uses an **advisory-first enforcement model**: most behavioral rules are enforced through prompt engineering (`CLAUDE.md` and rules, reloaded by Claude Code after compaction) rather than hard-blocking hooks. This preserves agent flexibility while maintaining behavioral standards.
 
 ## Overview
 
@@ -25,11 +25,11 @@ oh-my-customcode uses an **advisory-first enforcement model**: most behavioral r
 
 | Priority | Count | Enforcement Mechanism |
 |----------|-------|-----------------------|
-| **MUST** | 14 | Prompt + `SessionStart` (compact) re-injection; selective hard blocks |
+| **MUST** | 14 | Prompt (reloaded after compaction for always-loaded rules); selective hard blocks |
 | **SHOULD** | 8 | Prompt injection only |
 | **MAY** | 1 | Optional guidance |
 
-Rules live in `.claude/rules/` and load in three tiers (v2.0.26): **L0** — 15 rules plus `CLAUDE.md` are always loaded; **L1** — 8 rules (R006, R012, R016, R017, R018, R019, R022, R023) carry `paths:` frontmatter, are not loaded at session start, and load into an agent's context only when it reads or writes a file matching the glob (CC 2.1.325 probe; reload after compaction not measured); **L2** — two event packs (`.claude/contexts/delegation.md`, `.claude/contexts/commit-release.md`) injected once per session and agent by `context-pack-injector.sh` just before Agent/Task/SendMessage calls and commit/PR/release/publish commands, reset on compaction, disabled with `OMCUSTOM_CONTEXT_PACKS=off`. `CLAUDE.md` carries a lazy-loading index (「규칙 로딩 (지연 로딩 색인)」). Rule bodies keep only short visible norms; the original wording is preserved losslessly in `<!-- DETAIL: … -->` comments, and version narratives moved to `guides/claude-code/15-version-compatibility.md`. The R016 budget gate (enforced by validate-docs) is two-stage: always-loaded (`CLAUDE.md` + rules without `paths:`) warns at 38,000 and errors at 40,000; total warns at 120,000 and errors at 140,000. After context compaction, the guaranteed re-injection path is `SessionStart` (matcher `compact`, `claude-md-reinject.sh`, #1617), which combats "compaction amnesia." The PostCompact prompt wiring is kept, but its effect is not guaranteed (`additionalContext` is undefined for it; [[r021]]). `claude-md-reinject.sh` re-injects the project `CLAUDE.md`, minus block HTML comments, on compact re-entry only (CC already auto-loads `CLAUDE.md` on normal starts) — the PostCompact prompt carries only rule summaries, not the CLAUDE.md original. Opt-out via `OMCUSTOM_CLAUDEMD_REINJECT=off`; degrades silently (no-op) if `CLAUDE.md` or `jq` is missing.
+Rules live in `.claude/rules/` and load in three tiers (v2.0.26): **L0** — 15 rules plus `CLAUDE.md` are always loaded; **L1** — 8 rules (R006, R012, R016, R017, R018, R019, R022, R023) carry `paths:` frontmatter, are not loaded at session start, and load into an agent's context only when it reads or writes a file matching the glob (CC 2.1.325 probe; reload after compaction not measured); **L2** — two event packs (`.claude/contexts/delegation.md`, `.claude/contexts/commit-release.md`) injected once per session and agent by `context-pack-injector.sh` just before Agent/Task/SendMessage calls and commit/PR/release/publish commands, reset on compaction, disabled with `OMCUSTOM_CONTEXT_PACKS=off`. `CLAUDE.md` carries a lazy-loading index (「규칙 로딩 (지연 로딩 색인)」). Rule bodies keep only short visible norms; the original wording is preserved losslessly in `<!-- DETAIL: … -->` comments, and version narratives moved to `guides/claude-code/15-version-compatibility.md`. The R016 budget gate (enforced by validate-docs) is two-stage: always-loaded (`CLAUDE.md` + rules without `paths:`) warns at 38,000 and errors at 40,000; total warns at 120,000 and errors at 140,000. After context compaction, Claude Code reloads `CLAUDE.md` and the always-loaded rules itself (reported for CC 2.1.332–2.1.355). The PostCompact prompt wiring is kept, but its effect is not guaranteed (`additionalContext` is undefined for it; [[r021]]). The `SessionStart` (matcher `compact`) hook `claude-md-reinject.sh` still adds the task-state restore note and the herdr note by default; re-injecting the project `CLAUDE.md` (minus block HTML comments) is off unless `OMCUSTOM_CLAUDEMD_REINJECT=1` or `on` (#2133). It degrades silently if `jq` is missing.
 
 **Hook wiring path (v1.1.53, #1623):** `.claude/hooks/hooks.json` is a **source** file, not something CC loads directly — the CC 2.1.251 binary has zero references to a `.claude/hooks` path, and `settings.json` has never historically carried a `hooks` key. What CC actually loads is the official `hooks` block inside `.claude/settings.json` (+ `.local.json`, + the `templates/` mirror), a **build artifact** produced by `src/core/hooks-settings.ts` (its matcher-condition DSL's 12 cases become 3 self-guarding scripts + 9 stdin-guard wrapper cases). `omcustom init` merges the result via `installHooksSettings()`. Editing only `hooks.json` without regenerating settings means the change never fires; regenerate with `bun run sync:hooks` (or `bun run build`), confirm settings.json (+local+templates) were regenerated, then commit. A fresh-session probe (2026-08-29) is the first confirmed session-level firing: 9 SessionStart `hook_success` events, 5 `[claude-md-reinject]` marker hits, and UserPromptSubmit/Stop firing observed.
 
@@ -40,14 +40,14 @@ Rules live in `.claude/rules/` and load in three tiers (v2.0.26): **L0** — 15 
 | **Hard Block** | PreToolUse hook, `exit 2` | `stage-blocker`, `rule-deletion-guard` | Prevents tool execution entirely |
 | **Soft Block** | Stop hook prompt | R011 session-end saves | Auto-performs required action, then approves |
 | **Advisory** | PostToolUse hooks | R007, R008, R009, R010, R018 | Emits warning to stderr, never blocks |
-| **Prompt-based** | CLAUDE.md + rules/ + `SessionStart` re-injection (matcher `compact`; PostCompact wiring kept, effect not guaranteed) | All MUST rules | Behavioral guidance injected into model context |
+| **Prompt-based** | CLAUDE.md + rules/, reloaded by Claude Code after compaction (PostCompact wiring kept, effect not guaranteed) | All MUST rules | Behavioral guidance injected into model context |
 
 ### Why Advisory-First
 
 1. **Agent flexibility**: Hard blocks can trap agents in unrecoverable states when dependencies (e.g., `jq`) are missing
 2. **Graceful degradation**: Missing tools don't break sessions
 3. **Composability**: External skills and internal rules can coexist without deadlocks
-4. **Post-compact reinforcement**: R007/R008/R009/R010/R018 are re-injected after context compaction via `SessionStart` (matcher `compact`), not via the PostCompact event itself
+4. **Post-compact continuity**: Claude Code reloads `CLAUDE.md` and the always-loaded rules (R007/R008/R009/R010) after compaction; the conditional R018 is reached through the `CLAUDE.md` index
 
 ## MUST Rules Reference
 
@@ -108,3 +108,4 @@ Rules that may be promoted to hard-block if advisory enforcement proves insuffic
 - Content-drift resync 2026-11-06 (v2.0.16, #1910 item 5): PostCompact is no longer presented as the re-injection mechanism; aligned with the R021 `[^postcompact]` footnote (guaranteed path = `SessionStart` matcher `compact`, `claude-md-reinject.sh`; PostCompact wiring kept, effect not guaranteed). Overview sentence aligned too.
 - Content-drift resync 2026-11-14 (v2.0.26, #1970): documented the three-tier rule loading (L0/L1/L2), DETAIL-comment convention and the two-stage R016 budget gate; the previous "all rules auto-injected" statement was corrected.
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): budget limits are 38,000 / 40,000 for the always-loaded tier; re-injection removes block HTML comments.
+- Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.

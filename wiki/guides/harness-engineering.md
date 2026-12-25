@@ -37,8 +37,8 @@ related:
 
 - Per-agent 컨텍스트 예산: R013 task-type-aware thresholds (research 40% / impl 50% / review 60% / management 70%)
 - 아티팩트 핸드오프: `.claude/outputs/sessions/{날짜}/` 규약 (R006)
-- 컨텍스트 압축 후 규칙 재주입: R021 SessionStart hook(matcher `compact`, `claude-md-reinject.sh`) → CLAUDE.md의 R007/R008/R009/R010/R018 재로드 (PostCompact 배선은 유지되나 효과 미보장). 제안 단계: 컴팩션 감지 시 MEMORY.md 로드 추가 (구현됨은 CLAUDE.md 재주입까지)
-- 컨텍스트 압축 후 CLAUDE.md를 재주입할 때, 코드 펜스 밖에서 줄 첫머리(공백 3칸 이내)에 시작하는 블록 HTML 주석은 제거하고 판단이 모호하면 남깁니다.
+- 컨텍스트 압축 뒤에는 Claude Code가 CLAUDE.md와 상시 규칙(R007/R008/R009/R010)을 스스로 다시 로드합니다(R021). 조건부 규칙 R018은 CLAUDE.md 색인 행으로 안내합니다. `claude-md-reinject.sh`는 저장된 작업 상태의 복원 안내를 기본으로 내보내고, CLAUDE.md 재주입은 `OMCUSTOM_CLAUDEMD_REINJECT=1` 또는 `on`일 때만 합니다(#2133). PostCompact 배선은 유지되나 효과는 보장되지 않습니다. 제안 단계는 컴팩션 감지 시 MEMORY.md 로드 추가입니다.
+- 재주입을 켜고 CLAUDE.md를 주입할 때, 코드 펜스 밖에서 줄 첫머리(공백 3칸 이내)에 시작하는 블록 HTML 주석은 제거하고 판단이 모호하면 남깁니다.
 
 ## Harness Skill Stack
 
@@ -71,3 +71,4 @@ R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시
 
 - `guides/harness-engineering/README.md` — 하네스 엔지니어링 통합 가이드
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the README renamed its R005 row to "Efficiency" and cites R013 「Behaviors」 and the R006 Artifact Channel Protocol for the context handoff pattern.
+- Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.

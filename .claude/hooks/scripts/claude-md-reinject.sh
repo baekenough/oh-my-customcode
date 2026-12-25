@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# claude-md-reinject.sh — SessionStart: re-inject project CLAUDE.md into model context (#1617)
+# claude-md-reinject.sh — SessionStart(compact): task-state restore note, CLAUDE.md on opt-in (#1617, #2133)
 #
 # 배경:
-#   장기 세션에서 compact 이후 프로젝트 CLAUDE.md(강제 규칙 원문)가 모델 컨텍스트에서 유실되면
-#   규칙 amnesia가 재발한다. 기존 PostCompact 훅(hooks.json)은 "prompt" 타입으로 요약 지침만
-#   재주입할 뿐, CLAUDE.md 원문 전체를 재주입하지 않는다.
+#   #1617은 compact 이후 CLAUDE.md가 모델 컨텍스트에서 유실된다는 전제로 원문을 재주입했다. #2133: CC가
+#   compact 뒤 CLAUDE.md를 스스로 다시 로드하므로(CC 2.1.332-2.1.355, 자동 compact 19회 중 19회 관측)
+#   같은 내용이 두 번 들어간다. 그래서 원문 재주입은 기본으로 끄고, task-state 복원은 계속 켜 둔다.
 #
 # 배선 이벤트 (Phase 1 판단, #1617 / matcher 협소화 #1626):
 #   R006 실측 기준(이 저장소 rules/MUST-agent-design.md) additionalContext 지원 이벤트 목록에
@@ -21,19 +21,19 @@
 #
 # 동작:
 #   stdin JSON의 .source(startup/resume/clear/compact/기타)를 로그 헤더에 포함해
-#   hookSpecificOutput.additionalContext로 CLAUDE.md를 재주입한다. HTML 주석은 지운다(#2078 —
+#   hookSpecificOutput.additionalContext로 CLAUDE.md를 재주입한다(opt-in). HTML 주석은 지운다(#2078 —
 #   CC가 자동 로드할 때 모델에 숨기는 부분이 compact 뒤에만 보이지 않게 한다. 규칙은
 #   strip_comments 머리말 참조). 주석 제거가 실패하면 원문을 그대로 주입한다(fail-open).
 #   Task-state restore (#2048, moved here from the PostCompact prompt): when the PreCompact hook
 #   (task-state-precompact.sh) left <state dir>/.claude-task-state-$PPID.json as this uid's own
 #   regular file, its absolute path and a one-line pipeline / dev stage / autonomous summary are
-#   appended to the same additionalContext. The state dir is resolved by the frozen
+#   emitted in the same additionalContext. The state dir is resolved by the frozen
 #   omcustom-state-dir block below (same answer as omcustom-state-dir.sh).
 #
-# Opt-out: OMCUSTOM_CLAUDEMD_REINJECT=off (기본 on — 이 훅은 R021 advisory-first이되 기본 활성).
-#   The opt-out covers the CLAUDE.md body only; the task-state restore note is still emitted.
-# Graceful degradation (R021): jq 부재 → 무음 exit 0. CLAUDE.md 부재 / 초과 크기 / opt-out 이고
-#   복원할 task state도 없으면 무음 exit 0. 절대 exit 2 금지.
+# Opt-in: OMCUSTOM_CLAUDEMD_REINJECT=1 or =on adds the CLAUDE.md body (#2133). Unset or any other
+#   value leaves it out; the task-state restore note and the herdr note do not depend on it.
+# Graceful degradation (R021): jq 부재 → 무음 exit 0. CLAUDE.md 원문이 꺼져 있거나 부재 / 초과 크기이고
+#   복원할 task state와 herdr note도 없으면 무음 exit 0. 절대 exit 2 금지.
 
 input=$(cat 2>/dev/null || echo '{}')
 
@@ -306,9 +306,9 @@ strip_comments() {
   ' < "$1" 2>/dev/null
 }
 
-# CLAUDE.md body (skipped, not fatal, when opted out, missing, oversized or unreadable).
+# CLAUDE.md body (opt-in; skipped, not fatal, when missing, oversized or unreadable).
 claude_md_content=""
-if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-on}" != "off" ]; then
+if [ "${OMCUSTOM_CLAUDEMD_REINJECT:-}" = "1" ] || [ "${OMCUSTOM_CLAUDEMD_REINJECT:-}" = "on" ]; then
 
 # #1770 / B-L1: nonempty CLAUDE_PROJECT_DIR selects the anchor. When manually
 # running inside a Git monorepo package, set it to that package to select its

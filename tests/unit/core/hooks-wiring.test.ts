@@ -131,9 +131,10 @@ interface SpawnOutcome {
  * parent git context would redirect them to another repository. The strip itself is the shared
  * helper tests/helpers/git-env.ts (`envWithoutGit()`).
  * OMCUSTOM_STATE_DIR is set to this file's sandbox (#2048).
+ * OMCUSTOM_CLAUDEMD_* is dropped too: an inherited size limit would silence the body.
  */
 function inheritedEnvWithoutGit(): NodeJS.ProcessEnv {
-  const env = envWithoutGit();
+  const env = envWithoutGit({ dropPrefixes: ['OMCUSTOM_CLAUDEMD_'] });
   env.OMCUSTOM_STATE_DIR = STATE_DIR;
   return env;
 }
@@ -143,9 +144,10 @@ function runScript(
   scriptPath: string,
   stdinJson: unknown,
   cwd: string,
-  projectDir: string | null
+  projectDir: string | null,
+  extraEnv: Record<string, string> = {}
 ): SpawnOutcome {
-  const env: Record<string, string | undefined> = { ...inheritedEnvWithoutGit() };
+  const env: Record<string, string | undefined> = { ...inheritedEnvWithoutGit(), ...extraEnv };
   // Explicitly drop any CLAUDE_PROJECT_DIR inherited from CC / the developer shell.
   delete env.CLAUDE_PROJECT_DIR;
   if (projectDir !== null) {
@@ -400,9 +402,11 @@ describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a sub
   }
 
   describe('claude-md-reinject.sh (observable: additionalContext carries fixture CLAUDE.md)', () => {
+    const OPT_IN = { OMCUSTOM_CLAUDEMD_REINJECT: '1' }; // the body is opt-in (#2133)
+
     it.skipIf(!hasJq)('control: fixture-root cwd, var unset -> fixture content', () => {
       // fixtureRoot is not a git repo, so the fallback resolves to pwd == fixtureRoot
-      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, fixtureRoot, null);
+      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, fixtureRoot, null, OPT_IN);
       expect(r.exitCode).toBe(0);
       expect(additionalContext(r.stdout)).toContain(REINJECT_MARKER);
     });
@@ -410,14 +414,20 @@ describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a sub
     it.skipIf(!hasJq)(
       'subdirectory cwd, CLAUDE_PROJECT_DIR=<fixture root> -> fixture content',
       () => {
-        const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, fixtureSub, fixtureRoot);
+        const r = runScript(
+          CLAUDE_MD_REINJECT,
+          { source: 'compact' },
+          fixtureSub,
+          fixtureRoot,
+          OPT_IN
+        );
         expect(r.exitCode).toBe(0);
         expect(additionalContext(r.stdout)).toContain(REINJECT_MARKER);
       }
     );
 
     it.skipIf(!hasJq)('negative: var unset, non-git cwd -> falls back to cwd CLAUDE.md', () => {
-      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, plainCwd, null);
+      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, plainCwd, null, OPT_IN);
       expect(r.exitCode).toBe(0);
       const ctx = additionalContext(r.stdout);
       expect(ctx).toContain(CWD_ONLY_MARKER);
@@ -426,7 +436,7 @@ describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a sub
     });
 
     it.skipIf(!hasJq)('negative: var unset, non-git cwd without CLAUDE.md -> silent', () => {
-      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, plainEmptyCwd, null);
+      const r = runScript(CLAUDE_MD_REINJECT, { source: 'compact' }, plainEmptyCwd, null, OPT_IN);
       expect(r.exitCode).toBe(0);
       expect(r.stdout).toBe('');
       expect(r.stderr).not.toContain('No such file');

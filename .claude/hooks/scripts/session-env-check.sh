@@ -108,33 +108,73 @@ case "${HOME:-}" in
 esac
 if [ "$HOME_ABSOLUTE" = true ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   SESSION_STATE_DIR="$HOME/.claude/session-state"
-  mkdir -p "$SESSION_STATE_DIR"
+  # Drift state is best-effort and never ends the hook. One rule decides what may be claimed
+  # (#2130, #2134):
+  #   clean, drifted  a hash, and at the state path this user's own regular file (not a link, one
+  #                   name) that reads without error and holds exactly one commit id
+  #   first-session   a hash, a folder this user can search and write, and no such name in it
+  #   not-compared    everything else in a repository that has a commit
+  # A repository without any commit keeps "not-git". A linked ~/.claude or session-state folder is
+  # followed; a linked state file is not.
+  mkdir -p "$SESSION_STATE_DIR" 2>/dev/null || true
 
-  PROJECT_HASH=$(echo "$(pwd)" | md5 2>/dev/null || echo "$(pwd)" | md5sum 2>/dev/null | cut -c1-8)
-  # md5 on macOS outputs "MD5 (stdin) = <hash>", extract just the hash.
-  # Guarded for the same reason as json_string_field below: on a platform where the fallback
-  # already yields an 8-char digest this grep matches nothing and would abort the hook.
-  PROJECT_HASH=$(echo "$PROJECT_HASH" | grep -oE '[a-f0-9]{32}' | cut -c1-8 || printf '')
+  # The hash is the first 8 hex characters of the md5 of `pwd` plus a newline: `md5` on macOS,
+  # `md5sum` where there is no `md5`. The 32-hex digest is picked out of the output first and cut
+  # afterwards. Without a hash no state file is used, so projects never share a nameless one.
+  PROJECT_HASH=$(echo "$(pwd)" | md5 2>/dev/null) ||
+    PROJECT_HASH=$(echo "$(pwd)" | md5sum 2>/dev/null) || PROJECT_HASH=""
+  PROJECT_HASH=$(printf '%s\n' "$PROJECT_HASH" | grep -oE '[a-f0-9]{32}' | cut -c1-8) || PROJECT_HASH=""
+  [[ $PROJECT_HASH =~ ^[a-f0-9]{8}$ ]] || PROJECT_HASH=""
   STATE_FILE="${SESSION_STATE_DIR}/${PROJECT_HASH}.last-head"
 
   CURRENT_HEAD=$(git log -1 --format="%H" 2>/dev/null || echo "")
 
   if [ -n "$CURRENT_HEAD" ]; then
-    if [ -f "$STATE_FILE" ]; then
-      LAST_HEAD=$(cat "$STATE_FILE" 2>/dev/null || echo "")
-      if [ -n "$LAST_HEAD" ] && [ "$LAST_HEAD" != "$CURRENT_HEAD" ]; then
-        DRIFT_STATUS="drifted"
-        NEW_COMMITS=$(git rev-list --count "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null || echo "?")
-        CHANGED_FILES=$(git diff --name-only "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null | head -10)
-      else
-        DRIFT_STATUS="clean"
+    DRIFT_STATUS="not-compared"
+  elif [ -n "$(git for-each-ref --count=1 --format='%(refname)' 2>/dev/null)" ]; then
+    # There are commits, but HEAD cannot be read.
+    DRIFT_STATUS="not-compared"
+  fi
+
+  if [ -n "$CURRENT_HEAD" ] && [ -n "$PROJECT_HASH" ]; then
+    # `find` does not follow a link, so -type f refuses one.
+    if [ -n "$(command find "$STATE_FILE" -prune -type f -user "$(command id -u 2>/dev/null)" -links 1 2>/dev/null)" ]; then
+      if LAST_HEAD=$(cat "$STATE_FILE" 2>/dev/null) && [[ $LAST_HEAD =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+        if [ "$LAST_HEAD" = "$CURRENT_HEAD" ]; then
+          DRIFT_STATUS="clean"
+        else
+          DRIFT_STATUS="drifted"
+          NEW_COMMITS=$(git rev-list --count "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null || echo "?")
+          # git diff fails when LAST_HEAD no longer exists, and takes SIGPIPE when head closes a
+          # long list; neither may end the hook.
+          CHANGED_FILES=$({ git diff --name-only "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null || true; } | head -10)
+        fi
       fi
-    else
+    elif [ -d "$SESSION_STATE_DIR" ] && [ -w "$SESSION_STATE_DIR" ] && [ -x "$SESSION_STATE_DIR" ] &&
+      # A failed lookup is not absence (`! -e` is true then too): the folder's listing, read
+      # without an error, must lack the name.
+      state_names=$(command ls -A "$SESSION_STATE_DIR" 2>/dev/null) &&
+      [[ $'\n'$state_names$'\n' != *$'\n'"${PROJECT_HASH}.last-head"$'\n'* ]]; then
       DRIFT_STATUS="first-session"
     fi
 
-    # Save current HEAD for next session
-    echo "$CURRENT_HEAD" > "$STATE_FILE"
+    # Save the current HEAD: a temporary file renamed over the state path, so nothing already there
+    # is opened or written through (GNU `mv -T`, else BSD `mv -h`: a link is replaced, not
+    # followed). A directory there is left alone. The temporary name ends in a random suffix, so it
+    # is never read as a state file.
+    head_saved=false
+    if { [ -L "$STATE_FILE" ] || [ ! -d "$STATE_FILE" ]; } &&
+      state_tmp=$(command mktemp "${STATE_FILE}.XXXXXX" 2>/dev/null); then
+      if { printf '%s\n' "$CURRENT_HEAD" >"$state_tmp"; } 2>/dev/null &&
+        { command mv -fT "$state_tmp" "$STATE_FILE" 2>/dev/null ||
+          command mv -fh "$state_tmp" "$STATE_FILE" 2>/dev/null; }; then
+        head_saved=true
+      else
+        command rm -f "$state_tmp" 2>/dev/null || true
+      fi
+    fi
+    [ "$head_saved" = true ] ||
+      echo "[Session] Could not save the current HEAD to ${STATE_FILE}; the next session will not compare against this one" >&2
   fi
 fi
 
@@ -461,6 +501,9 @@ case "$DRIFT_STATUS" in
     ;;
   clean)
     echo "  ✓ No changes since last session" >&2
+    ;;
+  not-compared)
+    echo "  ⚠ Could not read the last session's HEAD; changes since then are unknown" >&2
     ;;
   first-session)
     echo "  First session for this project" >&2

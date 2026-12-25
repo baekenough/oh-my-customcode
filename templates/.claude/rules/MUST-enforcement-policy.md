@@ -4,7 +4,7 @@
 
 ## Core Policy
 
-**advisory-first** 강제 모델이며, 대부분의 규칙은 프롬프트(CLAUDE.md, rules/)로 강제합니다. R007/R008/R009/R010/R018은 압축 뒤 `SessionStart`(matcher `compact`)로 재주입됩니다(PostCompact는 효과 미보장). 위반은 규칙 갱신을 트리거합니다(R016).
+**advisory-first** 강제 모델이며, 대부분의 규칙은 프롬프트(CLAUDE.md, rules/)로 강제합니다. 압축 뒤에는 Claude Code가 CLAUDE.md와 상시 규칙(R007/R008/R009/R010)을 다시 로드합니다(PostCompact는 효과 미보장). 위반은 규칙 갱신을 트리거합니다(R016).
 
 <!-- DETAIL: Core Policy, footnote, Why Advisory-First and Integration, visible wording until v2.0.44
 **advisory-first** 강제 모델입니다. 대부분의 규칙은 hard block이 아니라 프롬프트(CLAUDE.md, rules/, `SessionStart` 재주입[^postcompact])로 강제하며, 에이전트 유연성을 보존하려는 의도적 설계입니다.

@@ -242,7 +242,7 @@ oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 46�
 | secret-filter | Bash, Read, Grep 출력 | AWS 키, API 토큰, 개인 키, bearer 토큰 감지 |
 | audit-log | Edit, Write, Bash, Agent | `~/.claude/audit.jsonl`에 append-only JSONL 기록 |
 | schema-validator | Write, Edit, Bash 입력 | 도구 입력 검증, 위험 패턴 플래그 |
-| claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 CLAUDE.md(HTML 주석 제외)를 재주입 — 규칙 망각 방지 |
+| claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 저장된 작업 상태의 복원 안내. CLAUDE.md 재주입은 Claude Code가 스스로 다시 로드하므로 기본으로 꺼짐, `OMCUSTOM_CLAUDEMD_REINJECT=1`(또는 `on`)로 켬 |
 | stuck-detector | PostToolUse, 반복 편집 | 에이전트가 진행 없이 같은 파일/편집을 반복하면 플래그 |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | 직전 턴이 필수 에이전트/도구 식별 헤더를 포함했는지 확인하는 어드바이저리 체크 |
 | herdr-idle-advisor | PreToolUse (Agent, Task), herdr 안에서만 | 서브에이전트 스폰 전에 같은 디렉토리의 유휴 Codex/agy/claude-code 터미널을 알려 주는 어드바이저리이며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |

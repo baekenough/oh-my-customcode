@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-24
+updated: 2026-12-25
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -36,7 +36,7 @@ Supporting this structure are `guides/` (56 reference topic directories) and `.c
 
 ## Component Roles
 
-**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection, a `SessionStart` (matcher `compact`) re-injection hook, and a small number of hard-blocking PreToolUse hooks. See [[rule-system]] for the enforcement model.
+**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection (`CLAUDE.md` and the always-loaded rules, which Claude Code reloads after compaction) and a small number of hard-blocking PreToolUse hooks. See [[rule-system]] for the enforcement model.
 
 **Skills** are the "source code" of the system. A skill lives at `.claude/skills/{name}/SKILL.md` and contains reusable workflow instructions. Skills are stateless and domain-specific. Agents reference skills by name; the same skill can be used by multiple agents.
 
@@ -77,3 +77,4 @@ guides/              # 56 reference topic directories
 
 - Current file inventory on 2026-12-14: 49 agent definitions (the `agora-runner` agent was removed together with the `agora` skill, which `herdr-delegate` replaced in the skill count), 115 SKILL.md files, 23 rule files, and 56 direct guide topic directories. Highest rule ID R023 does not imply every number from R000 through R023 is present.
 - Content-drift resync 2026-12-24 (v2.0.44): the `ecomode` context file was removed; `.claude/contexts/` holds 5 context files (plus `index.yaml`).
+- Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.

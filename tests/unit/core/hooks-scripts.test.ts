@@ -2,11 +2,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -14,7 +19,7 @@ import {
 } from 'node:fs';
 import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isPathWithin } from '../../../src/utils/home.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
@@ -177,6 +182,30 @@ interface ScriptResult {
   exitCode: number;
 }
 
+/** The environment of every hook run; `env` wins over the sandbox defaults. */
+function hookEnv(env?: Record<string, string>): NodeJS.ProcessEnv {
+  // #1770: the SessionStart scripts anchor to ${CLAUDE_PROJECT_DIR:-<git toplevel || pwd>}.
+  // Under a Claude Code session (or CI) the parent exports CLAUDE_PROJECT_DIR = the real repo,
+  // which would make fixture-cwd tests read the repo instead. Scrub the inherited value; a
+  // test that wants it passes it explicitly via `env`.
+  // #1795: the hooks' own git calls get the same GIT_* isolation as runGit (gitFixtureEnv), so an
+  // inherited GIT_INDEX_FILE or env-injected config never reaches them.
+  // An inherited reinject setting would change what claude-md-reinject.sh prints.
+  const {
+    CLAUDE_PROJECT_DIR: _inheritedProjectDir,
+    OMCUSTOM_CLAUDEMD_REINJECT: _inheritedReinject,
+    OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES: _inheritedMaxBytes,
+    ...inheritedEnv
+  } = gitFixtureEnv();
+  return {
+    ...inheritedEnv,
+    HOME: HOOK_HOME,
+    OMCUSTOM_STATE_DIR: STATE_DIR,
+    OMCUSTOM_STOP_AUDIT_TMPDIR: `${STOP_SCAN_DIR}/`,
+    ...env,
+  };
+}
+
 /**
  * Run a hook script by spawning bash with the script path.
  * stdinInput is piped to the process. Returns stdout, stderr, exitCode.
@@ -188,23 +217,10 @@ function runHookScript(
   cwd?: string
 ): Promise<ScriptResult> {
   return new Promise((resolve_) => {
-    // #1770: the SessionStart scripts anchor to ${CLAUDE_PROJECT_DIR:-<git toplevel || pwd>}.
-    // Under a Claude Code session (or CI) the parent exports CLAUDE_PROJECT_DIR = the real repo,
-    // which would make fixture-cwd tests read the repo instead. Scrub the inherited value; a
-    // test that wants it passes it explicitly via `env`.
-    // #1795: the hooks' own git calls get the same GIT_* isolation as runGit (gitFixtureEnv), so an
-    // inherited GIT_INDEX_FILE or env-injected config never reaches them.
-    const { CLAUDE_PROJECT_DIR: _inheritedProjectDir, ...inheritedEnv } = gitFixtureEnv();
-    const childEnv: NodeJS.ProcessEnv = {
-      ...inheritedEnv,
-      HOME: HOOK_HOME,
-      OMCUSTOM_STATE_DIR: STATE_DIR,
-      OMCUSTOM_STOP_AUDIT_TMPDIR: `${STOP_SCAN_DIR}/`,
-      ...env,
-    };
     const child = spawn('bash', [scriptPath], {
-      env: childEnv,
+      env: hookEnv(env),
       cwd: cwd ?? tmpdir(),
+      timeout: 30_000,
     });
 
     let stdout = '';
@@ -685,6 +701,64 @@ describe('stop-console-audit.sh', () => {
       expect(result.stderr).toContain('Background task output files found: 1');
     } finally {
       await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  // --- #2130: a failing scan never ends the hook ---
+
+  async function expectFullAudit(env: Record<string, string>): Promise<string> {
+    const file = join(tmpGitDir, 'scan-fail.ts');
+    await writeFile(file, 'console.log("x");\n');
+    runGit(['add', 'scan-fail.ts']);
+    try {
+      const input = makeStopInput({ session_id: 'scan-fail' });
+      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, input, env, tmpGitDir);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(`${input}\n`);
+      expect(result.stderr).toContain('console.log found in scan-fail.ts');
+      expect(result.stderr).toContain('Session safe to terminate');
+      return result.stderr;
+    } finally {
+      runGit(['reset', 'HEAD', 'scan-fail.ts']);
+      await unlink(file);
+    }
+  }
+
+  it('#2130: completes the audit when the scan folder is missing', async () => {
+    const stderr = await expectFullAudit({
+      OMCUSTOM_STOP_AUDIT_TMPDIR: `${join(STOP_SCAN_DIR, 'missing')}/`,
+    });
+    expect(stderr).not.toContain('Background task output files found');
+  });
+
+  // root reads a mode-000 directory, so the failure cannot be produced there
+  it.skipIf(process.getuid?.() === 0)(
+    '#2130: completes the audit when the scan folder is unreadable',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-noread-'));
+      chmodSync(dir, 0o000);
+      try {
+        await expectFullAudit({ OMCUSTOM_STOP_AUDIT_TMPDIR: `${dir}/` });
+      } finally {
+        chmodSync(dir, 0o700);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  // A stub `find` stands in for an entry vanishing mid-scan: it lists two files, then fails.
+  it('#2130: keeps the files find listed before it failed', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-find-'));
+    try {
+      await writeFile(
+        join(bin, 'find'),
+        '#!/bin/sh\nprintf "%s\\n" claude-a.output claude-b.output\nexit 1\n',
+        { mode: 0o755 }
+      );
+      const stderr = await expectFullAudit({ PATH: `${bin}:${process.env.PATH}` });
+      expect(stderr).toContain('Background task output files found: 2');
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 
@@ -2336,6 +2410,724 @@ describe('subagent-failure-advisor.sh', () => {
 // session-env-check.sh
 // -------------------------------------------------------------------
 
+describe('session-env-check.sh drift state (#2130)', () => {
+  const input = JSON.stringify({ event: 'session_start' });
+  const MISSING_COMMIT = '0'.repeat(40);
+  let base: string;
+  let home: string;
+  let repo: string;
+
+  function git(...args: string[]): string {
+    return execFileSync('git', args, { cwd: repo, env: gitFixtureEnv() }).toString().trim();
+  }
+
+  function commit(): void {
+    git('add', '-A');
+    git(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'core.hooksPath=/dev/null',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'c'
+    );
+  }
+
+  const run = (env: Record<string, string> = {}) =>
+    runHookScript(SESSION_ENV_CHECK_SCRIPT, input, { HOME: home, ...env }, repo);
+
+  const NOT_COMPARED = "Could not read the last session's HEAD; changes since then are unknown";
+  const NOT_SAVED = 'Could not save the current HEAD';
+
+  /** Path of the single last-head file the hook wrote under the private HOME. */
+  function stateFile(): string {
+    const dir = join(home, '.claude', 'session-state');
+    const names = readdirSync(dir).filter((n) => n.endsWith('.last-head'));
+    expect(names).toHaveLength(1);
+    return join(dir, names[0]);
+  }
+
+  async function expectCompleted(env: Record<string, string> = {}) {
+    const result = await run(env);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe(`${input}\n`);
+    expect(result.stderr).toContain('[Update Check]');
+    return result;
+  }
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'omcc-env-drift-'));
+    home = join(base, 'home');
+    repo = join(base, 'repo');
+    mkdirSync(home);
+    mkdirSync(repo);
+    git('init', '-q');
+    commit();
+  });
+
+  afterEach(() => {
+    removeSessionStateFiles(ENV_STATUS_FILE, base);
+  });
+
+  it('#2130: survives a recorded commit that no longer exists and recovers on the next run', async () => {
+    await expectCompleted();
+    await writeFile(stateFile(), `${MISSING_COMMIT}\n`);
+
+    const gone = await expectCompleted();
+    expect(gone.stderr).toContain('Repository changed since last session');
+    expect(gone.stderr).toContain('New commits: ?');
+    expect(gone.stderr).not.toContain('Changed files:');
+    expect((await readFile(stateFile(), 'utf-8')).trim()).toBe(git('rev-parse', 'HEAD'));
+
+    const next = await expectCompleted();
+    expect(next.stderr).toContain('No changes since last session');
+  });
+
+  // More diff output than a pipe buffer holds: `head -10` closes the pipe under pipefail.
+  it('#2130: lists the first 10 files of a very large change', async () => {
+    await expectCompleted();
+    for (let i = 0; i < 1500; i++) {
+      writeFileSync(join(repo, `${String(i).padStart(4, '0')}-${'n'.repeat(200)}`), '');
+    }
+    commit();
+
+    const result = await expectCompleted();
+    expect(result.stderr).toContain('New commits: 1');
+    expect(result.stderr.match(/^ {4}- \d{4}-n+$/gm)).toHaveLength(10);
+  });
+
+  async function expectNotCompared(env: Record<string, string> = {}) {
+    const result = await expectCompleted(env);
+    expect(result.stderr).toContain(NOT_COMPARED);
+    expect(result.stderr).not.toContain('No changes since last session');
+    expect(await readFile(ENV_STATUS_FILE, 'utf-8')).toContain('drift_status=not-compared\n');
+    return result;
+  }
+
+  // A stub `cat` refuses the state file, so this holds for root and on every platform.
+  it('#2130: does not call an unreadable state file unchanged', async () => {
+    await expectCompleted();
+    const bin = join(base, 'bin');
+    mkdirSync(bin);
+    await writeFile(
+      join(bin, 'cat'),
+      '#!/bin/sh\ncase "$1" in *.last-head) exit 1 ;; esac\nexec /bin/cat "$@"\n',
+      { mode: 0o755 }
+    );
+
+    const result = await expectNotCompared({ PATH: `${bin}:${process.env.PATH}` });
+    expect(result.stderr).not.toContain(NOT_SAVED);
+  });
+
+  it('#2130: does not call an empty state file unchanged, and recovers', async () => {
+    await expectCompleted();
+    await writeFile(stateFile(), '');
+
+    await expectNotCompared();
+
+    expect((await expectCompleted()).stderr).toContain('No changes since last session');
+  });
+
+  it('#2130: a mode 000 state file is not compared (root can still read it)', async () => {
+    await expectCompleted();
+    const path = stateFile();
+    chmodSync(path, 0o000);
+    try {
+      if (process.getuid?.() === 0) {
+        // Mode bits do not stop root: the comparison and the save both work.
+        const result = await expectCompleted();
+        expect(result.stderr).toContain('No changes since last session');
+        expect(result.stderr).not.toContain(NOT_SAVED);
+      } else {
+        // Replaced by rename, never opened: the save works although the file cannot be read.
+        const result = await expectNotCompared();
+        expect(result.stderr).not.toContain(NOT_SAVED);
+        expect(result.stderr).not.toContain('Permission denied');
+      }
+    } finally {
+      chmodSync(stateFile(), 0o600);
+    }
+  });
+
+  // The whole rule, one row per condition of the state path or its folder. `arrange` starts from
+  // a saved older HEAD, with one newer commit in the repository.
+  const isRoot = process.getuid?.() === 0;
+  const SAYS = {
+    clean: 'No changes since last session',
+    drifted: 'Repository changed since last session',
+    'first-session': 'First session for this project',
+    'not-compared': NOT_COMPARED,
+  };
+
+  interface Paths {
+    file: string;
+    dir: string;
+    claude: string;
+    older: string;
+    head: string;
+  }
+
+  interface Arranged {
+    env?: Record<string, string>;
+    /** Must hold the same content afterwards; `undefined` means it must still not exist. */
+    target?: string;
+    restore?: () => void;
+  }
+
+  interface Row {
+    name: string;
+    status: keyof typeof SAYS;
+    saved: boolean;
+    arrange: (p: Paths) => Arranged | undefined;
+  }
+
+  function contentOf(path: string): string | undefined {
+    if (!existsSync(path)) return undefined;
+    return statSync(path).isDirectory() ? readdirSync(path).join() : readFileSync(path, 'utf-8');
+  }
+
+  function linkTo(p: Paths, content: string | undefined): Arranged {
+    const target = join(base, 'target');
+    if (content !== undefined) writeFileSync(target, content);
+    rmSync(p.file);
+    symlinkSync(target, p.file);
+    return { target };
+  }
+
+  function stub(tool: string, body: string): Record<string, string> {
+    const bin = mkdtempSync(join(base, 'bin-'));
+    writeFileSync(join(bin, tool), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  }
+
+  function holds(text: (p: Paths) => string): Row['arrange'] {
+    return (p) => {
+      writeFileSync(p.file, text(p));
+      return undefined;
+    };
+  }
+
+  function locked(path: (p: Paths) => string, mode: number): Row['arrange'] {
+    return (p) => {
+      const target = path(p);
+      chmodSync(target, mode);
+      return { restore: () => chmodSync(target, 0o700) };
+    };
+  }
+
+  /** Mode bits do not stop root, which sees the older HEAD and saves as usual. */
+  function unlessRoot(status: Row['status'], saved: boolean) {
+    return isRoot ? { status: 'drifted' as const, saved: true } : { status, saved };
+  }
+
+  function replacedByFile(path: (p: Paths) => string): Row['arrange'] {
+    return (p) => {
+      rmSync(path(p), { recursive: true });
+      writeFileSync(path(p), 'not a directory\n');
+      return { target: path(p) };
+    };
+  }
+
+  function movedAndLinked(path: (p: Paths) => string): Row['arrange'] {
+    return (p) => {
+      const moved = join(base, 'dotfiles');
+      renameSync(path(p), moved);
+      symlinkSync(moved, path(p));
+      return undefined;
+    };
+  }
+
+  const ROWS: Row[] = [
+    { name: 'an older commit id', status: 'drifted', saved: true, arrange: () => undefined },
+    {
+      name: 'the current commit id',
+      status: 'clean',
+      saved: true,
+      arrange: holds((p) => `${p.head}\n`),
+    },
+    {
+      name: 'a 64-hex id',
+      status: 'drifted',
+      saved: true,
+      arrange: holds(() => `${'a'.repeat(64)}\n`),
+    },
+    { name: 'no entry', status: 'first-session', saved: true, arrange: (p) => void rmSync(p.file) },
+    { name: 'an empty file', status: 'not-compared', saved: true, arrange: holds(() => '') },
+    {
+      name: 'two ids',
+      status: 'not-compared',
+      saved: true,
+      arrange: holds((p) => `${p.head}\n${p.older}\n`),
+    },
+    {
+      name: 'a short id',
+      status: 'not-compared',
+      saved: true,
+      arrange: holds((p) => `${p.head.slice(0, 12)}\n`),
+    },
+    {
+      name: 'an option instead of an id',
+      status: 'not-compared',
+      saved: true,
+      arrange: holds(() => '--all\n'),
+    },
+    {
+      name: 'a link to task state',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => linkTo(p, '{"dev_stage":"implement","autonomous_mode":true}\n'),
+    },
+    {
+      name: 'a link to the current id',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => linkTo(p, `${p.head}\n`),
+    },
+    {
+      name: 'a dangling link',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => linkTo(p, undefined),
+    },
+    {
+      name: 'a link to a directory',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => {
+        const target = join(base, 'target-dir');
+        mkdirSync(target);
+        rmSync(p.file);
+        symlinkSync(target, p.file);
+        return { target };
+      },
+    },
+    {
+      name: 'a directory',
+      status: 'not-compared',
+      saved: false,
+      arrange: (p) => {
+        rmSync(p.file);
+        mkdirSync(p.file);
+        return { target: p.file };
+      },
+    },
+    {
+      name: 'a FIFO',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => {
+        rmSync(p.file);
+        execFileSync('mkfifo', [p.file]);
+        return undefined;
+      },
+    },
+    {
+      name: 'a hard link',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => {
+        const target = join(base, 'target');
+        linkSync(p.file, target);
+        return { target };
+      },
+    },
+    // A stub `id` names another uid, so the file counts as foreign for every user running this.
+    {
+      name: "another user's file",
+      status: 'not-compared',
+      saved: true,
+      arrange: () => ({ env: stub('id', 'echo 4242') }),
+    },
+    {
+      name: 'a read that fails after partial output',
+      status: 'not-compared',
+      saved: true,
+      arrange: (p) => ({
+        env: stub(
+          'cat',
+          `case "$1" in *.last-head) echo ${p.head}; exit 1 ;; esac\nexec /bin/cat "$@"`
+        ),
+      }),
+    },
+    {
+      name: 'a failed rename',
+      status: 'drifted',
+      saved: false,
+      // As from an `mv` with neither `-T` nor `-h`; other renames (the status file) still work.
+      arrange: () => ({
+        env: stub('mv', 'case "$3" in *.last-head) exit 64 ;; esac\nexec /bin/mv "$@"'),
+      }),
+    },
+    {
+      name: 'a failed temporary file',
+      status: 'drifted',
+      saved: false,
+      arrange: () => ({
+        env: stub(
+          'mktemp',
+          `case "$1" in *.last-head.*) exit 1 ;; esac\nexec ${Bun.which('mktemp')} "$@"`
+        ),
+      }),
+    },
+    {
+      name: 'a mode 000 file',
+      ...(isRoot
+        ? { status: 'drifted' as const, saved: true }
+        : { status: 'not-compared' as const, saved: true }),
+      arrange: (p) => void chmodSync(p.file, 0o000),
+    },
+    {
+      name: 'HOME without search permission',
+      ...unlessRoot('not-compared', false),
+      arrange: locked(() => home, 0o600),
+    },
+    {
+      name: '~/.claude mode 000',
+      ...unlessRoot('not-compared', false),
+      arrange: locked((p) => p.claude, 0o000),
+    },
+    {
+      name: 'session-state mode 000',
+      ...unlessRoot('not-compared', false),
+      arrange: locked((p) => p.dir, 0o000),
+    },
+    {
+      name: 'a read-only session-state',
+      ...unlessRoot('drifted', false),
+      arrange: locked((p) => p.dir, 0o500),
+    },
+    {
+      name: 'a read-only session-state without an entry',
+      ...(isRoot
+        ? { status: 'first-session' as const, saved: true }
+        : { status: 'not-compared' as const, saved: false }),
+      arrange: (p) => {
+        rmSync(p.file);
+        chmodSync(p.dir, 0o500);
+        return { restore: () => chmodSync(p.dir, 0o700) };
+      },
+    },
+    {
+      name: '~/.claude as a regular file',
+      status: 'not-compared',
+      saved: false,
+      arrange: replacedByFile((p) => p.claude),
+    },
+    {
+      name: 'session-state as a regular file',
+      status: 'not-compared',
+      saved: false,
+      arrange: replacedByFile((p) => p.dir),
+    },
+    // The entry is there but `lstat` on its path fails (ENAMETOOLONG): only the path of the file,
+    // not of its folder, is over the limit. The folder is renamed back before the checks.
+    {
+      name: 'a path too long to look up',
+      status: 'not-compared',
+      saved: false,
+      arrange: () => {
+        const limit = process.platform === 'darwin' ? 1024 : 4096;
+        // folder = HOME + 22 bytes (limit - 10); file = folder + 19 bytes (limit + 9)
+        const length = limit - 32;
+        let long = realpathSync(base);
+        while (length - long.length > 201) long = join(long, 'd'.repeat(100));
+        mkdirSync(long, { recursive: true });
+        long = join(long, 'h'.repeat(length - long.length - 1));
+        renameSync(home, long);
+        return { env: { HOME: long }, restore: () => renameSync(long, home) };
+      },
+    },
+    {
+      name: 'a linked session-state',
+      status: 'drifted',
+      saved: true,
+      arrange: movedAndLinked((p) => p.dir),
+    },
+    {
+      name: 'a linked ~/.claude',
+      status: 'drifted',
+      saved: true,
+      arrange: movedAndLinked((p) => p.claude),
+    },
+  ];
+
+  /** A saved older HEAD plus one newer commit: the state every row starts from. */
+  async function savedOlderHead(): Promise<Paths> {
+    await expectCompleted();
+    const file = stateFile();
+    const older = git('rev-parse', 'HEAD');
+    commit();
+    const head = git('rev-parse', 'HEAD');
+    const claude = join(home, '.claude');
+    return { file, dir: join(claude, 'session-state'), claude, older, head };
+  }
+
+  function expectReport(row: Row, stderr: string): void {
+    for (const [status, text] of Object.entries(SAYS)) {
+      expect([status, stderr.includes(text)]).toEqual([status, status === row.status]);
+    }
+    expect(stderr.split('\n').filter((l) => l.includes(NOT_SAVED))).toHaveLength(row.saved ? 0 : 1);
+    // The stub `id` also makes the hook refuse its own status file.
+    if (row.name !== "another user's file") {
+      expect(readFileSync(ENV_STATUS_FILE, 'utf-8')).toContain(`drift_status=${row.status}\n`);
+    }
+  }
+
+  function expectState(row: Row, paths: Paths): void {
+    if (row.saved) {
+      expect(lstatSync(paths.file).isFile()).toBe(true);
+      expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.head}\n`);
+    }
+    if (existsSync(paths.dir) && statSync(paths.dir).isDirectory()) {
+      expect(readdirSync(paths.dir).filter((n) => n.includes('.last-head.'))).toEqual([]);
+    }
+  }
+
+  it.each(ROWS.map((row) => [row.name, row] as const))('#2130 state: %s', async (_name, row) => {
+    const paths = await savedOlderHead();
+    const { env = {}, target, restore } = row.arrange(paths) ?? {};
+    const before = target === undefined ? undefined : contentOf(target);
+    rmSync(ENV_STATUS_FILE, { force: true });
+
+    let result: ScriptResult;
+    try {
+      result = await expectCompleted(env);
+    } finally {
+      restore?.();
+    }
+
+    expectReport(row, result.stderr);
+    expectState(row, paths);
+    if (target !== undefined) expect(contentOf(target)).toBe(before);
+  });
+
+  // macOS only (`chmod +a`): an ACL denying readattr makes `lstat` on the file fail although the
+  // folder lists it. The rename still replaces it.
+  it.skipIf(process.platform !== 'darwin')(
+    '#2130: does not call a file it cannot look up absent',
+    async () => {
+      const paths = await savedOlderHead();
+      execFileSync('/bin/chmod', ['+a', 'everyone deny readattr', paths.file]);
+      try {
+        const result = await expectNotCompared();
+        expect(result.stderr).not.toContain(SAYS['first-session']);
+        expect(result.stderr).not.toContain(NOT_SAVED);
+        expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.head}\n`);
+      } finally {
+        // A no-op once the file has been replaced.
+        execFileSync('/bin/chmod', ['-N', paths.file]);
+      }
+    }
+  );
+
+  // The listing is matched in the shell, so a long one meets no pipe under `pipefail`.
+  it('#2130: finds no entry among thousands in the state folder', async () => {
+    const paths = await savedOlderHead();
+    rmSync(paths.file);
+    for (let i = 0; i < 3000; i++) {
+      writeFileSync(join(paths.dir, `${String(i).padStart(4, '0')}-${'n'.repeat(100)}`), '');
+    }
+
+    expect((await expectCompleted()).stderr).toContain(SAYS['first-session']);
+    expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.head}\n`);
+  });
+
+  // A file size limit of 0 fails every write, as a full disk does, for root too.
+  it('#2130: a full disk leaves the saved HEAD and no temporary file', async () => {
+    const paths = await savedOlderHead();
+    const result = Bun.spawnSync({
+      cmd: ['bash', '-c', 'trap "" XFSZ; ulimit -f 0; exec bash "$0"', SESSION_ENV_CHECK_SCRIPT],
+      cwd: repo,
+      env: hookEnv({ HOME: home }),
+      stdin: new TextEncoder().encode(input),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const stderr = result.stderr.toString();
+
+    expect({ exitCode: result.exitCode, stdout: result.stdout.toString() }).toEqual({
+      exitCode: 0,
+      stdout: `${input}\n`,
+    });
+    expect(stderr.split('\n').filter((l) => l.includes(NOT_SAVED))).toHaveLength(1);
+    expect(readdirSync(paths.dir)).toEqual([basename(paths.file)]);
+    expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.older}\n`);
+  });
+
+  it('#2130: never reads a left-over temporary file as state', async () => {
+    const paths = await savedOlderHead();
+    renameSync(paths.file, `${paths.file}.abc123`);
+
+    expect((await expectCompleted()).stderr).toContain(SAYS['first-session']);
+    expect(readFileSync(`${paths.file}.abc123`, 'utf-8')).toBe(`${paths.older}\n`);
+  });
+
+  it('#2130: keeps "not a git repository" for a repository without a commit', async () => {
+    rmSync(join(repo, '.git'), { recursive: true });
+    git('init', '-q');
+
+    const result = await expectCompleted();
+
+    expect(result.stderr).toContain('Skipped (not a git repository)');
+    expect(result.stderr).not.toContain(NOT_COMPARED);
+    expect(result.stderr).not.toContain(NOT_SAVED);
+    expect(readdirSync(join(home, '.claude', 'session-state'))).toEqual([]);
+  });
+
+  async function expectUnreadHead(arrange: () => Record<string, string>): Promise<void> {
+    const paths = await savedOlderHead();
+
+    await expectNotCompared(arrange());
+
+    expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.older}\n`);
+  }
+
+  it('#2130: does not compare on a branch without a commit in a repository with commits', async () => {
+    await expectUnreadHead(() => {
+      git('checkout', '-q', '--orphan', 'empty');
+      return {};
+    });
+  });
+
+  it('#2130: does not compare when HEAD cannot be read', async () => {
+    await expectUnreadHead(() =>
+      stub('git', `case "$1" in log) exit 128 ;; esac\nexec ${Bun.which('git')} "$@"`)
+    );
+  });
+
+  // #2134: every project needs its own state file, whichever md5 tool the platform has.
+  const HASH_NAME = /^[0-9a-f]{8}\.last-head$/;
+  // Stands in for Linux's md5sum: 32 hex characters that differ per input, then `  -`.
+  const FAKE_MD5SUM = 'h=$(git hash-object --stdin) && printf "%.32s  -\\n" "$h"';
+
+  /** PATH with `md5` and `md5sum` replaced; exit 127 is what a missing tool gives. */
+  async function hashTools(md5: string, md5sum: string): Promise<Record<string, string>> {
+    const bin = mkdtempSync(join(base, 'bin-'));
+    await writeFile(join(bin, 'md5'), `#!/bin/sh\n${md5}\n`, { mode: 0o755 });
+    await writeFile(join(bin, 'md5sum'), `#!/bin/sh\n${md5sum}\n`, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  }
+
+  const md5sumOnly = () => hashTools('exit 127', FAKE_MD5SUM);
+
+  function stateNames(): string[] {
+    const dir = join(home, '.claude', 'session-state');
+    return existsSync(dir) ? readdirSync(dir).sort() : [];
+  }
+
+  /** Runs the hook in a second repository that shares this HOME. */
+  async function inOtherProject(env: Record<string, string>) {
+    const first = repo;
+    repo = join(base, 'other');
+    try {
+      if (!existsSync(repo)) {
+        mkdirSync(repo);
+        git('init', '-q');
+        writeFileSync(join(repo, 'other.txt'), 'other\n');
+        commit();
+      }
+      return await expectCompleted(env);
+    } finally {
+      repo = first;
+    }
+  }
+
+  async function expectOwnStatePerProject(env: Record<string, string>): Promise<void> {
+    await expectCompleted(env);
+    const own = stateNames();
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatch(HASH_NAME);
+
+    expect((await inOtherProject(env)).stderr).toContain('First session for this project');
+    expect(stateNames()).toHaveLength(2);
+    for (const name of stateNames()) expect(name).toMatch(HASH_NAME);
+
+    expect((await expectCompleted(env)).stderr).toContain('No changes since last session');
+    expect((await inOtherProject(env)).stderr).toContain('No changes since last session');
+    expect(stateNames()).toHaveLength(2);
+  }
+
+  it('#2134: two projects use two state files with md5sum only', async () => {
+    await expectOwnStatePerProject(await md5sumOnly());
+  });
+
+  it("#2134: two projects use two state files with this platform's own tools", async () => {
+    await expectOwnStatePerProject({});
+  });
+
+  // The name macOS installs already have: md5 of `pwd` plus newline, first 8 characters.
+  it('#2134: names the state file by the first 8 characters of the md5 of the path', async () => {
+    await expectCompleted();
+    const hash = createHash('md5')
+      .update(`${realpathSync(repo)}\n`)
+      .digest('hex');
+    expect(stateNames()).toEqual([`${hash.slice(0, 8)}.last-head`]);
+  });
+
+  it('#2134: neither reads nor deletes the old shared state file', async () => {
+    const dir = join(home, '.claude', 'session-state');
+    mkdirSync(dir, { recursive: true });
+    await writeFile(join(dir, '.last-head'), `${MISSING_COMMIT}\n`);
+
+    const result = await expectCompleted(await md5sumOnly());
+
+    expect(result.stderr).toContain('First session for this project');
+    expect(await readFile(join(dir, '.last-head'), 'utf-8')).toBe(`${MISSING_COMMIT}\n`);
+  });
+
+  it.each([
+    ['neither tool exists', 'exit 127', 'exit 127'],
+    ['both tools fail after printing', 'printf "%032d\\n" 0; exit 1', 'echo junk; exit 1'],
+    ['the tool prints no hash', 'echo junk', 'echo junk'],
+  ])('#2134: compares and saves nothing when %s', async (_label, md5, md5sum) => {
+    const env = await hashTools(md5, md5sum);
+    const dir = join(home, '.claude', 'session-state');
+    mkdirSync(dir, { recursive: true });
+    await writeFile(join(dir, '.last-head'), `${MISSING_COMMIT}\n`);
+
+    await expectNotCompared(env);
+    await expectNotCompared(env);
+
+    expect(stateNames()).toEqual(['.last-head']);
+    expect(await readFile(join(dir, '.last-head'), 'utf-8')).toBe(`${MISSING_COMMIT}\n`);
+  });
+
+  it('#2130: does not claim a first session when the state folder cannot be searched', async () => {
+    await expectCompleted();
+    const dir = join(home, '.claude', 'session-state');
+    chmodSync(dir, 0o000);
+    try {
+      if (process.getuid?.() === 0) {
+        expect((await expectCompleted()).stderr).toContain('No changes since last session');
+      } else {
+        expect((await expectNotCompared()).stderr).toContain(NOT_SAVED);
+      }
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+  });
+
+  it('#2130: survives a state path that cannot be written', async () => {
+    await expectCompleted();
+    const path = stateFile();
+    rmSync(path);
+    mkdirSync(path);
+
+    expect((await expectNotCompared()).stderr).toContain(NOT_SAVED);
+  });
+
+  it('#2130: survives a state folder that cannot be created', async () => {
+    await writeFile(join(home, '.claude'), 'not a directory\n');
+
+    expect((await expectCompleted()).stderr).toContain(NOT_SAVED);
+  });
+});
+
 describe('session-env-check.sh', () => {
   const sessionInput = JSON.stringify({ event: 'session_start' });
 
@@ -2685,6 +3477,7 @@ describe('stale-todo-scanner root contracts (#1784 B-L1/B-L2)', () => {
       PATH: `${stubBin}:/usr/bin:/bin:/opt/homebrew/bin`,
       OMCC_FIXTURE_GIT_ROOT: projectRoot,
       OMCC_FIXTURE_GIT_FAIL: 'no',
+      OMCUSTOM_CLAUDEMD_REINJECT: '1', // opt-in since #2133
     };
   });
 

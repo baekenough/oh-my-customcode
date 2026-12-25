@@ -153,7 +153,7 @@ The hook system provides cross-cutting concerns across all agent operations. Hoo
 
 | Event | Scripts / Handlers | Purpose |
 |-------|--------------------|---------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates and prompt; detect codex CLI + Agent Teams availability; scan for stale TODOs; check project-profile staleness; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); detect shared plugin caches missing node_modules; re-inject CLAUDE.md (including a herdr delegation note) on compact re-entry |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates and prompt; detect codex CLI + Agent Teams availability; scan for stale TODOs; check project-profile staleness; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); detect shared plugin caches missing node_modules; on compact re-entry, emit the task-state restore note and a herdr delegation note (CLAUDE.md itself only with `OMCUSTOM_CLAUDEMD_REINJECT=1` or `on`) |
 | PreToolUse (Write/Edit) | stage-blocker.sh | Block writes outside implement stage |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact counter: advisory (exits 0; its only explicit exit) manual-compaction reminder at logical intervals, given to the model as one stdout JSON line (`hookSpecificOutput.additionalContext`) with no stdin passthrough and no stderr reminder (#2053); counter state read and written through the omcustom-state-io helper block |
 | PreToolUse (Bash dev server) | inline script | Advisory (always exit 0): additionalContext when a foreground dev server starts outside tmux/background |
@@ -169,7 +169,7 @@ The hook system provides cross-cutting concerns across all agent operations. Hoo
 | PostToolUse (Bash/Read) | secret-filter.sh | Detect potential secrets in output (advisory) |
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | Append-only audit log for state-changing operations |
 | PostToolUse (any tool) | context-budget-advisor.sh, stuck-detector.sh, cost-cap-advisor.sh | Ecomode advisory, loop detection, cost monitoring |
-| PostCompact | compact-rules-reinforcement (inline) | Rule re-activation prompt after context compaction (effect not guaranteed; the re-injection path is SessionStart matcher `compact`, R021) |
+| PostCompact | compact-rules-reinforcement (inline) | Rule re-activation prompt after context compaction (effect not guaranteed; Claude Code itself reloads CLAUDE.md and the always-loaded rules, R021) |
 | SubagentStart | HUD inline display | Log agent type:model when subagent starts |
 | PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task) | Silent failure telemetry; subagent failure advisory via additionalContext |
 | SubagentStop | task-outcome-recorder.sh, stall-detection-advisor.sh, auto-continue-guard.sh (consecutive-completion guard), r007-r008-drift-advisor.sh | Record each completion (always outcome=success; no failure signal on this event); stall, consecutive-completion and R007/R008 drift advisories (never continues or blocks the workflow) |
@@ -600,7 +600,7 @@ The omcustom-takeover skill enables reverse compilation: analyzing an existing c
 | Agent maxTurns | No | Yes | Yes (frontmatter: maxTurns) |
 | Agent hooks | No | Yes | Yes (frontmatter: hooks) |
 | Agent permissionMode | No | Yes | Yes (frontmatter: permissionMode) |
-| PostCompact hook event | No | Yes (v2.1.72+) | Yes (v0.38.0+) — rules re-activation prompt after compaction (effect not guaranteed; re-injection path is SessionStart matcher `compact`) |
+| PostCompact hook event | No | Yes (v2.1.72+) | Yes (v0.38.0+) — rules re-activation prompt after compaction (effect not guaranteed; Claude Code itself reloads CLAUDE.md and the always-loaded rules) |
 | Skill effort frontmatter | No | Yes (v2.1.80+) | Yes (R006 documented) |
 | Statusline rate_limits | No | Yes (v2.1.80+) | Yes (statusline.sh, R012) |
 | source: 'settings' plugins | No | Yes (v2.1.80+) | Not adopted |
@@ -720,7 +720,7 @@ The `context-budget-advisor.sh` PostToolUse hook monitors usage and emits adviso
 | Advisory hook | A hook that warns or suggests but never blocks execution — the dominant hook pattern in oh-my-customcode. |
 | Skill effectiveness | The correlation of skill combinations with task outcomes to identify high-success-rate patterns. |
 | Model escalation | Advisory mechanism that suggests upgrading an agent's model after repeated failures (haiku -> sonnet -> opus). |
-| PostCompact hook | A Claude Code lifecycle event (v2.1.72+) that fires after context compaction; used for a rule re-activation prompt (effect not guaranteed; the re-injection path is SessionStart matcher `compact`). |
+| PostCompact hook | A Claude Code lifecycle event (v2.1.72+) that fires after context compaction; used for a rule re-activation prompt (effect not guaranteed; Claude Code itself reloads CLAUDE.md and the always-loaded rules). |
 | eval-core | Standalone `packages/eval-core/` package providing SQLite-backed collection of the hook outcome ledger (sessions and projects derived from ledger records) for offline evaluation. |
 | Init wizard | Interactive first-run setup flow (`omcustom init`) that configures `.claude/` for a new project. |
 | User Model | Structured section in MEMORY.md maintained by sys-memory-keeper; tracks correction patterns, skill preferences, and expertise profile across sessions (v0.73.0+). |
