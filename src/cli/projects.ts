@@ -6,6 +6,7 @@
 
 import { basename, join, resolve } from 'node:path';
 import packageJson from '../../package.json';
+import { writeProjectFile } from '../core/project-path.js';
 import { readRegistry } from '../core/registry.js';
 import { fileExists, parseJsonWithoutBom, readJsonFile, resolveTemplatePath } from '../utils/fs.js';
 import { isPathWithin, isUnderHome, resolveHomeDir, shortenHome } from '../utils/home.js';
@@ -318,7 +319,6 @@ export async function writeLockFile(
   version: string,
   existing?: OmcustomLockFile | null
 ): Promise<void> {
-  const fs = await import('node:fs/promises');
   const lockFilePath = join(projectDir, '.omcustom.lock.json');
   const now = new Date().toISOString();
 
@@ -330,7 +330,7 @@ export async function writeLockFile(
     updatedAt: now,
   };
 
-  await fs.writeFile(lockFilePath, JSON.stringify(merged, null, 2), 'utf-8');
+  await writeProjectFile(projectDir, lockFilePath, JSON.stringify(merged, null, 2));
 }
 
 /**

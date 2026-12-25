@@ -5,26 +5,38 @@
  *   omcustom sync                   # Compare current state against lockfile
  *   omcustom sync --reference <dir> # Compare against external snapshot
  *   omcustom sync --export <path>   # Export current state as reusable snapshot
+ *   omcustom sync --export <path> --force # Also into a folder that is not an earlier export
  */
 
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import { exportSnapshot, type SyncCheckResult, syncCheck } from '../core/sync.js';
 import { i18n } from '../i18n/index.js';
+import { printReplacedFiles } from './replaced-files.js';
 
 interface SyncOptions {
   check?: boolean;
   reference?: string;
   export?: string;
+  force?: boolean;
 }
 
 /**
  * Run snapshot export mode and print results.
  * Exits with code 1 on failure.
  */
-async function runExport(targetDir: string, outputPath: string): Promise<void> {
-  const result = await exportSnapshot(targetDir, resolve(outputPath));
+async function runExport(targetDir: string, outputPath: string, force: boolean): Promise<void> {
+  const result = await exportSnapshot(targetDir, resolve(outputPath), { force });
+  printReplacedFiles(result.replacedFiles);
 
+  if (result.refused) {
+    console.error(`\n${i18n.t(`cli.sync.refused.${result.refused}`, { path: result.exportPath })}`);
+    process.exit(1);
+  }
+  if (result.error) {
+    console.error(`\n${i18n.t('cli.sync.exportFailed', { error: result.error })}`);
+    process.exit(1);
+  }
   if (!result.success) {
     console.error('\nExport failed — no .claude/ directory found in current project.');
     process.exit(1);
@@ -113,11 +125,12 @@ export function syncCommand(program: Command): void {
     .option('--check', 'Compare current state against lockfile (default behavior)')
     .option('--reference <path>', 'Compare against an external snapshot instead of the lockfile')
     .option('--export <path>', 'Export current .claude/ state as a reusable snapshot')
+    .option('--force', i18n.t('cli.sync.forceOption'))
     .action(async (options: SyncOptions) => {
       const targetDir = resolve('.');
 
       if (options.export) {
-        await runExport(targetDir, options.export);
+        await runExport(targetDir, options.export, options.force === true);
         return;
       }
 

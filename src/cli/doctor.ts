@@ -18,6 +18,7 @@ import {
 } from '../core/hook-registration.js';
 import { getProviderLayout } from '../core/layout.js';
 import { computeFileHash, RETIRED_RTK_PATHS, readLockfile } from '../core/lockfile.js';
+import { outsideFolderReason } from '../core/project-path.js';
 import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
 import { checkSelfUpdate } from '../core/self-update.js';
 import {
@@ -552,7 +553,7 @@ async function checkHookWiring(
 async function fixHooks(targetDir: string, rootDir: string): Promise<boolean> {
   const hooksDir = path.join(targetDir, rootDir, 'hooks');
   if (!(await isDirectory(hooksDir))) {
-    return createMissingDirectory(hooksDir);
+    return createMissingDirectory(targetDir, path.relative(targetDir, hooksDir));
   }
   const { registered, problem } = await registerMissingHooks(targetDir, { rootDir });
   if (problem !== undefined) {
@@ -787,12 +788,15 @@ async function fixBrokenSymlinks(_targetDir: string, brokenSymlinks: string[]): 
 }
 
 /**
- * Create missing directories
- * @param dirPath - Directory path to create
+ * Create missing directories, never through a link that leads out of the project
+ * @param targetDir - Target directory
+ * @param name - Directory to create, relative to targetDir
  * @returns true if created successfully
  */
-async function createMissingDirectory(dirPath: string): Promise<boolean> {
+async function createMissingDirectory(targetDir: string, name: string): Promise<boolean> {
+  const dirPath = path.join(targetDir, name);
   try {
+    if ((await outsideFolderReason(targetDir, dirPath)) !== null) return false;
     await fs.mkdir(dirPath, { recursive: true });
     return true;
   } catch {
@@ -812,12 +816,12 @@ async function fixSingleIssue(
   rootDir: string = '.claude'
 ): Promise<boolean> {
   const fixMap: Record<string, () => Promise<boolean>> = {
-    Rules: () => createMissingDirectory(path.join(targetDir, rootDir, 'rules')),
-    Agents: () => createMissingDirectory(path.join(targetDir, rootDir, 'agents')),
-    Skills: () => createMissingDirectory(path.join(targetDir, rootDir, 'skills')),
-    Guides: () => createMissingDirectory(path.join(targetDir, 'guides')),
+    Rules: () => createMissingDirectory(targetDir, path.join(rootDir, 'rules')),
+    Agents: () => createMissingDirectory(targetDir, path.join(rootDir, 'agents')),
+    Skills: () => createMissingDirectory(targetDir, path.join(rootDir, 'skills')),
+    Guides: () => createMissingDirectory(targetDir, 'guides'),
     Hooks: () => fixHooks(targetDir, rootDir),
-    Contexts: () => createMissingDirectory(path.join(targetDir, rootDir, 'contexts')),
+    Contexts: () => createMissingDirectory(targetDir, path.join(rootDir, 'contexts')),
     Symlinks: async () => {
       if (!check.details || check.details.length === 0) return false;
       const fullPaths = check.details.map((d) => path.join(targetDir, d));

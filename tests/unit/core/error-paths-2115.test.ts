@@ -140,7 +140,7 @@ describe('exportSnapshot: unreadable input', () => {
     await mkdir(out);
     await symlink(join(dir, 'missing'), join(out, 'dangling'));
 
-    const result = await syncCore.exportSnapshot(target, out);
+    const result = await syncCore.exportSnapshot(target, out, { force: true });
 
     // the rule file and the lockfile
     expect(result.fileCount).toBe(2);
@@ -154,7 +154,7 @@ describe('exportSnapshot: unreadable input', () => {
     await writeFile(join(locked, 'x'), 'x');
     await chmod(locked, 0o000);
     try {
-      const result = await syncCore.exportSnapshot(target, out);
+      const result = await syncCore.exportSnapshot(target, out, { force: true });
       expect(result.fileCount).toBe(2);
     } finally {
       await chmod(locked, 0o700);

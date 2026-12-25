@@ -14,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   computeFileHash,
@@ -648,6 +648,26 @@ describe('lockfile', () => {
       } finally {
         await rm(templateRoot, { recursive: true, force: true });
       }
+    });
+
+    it('enters a folder linked inside the project, but not again through a link back up', async () => {
+      await putIn(tempDir, '.claude/skills/a/SKILL.md', 'a');
+      await putIn(tempDir, 'tools/b/SKILL.md', 'b');
+      await symlink('../../tools/b', join(tempDir, '.claude/skills/b'));
+      await symlink('..', join(tempDir, '.claude/skills/up'));
+      await symlink('a/SKILL.md', join(tempDir, '.claude/skills/linked.md'));
+      const outside = join(tempDir, '..', `${basename(tempDir)}-outside.md`);
+      await writeFile(outside, 'outside');
+      await symlink(outside, join(tempDir, '.claude/skills/outside.md'));
+
+      const lockfile = await generateLockfile(tempDir, '1.0.0', '1.0.0');
+
+      expect(Object.keys(lockfile.files)).toEqual([
+        '.claude/skills/a/SKILL.md',
+        '.claude/skills/b/SKILL.md',
+        '.claude/skills/linked.md',
+      ]);
+      await rm(outside);
     });
 
     it('an absent templateRoot records nothing', async () => {
@@ -1609,8 +1629,8 @@ describe('lockfile', () => {
           const unfiltered = await generateLockfile(tempDir, '1.0.0', '1.0.0');
           const filtered = await filteredOf(tempDir);
 
-          // The default walk descends into the link target; git lists only the link itself.
-          expect(keysOf(unfiltered)).toContain('.claude/rules/linked/leak.md');
+          // Nothing behind a link is recorded: update does not write there (#2128)
+          expect(keysOf(unfiltered)).not.toContain('.claude/rules/linked/leak.md');
           expect(keysOf(filtered)).not.toContain('.claude/rules/linked/leak.md');
         } finally {
           await rm(outside, { recursive: true, force: true });

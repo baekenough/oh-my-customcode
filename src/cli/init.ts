@@ -14,6 +14,7 @@ import { type InitOptions, type InitResult, installFromSnapshot } from '../core/
 import { i18n } from '../i18n/index.js';
 import { fileExists } from '../utils/fs.js';
 import { readLockFile, writeLockFile } from './projects.js';
+import { printReplacedFiles } from './replaced-files.js';
 import { getDefaultWizardResult, isInteractiveMode, runInitWizard } from './wizard.js';
 
 export type { InitOptions, InitResult };
@@ -121,14 +122,14 @@ async function recordInstall(targetDir: string): Promise<void> {
   }
 }
 
-/** A component that failed to install is a failure of init, though the rest is in place. */
+/** A component or file that failed to install is a failure of init, though the rest is in place. */
 function createSuccessResult(
   installedPaths: string[],
-  { failedComponents }: InstallerResult
+  { failedComponents, notWritten }: InstallerResult
 ): InitResult {
   return {
     success: true,
-    ...(failedComponents ? { failed: true as const } : {}),
+    ...(failedComponents || notWritten ? { failed: true as const } : {}),
     message: i18n.t('cli.init.success'),
     installedPaths,
   };
@@ -145,6 +146,7 @@ function stopBeforeWriting(message: string): InitResult {
  */
 function logInstallResultInfo(result: InstallerResult): void {
   logItems(result.backedUpPaths, (path) => console.log(i18n.t('cli.init.backedUp', { path })));
+  printReplacedFiles(result.replacedFiles);
   logItems(result.warnings, (warning) => console.warn(`Warning: ${warning}`));
 }
 
@@ -252,6 +254,7 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
 
     if (!installResult.success) {
       const reason = installResult.error || 'Unknown error';
+      logInstallResultInfo(installResult);
       return installResult.configError ? stopBeforeWriting(reason) : createFailureResult(reason);
     }
 

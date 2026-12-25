@@ -16,7 +16,7 @@
  *    same=false otherStale=true`).
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
@@ -33,7 +33,7 @@ import {
   type YAMLSeq,
 } from 'yaml';
 import { info } from '../utils/logger.js';
-import type { Lockfile } from './lockfile.js';
+import { isTrustedLockfile, type Lockfile, provesShipped } from './lockfile.js';
 import {
   loadRetiredTemplatePaths,
   type RetiredTemplatePathEntry,
@@ -493,7 +493,7 @@ export type RulesIndexPlan =
   /** Write nothing and push `warning` (one per keep) */
   | { action: 'keep'; indexPath: string; label: string; warning: string }
   /** Write nothing and say nothing: the new index would be byte-identical to the current one */
-  | { action: 'unchanged'; indexPath: string; label: string }
+  | { action: 'unchanged'; indexPath: string; label: string; content: Buffer }
   /**
    * Leave index.yaml to the rules copy (as before #1992): only when there is no index and the
    * template index cannot be read, so there is nothing to keep and nothing to write
@@ -597,10 +597,6 @@ async function listShippedRuleFiles(
   return names;
 }
 
-function sha256(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
 /**
  * Why the original must be backed up before it is replaced, or null: the merge dropped content,
  * or the index differs from what the lockfile recorded (hand-edited since the last lockfile
@@ -613,10 +609,8 @@ function backupReasonFor(
   original: Buffer
 ): string | null {
   if (lossy) return 'some of its content could not be kept';
-  const entry = lockfile?.files[lockKey];
-  if (entry === undefined || entry.templateHash !== sha256(original)) {
-    return 'it was edited since the last update';
-  }
+  if (!isTrustedLockfile(lockfile)) return 'the lockfile does not prove that it was not edited';
+  if (!provesShipped(lockfile, lockKey, original)) return 'it was edited since the last update';
   return null;
 }
 
@@ -652,7 +646,7 @@ async function planExisting(
     return keepPlan(indexPath, label, `${merge.keep.reason}. ${remedy}`);
   }
   const content = merge.content === null ? template : Buffer.from(merge.content, 'utf-8');
-  if (content.equals(original.bytes)) return { action: 'unchanged', indexPath, label };
+  if (content.equals(original.bytes)) return { action: 'unchanged', indexPath, label, content };
   const warnings = [...merge.warnings];
   if (merge.orphans.length > 0) {
     warnings.push(orphanWarning(label, input.componentPath, merge.orphans));

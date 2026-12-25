@@ -8,21 +8,13 @@
 
 import { execFile } from 'node:child_process';
 import { type Dirent, constants as fsConstants } from 'node:fs';
-import {
-  copyFile,
-  link,
-  readdir,
-  readFile,
-  readlink,
-  symlink,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { copyFile, link, readdir, readFile, readlink, symlink, unlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { fileExists } from '../utils/fs.js';
 import { debug, info, warn } from '../utils/logger.js';
 import { gitChildEnvLocationOnly } from './git-env.js';
+import { writeProjectFile } from './project-path.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -361,10 +353,10 @@ export async function ensureBackupGitignore(
     const eol = existing.includes('\r\n') ? '\r\n' : '\n';
     const base = existing === '' || existing.endsWith('\n') ? existing : `${existing}${eol}`;
     const separator = base === '' ? '' : eol;
-    await writeFile(
+    await writeProjectFile(
+      targetDir,
       gitignorePath,
-      `${base}${separator}# oh-my-customcode backups${eol}${missing.join(eol)}${eol}`,
-      'utf-8'
+      `${base}${separator}# oh-my-customcode backups${eol}${missing.join(eol)}${eol}`
     );
     info('backup.gitignore_updated', { path: gitignorePath, patterns: missing.join(', ') });
     return true;

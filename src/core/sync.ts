@@ -7,17 +7,22 @@
  */
 
 import { existsSync } from 'node:fs';
-import { cp, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { getPackageRoot, readJsonFile } from '../utils/fs.js';
+import { lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import { copyDirectory, getPackageRoot, parseJsonWithoutBom, readJsonFile } from '../utils/fs.js';
+import { ensureBackupGitignore } from './backup-layout.js';
+import { getConfigPath } from './config.js';
 import {
   diffLockfiles,
   generateLockfile,
+  LOCKFILE_NAME,
   type Lockfile,
   listTemplateFiles,
+  preserveGeneratedAt,
   readLockfile,
-  writeLockfile,
 } from './lockfile.js';
+import { realPlace } from './project-path.js';
+import { type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
 
 export interface SyncCheckResult {
   /** True when no added, removed, or modified files are detected */
@@ -47,7 +52,34 @@ export interface SyncCheckResult {
 export interface SyncExportResult {
   success: boolean;
   exportPath: string;
+  /** Files of the snapshot */
   fileCount: number;
+  /** Why the target was refused; nothing was written */
+  refused?: ExportRefusal;
+  /** What could not be written */
+  error?: string;
+  /** What was replaced in the target, also when the export failed */
+  replacedFiles?: ReplacedFiles;
+}
+
+/**
+ * Why an export target is refused. The first group is refused always, the second unless the user
+ * forces it: what the export replaces there is then saved first (#2131).
+ */
+export type ExportRefusal =
+  | 'source'
+  | 'file'
+  | 'broken-link'
+  | 'unreadable'
+  | 'link'
+  | 'project'
+  | 'not-empty';
+
+const FORCEABLE: ReadonlySet<ExportRefusal> = new Set(['link', 'project', 'not-empty']);
+
+/** What the export writes into the lockfile of a snapshot; init and update never do. */
+interface SnapshotLockfile extends Lockfile {
+  snapshot: true;
 }
 
 /**
@@ -182,31 +214,8 @@ export async function syncCheck(
   };
 }
 
-/**
- * Filter function for `cp` that excludes runtime-local paths from snapshots.
- * Skips agent-memory directories, output archives, and local settings files.
- *
- * The filter receives the source path for both directories and files.
- * We match path segments using a forward-slash boundary check to avoid
- * false positives (e.g. a file whose name merely contains "outputs").
- */
-function isExportable(src: string): boolean {
-  // Normalize to forward slashes for consistent cross-platform matching
-  const normalized = src.replace(/\\/g, '/');
-
-  const excluded = ['/agent-memory', '/agent-memory-local', '/outputs', 'settings.local'];
-
-  return !excluded.some((segment) => {
-    // Match as a path component: the segment must appear after a slash
-    // (or be the pattern itself for settings.local which is a filename)
-    if (segment.startsWith('/')) {
-      // Directory component: must appear as /segment at any position
-      return normalized.includes(`${segment}/`) || normalized.endsWith(segment);
-    }
-    // Filename pattern: direct substring match
-    return normalized.includes(segment);
-  });
-}
+/** Runtime-local names that stay out of a snapshot, at every depth of `.claude/`. */
+const NOT_EXPORTED = ['agent-memory', 'agent-memory-local', 'outputs', '*settings.local*'];
 
 /**
  * Count all regular files under a directory using async readdir.
@@ -245,6 +254,71 @@ async function countFiles(dir: string): Promise<number> {
   return walk(dir);
 }
 
+/** Whether `target` is the project, or in a folder that the export reads. */
+async function overlapsSource(projectDir: string, target: string): Promise<boolean> {
+  if (target === (await realpath(projectDir))) return true;
+  for (const name of ['.claude', 'guides']) {
+    const source = await realpath(join(projectDir, name)).catch(() => null);
+    if (source !== null && (target === source || target.startsWith(source + sep))) return true;
+  }
+  return false;
+}
+
+/**
+ * What a folder with files in it is, by what we wrote there: an export says `snapshot` in its
+ * lockfile, init writes a config and adds `version` to the lockfile. A snapshot of a version before
+ * 2.0.46 says neither.
+ */
+async function kindOfFolder(dir: string): Promise<'export' | 'project' | 'not-empty'> {
+  if (existsSync(getConfigPath(dir))) return 'project';
+  try {
+    const lock = parseJsonWithoutBom(await readFile(join(dir, LOCKFILE_NAME), 'utf-8'));
+    if (typeof lock !== 'object' || lock === null) return 'not-empty';
+    if (Object.hasOwn(lock, 'version')) return 'project';
+    return (lock as Partial<SnapshotLockfile>).snapshot === true ? 'export' : 'not-empty';
+  } catch {
+    return 'not-empty';
+  }
+}
+
+type ExportTarget = { refused: ExportRefusal } | { refused: null; isExport: boolean };
+
+/** What the export target is; writes nothing. */
+async function inspectExportTarget(projectDir: string, path: string): Promise<ExportTarget> {
+  // Links that lead to each other have no real place: a broken link, below
+  const real = await realPlace(path).catch(() => path);
+  if (await overlapsSource(projectDir, real)) return { refused: 'source' };
+  const link = await lstat(path).catch(() => null);
+  if (link === null) return { refused: null, isExport: false };
+  const target = await stat(path).catch(() => null);
+  if (target === null) return { refused: 'broken-link' };
+  if (!target.isDirectory()) return { refused: 'file' };
+  if (link.isSymbolicLink()) return { refused: 'link' };
+  const entries = await readdir(path).catch(() => null);
+  if (entries === null) return { refused: 'unreadable' };
+  if (entries.length === 0) return { refused: null, isExport: false };
+  const kind = await kindOfFolder(path);
+  return kind === 'export' ? { refused: null, isExport: true } : { refused: kind };
+}
+
+/** Write the snapshot's own lockfile: when nothing else changed, it does not change either. */
+async function writeSnapshotLockfile(
+  projectDir: string,
+  exportPath: string,
+  isExport: boolean,
+  guard: ReplaceGuard
+): Promise<void> {
+  const generated = await generateCurrentLockfile(projectDir);
+  if (!generated) return;
+  const previous = isExport ? await readLockfile(exportPath) : null;
+  const { files, ...header } = preserveGeneratedAt(generated, previous);
+  const lockfile: SnapshotLockfile = { ...header, snapshot: true, files };
+  // The lockfile of an earlier export is ours; any other one is saved like every file
+  await guard.writeText(join(exportPath, LOCKFILE_NAME), JSON.stringify(lockfile, null, 2), {
+    merged: isExport,
+  });
+}
+
 /**
  * Export the current .claude/ state (and guides/) as a reusable snapshot.
  *
@@ -253,40 +327,63 @@ async function countFiles(dir: string): Promise<number> {
  *
  * Excludes: agent-memory, outputs, and settings.local files.
  *
+ * A folder that is neither empty nor an earlier export is refused before any write, unless `force`
+ * is set; the project's own source folders always are. What is replaced in the target is saved in
+ * its `.omcustom-backup-<timestamp>/` first (#2131).
+ *
  * @param targetDir - Project root to export from
  * @param outputPath - Destination directory for the snapshot
  */
 export async function exportSnapshot(
   targetDir: string,
-  outputPath: string
+  outputPath: string,
+  { force = false }: { force?: boolean } = {}
 ): Promise<SyncExportResult> {
-  const claudeDir = join(targetDir, '.claude');
-  const guidesDir = join(targetDir, 'guides');
+  const failed: SyncExportResult = { success: false, exportPath: outputPath, fileCount: 0 };
+  if (!existsSync(join(targetDir, '.claude'))) return failed;
 
-  if (!existsSync(claudeDir)) {
-    return { success: false, exportPath: outputPath, fileCount: 0 };
+  const target = await inspectExportTarget(targetDir, outputPath);
+  if (target.refused !== null && !(force && FORCEABLE.has(target.refused))) {
+    return { ...failed, refused: target.refused };
   }
 
-  await mkdir(outputPath, { recursive: true });
-
-  // Copy .claude/ excluding runtime-local directories
-  const destClaude = join(outputPath, '.claude');
-  await cp(claudeDir, destClaude, {
-    recursive: true,
-    filter: isExportable,
+  // A forced link stands for the folder it leads to
+  const exportPath = await realPlace(outputPath);
+  const guard = new ReplaceGuard(exportPath, new RunBackup(exportPath, '.omcustom-backup-'), {
+    writesToo: async (path) =>
+      /^(\.claude\/|guides\/|CLAUDE\.md$)/.test(path) && existsSync(join(targetDir, path)),
   });
-
-  // Copy guides/ when present
-  if (existsSync(guidesDir)) {
-    await cp(guidesDir, join(outputPath, 'guides'), { recursive: true });
+  const result: SyncExportResult = { success: true, exportPath: outputPath, fileCount: 0 };
+  try {
+    await mkdir(exportPath, { recursive: true });
+    await guard.all(async () => {
+      for (const name of ['.claude', 'guides']) {
+        const source = join(targetDir, name);
+        if (!existsSync(source)) continue;
+        const exclude = name === '.claude' ? NOT_EXPORTED : [];
+        await copyDirectory(source, join(exportPath, name), {
+          exclude,
+          absoluteLinks: true,
+          guard,
+        });
+      }
+    });
+    await writeSnapshotLockfile(
+      targetDir,
+      exportPath,
+      target.refused === null && target.isExport,
+      guard
+    );
+    const written = await Promise.all(
+      ['.claude', 'guides'].map((name) => countFiles(join(exportPath, name)))
+    );
+    const lockfiles = existsSync(join(exportPath, LOCKFILE_NAME)) ? 1 : 0;
+    result.fileCount = written.reduce((sum, count) => sum + count, lockfiles);
+  } catch (err) {
+    result.success = false;
+    result.error = err instanceof Error ? err.message : String(err);
   }
-
-  // Embed a fresh lockfile into the snapshot so recipients can check drift
-  const lockfile = await generateCurrentLockfile(targetDir);
-  if (lockfile) {
-    await writeLockfile(outputPath, lockfile);
-  }
-
-  const fileCount = await countFiles(outputPath);
-  return { success: true, exportPath: outputPath, fileCount };
+  result.replacedFiles = guard.replaced;
+  if (guard.replaced?.files.length) await ensureBackupGitignore(exportPath);
+  return result;
 }

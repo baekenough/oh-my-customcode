@@ -4,7 +4,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { printUpdateResults, reportProjectUpdateResult } from '../../../src/cli/update.js';
@@ -364,7 +374,7 @@ describe('the built-in protected list (MUST rules) in update()', () => {
     expect(await read(`${name}/retired/claude/rules/MUST-safety.md`)).toBe(EDIT);
   });
 
-  it('leaves the rule alone, with a warning, when it cannot be backed up', async () => {
+  it('leaves the rule alone and fails the component when it cannot be backed up', async () => {
     await put(MUST_RULE);
     await configure();
     const now = '2026-01-02T03:04:05.678Z';
@@ -376,7 +386,7 @@ describe('the built-in protected list (MUST rules) in update()', () => {
 
       expect(result.success).toBe(true);
       expect(await read(MUST_RULE)).toBe(EDIT);
-      expect(result.preservedFiles).toEqual([MUST_RULE]);
+      expect(result.failedComponents).toEqual(['rules']);
       expect(result.protectedFiles).toBeUndefined();
       expect(result.warnings.filter((w) => w.includes(MUST_RULE))).toEqual([
         expect.stringContaining('could not be backed up'),
@@ -389,7 +399,7 @@ describe('the built-in protected list (MUST rules) in update()', () => {
     expect((await run()).protectedFiles?.backedUp).toEqual([MUST_RULE]);
   });
 
-  it('never writes through a symlinked MUST rule of unknown origin', async () => {
+  it('backs up the file behind a symlinked MUST rule of unknown origin, and keeps the link', async () => {
     await put('shared.md');
     await mkdir(dirname(join(project, MUST_RULE)), { recursive: true });
     await symlink(join(project, 'shared.md'), join(project, MUST_RULE));
@@ -397,8 +407,12 @@ describe('the built-in protected list (MUST rules) in update()', () => {
 
     const result = await run();
 
-    expect(await read('shared.md')).toBe(EDIT);
-    expect(result.warnings.some((w) => w.includes(MUST_RULE))).toBe(true);
+    expect((await lstat(join(project, MUST_RULE))).isSymbolicLink()).toBe(true);
+    expect(await read('shared.md')).toBe(await template(MUST_RULE));
+    expect(result.protectedFiles?.backedUp).toEqual([MUST_RULE]);
+    expect(result.replacedFiles).toBeUndefined();
+    const [name] = await backups();
+    expect(await read(`${name}/retired/claude/rules/MUST-safety.md`)).toBe(EDIT);
   });
 
   it('a preserveFiles entry keeps the rule whatever the lockfile knows', async () => {

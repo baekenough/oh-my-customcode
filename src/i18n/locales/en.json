@@ -102,6 +102,10 @@
         "cancelled": "Setup cancelled."
       }
     },
+    "replacedFiles": {
+      "saved": "Replaced {{count}} file(s) that may hold your edits. The previous versions are in {{path}}:",
+      "links": "Replaced {{count}} link(s) with regular files. The files they lead to were not changed:"
+    },
     "update": {
       "description": "Update agents and configurations to latest version",
       "checking": "Checking for updates...",
@@ -363,7 +367,18 @@
       }
     },
     "sync": {
-      "description": "Check .claude/ configuration drift or export snapshot"
+      "description": "Check .claude/ configuration drift or export snapshot",
+      "forceOption": "With --export: also write into a folder that is not empty and not an earlier export. What is replaced is saved first",
+      "exportFailed": "Export failed: {{error}}",
+      "refused": {
+        "source": "Export refused: {{path}} is this project, or in a folder that the export reads. Nothing was written. Choose another folder, for example ./team-snapshot.",
+        "file": "Export refused: {{path}} is not a folder. Nothing was written.",
+        "broken-link": "Export refused: {{path}} is a broken link. Nothing was written.",
+        "unreadable": "Export refused: {{path}} cannot be read. Nothing was written.",
+        "link": "Export refused: {{path}} is a link. Nothing was written. Give the folder it leads to, or use --force.",
+        "project": "Export refused: {{path}} is a project with oh-my-customcode, not a snapshot. Nothing was written. Choose another folder. If you do want to export into it, --force saves every file it replaces first.",
+        "not-empty": "Export refused: {{path}} is not empty, and not a snapshot that this version or a later one made. Nothing was written. Choose another folder, or use --force for a snapshot of an older version: every file it replaces is saved first."
+      }
     },
     "security": {
       "description": "Scan for security issues in hooks, configs, and templates",

@@ -12,10 +12,10 @@ import {
   parseJsonText,
   readTextFile,
   validatePreserveFilePath,
-  writeJsonFile,
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { findConfigProblem } from './config-validation.js';
+import { leadsOutside, writeProjectFile } from './project-path.js';
 
 /**
  * Main configuration for oh-my-customcode
@@ -281,7 +281,10 @@ export async function loadConfig(targetDir: string): Promise<OmccConfig> {
 export async function assertConfigWritable(targetDir: string): Promise<void> {
   const configPath = getConfigPath(targetDir);
   try {
-    await access((await fileExists(configPath)) ? configPath : targetDir, fsConstants.W_OK);
+    // A link that leads outside is replaced, so its target need not be writable
+    const isWritten =
+      (await fileExists(configPath)) && !(await leadsOutside(targetDir, configPath));
+    await access(isWritten ? configPath : targetDir, fsConstants.W_OK);
   } catch (err) {
     // A project directory that does not exist yet is created by the run itself
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
@@ -302,7 +305,7 @@ export async function saveConfig(targetDir: string, config: OmccConfig): Promise
   // Update last updated timestamp
   config.lastUpdated = new Date().toISOString();
 
-  await writeJsonFile(configPath, config);
+  await writeProjectFile(targetDir, configPath, JSON.stringify(config, null, 2));
   debug('config.saved', { path: configPath });
 }
 

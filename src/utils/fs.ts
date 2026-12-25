@@ -58,6 +58,17 @@ export function validatePreserveFilePath(
   return { valid: true };
 }
 
+/** Makes the writes of a copy into a project (src/core/replace-guard.ts). */
+export interface CopyGuard {
+  /** Whether the copy may create this directory and write in it */
+  enterDirectory(dir: string): Promise<boolean>;
+  /** Copy one file or symlink, or refuse it and remember why */
+  copyEntry(source: string, dest: string, options: CopyEntryOptions): Promise<void>;
+}
+
+/** The options of a copy that matter for one entry. */
+export type CopyEntryOptions = Pick<CopyOptions, 'preserveTimestamps' | 'absoluteLinks'>;
+
 /**
  * Options for copying directories
  */
@@ -78,6 +89,10 @@ export interface CopyOptions {
    * below it; '' skips the whole copy.
    */
   skipPaths?: string[];
+  /** Makes every write; symlinks are then copied as symlinks */
+  guard?: CopyGuard;
+  /** With `guard`: a relative symlink still leads to the same place as in the source */
+  absoluteLinks?: boolean;
 }
 
 /**
@@ -91,6 +106,15 @@ export async function fileExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Whether anything is at `path`, also a broken symlink, which {@link fileExists} calls missing. */
+async function isTaken(path: string): Promise<boolean> {
+  const fs = await import('node:fs/promises');
+  return fs.lstat(path).then(
+    () => true,
+    () => false
+  );
 }
 
 /**
@@ -124,7 +148,7 @@ async function handleSymlink(
   destRoot: string,
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
-  const destExists = await fileExists(destPath);
+  const destExists = await isTaken(destPath);
   if (destExists && !options.overwrite) {
     return;
   }
@@ -186,7 +210,7 @@ async function handleFile(
   options: CopyOptions,
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
-  const destExists = await fileExists(destPath);
+  const destExists = await isTaken(destPath);
   if (destExists && !options.overwrite) {
     return;
   }
@@ -237,6 +261,9 @@ async function copyTree(
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
 
+  if (options.guard && !(await options.guard.enterDirectory(dest))) {
+    return;
+  }
   await ensureDirectory(dest);
 
   const entries = await fs.readdir(src, { withFileTypes: true });
@@ -254,13 +281,29 @@ async function copyTree(
       continue;
     }
 
-    if (entry.isSymbolicLink()) {
-      await handleSymlink(srcPath, destPath, options, destRoot, fs);
-    } else if (entry.isDirectory()) {
+    if (entry.isDirectory()) {
       await copyTree(srcPath, destPath, options, destRoot);
-    } else if (entry.isFile()) {
-      await handleFile(srcPath, destPath, options, fs);
+    } else if (entry.isSymbolicLink() || entry.isFile()) {
+      await copyTreeEntry(entry, srcPath, destPath, options, destRoot, fs);
     }
+  }
+}
+
+/** Copy one file or symlink of a tree. */
+async function copyTreeEntry(
+  entry: import('node:fs').Dirent,
+  srcPath: string,
+  destPath: string,
+  options: CopyOptions,
+  destRoot: string,
+  fs: typeof import('node:fs/promises')
+): Promise<void> {
+  if (options.guard) {
+    await options.guard.copyEntry(srcPath, destPath, options);
+  } else if (entry.isSymbolicLink()) {
+    await handleSymlink(srcPath, destPath, options, destRoot, fs);
+  } else {
+    await handleFile(srcPath, destPath, options, fs);
   }
 }
 
@@ -451,11 +494,8 @@ export async function createTempDir(prefix = 'omcustom-'): Promise<string> {
   const os = await import('node:os');
   const path = await import('node:path');
 
-  const tempBase = os.tmpdir();
-  const tempDir = path.join(tempBase, `${prefix}${Date.now()}`);
-  await fs.mkdir(tempDir, { recursive: true });
-
-  return tempDir;
+  // A folder of its own also for two runs that start at the same time
+  return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
 /**

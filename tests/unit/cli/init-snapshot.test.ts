@@ -150,8 +150,7 @@ describe('installFromSnapshot', () => {
 
       expect((await installFromSnapshot(targetDir, snapshotDir, {})).success).toBe(true);
 
-      const folder =
-        (await readdir(targetDir)).find((e) => e.startsWith('.omcustom-backup-')) ?? '';
+      const folder = (await readdir(targetDir)).find((e) => e.startsWith('.claude-backup-')) ?? '';
       expect(await readFile(join(targetDir, folder, 'guides/own/README.md'), 'utf-8')).toBe(
         'my guide\n'
       );
@@ -195,41 +194,23 @@ describe('installFromSnapshot', () => {
       for (const path of originals) expect(found).toContain(`mine: ${path}\n`);
     });
 
-    it('backs up existing .claude/ when installation is present and force is not set', async () => {
-      // Pre-install an existing .claude/ in target
-      const existingClaudeDir = join(targetDir, '.claude', 'agents');
-      await mkdir(existingClaudeDir, { recursive: true });
-      await writeFile(join(existingClaudeDir, 'old-agent.md'), '# Old Agent\n');
-
+    it.each([
+      {},
+      { force: true },
+    ])('saves what it replaces and leaves the rest of .claude/ alone, with options %p', async (options) => {
       await createMinimalSnapshot(snapshotDir);
+      const agents = join(targetDir, '.claude', 'agents');
+      await mkdir(agents, { recursive: true });
+      await writeFile(join(agents, 'old-agent.md'), '# Old Agent\n');
+      await writeFile(join(agents, 'sample-agent.md'), '# My version\n');
 
-      await installFromSnapshot(targetDir, snapshotDir, {});
+      expect((await installFromSnapshot(targetDir, snapshotDir, options)).success).toBe(true);
 
-      // A backup directory should have been created
-      const entries = await readdir(targetDir);
-      const backupEntry = entries.find((e) => e.startsWith('.claude-backup-'));
-      expect(backupEntry).toBeDefined();
-
-      // The backup should contain the original old-agent.md
-      const backupAgentPath = join(targetDir, backupEntry ?? '', 'agents', 'old-agent.md');
-      const backupStat = await stat(backupAgentPath);
-      expect(backupStat.isFile()).toBe(true);
-    });
-
-    it('skips backup when force is true', async () => {
-      // Pre-install an existing .claude/ in target
-      const existingClaudeDir = join(targetDir, '.claude', 'agents');
-      await mkdir(existingClaudeDir, { recursive: true });
-      await writeFile(join(existingClaudeDir, 'old-agent.md'), '# Old Agent\n');
-
-      await createMinimalSnapshot(snapshotDir);
-
-      await installFromSnapshot(targetDir, snapshotDir, { force: true });
-
-      // No backup directory should have been created
-      const entries = await readdir(targetDir);
-      const backupEntry = entries.find((e) => e.startsWith('.claude-backup-'));
-      expect(backupEntry).toBeUndefined();
+      const folder = (await readdir(targetDir)).find((e) => e.startsWith('.claude-backup-')) ?? '';
+      const saved = join(targetDir, folder, 'claude', 'agents');
+      expect(await readdir(saved)).toEqual(['sample-agent.md']);
+      expect(await readFile(join(saved, 'sample-agent.md'), 'utf-8')).toBe('# My version\n');
+      expect(await readFile(join(agents, 'old-agent.md'), 'utf-8')).toBe('# Old Agent\n');
     });
   });
 

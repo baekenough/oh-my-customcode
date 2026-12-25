@@ -92,6 +92,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'backup.restore_hint':
       'To restore from {{path}}, rename these (only files this run changed; the backup uses these names so it does not load as active configuration):\n  {{renames}}',
     'backup.gitignore_updated': 'Added {{patterns}} to {{path}}',
+    'fs.link_replaced':
+      'Replaced the link {{path}} with a regular file, because it leads out of the project. {{target}} was not changed',
     'backup.gitignore_dry_run': 'Dry run: would add {{patterns}} to .gitignore',
     'backup.gitignore_failed': 'Could not update .gitignore for the backup directory: {{error}}',
     'backup.gitignore_negated':
@@ -235,7 +237,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'update.deprecated_files_cleaned': 'Removed {{count}} deprecated file(s)',
     'update.entry_doc_merged':
       'Entry document merged: {{path}} ({{managed}} managed, {{custom}} custom sections)',
-    'update.file_backed_up': 'Backed up {{path}} to {{backup}}',
     'update.root_files_synced': 'Root-level files synced: {{files}}',
     'update.settings_local_refreshInterval_backfilled':
       'Backfilled statusLine refreshInterval in settings.local.json',
@@ -250,6 +251,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'backup.restore_hint':
       '{{path}}에서 복원하려면 아래 이름을 되돌리십시오(이번 실행이 바꾼 파일만 해당하며, 백업이 활성 설정으로 로드되지 않도록 이 이름으로 저장됩니다):\n  {{renames}}',
     'backup.gitignore_updated': '{{path}}에 {{patterns}}을(를) 추가했습니다',
+    'fs.link_replaced':
+      '프로젝트 밖을 가리키는 링크 {{path}}을(를) 일반 파일로 바꿨습니다. {{target}}은(는) 바꾸지 않았습니다',
     'backup.gitignore_dry_run': '시험 실행: .gitignore에 {{patterns}}을(를) 추가할 예정입니다',
     'backup.gitignore_failed': '백업 디렉토리용 .gitignore를 갱신하지 못했습니다: {{error}}',
     'backup.gitignore_negated':
@@ -391,7 +394,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'update.deprecated_files_cleaned': '지원 중단 파일 {{count}}개를 삭제했습니다',
     'update.entry_doc_merged':
       '진입 문서를 병합했습니다: {{path}} (관리 섹션 {{managed}}개, 사용자 섹션 {{custom}}개)',
-    'update.file_backed_up': '{{path}}을(를) {{backup}}(으)로 백업했습니다',
     'update.root_files_synced': '루트 수준 파일을 동기화했습니다: {{files}}',
     'update.settings_local_refreshInterval_backfilled':
       'settings.local.json의 statusLine refreshInterval을 보충했습니다',

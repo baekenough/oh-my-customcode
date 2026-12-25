@@ -547,6 +547,8 @@ describe('orphan ownership carried forward (#1935 follow-up)', () => {
       expect.stringContaining('was carried forward without the retired template list')
     );
     const lock = await readLock();
+    // An older lockfile may have recorded edits, and the list that would tell is missing
+    expect(lock).not.toHaveProperty('recordsShipped');
     for (const path of [UNMODIFIED_SKILL, UNMODIFIED_SCRIPT, UNMODIFIED_GUIDE, PRESERVED, CUSTOM]) {
       expect(lock.files[path]).toBeDefined();
       expect(await exists(path)).toBe(true);
@@ -561,6 +563,7 @@ describe('orphan ownership carried forward (#1935 follow-up)', () => {
     expect(recovered.orphanRetirement?.removed.sort()).toEqual(
       [UNMODIFIED_GUIDE, UNMODIFIED_SCRIPT, UNMODIFIED_SKILL].sort()
     );
+    expect(await readLock()).toHaveProperty('recordsShipped', true);
     // The custom skill was only carried by the fallback; it is never removed and drops out.
     expect(await readFile(join(project, CUSTOM), 'utf8')).toBe('my own skill\n');
     expect((await readLock()).files[CUSTOM]).toBeUndefined();
@@ -1619,6 +1622,19 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
   const realCopyFile = fsPromises.copyFile;
   const realUnlink = fsPromises.unlink;
   const realMkdir = fsPromises.mkdir;
+  /** Put something in the way inside the folder of this run, once the run has made it. */
+  function onceBackupIsMade(prepare: (backupDir: string) => Promise<void>): void {
+    spies.push(
+      spyOn(fsPromises, 'mkdir').mockImplementation((async (
+        path: string,
+        mkdirOptions?: Parameters<typeof fsPromises.mkdir>[1]
+      ) => {
+        const made = await realMkdir(path, mkdirOptions);
+        if (/\/\.omcustom-backup-[^/]+$/.test(String(path))) await prepare(join(path, 'retired'));
+        return made;
+      }) as typeof fsPromises.mkdir)
+    );
+  }
   const spies: Array<ReturnType<typeof spyOn>> = [];
 
   afterEach(() => {
@@ -1822,15 +1838,17 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     await seedOldInstall();
     let occupied = '';
     let backupDirAsked = '';
+    onceBackupIsMade(async (backupDir) => {
+      occupied = backupPathOf(backupDir, UNMODIFIED_GUIDE);
+      await mkdir(dirname(occupied), { recursive: true });
+      await writeFile(occupied, 'already in the backup\n');
+    });
 
     // The guide is the third candidate: the skill and the script are moved before it fails.
     const result = await update({
       targetDir: project,
       confirmOrphanRemoval: async (_paths, { backupDir }) => {
         backupDirAsked = backupDir;
-        occupied = backupPathOf(backupDir, UNMODIFIED_GUIDE);
-        await mkdir(dirname(occupied), { recursive: true });
-        await writeFile(occupied, 'already in the backup\n');
         return true;
       },
     });
@@ -1967,15 +1985,12 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     await seedOldInstall();
     const elsewhere = join(project, 'elsewhere');
 
-    const result = await update({
-      targetDir: project,
-      confirmOrphanRemoval: async (_paths, { backupDir }) => {
-        await mkdir(elsewhere);
-        await mkdir(dirname(backupDir));
-        await symlink(elsewhere, backupDir);
-        return true;
-      },
+    onceBackupIsMade(async (backupDir) => {
+      await mkdir(elsewhere, { recursive: true });
+      await symlink(elsewhere, backupDir);
     });
+
+    const result = await update({ targetDir: project });
 
     await expectKeptForBackupFailure(result, MOVED, 'backup location goes through a symlink');
     expect(result.orphanRetirement?.backupDir).toBeUndefined();
@@ -2074,16 +2089,13 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     await seedOldInstall();
     const elsewhere = join(project, 'elsewhere');
 
-    const result = await update({
-      targetDir: project,
-      components: ['skills'],
-      confirmOrphanRemoval: async (_paths, { backupDir }) => {
-        await mkdir(join(elsewhere, 'skills'), { recursive: true });
-        await mkdir(backupDir, { recursive: true });
-        await symlink(elsewhere, join(backupDir, 'claude'));
-        return true;
-      },
+    onceBackupIsMade(async (backupDir) => {
+      await mkdir(join(elsewhere, 'skills'), { recursive: true });
+      await mkdir(backupDir, { recursive: true });
+      await symlink(elsewhere, join(backupDir, 'claude'));
     });
+
+    const result = await update({ targetDir: project, components: ['skills'] });
 
     await expectKeptForBackupFailure(
       result,
@@ -2092,7 +2104,7 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     );
     expect(await readdir(elsewhere)).toEqual(['skills']);
     expect(await readdir(join(elsewhere, 'skills'))).toEqual([]);
-    // The backup root and retired/ existed before this run touched them, so they stay.
+    // This run did not make retired/, so it stays.
     const [root = ''] = await backupDirs();
     expect((await lstat(join(project, root, 'retired'))).isDirectory()).toBe(true);
   });
@@ -2100,15 +2112,12 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
   it('L4: refuses a regular file in the backup path', async () => {
     await seedOldInstall();
 
-    const result = await update({
-      targetDir: project,
-      components: ['guides'],
-      confirmOrphanRemoval: async (_paths, { backupDir }) => {
-        await mkdir(backupDir, { recursive: true });
-        await writeFile(join(backupDir, 'guides'), 'not a directory\n');
-        return true;
-      },
+    onceBackupIsMade(async (backupDir) => {
+      await mkdir(backupDir, { recursive: true });
+      await writeFile(join(backupDir, 'guides'), 'not a directory\n');
     });
+
+    const result = await update({ targetDir: project, components: ['guides'] });
 
     await expectKeptForBackupFailure(
       result,
