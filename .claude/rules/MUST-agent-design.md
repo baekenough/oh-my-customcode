@@ -471,7 +471,7 @@ Current CC behavior: under `bypassPermissions`, all `.claude/**` paths (includin
 
 #### 관련 규약
 
-- R013 SHOULD-ecomode.md Deep Insight Context Handoff Pattern (per-agent budget + handoff protocol)
+- R013 SHOULD-ecomode.md 「Behaviors」 (per-agent budget + handoff; protocol in its DETAIL 「Deep Insight Context Handoff Pattern」)
 - `result-aggregation` 스킬 (channel read pattern 구현)
 - R011 SHOULD-memory-integration.md (장기 persistence는 memory, 세션 handoff는 channel)
 -->
@@ -602,7 +602,9 @@ Read-only from skill perspective — sys-memory-keeper updates at session end vi
 
 ### Context Fork Criteria
 
-Use `context: fork` for multi-agent orchestration skills only. Cap: **12 total**. Current: 10/12 (list via Read tool). <!-- DETAIL: context:fork skills (10) — secretary/dev-lead/de-lead/qa-lead-routing, dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate. -->
+Use `context: fork` for multi-agent orchestration skills only. Cap: **12 total**. Current: 10/12 (list via Read tool).
+
+<!-- DETAIL: context:fork skills (10) — secretary/dev-lead/de-lead/qa-lead-routing, dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate. -->
 
 <!-- DETAIL: Context Fork decision table
 | Use context:fork | Do NOT use context:fork |

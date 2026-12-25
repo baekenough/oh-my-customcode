@@ -11,13 +11,9 @@ oh-my-customcode로 구동됩니다.
 
 ---
 
-## 전역 규칙 (필수 준수)
+## 전역 규칙 (필수 준수)와 규칙 로딩
 
-규칙은 `.claude/rules/`에 있고 파일명 접두사(MUST·SHOULD·MAY)가 강도입니다. 조건부 규칙은 아래 「규칙 로딩」을 따릅니다.
-
-## 규칙 로딩 (지연 로딩 색인)
-
-상시 로드는 15개(R000–R005, R007–R011, R013, R015, R020, R021)이고, 아래 8개는 `paths:` frontmatter가 있는 조건부 규칙입니다. 이 수는 oh-my-customcode가 배포하는 규칙 기준이며, 프로젝트가 추가한 규칙은 이 수에 포함되지 않습니다. CC 2.1.325 프로브 실측으로는 세션 시작 시 로드되지 않고, glob과 일치하는 파일을 Read·Write할 때 그 에이전트 컨텍스트에만 로드됩니다. 압축 후 재로드는 미실측입니다. 필요하면 해당 규칙 파일을 Read로 직접 엽니다.
+규칙은 `.claude/rules/`에 있고 파일명 접두사(MUST·SHOULD·MAY)가 강도입니다. 상시 로드는 15개(R000–R005, R007–R011, R013, R015, R020, R021)이고, 아래 8개는 `paths:` frontmatter가 있는 조건부 규칙입니다(oh-my-customcode 배포분 기준이며 프로젝트가 추가한 규칙은 세지 않습니다). 조건부 규칙은 세션 시작 시 로드되지 않고, glob과 일치하는 파일을 Read·Write할 때 그 에이전트 컨텍스트에만 로드됩니다(CC 2.1.325 실측). 압축 뒤에는 다시 로드되지 않을 수 있으므로, 필요하면 해당 규칙 파일을 다시 Read합니다.
 
 | ID | 핵심 규범 (1줄) | 로드 조건 |
 |----|----------------|-----------|
@@ -25,25 +21,21 @@ oh-my-customcode로 구동됩니다.
 | R012 | 상태줄·설정·훅 배선 편집 시 적용합니다. | statusline.sh, settings*.json, hooks.json |
 | R016 | 위반 지적 시 규칙 갱신 → 커밋 → 원작업을 계속합니다. 지적받으면 `MUST-continuous-improvement.md`를 Read합니다. | rules/**, CLAUDE.md (대화 트리거라 파일 접근만으로는 불충분) |
 | R017 | 모든 push는 변경 경로와 무관하게, push할 깨끗한 커밋 HEAD에서 실행한 전체 `mgr-sauron:watch` PASS 뒤에만 합니다. agents·skills·guides·rules 변경은 커밋 전에도 통과가 필수입니다. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
-| R018 | `TeamCreate`가 도구 목록에 있으면 `MUST-agent-teams.md`를 Read해 적용합니다. | 그 파일 자신을 읽을 때만 |
+| R018 | `TeamCreate`가 도구 목록에 있으면 `MUST-agent-teams.md`를 Read합니다. `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`까지 충족할 때만 활성이며, 그때 적격 작업에 필수입니다. 아니면 R009/R010을 따릅니다. | 그 파일 자신을 읽을 때만 |
 | R019 | 라우팅 확신도가 90% 미만일 때 `wiki/index.yaml`을 조회합니다(advisory). Skill 호출이 로드하는지는 미실측이라 필요하면 Read합니다. | 라우팅 스킬 4종, intent-detection, wiki/index.yaml |
 | R022 | 에이전트·스킬·룰·가이드 변경 시 wiki 페이지 갱신과 매니페스트 재시딩을 합니다. | wiki, agents, skills, rules, guides |
 | R023 | 검증은 결정론적 Tier 1부터 비용 순서로 올립니다. | hooks, scripts, tests, .github, skills, src |
 
-L2 이벤트 팩 2개는 훅 `.claude/hooks/scripts/context-pack-injector.sh`가 PreToolUse 시점(도구 실행 직전)에 세션·에이전트당 1회 주입합니다.
-- `.claude/contexts/delegation.md`: Agent·Task·SendMessage 호출 직전
-- `.claude/contexts/commit-release.md`: `git commit`·`git push`, `gh pr create`·`gh pr merge`, `gh release`, `npm publish` 직전
-
-압축(SessionStart compact) 때 마커를 초기화하므로 압축 뒤 다시 주입됩니다. `OMCUSTOM_CONTEXT_PACKS=off`로 끕니다.
+이벤트 팩 2개는 훅 `context-pack-injector.sh`가 도구 실행 직전(PreToolUse)에 세션·에이전트당 1회 주입하며, 압축 뒤 다시 주입됩니다. `OMCUSTOM_CONTEXT_PACKS=off`로 끕니다.
+- `.claude/contexts/delegation.md`: Agent·Task·SendMessage 호출
+- `.claude/contexts/commit-release.md`: `git commit`·`git push`, `gh pr create`·`gh pr merge`, `gh release`, `npm publish`
 
 ## 커맨드
-
-### 슬래시 커맨드 (스킬 기반)
 
 <!-- METADATA (command catalog, advisory only — use /omcustom:lists for the live full list):
 | 카테고리 | 대표 커맨드 | 설명 |
 |----------|------------|------|
-| 프로젝트 관리 | `/omcustom:analysis`, `/omcustom:create-agent`, `/omcustom:audit-agents` | 분석, 에이전트/스킬 생성, 감사 |
+| 프로젝트 관리 | `/omcustom:analysis`, `/omcustom:create-agent`, `/omcustom:update-docs`, `/omcustom:audit-agents` | 분석, 에이전트/스킬 생성, 감사 |
 | 개발 | `/dev-review`, `/dev-refactor`, `/sdd-dev`, `/structured-dev-cycle` | 코드 리뷰, 리팩토링, SDD |
 | 검증 | `/omcustom:sauron-watch`, `/deep-verify`, `/adversarial-review` | R017 검증, 릴리즈 품질, 보안 리뷰 |
 | 릴리즈 | `/pipeline auto-dev`, `/omcustom-release-notes`, `/release-plan` | 자동 개발, 릴리즈 노트 |
@@ -52,27 +44,20 @@ L2 이벤트 팩 2개는 훅 `.claude/hooks/scripts/context-pack-injector.sh`가
 | 시스템 | `/omcustom:lists`, `/omcustom:status`, `/omcustom:help` | 전체 목록, 상태, 도움말 |
 -->
 
-> 전체 커맨드 목록 (60+ 커맨드): `/omcustom:lists` 실행
+전체 커맨드 목록(60개 이상)은 `/omcustom:lists`로 봅니다.
 
 ## 프로젝트 구조
 
 ```
-project/
-+-- CLAUDE.md                    # 진입점
-+-- .claude/
-|   +-- agents/                  # 서브에이전트 정의 (49 파일)
-|   +-- skills/                  # 스킬 (115 디렉토리)
-|   +-- rules/                   # 전역 규칙 (프로젝트 규칙 포함)
-|   +-- hooks/                   # 훅 스크립트 (보안, 검증, HUD)
-|   +-- contexts/                # 컨텍스트 파일 (위임·커밋 팩 등)
-+-- guides/                      # 레퍼런스 문서 (56 토픽)
+.claude/agents/    # 서브에이전트 정의 (49 파일)
+.claude/skills/    # 스킬 (115 디렉토리)
+.claude/rules/     # 규칙, hooks/ 훅, contexts/ 컨텍스트 팩
+guides/            # 레퍼런스 문서 (56 토픽)
 ```
 
 ## 오케스트레이션
 
-메인 대화가 유일한 오케스트레이터이며 라우팅 스킬(secretary·dev-lead·de-lead·qa-lead-routing)로 위임합니다. 맞는 전문가가 없으면 mgr-creator로 생성해 씁니다(R010). 스킬(소스)과 에이전트(빌드 결과물)는 분리합니다(R006).
-
-## 에이전트 요약
+유일한 오케스트레이터인 메인 대화가 라우팅 스킬(secretary·dev-lead·de-lead·qa-lead-routing)로 위임하고, 맞는 전문가가 없으면 mgr-creator로 생성합니다(R010). 스킬(소스)과 에이전트(빌드 결과물)는 분리합니다(R006).
 
 <!-- METADATA (agent roster by type, advisory only — see .claude/agents/ for the live full catalog):
 | 타입 | 수량 | 에이전트 |
@@ -91,36 +76,9 @@ project/
 | System | 4 | sys-memory-keeper, sys-naggy, tracker-checkpoint, wiki-curator |
 -->
 
-총 **49개** 에이전트 (타입별 표는 위 HTML 주석, 정의 파일은 `.claude/agents/`)
-
-## Agent Teams (MUST when enabled)
-
-`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`이고 `TeamCreate`가 도구 목록에 있을 때만 활성이며, 그때 적격 작업에는 필수입니다(R018). 아니면 R009/R010을 따릅니다.
-
-## 빠른 참조
-
-```bash
-# 프로젝트 분석
-/omcustom:analysis
-
-# 모든 커맨드 표시
-/omcustom:lists
-
-# 에이전트 관리
-/omcustom:create-agent my-agent
-/omcustom:update-docs
-/omcustom:audit-agents
-
-# 코드 리뷰
-/dev-review src/main.go
-
-# 검증
-/omcustom:sauron-watch
-```
-
 ## 외부 의존성
 
-필수/권장 플러그인·MCP 서버 카탈로그 및 설치 명령어는 1회성 설정 정보로 아래 HTML 주석에 보존되어 있습니다(Read 도구로 확인 가능). 요약: 필수 5종(superpowers, superpowers-developing-for-claude-code, elements-of-style, obsidian-skills, context7), 권장 플러그인 4종, 권장 MCP 서버 3종(code-review-graph, semble, aws-mcp).
+필수 플러그인 5종, 권장 플러그인·MCP 서버와 설치 명령어는 아래 HTML 주석에 있습니다(Read로 확인).
 
 <!-- METADATA (plugin/MCP catalog + install commands, advisory only — one-time setup, not needed every session):
 

@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.44",
-  "generatedAt": "2026-12-24T14:53:24.469Z",
-  "templateVersion": "2.0.44",
+  "generatorVersion": "2.0.45",
+  "generatedAt": "2026-12-24T18:51:12.661Z",
+  "templateVersion": "2.0.45",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "72580a44e2b7b03c659084f72cb91383a321410ba82498723a688e425baa9653",
@@ -500,43 +500,43 @@
       "component": "hooks"
     },
     ".claude/rules/MAY-optimization.md": {
-      "templateHash": "a8b19c2f0f4d8b3f9008d8b224b77f159296d439425c329fda1fb8c82211507c",
-      "size": 40084,
+      "templateHash": "8c6544657d5d75d699104d8c49eef80fa26158b3d5649ab84460fa09a66b60e7",
+      "size": 43045,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-design.md": {
-      "templateHash": "87364d2927d0aba5ed7ace4bd07031e6176805e0aa7c1ed607bc4125c9219a64",
-      "size": 68092,
+      "templateHash": "181dd6873cf022344aee91818c011533212302125fe1b59c8f3dbfb7cb91c1f8",
+      "size": 68130,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-identification.md": {
-      "templateHash": "a1580881427f2f4f9b25a1f6b40a29559ae2a9762ea3d19f297d4f6713ec847f",
-      "size": 10771,
+      "templateHash": "9956ed8c96045ba7914eac79e4982d2a187cb7b9e8bcf67f8892922882e3094f",
+      "size": 10815,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-teams.md": {
-      "templateHash": "229e149b0abe9d69a5cfebef76943cf2871ae3690b1bc3d3bf14b64c7eb2c71e",
-      "size": 53195,
+      "templateHash": "9141e2d2b1cd5dd094eb1c4ae9d090c1538e85fe3b9373a326a1bce0b0ee425d",
+      "size": 54302,
       "component": "rules"
     },
     ".claude/rules/MUST-completion-verification.md": {
-      "templateHash": "89d030b3501b63258dc63cebf61d81cb399657b62dc7fcebd45468010e9110e8",
-      "size": 50915,
+      "templateHash": "baf0bfdddbd6d2c2b4f34d8f2ffb32dd0d128b30ddb9ad1f281cb5a94e792a56",
+      "size": 53515,
       "component": "rules"
     },
     ".claude/rules/MUST-continuous-improvement.md": {
-      "templateHash": "3167b23dd522aebb34c929c951cc0eb41e5b145822ee42184b002f1773a4cb94",
-      "size": 28891,
+      "templateHash": "055d1ae71560f30a804236639a01e78d1ffd4a199e22c05392a4d79f05a84428",
+      "size": 29952,
       "component": "rules"
     },
     ".claude/rules/MUST-enforcement-policy.md": {
-      "templateHash": "467d8e8c9c54e955adfc8f4f3d312556d495a5c76f4a8982f92aeb7512e701e7",
-      "size": 27453,
+      "templateHash": "30207ec76f7cbb084ac2415e1bcfe5e6ae279c3b22cea6e7f56be389d9afc261",
+      "size": 28989,
       "component": "rules"
     },
     ".claude/rules/MUST-intent-transparency.md": {
-      "templateHash": "034d220d731cfd1ba804c886262f0abb6432ac0d89e1807b26240c4c86d622a9",
-      "size": 15278,
+      "templateHash": "743c803f385292706ad4b14510c1192eb4302ac96f253ad4c5032f7cceeb7930",
+      "size": 15575,
       "component": "rules"
     },
     ".claude/rules/MUST-language-policy.md": {
@@ -545,18 +545,18 @@
       "component": "rules"
     },
     ".claude/rules/MUST-orchestrator-coordination.md": {
-      "templateHash": "85fe263c77bd8507b81ff25cd4e47b9c575f8ce24349a4b3a2162766d95a7095",
-      "size": 123908,
+      "templateHash": "32dc69ce591adde9867a4981a2bbb02c39f97304ebbd70b8eca2041ea68cf667",
+      "size": 128018,
       "component": "rules"
     },
     ".claude/rules/MUST-parallel-execution.md": {
-      "templateHash": "4e579fcefafdbf228c0fcdf13b85dcb592fb54e5376ca7759cb3b09dec8bc2c9",
-      "size": 33025,
+      "templateHash": "6b03993411476f936baed9bffbf5b479d4be1096d4d3fd2548716101381abad8",
+      "size": 34781,
       "component": "rules"
     },
     ".claude/rules/MUST-permissions.md": {
-      "templateHash": "44b4d4cfc5a3e8e98f6d935c110895655013d7592375bddc568fe98d0dc6702c",
-      "size": 43457,
+      "templateHash": "233a53d1d9a559fc3f95a56872beffcec1c82e0b7602abf19d90901fc4f800fa",
+      "size": 46330,
       "component": "rules"
     },
     ".claude/rules/MUST-safety.md": {
@@ -565,18 +565,18 @@
       "component": "rules"
     },
     ".claude/rules/MUST-sync-verification.md": {
-      "templateHash": "6eaee925dfef59a0cbe86a2eb6cfebd4ed538755c2e62d6c279f2890c36e9180",
-      "size": 48887,
+      "templateHash": "79fe08edc752ba7e6dba2e161377c90ed064553503d288308d569fa8f1eb2689",
+      "size": 50892,
       "component": "rules"
     },
     ".claude/rules/MUST-tool-identification.md": {
-      "templateHash": "a38edef0bfc849de0855ceb8d4fd6ed32435b18f0a5aece9119a4aadc8417218",
-      "size": 20660,
+      "templateHash": "5d9e7fd5c0bbd02982958780c56a60bf192c680e48429040419a27bf72e5dfa3",
+      "size": 21005,
       "component": "rules"
     },
     ".claude/rules/SHOULD-ecomode.md": {
-      "templateHash": "ca528a761c99216c9ec3094f96121f8d5e7918795b872cef17f22201c99bce48",
-      "size": 15948,
+      "templateHash": "15328e8b7399764af253459a5213a07d321a69978a1d9f9a10900fa72fd90b8c",
+      "size": 17266,
       "component": "rules"
     },
     ".claude/rules/SHOULD-error-handling.md": {
@@ -585,18 +585,18 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-hud-statusline.md": {
-      "templateHash": "b8ca11e83d0e5efa6ed4d4c58398ff6be6a8f164fce4ebb31f1c8548e3280115",
-      "size": 9523,
+      "templateHash": "396af2e57862eeac6d20f1c40c28e6828e33a38057ecd3db842b6a1782f103ff",
+      "size": 9986,
       "component": "rules"
     },
     ".claude/rules/SHOULD-interaction.md": {
-      "templateHash": "a4c001f00ea1acd6d8e8224d97ee0d2ba48bfb7f2cb9dcda8360dff79909edbb",
-      "size": 15036,
+      "templateHash": "4116b0c24a6410176add8a78e949dc0bb28f9133ccc709618446961c48ea96db",
+      "size": 16039,
       "component": "rules"
     },
     ".claude/rules/SHOULD-memory-integration.md": {
-      "templateHash": "d2d80426d052b5991c8f940905d5917f32b42983a146fbecfd2742f4789259d6",
-      "size": 39236,
+      "templateHash": "785310ee97d36bf49a30b01b93738eb7dc245a1a6e054826ac3261b8592857d6",
+      "size": 40294,
       "component": "rules"
     },
     ".claude/rules/SHOULD-ontology-rag-routing.md": {
@@ -610,8 +610,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-wiki-sync.md": {
-      "templateHash": "2abaa8cad1f32c1d24ddc648d0ccb44b714a03c211648c6d3611bb9a84751957",
-      "size": 4880,
+      "templateHash": "a1789a424618055c20a727340473bcbe6815de48f8802e50667faa608002f758",
+      "size": 5198,
       "component": "rules"
     },
     ".claude/rules/index.yaml": {
@@ -685,8 +685,8 @@
       "component": "skills"
     },
     ".claude/skills/claude-native/SKILL.md": {
-      "templateHash": "4cfd742c26ccac99b6c7dcc753db58dd2c174551b55d6d6c80ff7a894886d2d4",
-      "size": 9401,
+      "templateHash": "494b094cddc27aa7e8d2fe95b7464eed2dfda60cbc449d3568a11710fe30e7f2",
+      "size": 9425,
       "component": "skills"
     },
     ".claude/skills/create-agent/SKILL.md": {
@@ -915,8 +915,8 @@
       "component": "skills"
     },
     ".claude/skills/homework/SKILL.md": {
-      "templateHash": "6c145ba8989ad0c258e2e503ff20022969f36c8f237e6aa586344f22c5f10c53",
-      "size": 18617,
+      "templateHash": "cb0261ceef099290ea0efc0658ab737d571ddcce01e1d1364e9d42953247d508",
+      "size": 18664,
       "component": "skills"
     },
     ".claude/skills/idea/SKILL.md": {
@@ -1070,8 +1070,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "97a791de5920708b3add370e6acdfa31211fe31b10a8bc35d1b6bfb0b019c542",
-      "size": 230537,
+      "templateHash": "14043497c3f0f0b65ce12024b173e29e18a5445622bd6991d4bbf534b27b812c",
+      "size": 230568,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1150,8 +1150,8 @@
       "component": "skills"
     },
     ".claude/skills/result-aggregation/SKILL.md": {
-      "templateHash": "d0f4a78d5a531dfc16f4710bbddf65056f7ddd6c79ae1b7eb66e59275de8818b",
-      "size": 4692,
+      "templateHash": "9310aaf9f05da251dec1fe986884251d88f2bac2f06966f35bf857589fcc89a3",
+      "size": 4766,
       "component": "skills"
     },
     ".claude/skills/roundtable-debate/SKILL.md": {
@@ -1555,8 +1555,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "9a0cba480b366cb86bbe26908db60c0ce9ee623f02f57cb50f3641d019370c75",
-      "size": 1309347,
+      "templateHash": "434f8c6df4f9cf00930e5f7920b1f23f261f7cca9639ac2fb1761499a17e8a87",
+      "size": 1309430,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1730,8 +1730,8 @@
       "component": "guides"
     },
     "guides/harness-engineering/README.md": {
-      "templateHash": "511378f80318e920a16b9524f43269df4390c57a7c36493043b6bbbbd0c93a9d",
-      "size": 24499,
+      "templateHash": "c73339880aa44981b5876ae4b83c87cfbffe5d8b5c82f6ff8ed9d667afc998dc",
+      "size": 24585,
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
@@ -1810,8 +1810,8 @@
       "component": "guides"
     },
     "guides/middleware-patterns/README.md": {
-      "templateHash": "d44bf1b4eb7cf3e99145ee7e805dc0948cd3cc39b9103f152a773f307750a7dc",
-      "size": 22186,
+      "templateHash": "af2a2844e7634ea20e0be1ae3796293a52dd5c5125cdd7fa8ffcc8adb31e0469",
+      "size": 22240,
       "component": "guides"
     },
     "guides/multi-agent-debate-patterns/README.md": {

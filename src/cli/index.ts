@@ -11,7 +11,7 @@ import { unregisterProject } from '../core/registry.js';
 import { autoSelfUpdate } from '../core/self-update.js';
 import { detectLanguage, i18n, initI18n } from '../i18n/index.js';
 import { doctorCommand } from './doctor.js';
-import { initCommand } from './init.js';
+import { initAction } from './init.js';
 import { listCommand } from './list.js';
 import { projectsCommand } from './projects.js';
 import { securityCommand } from './security.js';
@@ -69,8 +69,10 @@ export function createProgram(): Command {
     .option('--from-snapshot <path>', 'Install from a pre-configured team snapshot directory')
     .option('--no-agent-teams', i18n.t('cli.init.noAgentTeamsOption'))
     .option('--skip-self', 'Skip self-update of oh-my-customcode package')
-    .action(async (options) => {
-      await initCommand(options);
+    .option('--force', i18n.t('cli.init.forceOption'))
+    .action(async ({ force, ...options }) => {
+      // Only lifts the refusal of a newer project: every backup stays
+      await initAction({ ...options, allowNewer: force });
     });
 
   // omcustom update

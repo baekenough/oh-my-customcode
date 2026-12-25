@@ -746,7 +746,7 @@ describe('update command', () => {
   });
 
   describe('updateCommand --all flag', () => {
-    it('should run batch update for all outdated projects', async () => {
+    it('should run batch update for every registered project', async () => {
       mock.module('../../../src/core/provider.js', () => ({
         detectProvider: async () => ({
           provider: 'claude',
@@ -780,7 +780,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'outdated',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
           {
             name: 'project-b',
@@ -789,7 +789,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'latest',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));
@@ -798,8 +798,8 @@ describe('update command', () => {
 
       await updateCommand({ all: true });
 
-      // Only project-a (outdated) should be updated
-      expect(mockUpdate).toHaveBeenCalledTimes(1);
+      // Both are run: the content decides what each needs, not the stated version (#2127)
+      expect(mockUpdate).toHaveBeenCalledTimes(2);
       expect(consoleLogSpy).toHaveBeenCalled();
       expect(exitCode).toBeUndefined();
     });
@@ -839,7 +839,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'outdated',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));
@@ -895,7 +895,7 @@ describe('update command', () => {
           installedAt: null,
           updatedAt: null,
           status: 'outdated',
-          detectionMethod: 'lockfile',
+          detectionMethod: 'registry',
         });
         mock.module('../../../src/cli/projects.js', () => ({
           findProjects: async () => [project('a'), project('b')],
@@ -941,7 +941,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'latest',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));
@@ -1015,7 +1015,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'outdated',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));
@@ -1056,7 +1056,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'outdated',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));
@@ -2337,7 +2337,7 @@ describe('update command', () => {
             installedAt: null,
             updatedAt: null,
             status: 'outdated',
-            detectionMethod: 'lockfile',
+            detectionMethod: 'registry',
           },
         ],
       }));

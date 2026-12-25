@@ -1,7 +1,7 @@
 ---
 title: Middleware Patterns Guide
 type: guide
-updated: 2026-11-09
+updated: 2026-12-25
 sources:
   - guides/middleware-patterns/README.md
 related:
@@ -35,7 +35,7 @@ LangChain 6-stage lifecycle middleware 모델을 oh-my-customcode 기존 자산�
 
 **PII 마스킹** — `UserPromptSubmit` 훅에서 입력 마스킹 + `PostToolUse`에서 감사. `before_agent` + `wrap_tool_call` 조합 권장.
 
-**요약** — R013 ecomode(컨텍스트 80%+ 자동 압축) + result-aggregation(병렬 결과 합산) + PreCompact 훅(checkpoint). Deep Insight Context Handoff Pattern과 연동.
+**요약** — R013 ecomode(컨텍스트 80%+ 자동 압축) + result-aggregation(병렬 결과 합산) + PreCompact 훅(checkpoint). Deep Insight Context Handoff Pattern(R013 「Behaviors」, R006 Artifact Channel Protocol)과 연동.
 
 **재시도** — R004의 3회 지수 백오프(1s/2s/4s) 정책이 `wrap_model_call` 단계에 명문화.
 
@@ -72,3 +72,4 @@ SKILL.md `description` 첫 줄에 `[lifecycle: <단계>]` 명시 권장.
 - Guide: [[guides/harness-engineering]] — 3-Layer Hierarchy, 에이전트 구조 설계. middleware-patterns의 "어느 단계에" 문제의 구현 상세.
 - Rules: [[R001]] (금지 행동), [[R002]] (Permission Tiers), [[R004]] (재시도 정책), [[R006]] (훅 선언)
 - Skills: [[skills/action-validator]], [[skills/pipeline-guards]], [[skills/worker-reviewer-pipeline]]
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): the context handoff pattern now cites R013 「Behaviors」 and the R006 Artifact Channel Protocol.

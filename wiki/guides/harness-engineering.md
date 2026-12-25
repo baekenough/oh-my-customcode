@@ -1,7 +1,7 @@
 ---
 title: Harness Engineering Guide
 type: guide
-updated: 2026-12-24
+updated: 2026-12-25
 sources:
   - guides/harness-engineering/README.md
 related:
@@ -70,3 +70,4 @@ R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시
 ## Sources
 
 - `guides/harness-engineering/README.md` — 하네스 엔지니어링 통합 가이드
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): the README renamed its R005 row to "Efficiency" and cites R013 「Behaviors」 and the R006 Artifact Channel Protocol for the context handoff pattern.

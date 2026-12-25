@@ -23,7 +23,7 @@ With skill: `[fe-vercel-agent → react-best-practices] Analyzing...`
 
 ## Routing & Skill Context
 
-Routing active: `claude ({routing-skill})`. Skill via the Skill tool: integrate in the header (`┌─ Agent: claude → {skill-name}`), never a separate tool call. Short form: `[agent-name]`, with a skill `[agent-name → skill-name]`. 장시간 작업은 진행 상황에도 에이전트 컨텍스트를 표시합니다.
+Routing active: `claude ({routing-skill})`. Skill via the Skill tool: integrate in the header (`┌─ Agent: claude → {skill-name}`), never a separate tool call. Agent-specific tasks use the full header. Short form: `[agent-name]`, with a skill `[agent-name → skill-name]`. 장시간 작업은 진행 상황에도 에이전트 컨텍스트를 표시합니다.
 
 <!-- DETAIL: Routing & Skill Context original wording
 ## Routing & Skill Context
@@ -74,7 +74,9 @@ Correct: With sub-skill
    ┌─ Agent: claude → research
    ├─ Skill: result-aggregation
    └─ Task: aggregate team findings
---><!-- DETAIL: When to Display original wording
+-->
+
+<!-- DETAIL: When to Display original wording
 ## When to Display
 
 | Situation | Display |

@@ -38,6 +38,7 @@ import {
   update,
 } from '../../../src/core/updater.js';
 import { i18n, initI18n } from '../../../src/i18n/index.js';
+import { installShippedFiles } from '../../helpers/installed-state.js';
 
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
 
@@ -133,6 +134,7 @@ async function seedInstall(
       files: { [AGENTS]: entry, [ROUTING]: entry, [RULES]: entry },
     })
   );
+  if (options.current) await installShippedFiles(project);
 }
 
 /** The `.omcustom-backup-*` directories at the project root. */

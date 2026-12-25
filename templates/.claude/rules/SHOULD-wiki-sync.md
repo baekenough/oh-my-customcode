@@ -37,7 +37,11 @@ bash .github/scripts/lib/source-hash.sh generate wiki/.source-hashes.json
 
 재시딩 대상은 항상 `wiki/.source-hashes.json`이며 `templates/manifest.json`이 아닙니다.
 
-## Delegation — All wiki writes via wiki-curator agent (R010).<!-- DETAIL: Delegation
+## Delegation — All wiki writes via wiki-curator agent (R010).
+
+wiki-curator는 페이지와 상호 참조를 고치고 `wiki/index.yaml`을 갱신하며 `wiki/log.jsonl`에 추가합니다. 위키에 의존하는 작업은 [Done] 전에 위키가 최신인지 확인합니다(R020).
+
+<!-- DETAIL: Delegation
 All wiki writes MUST go through the `wiki-curator` agent (R010). The orchestrator reads wiki pages freely but never writes them directly.
 
 ```
@@ -50,7 +54,9 @@ Orchestrator
 │   └── Updates index.yaml (and appends log.jsonl)
 └── Verifies via wiki lint
 ```
---><!-- DETAIL: Integration
+-->
+
+<!-- DETAIL: Integration
 | Rule | Interaction |
 |------|-------------|
 | R010 | Wiki writes delegated to wiki-curator agent |
@@ -60,7 +66,11 @@ Orchestrator
 | R021 | SHOULD priority — advisory enforcement, CI check |
 -->
 
-## Self-Check — wiki pages updated, index refreshed, lint passed.<!-- DETAIL: Self-Check
+## Self-Check — wiki pages updated, index refreshed, lint passed.
+
+하나라도 아니면 영향받은 경로에 `/omcustom:wiki ingest`를 실행합니다.
+
+<!-- DETAIL: Self-Check
 Before completing a session that modified agents/skills/rules/guides:
 1. Were wiki pages updated for all changes?
 2. Was index.yaml refreshed?

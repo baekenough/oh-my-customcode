@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import {
   type AgentConfig,
+  ConfigUnreadableError,
   type CustomComponentConfig,
   configExists,
   deleteConfig,
@@ -127,15 +128,14 @@ describe('config', () => {
       expect(config.autoUpdate).toBeDefined();
     });
 
-    it('should handle invalid JSON gracefully', async () => {
+    it('should reject invalid JSON instead of answering with the defaults (#2127)', async () => {
       // Create an invalid JSON file
       await writeFile(join(tempDir, '.omcustomrc.json'), 'invalid json content');
 
-      const config = await loadConfig(tempDir);
-
-      // Should return default config
-      expect(config.configVersion).toBe(1);
-      expect(config.version).toBe('0.0.0');
+      await expect(loadConfig(tempDir)).rejects.toThrow(ConfigUnreadableError);
+      expect(await readFile(join(tempDir, '.omcustomrc.json'), 'utf-8')).toBe(
+        'invalid json content'
+      );
     });
 
     it('should migrate config from older version', async () => {
@@ -158,7 +158,7 @@ describe('config', () => {
       expect(config.autoUpdate).toBeDefined();
     });
 
-    it('should save migrated config to file', async () => {
+    it('should migrate in memory, and save the migrated config only on save (#2127)', async () => {
       // Create a config with version 0
       const oldConfig = {
         configVersion: 0,
@@ -170,7 +170,12 @@ describe('config', () => {
       };
       await writeFile(join(tempDir, '.omcustomrc.json'), JSON.stringify(oldConfig));
 
-      await loadConfig(tempDir);
+      const config = await loadConfig(tempDir);
+
+      expect(JSON.parse(await readFile(join(tempDir, '.omcustomrc.json'), 'utf-8'))).toEqual(
+        oldConfig
+      );
+      await saveConfig(tempDir, config);
 
       // Read the saved file to verify migration was persisted
       const savedContent = await readFile(join(tempDir, '.omcustomrc.json'), 'utf-8');

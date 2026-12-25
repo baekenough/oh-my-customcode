@@ -272,7 +272,7 @@ omcustom doctor                # 설치 상태 검사
 omcustom doctor --fix          # 문제 자동 수정
 omcustom security              # 보안 이슈 스캔
 omcustom projects              # 관리 프로젝트 목록 및 버전 상태
-omcustom update --all          # 모든 구버전 프로젝트 일괄 업데이트
+omcustom update --all          # 등록된 모든 설치를 확인하고, 차이가 있는 곳에만 씁니다
 omcustom serve                 # 내장 Web UI 시작
 omcustom serve-stop            # Web UI 중지
 ```

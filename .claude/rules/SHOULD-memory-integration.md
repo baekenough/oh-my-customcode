@@ -9,10 +9,6 @@
 > **Note**: This project uses **native auto memory ONLY** (memory/MEMORY.md + agent frontmatter `memory:`). claude-mem and agentmemory MCP are NOT used in this project. Decision: issue #1253.
 -->
 
-## Architecture
-
-백엔드는 네이티브 auto memory(frontmatter `memory:`)뿐입니다(#1253).
-
 <!-- DETAIL: ## Architecture original wording
 ## Architecture
 **Sole backend**: Native auto memory (`memory` field in agent frontmatter). No external MCP dependencies.
@@ -20,9 +16,15 @@
 
 ## Native Auto Memory
 
+백엔드는 네이티브 auto memory(frontmatter `memory: project|user|local`)뿐입니다(#1253). 설정하면 MEMORY.md 첫 200줄이 프롬프트에 로드되고, 자동 메모리에는 25KB 한도도 있습니다(에이전트 스코프는 미측정). 위치는 `user` `~/.claude/agent-memory/<name>/`, `project` `.claude/agent-memory/<name>/`(git 추적), `local` `.claude/agent-memory-local/<name>/`이며 `autoMemoryDirectory`로 바꿀 수 있습니다.
+
+<!-- DETAIL: Architecture and Native Auto Memory, visible wording until v2.0.44
+백엔드는 네이티브 auto memory(frontmatter `memory:`)뿐입니다(#1253).
+
 `memory: project|user|local`이면 MEMORY.md 첫 200줄이 프롬프트에 로드되며(`autoMemoryDirectory`로 경로 변경 가능), 자동 메모리에는 25KB 한도도 있습니다(에이전트 스코프는 미측정).
 
 `user`는 `~/.claude/agent-memory/<name>/`, `project`는 `.claude/agent-memory/<name>/`(git 추적), `local`은 `.claude/agent-memory-local/<name>/`입니다.
+-->
 
 <!-- DETAIL: ## Native Auto Memory original wording
 ## Native Auto Memory
@@ -67,7 +69,7 @@ Check for nested `.claude/agent-memory/` (e.g., `find . -path '*/src/*/.claude' 
 
 ## Best Practices
 
-작업 전 메모리를 참조하고, MEMORY.md는 200줄·25KB 이하로 유지하며, 민감 데이터와 CLAUDE.md 중복은 저장하지 않습니다.
+작업 전 메모리를 참조하고, MEMORY.md는 200줄·25KB 이하로 유지하며, 민감 데이터와 CLAUDE.md 중복은 저장하지 않습니다. 절차·순서를 압축 요약할 때는 적용 스코프(예: 릴리즈 단계 내부 순서)를 함께 표기합니다.
 
 <!-- DETAIL: Confidence-Tracked Memory (sys-memory-keeper reference)
 
@@ -318,7 +320,7 @@ User Model data feeds into intent-detection (R015) and routing skill confidence 
 
 ## Attention-Weight Memory Tiering
 
-confidence·attention weight 두 축, Hot/Warm/Cold/Archived 4-tier로 200줄·25KB 예산을 배분합니다.
+confidence·attention weight 두 축, Hot/Warm/Cold/Archived 4-tier로 위 예산을 배분합니다.
 
 <!-- DETAIL: Attention-Weight Memory Tiering full detail (Origin #1279 through delegation-prompt rationale)
 > Origin: #1279 (Dual-Brain scout:internalize 부분 내재화 — attention-weight tiering만)
@@ -437,10 +439,6 @@ Save memory IMMEDIATELY upon surprising discovery — do not defer to session en
 See rationale and cross-references via Read tool.
 -->
 
-## Procedure-Summary Scope Tagging
-
-절차·순서를 압축 요약할 때는 적용 스코프(예: 릴리즈 단계 내부 순서)를 함께 표기합니다.
-
 <!-- DETAIL: procedure-summary scope tagging full norm
 절차·순서를 메모리에 압축 요약할 때는 **적용 스코프를 함께 표기**한다. 압축은 문맥 경계를 가장 먼저 버리므로, 하위 단계 내부의 순서가 파이프라인 전체 순서로 읽히는 오독이 발생한다. 스코프 표기는 괄호 한 마디면 충분하다 — "(릴리즈 단계 내부 순서)", "(구현 커밋에는 미적용)"처럼 **무엇에 적용되지 않는지**까지 적으면 오독 여지가 사라진다.
 -->
@@ -524,7 +522,7 @@ See flow diagram and responsibility split via Read tool.
 
 ### Session-End Self-Check (MANDATORY)
 
-(1) sys-memory-keeper가 MEMORY.md를 갱신했는가? (2) omcustom-feedback 활성 시 마찰·학습이 관측되면 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(MAY). (3) 백그라운드 프로세스·SSH 터널 잔여가 0인지 `pgrep -f <패턴> | wc -l`로 확인하고, 이 세션이 띄운 herdr 자식은 `hc ls --all`에 남지 않았는지(작업 수락 후 `hc kill <t>; hc rm <t>`) 확인한 뒤 완료 보고합니다.
+(1) sys-memory-keeper가 MEMORY.md를 갱신했는가? (2) omcustom-feedback 활성 시 마찰·학습이 관측되면 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(MAY, 자동 제출은 금지하며 항상 사용자 승인이 필요합니다). (3) 백그라운드 프로세스·SSH 터널 잔여가 0인지 `pgrep -f <패턴> | wc -l`로 확인하고, 이 세션이 띄운 herdr 자식은 `hc ls --all`에 남지 않았는지(작업 수락 후 `hc kill <t>; hc rm <t>`) 확인한 뒤 완료 보고합니다.
 
 <!-- DETAIL: session-end self-check full text
 (1) sys-memory-keeper updated MEMORY.md? (2) If `omcustom-feedback` skill is active, model MAY draft a retrospective feedback issue for user approval — or prompt user to trigger it manually. Both required before confirming to user. See full self-check via Read tool.
@@ -556,11 +554,9 @@ See flow diagram and responsibility split via Read tool.
 (1) sys-memory-keeper가 MEMORY.md 갱신했는가? (2) omcustom-feedback 활성 시, 마찰·학습이 관측되면 모델이 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(선택, MAY) — 또는 수동 트리거를 안내합니다. (3) 세션이 띄운 백그라운드 프로세스·SSH 터널의 잔여가 0인지 확인했는가(`pgrep -f <패턴> | wc -l`)? 확인 후 사용자에게 완료 보고합니다.
 -->
 
-### Session-End Retrospective Feedback (Model-Drafted)
-
-회고 이슈 초안은 자동 제출을 금지하며 항상 사용자 승인이 필요합니다.
-
 <!-- DETAIL: Session-End Retrospective Feedback full workflow/trigger/table detail
+회고 이슈 초안은 자동 제출을 금지하며 항상 사용자 승인이 필요합니다. (visible under its own heading until v2.0.44)
+
 Since `omcustom-feedback` is now model-invocable (#1227), the model MAY draft a retrospective feedback issue at session end — instead of only prompting the user to compose one manually.
 
 **Workflow**
@@ -594,7 +590,15 @@ omcustom-feedback가 모델 호출 가능해진 이후(#1227), 세션 종료 시
 
 ### Failure Policy
 
+메모리 쓰기 실패는 세션 종료를 막지 않습니다. 경고 로그 후 사용자에게 완료를 알립니다.
+
+<!-- DETAIL: Failure Policy, Attention-Weight Memory Tiering and Session-End Self-Check item 2, visible wording until v2.0.44
 메모리 쓰기 실패는 non-blocking입니다. 세션 종료를 막지 않고, 경고 로그 후 사용자에게 완료를 알립니다.
+
+confidence·attention weight 두 축, Hot/Warm/Cold/Archived 4-tier로 200줄·25KB 예산을 배분합니다.
+
+(2) omcustom-feedback 활성 시 마찰·학습이 관측되면 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(MAY).
+-->
 
 <!-- DETAIL: v2.1.228+ session cleanup memory deletion fix
 > **v2.1.228+**: **session cleanup이 프로젝트 memory 폴더 내부 내용을 삭제하던 결함**이 수정되었습니다. 구버전에서는 MEMORY.md·archive 파일이 세션 정리 단계에서 소실될 수 있었으므로, 메모리 누락을 위 Failure Policy의 쓰기 실패로만 진단하지 않습니다 — 쓰기는 성공했으나 정리에 삭제된 경우일 수 있습니다. 위 Memory Scopes 표대로 `project` 스코프(`.claude/agent-memory/`)는 git tracked라 복구 가능하지만 `user`/`local` 스코프는 복구 수단이 없습니다.

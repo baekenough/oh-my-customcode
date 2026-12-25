@@ -13,7 +13,13 @@ import { createReadStream } from 'node:fs';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { fileExists, getPackageRoot, readJsonFile, writeJsonFile } from '../utils/fs.js';
+import {
+  fileExists,
+  getPackageRoot,
+  parseJsonWithoutBom,
+  readJsonFile,
+  writeJsonFile,
+} from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { isProtectedFile } from './file-preservation.js';
 import { gitChildEnv } from './git-env.js';
@@ -911,7 +917,7 @@ async function readRawLockfile(targetDir: string): Promise<RawLockfile> {
 
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJsonWithoutBom(text);
   } catch (err) {
     return {
       problem: `${LOCKFILE_NAME} is not valid JSON (${err instanceof Error ? err.message : String(err)}) — ${REBUILD_HINT}`,

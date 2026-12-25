@@ -7,7 +7,7 @@
 import { basename, join, resolve } from 'node:path';
 import packageJson from '../../package.json';
 import { readRegistry } from '../core/registry.js';
-import { fileExists, readJsonFile, resolveTemplatePath } from '../utils/fs.js';
+import { fileExists, parseJsonWithoutBom, readJsonFile, resolveTemplatePath } from '../utils/fs.js';
 import { isPathWithin, isUnderHome, resolveHomeDir, shortenHome } from '../utils/home.js';
 
 /**
@@ -80,7 +80,7 @@ export async function readLockFile(projectDir: string): Promise<OmcustomLockFile
   try {
     const fs = await import('node:fs/promises');
     const content = await fs.readFile(lockFilePath, 'utf-8');
-    return JSON.parse(content) as OmcustomLockFile;
+    return parseJsonWithoutBom(content) as OmcustomLockFile;
   } catch {
     return null;
   }

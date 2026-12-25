@@ -1,7 +1,7 @@
 ---
 title: Ecomode and Context Management
 type: concept
-updated: 2026-12-14
+updated: 2026-12-25
 sources:
   - .claude/rules/SHOULD-ecomode.md
   - .claude/rules/MAY-optimization.md
@@ -103,14 +103,16 @@ Track decisions: `[Pruned] {N} chunks → {M} retained, {K} summarized, {J} drop
 
 ## HTML Comment Optimization (R005)
 
-CLAUDE.md and rules/*.md files are auto-injected into context. HTML comments in these files are hidden from the model during auto-injection but visible via the Read tool.
+CLAUDE.md and rules/*.md files are auto-injected into context. Only a comment that opens at the start of a line is hidden from the model; one that opens mid-line, inside a code fence, or on a line that closes another comment and runs on is delivered. Keep comments on their own lines (validate-docs fails otherwise). Hidden comments remain visible via the Read tool.
 
 Use cases:
 - Metadata tags: `<!-- agents: 44, skills: 74 -->`
 - Validation checksums: `<!-- validate-docs: hash=abc123 -->`
 - Conditional context: `<!-- detailed-architecture: see guides/architecture/ -->`
 
-This allows metadata to live alongside content without inflating the model's context window. Since v2.0.26 the same mechanism carries the rule rewrite: each rule keeps a short visible norm and its original wording moves losslessly into `<!-- DETAIL: … -->` comments (readable via Read). Loading is also tiered — 15 rules and `CLAUDE.md` always load, 8 rules with `paths:` frontmatter load only when a matching file is touched, and two event packs are injected on demand — and the R016 budget gate is two-stage (always-loaded 50,000 warn / 60,000 error; total 120,000 warn / 140,000 error).
+This allows metadata to live alongside content without inflating the model's context window. Since v2.0.26 the same mechanism carries the rule rewrite: each rule keeps a short visible norm and its original wording moves losslessly into `<!-- DETAIL: … -->` comments (readable via Read). Loading is also tiered — 15 rules and `CLAUDE.md` always load, 8 rules with `paths:` frontmatter load only when a matching file is touched, and two event packs are injected on demand — and the R016 budget gate is two-stage (always-loaded 38,000 warn / 40,000 error; total 120,000 warn / 140,000 error).
+
+In v2.0.45 (#2078) the always-loaded text went from 57,708 to about 39,700 characters, measured with the corrected validator. Comments that started mid-line had been delivered to the model, although they were meant to be hidden. `validate-docs` now fails on them.
 
 ## Memory vs Context Pruning
 
@@ -133,3 +135,4 @@ Context pruning happens during retrieval in a single task. Memory pruning happen
 
 - `.claude/rules/SHOULD-ecomode.md` — R013 full activation triggers, pruning strategies, budget management
 - `.claude/rules/MAY-optimization.md` — R005 HTML comment optimization
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): updated the budget limits and the hidden-comment condition.

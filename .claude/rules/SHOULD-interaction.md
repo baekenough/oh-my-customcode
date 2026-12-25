@@ -66,9 +66,11 @@
 > **Precedence**: **Risky > Interrupt > Ambiguous > Clear** — 파괴적/위험 작업 중 인터럽트는 의도 모호와 무관하게 즉시 중단(R001 / R020 Safety Carve-Out)이 우선한다. 명확한 새 지시인 인터럽트는 Clear 경로로 즉시 처리(과잉 확인 금지).
 -->
 
-## Multiple Tasks
+여러 작업은 의존하면 순차, 독립이면 병렬로 실행하고 `[Task 1/3] Done` 형식으로 보고합니다.
 
+<!-- DETAIL: Multiple Tasks, visible wording until v2.0.44
 의존 작업은 순차, 독립 작업은 병렬로 실행하고 `[Task 1/3] Done` 형식으로 보고합니다.
+-->
 
 <!-- DETAIL: Multiple Tasks original wording
 ## Multiple Tasks
@@ -80,6 +82,9 @@
 
 ## Output Styles
 
+`concise`(effort low·배치: 핵심 결과만), `balanced`(effort medium: 요약 + 핵심 세부), `explanatory`(effort high·복잡/학습: 전체 추론·트레이드오프)를 씁니다. CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저장소에서는 선택하지 않습니다.
+
+<!-- DETAIL: Output Styles, visible wording until v2.0.44
 | Style | Trigger | Behavior |
 |-------|---------|----------|
 | `concise` | effort: low, batch | Key result only |
@@ -87,6 +92,7 @@
 | `explanatory` | effort: high, complex/learning | Full reasoning, trade-offs |
 
 CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저장소에서는 선택하지 않습니다.
+-->
 
 <!-- DETAIL: Output Styles original wording
 ## Output Styles
@@ -98,12 +104,14 @@ CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저�
 | `explanatory` | effort: high, complex/learning tasks | Full reasoning, examples, trade-off analysis |
 -->
 
-### Style Selection Priority
+우선순위는 사용자 명시 요청("간결하게", "자세히") > Ecomode 활성(`concise` 강제) > 에이전트 effort 대응 스타일 > 기본값 `balanced` 순입니다.
 
+<!-- DETAIL: Style Selection Priority, visible wording until v2.0.44
 1. 사용자 명시 요청("간결하게", "자세히") → 우선
 2. Ecomode 활성 → `concise` 강제
 3. 에이전트 effort → 대응 스타일
 4. 기본값 → `balanced`
+-->
 
 <!-- DETAIL: Style Selection Priority original wording
 ### Style Selection Priority
@@ -144,13 +152,15 @@ CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저�
 
 ## Unverifiable External Product UI
 
-> Origin: #1266 ② (High)
+실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다. 외부 API 필드명도 같은 원칙으로 벤더 명세를 인용하고, 그 이름을 질문받으면 옹호하기 전에 명세를 확인합니다. "Click X, fill the Subdomain field…"가 아니라 "Open <measured URL>. Navigate the console yourself. Values to enter: …"로 씁니다.
 
-실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다. 외부 API 필드명도 같은 원칙으로 벤더 명세를 인용하고, 그 이름을 질문받으면 옹호하기 전에 명세를 확인합니다.
+<!-- DETAIL: Unverifiable External Product UI, visible origin line and table until v2.0.44
+> Origin: #1266 ② (High)
 
 | Anti-pattern | Required |
 |--------------|----------|
 | "Click X, fill the Subdomain field…" (unverified UI) | "Open <measured URL>. Navigate the console yourself. Values to enter: …" |
+-->
 
 <!-- DETAIL: Unverifiable External Product UI original wording
 ## Unverifiable External Product UI

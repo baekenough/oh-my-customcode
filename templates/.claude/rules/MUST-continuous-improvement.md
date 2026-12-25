@@ -228,9 +228,17 @@ CC 릴리즈 지식은 `guides/claude-code/15-version-compatibility.md`에 규�
 
 ### 예산 게이트 (Tier 1, Origin: #1717)
 
+상시분(`CLAUDE.md` + `paths:` frontmatter 없는 `.claude/rules/*.md`): 경고 > 38,000자 / 오류 > 40,000자. 전체(`CLAUDE.md` + 모든 규칙): 경고 > 120,000자 / 오류 > 140,000자(validate-docs CI 강제). 초과하면 같은 커밋에서 다른 조항을 은퇴·DETAIL화하며, 순증 커밋은 금지합니다. `globs:` 키는 조건으로 인정되지 않습니다.
+
+글자 수는 모델에 전달되는 텍스트로 셉니다. 줄 첫 칸에서 시작하는 주석만 모델에 숨겨지고, 글 뒤·표 행·코드 블록 안이나 다른 주석을 닫은 줄에서 시작해 다음 줄로 이어지는 주석은 그대로 전달되므로, 주석은 항상 자기 줄에 따로 둡니다(위반은 validate-docs 오류입니다).
+
+측정(oh-my-customcode 저장소): `bun .github/scripts/validate-docs.ts --programmatic-only` 출력의 `Instruction budget` 줄이 두 합계를 보여 줍니다.
+
+<!-- DETAIL: 예산 게이트 v2.0.26–v2.0.44 wording (superseded in v2.0.45, #2078: the command strips every comment and undercounts)
 상시분(`CLAUDE.md` + `paths:` frontmatter 없는 `.claude/rules/*.md`, 주석 제외): 경고 > 50,000자 / 오류 > 60,000자. 전체(`CLAUDE.md` + 모든 규칙): 경고 > 120,000자 / 오류 > 140,000자(validate-docs CI 강제). 초과 시 같은 커밋에서 다른 조항을 은퇴·DETAIL화 — 순증 커밋 금지. `globs:` 키는 조건으로 인정되지 않습니다.
 
 측정: `python3 -c "import re,glob;f=['CLAUDE.md']+sorted(glob.glob('.claude/rules/*.md'));t={x:open(x).read() for x in f};n=lambda s:len(re.sub(r'<!\-\-.*?\-\->','',s,flags=re.S));c=lambda s:'paths:' in (re.match(r'---\n(.*?)\n---',s,re.S) or [0,''])[1];print('always',sum(n(t[x]) for x in f if not c(t[x])),'total',sum(n(t[x]) for x in f))"`
+-->
 
 <!-- DETAIL: 예산 게이트 (Tier 1, Origin: #1717), original wording
 ### 예산 게이트 (Tier 1, Origin: #1717)

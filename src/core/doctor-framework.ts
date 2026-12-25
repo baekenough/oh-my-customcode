@@ -2,9 +2,7 @@
  * Framework version drift detection for omcustom doctor
  */
 
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileExists } from '../utils/fs.js';
+import { readUserConfig } from './config.js';
 
 export interface FrameworkVersionResult {
   installed: string;
@@ -17,13 +15,10 @@ export interface FrameworkVersionResult {
  * Read installed framework version from .omcustomrc.json
  */
 export async function getInstalledVersion(targetDir: string): Promise<string | null> {
-  const rcPath = join(targetDir, '.omcustomrc.json');
-  if (!(await fileExists(rcPath))) return null;
-
   try {
-    const content = JSON.parse(await readFile(rcPath, 'utf-8'));
-    return content.version ?? null;
+    return (await readUserConfig(targetDir))?.version ?? null;
   } catch {
+    // Unknown, not a default: doctor reports the unreadable file itself
     return null;
   }
 }

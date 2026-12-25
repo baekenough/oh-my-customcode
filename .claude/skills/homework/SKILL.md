@@ -12,7 +12,7 @@ effort: medium
 
 On session cleanup ("세션 정리") or `/homework` invocation, analyze the current and linked previous sessions to extract 찐빠 (mistakes: rule violations, scope-creep, hallucinations, premature hypotheses, missed conventions, etc.), then report findings via `omcustom-feedback` with a mandatory user confirmation gate.
 
-This skill is the dedicated entry point for R011's "Session-End Retrospective Feedback (Model-Drafted)" pattern. It formalizes the retrospective workflow that produced issue #1266.
+This skill is the dedicated entry point for R011's model-drafted retrospective (「Session-End Self-Check (MANDATORY)」 item 2). It formalizes the retrospective workflow that produced issue #1266.
 
 ## Usage
 
@@ -218,7 +218,7 @@ When `homework` is imported into a project OTHER than oh-my-customcode, its auto
 
 | Rule | Relevance |
 |------|-----------|
-| R011 (SHOULD-memory-integration) | This skill is the dedicated entry point for "Session-End Retrospective Feedback (Model-Drafted)". Runs before sys-memory-keeper MEMORY.md update. |
+| R011 (SHOULD-memory-integration) | This skill is the dedicated entry point for the model-drafted retrospective in 「Session-End Self-Check (MANDATORY)」 item 2. Runs before sys-memory-keeper MEMORY.md update. |
 | R020 (MUST-completion-verification) | Analysis MUST read transcript evidence before characterizing a mistake. Do NOT characterize before reading (Read-Before-Characterize). Parallel Read + Permanent-Change Dispatch anti-pattern applies here too. |
 | R016 (MUST-continuous-improvement) | Genuine defects/process gaps → feedback issue. The /homework output feeds R016's continuous improvement loop. |
 | R010 (MUST-orchestrator-coordination) | Any file writes in this workflow must be delegated to subagents. This skill orchestrates, never directly writes except to `.claude/outputs/`. |

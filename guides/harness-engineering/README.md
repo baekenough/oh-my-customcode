@@ -165,7 +165,7 @@ opt-in: hard-enforce (filter 모드, --hard-enforce 플래그) — 명시적 사
 | 규칙 | 연관 포인트 |
 |------|-----------|
 | R002 (Permission Tiers) | Tier 1-6 도구 분류가 action-validator의 파일 범위 검사 기반 |
-| R005 (Capability-aware Tool Scheduling) | ouroboros PR #353 capability graph 패턴. action-validator Capability Hints와 직접 연동 |
+| R005 (Efficiency) | 겹치는 쓰기 병렬 금지·요청 한도 조절. ouroboros PR #353 capability graph 패턴. action-validator Capability Hints와 직접 연동 |
 | R006 (Agent Design) | `tools`, `domain`, `limitations`, `isolation` 필드가 하네스 행동 제어의 선언 계층 |
 | R009 (Parallel Execution) | Executor 병렬화 원칙. adaptive-harness `--scan`의 병렬 Glob/Grep 호출 근거 |
 | R010 (Orchestrator Coordination) | Coordinator 계층의 파일 수정 금지 + CC < 2.1.212에서는 호출별 `mode: "bypassPermissions"` 필요, 2.1.212+에서는 부모 세션 권한 모드 상속(R010 Universal bypassPermissions 절) |
@@ -347,7 +347,7 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 
 - R013 ecomode: 컨텍스트 예산 임계값으로 과잉 주입 억제
 - `paths:` 필드: 관련 파일이 열릴 때만 스킬 자동 주입 (조건부 lazy-load 부분 구현)
-- Deep Insight Context Handoff Pattern: 에이전트 간 대용량 결과를 아티팩트 파일로 전달, 인라인 전달 금지
+- Deep Insight Context Handoff Pattern(R013 「Behaviors」, R006 Artifact Channel Protocol): 에이전트 간 대용량 결과를 아티팩트 파일로 전달, 인라인 전달 금지
 
 **Model-Harness 공진화**: 모델이 업그레이드되면 하네스도 재최적화가 필요합니다. 새 모델이 이전 하네스의 제약을 우회하거나, 반대로 새 능력을 활용하지 못할 수 있습니다.
 

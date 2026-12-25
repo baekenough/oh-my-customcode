@@ -90,7 +90,7 @@ oh-my-customcode에서 이 패턴은 R013 ecomode와 result-aggregation 스킬�
 - **R013 ecomode**: 컨텍스트 80%+ 사용 또는 4+ 병렬 태스크 시 자동 활성화. 에이전트 출력을 `status + summary (1-2 sentences) + key_data`로 압축
 - **result-aggregation**: 병렬 에이전트 N개의 전문 결과를 단일 통합 요약으로 합산 (`after_model` 단계)
 - **PreCompact 훅**: 컨텍스트 압축 직전에 중요 상태를 MEMORY.md에 checkpoint
-- **Deep Insight Context Handoff Pattern**: 에이전트 간 핸드오프 시 전체 컨텍스트 대신 아티팩트 파일 경로만 전달
+- **Deep Insight Context Handoff Pattern**(R013 「Behaviors」, R006 Artifact Channel Protocol): 에이전트 간 핸드오프 시 전체 컨텍스트 대신 아티팩트 파일 경로만 전달
 
 ```
 [before_model] ecomode 체크 → 컨텍스트 80%+ 감지 시 이전 턴 요약 주입

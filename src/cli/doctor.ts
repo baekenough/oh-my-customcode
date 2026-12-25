@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
-import { loadConfig } from '../core/config.js';
+import { ConfigUnreadableError, loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
 import {
   AUTO_REGISTER_HOOKS_SETTING,
@@ -523,7 +523,10 @@ async function checkHookWiring(
   const details = missing.map(
     ({ event, matcher, label }) => `${event}${matcher ? `[${matcher}]` : ''} ${label}`
   );
-  if (isHookRegistrationDisabled(await loadConfig(targetDir))) {
+  // With an unreadable config the setting is unknown: report the missing hooks, and fixIssues()
+  // does not register them
+  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
+  if (config !== null && isHookRegistrationDisabled(config)) {
     const note = i18n.t('cli.doctor.checks.hooks.registrationOff', {
       count,
       total,
@@ -703,7 +706,15 @@ export async function checkCustomComponents(
       message: `Custom components: ${customComponents.length} items (managed: false)`,
       fixable: false,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) {
+      return {
+        name: 'Custom components',
+        status: 'warn',
+        message: i18n.t('cli.doctor.checks.config.componentsNotChecked'),
+        fixable: false,
+      };
+    }
     return {
       name: 'Custom components',
       status: 'pass',
@@ -711,6 +722,47 @@ export async function checkCustomComponents(
       fixable: false,
     };
   }
+}
+
+/** The error naming a config file that exists but cannot be read, else null. */
+async function readConfigProblem(targetDir: string): Promise<ConfigUnreadableError | null> {
+  try {
+    await loadConfig(targetDir);
+    return null;
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) return err;
+    throw err;
+  }
+}
+
+/** Report a config file that cannot be read; no check at all when it is fine or missing. */
+export async function checkConfig(targetDir: string): Promise<CheckResult | null> {
+  const problem = await readConfigProblem(targetDir);
+  if (problem === null) return null;
+  return {
+    name: 'Config',
+    status: 'fail',
+    message: i18n.t('cli.doctor.checks.config.unreadable', {
+      path: problem.configPath,
+      reason: problem.reason,
+    }),
+    fixable: false,
+  };
+}
+
+/**
+ * Whether the fix of `check` does something that a preference or preserveFiles of the config could
+ * forbid. Creating a missing directory or installing the global Codex CLI is not such a thing.
+ */
+async function couldBeForbidden(
+  check: CheckResult,
+  targetDir: string,
+  rootDir: string
+): Promise<boolean> {
+  // preserveFiles may name a broken link the user keeps
+  if (check.name === 'Symlinks') return true;
+  // autoRegisterHooks may be off; a missing hooks directory is only created
+  return check.name === 'Hooks' && (await isDirectory(path.join(targetDir, rootDir, 'hooks')));
 }
 
 /**
@@ -798,9 +850,16 @@ export async function fixIssues(
   rootDir: string = '.claude'
 ): Promise<CheckResult[]> {
   const fixedChecks: CheckResult[] = [];
+  // Unknown preferences mean "do not" (#2127)
+  const unreadable = (await readConfigProblem(targetDir)) !== null;
 
   for (const check of checks) {
     if (!isAutoFixable(check)) {
+      fixedChecks.push(check);
+      continue;
+    }
+    if (unreadable && (await couldBeForbidden(check, targetDir, rootDir))) {
+      console.log(i18n.t('cli.doctor.notFixedUnreadableConfig', { name: check.name }));
       fixedChecks.push(check);
       continue;
     }
@@ -1186,6 +1245,10 @@ async function runAllChecks(
     checkCustomComponents(targetDir, layout.rootDir),
     checkCodex(),
   ]);
+
+  // Config check (only when the file exists but cannot be read)
+  const configCheck = await checkConfig(targetDir);
+  if (configCheck) baseChecks.unshift(configCheck);
 
   // Framework version drift check (always runs when .omcustomrc.json exists)
   const frameworkCheck = await checkFrameworkDrift(targetDir, packageVersion);

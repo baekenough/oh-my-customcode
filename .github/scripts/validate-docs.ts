@@ -630,24 +630,28 @@ function formatDeveloperPathHit(hit: DeveloperPathHit): string {
 }
 
 /**
- * Instruction budget thresholds (in visible chars, i.e. after HTML comments are
- * stripped). These mirror what Claude Code itself counts toward the fixed
- * per-session context injection (CLAUDE.md + .claude/rules/*.md) — Claude Code
- * does not count `<!--...-->` comment content, so raw file length overstates
- * the actual injected size (see #1717 measurement: raw 430,808 vs CC-reported
- * ~308,800, matching the comment-stripped total of 306,752).
+ * Instruction budget thresholds, in delivered characters: the text Claude Code puts into the
+ * context after dropping the frontmatter and the hidden comments (see `deliveredText`). A raw
+ * file length overstates that text, and a length without any comment understates it (#2078).
+ *
+ * Two tiers (v2.0.26): the always-loaded tier is CLAUDE.md plus every rule file WITHOUT a
+ * `paths:` frontmatter key (injected at session start); the total tier is CLAUDE.md plus every
+ * rule file (including `paths:`-conditional ones, which load lazily when a matching file is
+ * accessed). Limits are exclusive: a value exactly at a limit produces neither a warning nor
+ * an error.
  */
-/**
- * Two-tier budget (v2.0.26): the always-loaded tier is CLAUDE.md plus every rule
- * file WITHOUT a `paths:` frontmatter key (injected at session start); the total
- * tier is CLAUDE.md plus every rule file (including `paths:`-conditional ones,
- * which load lazily when a matching file is accessed). Limits are exclusive: a
- * value exactly at a limit produces neither a warning nor an error.
- */
-export const INSTRUCTION_VISIBLE_LENGTH_ALWAYS_ERROR_LIMIT = 60_000;
-export const INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT = 50_000;
+export const INSTRUCTION_VISIBLE_LENGTH_ALWAYS_ERROR_LIMIT = 40_000;
+export const INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT = 38_000;
 export const INSTRUCTION_VISIBLE_LENGTH_TOTAL_ERROR_LIMIT = 140_000;
 export const INSTRUCTION_VISIBLE_LENGTH_TOTAL_WARN_LIMIT = 120_000;
+
+/** The CLAUDE.md files an install picks from; each is capped alone and not added to a tier. */
+export const CLAUDE_MD_TEMPLATES = [
+  'templates/CLAUDE.md',
+  'templates/CLAUDE.md.en',
+  'templates/CLAUDE.md.ko',
+] as const;
+export const CLAUDE_MD_TEMPLATE_LENGTH_LIMIT = 4_500;
 
 /** A single instruction file (CLAUDE.md or a .claude/rules/*.md file) fed to the budget check. */
 export interface InstructionFileInput {
@@ -658,6 +662,7 @@ export interface InstructionFileInput {
 export interface InstructionFileMeasurement {
   file: string;
   rawLength: number;
+  /** Length of the trimmed delivered text (`deliveredText`). */
   visibleLength: number;
   /**
    * True when the file is injected at session start. False only for a rule file
@@ -666,12 +671,7 @@ export interface InstructionFileMeasurement {
    * so such a file stays always-loaded.
    */
   alwaysLoaded: boolean;
-  /**
-   * True when the comment-stripped text still contains a `-->` or `<!--`
-   * marker — evidence of an orphan/nested HTML comment (e.g. a `<!-- ... -->`
-   * nested inside another comment closes the outer comment early and leaks a
-   * stray `-->` into the visible, auto-injected text).
-   */
+  /** True when the delivered text still contains a `-->` or `<!--` marker. */
   hasStrayCommentMarker: boolean;
 }
 
@@ -687,29 +687,229 @@ export interface InstructionBudgetResult {
   warnings: string[];
 }
 
-/** Strips HTML comments (non-greedy, dotall) — matches Claude Code's auto-injection behavior. */
+/** Removes every complete HTML comment (non-greedy, dotall), wherever it stands. */
 export function stripHtmlComments(content: string): string {
   return content.replace(/<!--[\s\S]*?-->/g, '');
 }
 
 /**
- * True when the file's leading YAML frontmatter (first line `---` up to the next
- * `---`) declares a `paths:` key — Claude Code then lazy-loads the file instead of
- * injecting it at session start. Only the `paths:` key counts (probe, CC 2.1.325):
- * a `globs:` key is ignored, and a `paths:` string in the body is not frontmatter.
- * Tested on the raw content, before comment stripping.
+ * Splits off the leading YAML frontmatter: the first line is exactly `---` and the header ends
+ * at the next line that is exactly `---` (an empty header ends at the second line). How Claude
+ * Code treats any other shape was not measured, so such a file has no frontmatter here: all of
+ * it is counted and it stays always-loaded. The one definition for `deliveredText` and
+ * `hasPathsFrontmatter`.
+ */
+function splitFrontmatter(content: string): { yaml: string; header: string; body: string } {
+  const match = /^---\r?\n((?:[\s\S]*?\r?\n)??)---(?:\r?\n|$)/.exec(content);
+  const header = match?.[0] ?? '';
+  return { yaml: match?.[1] ?? '', header, body: content.slice(header.length) };
+}
+
+/** A piece of delivered text and the source line (1-based) it ends on. */
+interface DeliveredPart {
+  text: string;
+  line: number;
+  /** True for text that follows a closing `-->` on the same line. */
+  afterComment: boolean;
+}
+
+interface DeliveredScan {
+  parts: DeliveredPart[];
+  /** Source lines (1-based) of hidden comments that start after 1-3 spaces. */
+  indentedCommentLines: number[];
+  /** Source lines (1-based) where a complete second comment follows `-->`. */
+  secondCommentLines: number[];
+}
+
+/** The marker of the code fence that `line` opens, or null. */
+function openingFence(line: string): string | null {
+  return /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1] ?? null;
+}
+
+function closesFence(line: string, fence: string): boolean {
+  const marker = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+  return marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length;
+}
+
+/**
+ * Index of the line that holds the first `-->` of the comment opening on `lines[start]`, or -1
+ * when that line does not open a hidden comment (`<!-->`, `<!--->` and unclosed ones included).
+ */
+function hiddenBlockEnd(lines: string[], start: number): number {
+  const opener = /^ {0,3}<!--(?!-?>)/.exec(lines[start])?.[0];
+  if (opener === undefined) {
+    return -1;
+  }
+  if (lines[start].includes('-->', opener.length)) {
+    return start;
+  }
+  return lines.findIndex((line, index) => index > start && line.includes('-->'));
+}
+
+function scanDeliveredText(content: string): DeliveredScan {
+  const scan: DeliveredScan = { parts: [], indentedCommentLines: [], secondCommentLines: [] };
+  const { header, body } = splitFrontmatter(content);
+  // Claude Code drops the blank lines after a frontmatter as well.
+  const text = header === '' ? body : body.replace(/^(?:[ \t]*\r?\n)+/, '');
+  const firstLine = content.slice(0, content.length - text.length).split('\n').length;
+  const lines = text.split(/(?<=\n)/);
+
+  let fence: string | null = null;
+  let index = 0;
+  while (index < lines.length) {
+    const current = lines[index];
+    const line = firstLine + index;
+    const blockEnd = fence === null ? hiddenBlockEnd(lines, index) : -1;
+    if (blockEnd === -1) {
+      if (fence === null) {
+        fence = openingFence(current);
+      } else if (closesFence(current, fence)) {
+        fence = null;
+      }
+      scan.parts.push({ text: current, line, afterComment: false });
+      index += 1;
+      continue;
+    }
+
+    if (current.startsWith(' ')) {
+      scan.indentedCommentLines.push(line);
+    }
+    // The hidden block takes the blank lines after it along.
+    let next = blockEnd + 1;
+    while (next < lines.length && /^\r?\n$/.test(lines[next])) {
+      next += 1;
+    }
+    const rest = stripHtmlComments(lines.slice(index, next).join(''));
+    if (rest.trim() !== '') {
+      scan.parts.push({ text: rest, line: firstLine + blockEnd, afterComment: true });
+    } else if (/-->\s*\S/.test(lines[blockEnd])) {
+      scan.secondCommentLines.push(firstLine + blockEnd);
+    }
+    index = next;
+  }
+
+  return scan;
+}
+
+/**
+ * The text of an instruction file as Claude Code delivers it to the model (#2078). Measured
+ * against the `content`/`rawContent` pairs Claude Code 2.1.332-2.1.355 stored in transcripts:
+ * - the leading frontmatter and the whitespace after it are dropped;
+ * - outside a code fence, a line that starts with `<!--` opens a hidden block, which runs to
+ *   the end of the line holding the first `-->` plus the blank lines after it. Complete
+ *   comments in the block are dropped, any other text of its last line is delivered;
+ * - every other comment is delivered: after text, in a table row, in a fence, or opened behind
+ *   the `-->` of another comment.
+ */
+export function deliveredText(content: string): string {
+  return scanDeliveredText(content)
+    .parts.map((part) => part.text)
+    .join('');
+}
+
+function formatLines(lines: number[]): string {
+  const shown = lines.slice(0, 5).join(', ');
+  const more = lines.length > 5 ? ` and ${lines.length - 5} more` : '';
+  return `line${lines.length === 1 ? '' : 's'} ${shown}${more}`;
+}
+
+/**
+ * Errors for comments that are not hidden, or whose hiding was not measured. The rule for
+ * authors: `<!--` starts its line and nothing follows `-->` on its line, a complete comment
+ * included.
+ */
+function findCommentErrors(file: string, content: string): string[] {
+  const { parts, indentedCommentLines, secondCommentLines } = scanDeliveredText(content);
+  const errors: string[] = [];
+
+  const hasMarker = (part: DeliveredPart): boolean => /<!--|-->/.test(part.text);
+  const marked = parts.filter(hasMarker);
+  if (marked.length > 0) {
+    const delivered = deliveredText(content);
+    const commentLength = delivered.length - stripHtmlComments(delivered).length;
+    errors.push(
+      `${file}: stray HTML comment marker (--> or <!--) reaches the model at ${formatLines(marked.map((part) => part.line))} (${commentLength} chars of comments delivered) — put each comment on its own lines, and check for an orphan, nested or unclosed <!-- --> comment`,
+    );
+  }
+
+  const trailing = parts.filter((part) => part.afterComment && !hasMarker(part));
+  if (trailing.length > 0) {
+    errors.push(
+      `${file}: text after --> at ${formatLines(trailing.map((part) => part.line))} — end the line at the comment and move the text to its own line`,
+    );
+  }
+  if (secondCommentLines.length > 0) {
+    errors.push(
+      `${file}: second comment after --> at ${formatLines(secondCommentLines)} — put each comment on its own lines`,
+    );
+  }
+  if (indentedCommentLines.length > 0) {
+    errors.push(
+      `${file}: indented HTML comment at ${formatLines(indentedCommentLines)} — start <!-- at the first column`,
+    );
+  }
+
+  return errors;
+}
+
+/**
+ * Comment and size errors for the CLAUDE.md templates. Only one of them ends up in an install,
+ * so each is held against its own cap. A file without content is an error, so that a renamed
+ * template cannot drop out of the check.
+ */
+export function checkClaudeMdTemplates(
+  files: InstructionFileInput[],
+  limit: number = CLAUDE_MD_TEMPLATE_LENGTH_LIMIT,
+): string[] {
+  return files.flatMap(({ file, content }) => {
+    const length = deliveredText(content).trim().length;
+    const errors = findCommentErrors(file, content);
+    if (length === 0) {
+      errors.push(`${file}: missing or empty CLAUDE.md template`);
+    } else if (length > limit) {
+      errors.push(`${file}: ${length} delivered chars > ${limit} cap`);
+    }
+    return errors;
+  });
+}
+
+/**
+ * True when the file's leading YAML frontmatter (`splitFrontmatter`) declares a
+ * `paths:` key — Claude Code then lazy-loads the file instead of injecting it at
+ * session start. Only the `paths:` key counts (probe, CC 2.1.325): a `globs:` key
+ * is ignored, and a `paths:` string in the body is not frontmatter.
+ * Two conditions must both hold: a line starts with `paths:` followed by a blank or
+ * the line end, and the YAML parser finds a top-level `paths` with a non-empty string
+ * or a non-empty list of such strings. Everything else (another spelling of the key,
+ * an empty value, a header that does not parse) keeps the file in the always-loaded
+ * count, which errs on the safe side.
  */
 export function hasPathsFrontmatter(content: string): boolean {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  return match !== null && /^paths[ \t]*:/m.test(match[1]);
+  const { yaml } = splitFrontmatter(content);
+  return /^paths:(?=[ \t]|\r?$)/m.test(yaml) && hasPathsValue(yaml);
+}
+
+/** True when `yaml` is a mapping whose own `paths` holds at least one glob and only globs. */
+function hasPathsValue(yaml: string): boolean {
+  let data: unknown;
+  try {
+    data = parseYaml(yaml);
+  } catch {
+    return false; // An unreadable header is counted as always-loaded.
+  }
+  if (typeof data !== 'object' || data === null || !Object.hasOwn(data, 'paths')) {
+    return false;
+  }
+  const { paths } = data as { paths: unknown };
+  const globs: unknown[] = Array.isArray(paths) ? paths : [paths];
+  return globs.length > 0 && globs.every((glob) => typeof glob === 'string' && glob.trim() !== '');
 }
 
 /**
  * Pure measuring logic for the instruction-file context budget (#1717). Takes
  * file contents directly (no filesystem access) so it is unit-testable in
- * isolation. Computes the comment-stripped ("visible") size of each file,
- * flags stray comment markers left behind by orphan/nested comments, and
- * checks two tiers against the error/warning thresholds: the always-loaded tier
+ * isolation. Computes the delivered ("visible") size of each file, reports
+ * comments that are not hidden from the model, and checks two tiers against the error/warning thresholds: the always-loaded tier
  * (CLAUDE.md + rules without `paths:` frontmatter) and the total tier (all files).
  */
 export function measureInstructionBudget(
@@ -728,11 +928,11 @@ export function measureInstructionBudget(
   const alwaysWarnLimit = options.alwaysWarnLimit ?? INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT;
 
   const measurements: InstructionFileMeasurement[] = files.map(({ file, content }) => {
-    const visible = stripHtmlComments(content);
+    const visible = deliveredText(content);
     return {
       file,
       rawLength: content.length,
-      visibleLength: visible.length,
+      visibleLength: visible.trim().length,
       // CLAUDE.md is always injected; only rule files can be path-conditional.
       alwaysLoaded: path.basename(file) === 'CLAUDE.md' || !hasPathsFrontmatter(content),
       hasStrayCommentMarker: visible.includes('-->') || visible.includes('<!--'),
@@ -749,16 +949,8 @@ export function measureInstructionBudget(
     .sort((a, b) => b.visibleLength - a.visibleLength)
     .slice(0, 3);
 
-  const errors: string[] = [];
+  const errors = files.flatMap(({ file, content }) => findCommentErrors(file, content));
   const warnings: string[] = [];
-
-  for (const m of measurements) {
-    if (m.hasStrayCommentMarker) {
-      errors.push(
-        `${m.file}: stray HTML comment marker (--> or <!--) remains after comment stripping — check for an orphan or nested <!-- --> comment`,
-      );
-    }
-  }
 
   if (alwaysVisibleLength > alwaysErrorLimit) {
     errors.push(
@@ -824,6 +1016,15 @@ async function collectInstructionFiles(): Promise<InstructionFileInput[]> {
   }
 
   return files;
+}
+
+/** The budget of the live instruction files plus the checks on the CLAUDE.md templates. */
+export async function measureRepositoryInstructions(): Promise<InstructionBudgetResult> {
+  const budget = measureInstructionBudget(await collectInstructionFiles());
+  const templates = await Promise.all(
+    CLAUDE_MD_TEMPLATES.map(async (file) => ({ file, content: await extractReadmeClaims(file) })),
+  );
+  return { ...budget, errors: [...budget.errors, ...checkClaudeMdTemplates(templates)] };
 }
 
 /**
@@ -1451,7 +1652,7 @@ function printProgrammaticResults(
     console.log(`✅ Developer paths: none in ${DEPLOYED_TREES.join(', ')}`);
   }
 
-  // Instruction budget (#1717): CLAUDE.md + .claude/rules/*.md, comment-stripped size
+  // Instruction budget (#1717): CLAUDE.md + .claude/rules/*.md, delivered size
   if (instructionBudget) {
     const topFilesText = instructionBudget.topFiles
       .map((f) => `${f.file} (${f.visibleLength.toLocaleString()})`)
@@ -1496,8 +1697,7 @@ async function main() {
     const hookCountMismatches = await validateHookCountDocs(stats.hook_count);
     const svgCountMismatches = await validateSvgDiagrams(stats);
     const developerPathHits = validateDeployedDeveloperPaths();
-    const instructionFiles = await collectInstructionFiles();
-    const instructionBudget = measureInstructionBudget(instructionFiles);
+    const instructionBudget = await measureRepositoryInstructions();
     const descriptionBudget = measureDescriptionBudget(collectDescriptionFiles());
 
     if (programmaticOnly) {

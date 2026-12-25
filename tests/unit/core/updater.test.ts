@@ -31,6 +31,7 @@ import {
   update,
 } from '../../../src/core/updater.js';
 import * as fsUtils from '../../../src/utils/fs.js';
+import { installShippedFiles } from '../../helpers/installed-state.js';
 
 // Per-test timeout for tests that run several install()/update() steps (each copies the whole
 // template tree). Alone each takes ~0.3 s, but under `bun test --parallel` the CPU/disk contention
@@ -63,6 +64,14 @@ describe('updater', () => {
       config.componentVersions = componentVersions;
     }
     await saveConfig(tempDir, config);
+  }
+
+  /** Records of the five components other than `component`, all at the shipped version. */
+  function recordedExcept(component: UpdateComponent): Record<string, string> {
+    const all: UpdateComponent[] = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'];
+    return Object.fromEntries(
+      all.filter((name) => name !== component).map((name) => [name, MANIFEST_VERSION])
+    );
   }
 
   // Helper to create directory structure
@@ -321,7 +330,8 @@ describe('updater', () => {
 
   describe('update', () => {
     it('should update components from templates to target', async () => {
-      await createConfig('0.1.0');
+      // The version is raised only when every component is current; the other five already are
+      await createConfig('0.1.0', recordedExcept('rules'));
 
       // Create target directory structure
       const layout = getProviderLayout();
@@ -352,6 +362,7 @@ describe('updater', () => {
         hooks: MANIFEST_VERSION,
         contexts: MANIFEST_VERSION,
       });
+      await installShippedFiles(tempDir);
 
       const result = await update({
         targetDir: tempDir,
@@ -486,7 +497,8 @@ describe('updater', () => {
     });
 
     it('should update config version after successful update', async () => {
-      await createConfig('0.1.0');
+      // The version is raised only when every component is current; the other five already are
+      await createConfig('0.1.0', recordedExcept('rules'));
 
       // Create target directory structure
       const layout = getProviderLayout();
@@ -688,8 +700,7 @@ describe('updater', () => {
         agents: '0.1.0', // agents needs update
       });
 
-      const layout = getProviderLayout();
-      await mkdir(join(tempDir, layout.rootDir), { recursive: true });
+      await installShippedFiles(tempDir);
 
       // Update only 'rules' component - hasUpdates is true (version mismatch)
       // but rules is not in updatableComponents (it's already at 0.3.0)

@@ -4,7 +4,7 @@
  *
  * Supports three modes:
  * 1. Single-project update (default): updates current directory
- * 2. --all flag: batch update all outdated projects found by project discovery
+ * 2. --all flag: check every registered installation and write only where something differs
  * 3. Interactive (TTY, no --all): checkbox UI to select which projects to update
  */
 
@@ -53,7 +53,7 @@ export interface UpdateCommandOptions {
   contexts?: boolean;
   /** Sync frontmatter name: field from upstream in unmodified files */
   hard?: boolean;
-  /** Batch update all outdated projects found by project discovery */
+  /** Check every registered installation, writing only where something differs */
   all?: boolean;
   /** Skip self-update of oh-my-customcode package */
   skipSelf?: boolean;
@@ -279,7 +279,56 @@ async function updateSingleProject(
   return true;
 }
 
-type ProjectUpdateOutcome = 'updated' | 'failed' | 'skipped';
+type ProjectUpdateOutcome = 'updated' | 'unchanged' | 'failed' | 'skipped';
+
+/**
+ * Say what a successful run did (or, on a dry run, would do) to a project: a version change only
+ * when the recorded version changes, and the components a partial run or a same-version run wrote.
+ */
+function printProjectChange(
+  project: { version: string | null },
+  result: UpdateResult,
+  currentVersion: string
+): void {
+  const from = result.previousVersion || project.version || 'unknown';
+  const to = result.newVersion || currentVersion;
+  const components = result.updatedComponents.join(', ');
+  if (result.dryRun) {
+    console.log(i18n.t('cli.update.allProjectWouldUpdate', { components: components || '-' }));
+    return;
+  }
+  if (from !== to) console.log(i18n.t('cli.update.allProjectUpdated', { from, to }));
+  if (from !== to && !result.partial) return;
+  console.log(
+    components
+      ? i18n.t('cli.update.allProjectUpdatedComponents', { components })
+      : i18n.t('cli.update.allProjectRepaired')
+  );
+}
+
+/** The components and repairs that failed in a run, or null when none did. */
+function describeFailures(result: UpdateResult): string | null {
+  if (!result.failedComponents?.length && !result.failedRepairs?.length) return null;
+  const components = result.warnings.filter((w) => w.startsWith('Failed to update '));
+  return [...components, ...(result.failedRepairs ?? [])].join('; ');
+}
+
+/** Why a run left a project alone on purpose, or null. */
+function describeSkip(
+  project: { name: string; path?: string },
+  result: UpdateResult
+): string | null {
+  if (result.success && result.skippedSource) {
+    return i18n.t('cli.update.allProjectSkippedSource', { name: project.name });
+  }
+  if (result.notInstalled) {
+    return i18n.t('cli.update.allProjectNotInstalled', { path: project.path ?? project.name });
+  }
+  if (result.downgradeBlocked) {
+    return i18n.t('cli.update.allProjectSkippedNewer', { error: result.error ?? '' });
+  }
+  return null;
+}
 
 /**
  * Log the result of a single project update (`--all`) and return the outcome, followed by the
@@ -288,35 +337,46 @@ type ProjectUpdateOutcome = 'updated' | 'failed' | 'skipped';
  * Extracted to keep updateAllProjects below the complexity limit.
  */
 export function reportProjectUpdateResult(
-  project: { name: string; version: string | null },
+  project: { name: string; version: string | null; path?: string },
   result: UpdateResult,
   currentVersion: string
 ): ProjectUpdateOutcome {
+  const failure = describeFailures(result);
   let outcome: ProjectUpdateOutcome;
-  if (result.success && result.skippedSource) {
-    console.log(i18n.t('cli.update.allProjectSkippedSource', { name: project.name }));
+  const skipped = describeSkip(project, result);
+  if (skipped !== null) {
+    console.log(skipped);
     outcome = 'skipped';
-  } else if (result.success) {
-    const from = result.previousVersion || project.version || 'unknown';
-    const to = result.newVersion || currentVersion;
-    console.log(i18n.t('cli.update.allProjectUpdated', { from, to }));
+  } else if (result.success && failure === null && result.unchanged) {
+    console.log(i18n.t('cli.update.allProjectUpToDate'));
+    outcome = 'unchanged';
+  } else if (result.success && failure === null) {
+    printProjectChange(project, result, currentVersion);
     outcome = 'updated';
   } else {
-    const errorMsg = result.error ?? 'unknown error';
-    console.log(i18n.t('cli.update.allProjectFailed', { error: errorMsg }));
+    // A run with failed components or repairs is reported below
+    if (!result.success) {
+      const errorMsg = result.error ?? 'unknown error';
+      console.log(i18n.t('cli.update.allProjectFailed', { error: errorMsg }));
+    }
     outcome = 'failed';
   }
   printOrphanRetirement(result, true);
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
   printHookRegistration(result);
+  if (failure !== null) {
+    console.log(i18n.t('cli.update.allProjectFailed', { error: failure }));
+    outcome = 'failed';
+  }
   // `--all` prints no other warnings, and unregistered hooks do not run
   if (result.hookRegistration?.problem) console.warn(result.hookRegistration.problem);
   return outcome;
 }
 
 /**
- * Batch update all outdated projects found by project discovery.
+ * Run the update on every registered project. What each one needs is decided by its content, not by
+ * the version the registry states (#2127).
  * Runs sequentially so progress output is readable.
  */
 async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
@@ -329,28 +389,28 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
   await cleanRegistry();
 
   console.log(i18n.t('cli.update.allScanning'));
-  const projects = await findProjects();
+  const found = await findProjects();
 
-  if (projects.length === 0) {
+  if (found.length === 0) {
     console.log(i18n.t('cli.update.allNoneFound'));
     return;
   }
 
-  const outdated = projects.filter((p) => p.status === 'outdated');
-
-  if (outdated.length === 0) {
-    console.log(i18n.t('cli.update.allNoneOutdated'));
-    return;
+  // With an empty registry the folder search also finds copies nobody registered: name them only
+  const projects = found.filter((project) => project.detectionMethod === 'registry');
+  for (const project of found) {
+    if (projects.includes(project)) continue;
+    console.log(i18n.t('cli.update.allFoundUnregistered', { path: project.path }));
   }
+  if (projects.length === 0) return;
 
-  console.log(i18n.t('cli.update.allOutdatedFound', { count: String(outdated.length) }));
+  console.log(i18n.t('cli.update.allProjectsFound', { count: String(projects.length) }));
 
-  let updatedCount = 0;
-  let failedCount = 0;
+  const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0 };
 
-  for (const [index, project] of outdated.entries()) {
+  for (const [index, project] of projects.entries()) {
     const current = String(index + 1);
-    const total = String(outdated.length);
+    const total = String(projects.length);
     process.stdout.write(
       `${i18n.t('cli.update.allProjectUpdating', { current, total, name: project.name })} `
     );
@@ -359,6 +419,7 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
       const components = buildComponentsList(options);
       const updateOptions: UpdateOptions = {
         targetDir: project.path,
+        batch: true,
         components,
         force: options.force,
         preserveCustomizations: true,
@@ -369,23 +430,20 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
       };
 
       const result = await update(updateOptions);
-      const outcome = reportProjectUpdateResult(project, result, currentVersion);
-      if (outcome === 'updated') {
-        updatedCount++;
-      } else if (outcome === 'failed') {
-        failedCount++;
-      }
+      if (result.configError) process.exitCode = 1;
+      counts[reportProjectUpdateResult(project, result, currentVersion)]++;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.log(i18n.t('cli.update.allProjectFailed', { error: errorMessage }));
-      failedCount++;
+      counts.failed++;
     }
   }
 
   console.log(
-    i18n.t('cli.update.allDone', {
-      updated: String(updatedCount),
-      failed: String(failedCount),
+    i18n.t(options.dryRun ? 'cli.update.allDryRunDone' : 'cli.update.allDone', {
+      updated: String(counts.updated),
+      unchanged: String(counts.unchanged),
+      failed: String(counts.failed),
     })
   );
 }
@@ -635,26 +693,83 @@ function printHookRegistration(result: UpdateResult): void {
   }
 }
 
+/** How many components ended in each way; a failed one counts as failed only. */
+interface ComponentCounts {
+  updated: number;
+  skipped: number;
+  failed: number;
+}
+
+/** The message update() recorded for a failed component. */
+function failureReason(result: UpdateResult, component: UpdateComponent): string {
+  const prefix = `Failed to update ${component}: `;
+  return result.warnings.find((w) => w.startsWith(prefix))?.slice(prefix.length) ?? '';
+}
+
+/**
+ * Print one line per component. A failed component is in `skippedComponents` (and after `--hard`
+ * maybe in `updatedComponents`) too; it is printed and counted as failed only.
+ */
+function printComponents(result: UpdateResult): ComponentCounts {
+  const failed = result.failedComponents ?? [];
+  const updated = result.updatedComponents.filter((component) => !failed.includes(component));
+  const skipped = result.skippedComponents.filter((component) => !failed.includes(component));
+
+  for (const component of updated) {
+    console.log(i18n.t('cli.update.componentUpdated', { component }));
+  }
+  for (const component of skipped) {
+    console.log(i18n.t('cli.update.componentSkipped', { component }));
+  }
+  for (const component of failed) {
+    const error = failureReason(result, component);
+    console.log(i18n.t('cli.update.componentFailed', { component, error }));
+  }
+  return { updated: updated.length, skipped: skipped.length, failed: failed.length };
+}
+
+/** Print the root files and entry doc the update writes, or would write, because they differ. */
+function printRootFiles(result: UpdateResult): void {
+  // The list is made before the writes: after a failure it says nothing about what was written
+  const rootFiles = result.success ? (result.rewrittenRootFiles ?? []) : [];
+  const header = result.dryRun ? 'cli.update.rootFilesWouldWrite' : 'cli.update.rootFilesWritten';
+  printPathGroup(i18n.t(header, { count: String(rootFiles.length) }), rootFiles);
+}
+
+/** Print how many files are preserved; a dry run lists the ones a copy would keep separately. */
+function printPreservedCount(result: UpdateResult): void {
+  const preserved = result.wouldPreserveFiles
+    ? new Set([...result.preservedFiles, ...result.wouldPreserveFiles]).size
+    : result.preservedFiles.length;
+  if (preserved > 0) {
+    console.log(i18n.t('cli.update.preservedFiles', { count: String(preserved) }));
+  }
+}
+
+/** Print the closing line: the counts, with the failures when there are any, or the error. */
+function printSummary(result: UpdateResult, counts: ComponentCounts): void {
+  if (result.success) {
+    const repairs = result.failedRepairs ?? [];
+    for (const repair of repairs) console.log(i18n.t('cli.update.repairFailed', { repair }));
+    const failed = counts.failed + repairs.length;
+    const values = { updated: String(counts.updated), skipped: String(counts.skipped) };
+    console.log(
+      failed > 0
+        ? i18n.t('cli.update.summaryWithFailures', { ...values, failed: String(failed) })
+        : i18n.t('cli.update.summary', values)
+    );
+  } else if (result.error) {
+    console.error(i18n.t('cli.update.summaryFailed', { error: result.error }));
+  }
+}
+
 /**
  * Print update results
  */
 export function printUpdateResults(result: UpdateResult): void {
-  // Show updated components
-  for (const component of result.updatedComponents) {
-    console.log(i18n.t('cli.update.componentUpdated', { component }));
-  }
-
-  // Show skipped components
-  for (const component of result.skippedComponents) {
-    console.log(i18n.t('cli.update.componentSkipped', { component }));
-  }
-
-  // Show preserved files
-  if (result.preservedFiles.length > 0) {
-    console.log(
-      i18n.t('cli.update.preservedFiles', { count: String(result.preservedFiles.length) })
-    );
-  }
+  const counts = printComponents(result);
+  printRootFiles(result);
+  printPreservedCount(result);
 
   // Show namespace synced files
   if ((result.namespaceSynced?.length ?? 0) > 0) {
@@ -683,17 +798,7 @@ export function printUpdateResults(result: UpdateResult): void {
     console.warn(warning);
   }
 
-  // Show summary
-  if (result.success) {
-    console.log(
-      i18n.t('cli.update.summary', {
-        updated: String(result.updatedComponents.length),
-        skipped: String(result.skippedComponents.length),
-      })
-    );
-  } else if (result.error) {
-    console.error(i18n.t('cli.update.summaryFailed', { error: result.error }));
-  }
+  printSummary(result, counts);
 }
 
 /**

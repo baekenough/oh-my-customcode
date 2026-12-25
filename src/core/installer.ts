@@ -34,7 +34,13 @@ import {
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
 import { installCodex, isCodexInstalled } from './codex-installer.js';
-import { loadConfig, saveConfig } from './config.js';
+import {
+  assertConfigWritable,
+  ConfigError,
+  loadConfig,
+  type OmccConfig,
+  saveConfig,
+} from './config.js';
 import { wrapInManagedMarkers } from './entry-merger.js';
 import {
   cleanupPreservation,
@@ -114,6 +120,10 @@ export interface InstallResult {
   warnings: string[];
   /** Error message if failed */
   error?: string;
+  /** Components whose install threw; each also has a warning */
+  failedComponents?: InstallComponent[];
+  /** True when nothing was done because the config file cannot be read or written */
+  configError?: true;
 }
 
 /**
@@ -278,6 +288,7 @@ async function installSingleComponent(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     result.warnings.push(`Failed to install ${component}: ${message}`);
+    result.failedComponents = [...(result.failedComponents ?? []), component];
   }
 }
 
@@ -613,21 +624,33 @@ async function installEntryDocWithTracking(
 }
 
 /**
- * Update configuration after installation
+ * Update configuration after installation. `config` is the one read before the install began.
  */
 async function updateInstallConfig(
-  targetDir: string,
+  config: OmccConfig,
   options: InstallOptions,
-  installedComponents: InstallComponent[]
+  { installedComponents, failedComponents = [] }: InstallResult
 ): Promise<void> {
-  const config = await loadConfig(targetDir);
   const manifest = await getTemplateManifest();
   config.version = manifest.version;
   config.language = options.language ?? DEFAULT_LANGUAGE;
   config.domain = options.domain;
   config.installedAt = new Date().toISOString();
   config.installedComponents = installedComponents;
-  await saveConfig(targetDir, config);
+  // The next update at this version skips what was installed here (#2127); a failed one is not it
+  config.componentVersions = {
+    ...Object.fromEntries(
+      Object.entries(config.componentVersions ?? {}).filter(
+        ([component]) => !(failedComponents as string[]).includes(component)
+      )
+    ),
+    ...Object.fromEntries(
+      installedComponents
+        .filter((component) => component !== 'entry-md')
+        .map((component) => [component, manifest.version])
+    ),
+  };
+  await saveConfig(options.targetDir, config);
 }
 
 /**
@@ -698,6 +721,9 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
   try {
     info('install.start', { targetDir: options.targetDir });
 
+    // Before anything moves: the config is read once, and rewritten at the end of the install
+    const config = await loadConfig(options.targetDir);
+    await assertConfigWritable(options.targetDir);
     await ensureTargetDirectory(options.targetDir);
     const preservation = await handleBackup(options.targetDir, !!options.backup, result);
     await checkAndWarnExisting(options.targetDir, !!options.force, !!options.backup, result);
@@ -719,7 +745,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
     // Must stay after the restore block above (see installAgentTeamsEnv)
     await installAgentTeamsEnv(options.targetDir, options, result);
 
-    await updateInstallConfig(options.targetDir, options, result.installedComponents);
+    await updateInstallConfig(config, options, result);
 
     // Generate lockfile for three-way merge support (#316)
     const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir);
@@ -742,6 +768,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     result.error = message;
+    if (err instanceof ConfigError) result.configError = true;
     error('install.failed', { error: message });
   }
 

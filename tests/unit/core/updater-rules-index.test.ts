@@ -555,9 +555,12 @@ describe('rules index.yaml across update() (#1992)', () => {
     await createConfig();
     const first = await rulesUpdate();
     expect(first.success).toBe(true);
-    const edited = staleIndexWithProjectEntry();
-    await writeFile(indexPath, edited);
+    // An index that is current but holds a project entry, recorded by an update
+    const current = `${templateIndex}${VALID}`;
     await writeFile(join(rulesDir, 'MUST-learning-tutor.md'), '# Learning Tutor\n');
+    await writeFile(indexPath, current);
+    expect((await rulesUpdate()).success).toBe(true);
+    await expectUntouched(current);
     // Installed version and every component version equal to the templates: nothing to update
     const latest = first.newVersion;
     const components = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'];
@@ -569,8 +572,11 @@ describe('rules index.yaml across update() (#1992)', () => {
     const noUpdates = await rulesUpdate();
     expect(noUpdates.success).toBe(true);
     expect(noUpdates.updatedComponents).toEqual([]);
-    await expectUntouched(edited);
+    await expectUntouched(current);
 
+    // Without the rules component even a stale index stays
+    const edited = staleIndexWithProjectEntry();
+    await writeFile(indexPath, edited);
     await createConfig();
     const otherComponent = await update({ targetDir: tempDir, components: ['agents'] });
     expect(otherComponent.success).toBe(true);
@@ -579,6 +585,29 @@ describe('rules index.yaml across update() (#1992)', () => {
       expect(indexWarnings(result.warnings)).toEqual([]);
     }
     expect(await backups()).toEqual([]);
+  });
+
+  it('refreshes a stale index at the current version and keeps the project entry (#2127)', async () => {
+    await createConfig();
+    const first = await rulesUpdate();
+    await writeFile(join(rulesDir, 'MUST-learning-tutor.md'), '# Learning Tutor\n');
+    const stale = staleIndexWithProjectEntry();
+    await writeFile(indexPath, stale);
+    // Every record is current, and the content is what an earlier build shipped: a version number
+    // alone would hide it, so the content is compared and the rules component is updated
+    const latest = first.newVersion;
+    const components = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'];
+    await createConfig({
+      version: latest,
+      componentVersions: Object.fromEntries(components.map((name) => [name, latest])),
+    });
+
+    const result = await rulesUpdate();
+
+    expect(result.updatedComponents).toEqual(['rules']);
+    const written = await readFile(indexPath, 'utf-8');
+    expect(written).not.toContain('Stale R000 Title');
+    expect(entriesOf(written).map((entry) => entry.id)).toContain('R024');
   });
 
   it('keeps a read-only (0444) index while the other rules files update (D-7)', async () => {

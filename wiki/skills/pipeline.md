@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-24
+updated: 2026-12-25
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -511,3 +511,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-14 (#2067): `auto-dev.yaml` gained one `implement` Rules bullet requiring the standalone `guide15-rule-anchors.test.ts` run (0 fail) as a completion criterion for delegations editing guide 15 or its mirror; summarized in "v2.0.36" above.
 - Content-drift resync 2026-12-22 (v2.0.43): `auto-dev.yaml` changes summarized in "v2.0.43" above; the platform axis of the review-claim condition now reads CI runner ubuntu-latest and macOS users (the `test` jobs moved to Linux).
 - Content-drift resync 2026-12-24 (v2.0.44): `SKILL.md` Parallel Rules now call 4 the R009 default rather than its hard cap, which is 5.
+- Content-drift resync 2026-12-25 (v2.0.45, #2078): the `auto-dev.yaml` budget item now names 40,000 always-loaded and 140,000 total characters of delivered text.

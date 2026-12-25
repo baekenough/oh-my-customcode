@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import * as fsPromises from 'node:fs/promises';
 import {
   access,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -35,7 +36,9 @@ import {
   type UpdateOptions,
   update,
 } from '../../../src/core/updater.js';
+import { resolveTemplatePath } from '../../../src/utils/fs.js';
 import * as logger from '../../../src/utils/logger.js';
+import { installShippedFiles, writeShippedEntryDoc } from '../../helpers/installed-state.js';
 
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
 
@@ -611,6 +614,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
       ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'].map((c) => [c, version])
     );
     await saveConfig(project, config);
+    await installShippedFiles(project);
     await put(TEMPLATE_RULE, userRule);
     const lock = await readLock();
     lock.files[TEMPLATE_RULE] = {
@@ -706,11 +710,29 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
 
     loaderSpy.mockResolvedValue(RETIRED.map((entry) => ({ ...entry, sha256: [...entry.sha256] })));
     await rm(join(project, '.omcustom.lock.json'));
+    // Without a lockfile an edited MUST rule is of unknown origin and would be updated
+    await cp(resolveTemplatePath(TEMPLATE_RULE), join(project, TEMPLATE_RULE));
     const unowned = await update({ targetDir: project });
 
     expect(reasonOf(unowned, UNMODIFIED_SKILL)).toBe('missing or invalid old ownership');
     expect(await exists(UNMODIFIED_SKILL)).toBe(true);
     expect(await exists('.omcustom.lock.json')).toBe(false);
+  });
+
+  it('a missing lockfile with an edited MUST rule: the rule is backed up, ownership is not made up', async () => {
+    await seedUpToDate();
+    await rm(join(project, '.omcustom.lock.json'));
+
+    const result = await update({ targetDir: project });
+
+    expect(result.success).toBe(true);
+    expect(result.updatedComponents).toEqual(['rules']);
+    expect(result.protectedFiles?.backedUp).toEqual([TEMPLATE_RULE]);
+    expect(
+      await readFile(join(result.retiredBackupDir ?? '', 'claude/rules/MUST-safety.md'), 'utf8')
+    ).toBe(userRule);
+    expect(reasonOf(result, UNMODIFIED_SKILL)).toBe('missing or invalid old ownership');
+    expect(await exists(UNMODIFIED_SKILL)).toBe(true);
   });
 
   it('#1939 A2: deletes RTK files (no backup), moves orphans, and drops the RTK lock entries', async () => {
@@ -752,6 +774,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
   it('#1939 A2: an unreadable retired list still deletes RTK files and leaves orphan ownership alone', async () => {
     await seedUpToDate();
     await seedRtk();
+    await writeShippedEntryDoc(project);
     loaderSpy.mockRejectedValue(new Error('corrupt list'));
 
     const result = await update({ targetDir: project });
@@ -1461,6 +1484,7 @@ describe('confirmation before orphan removal (#1941)', () => {
         ])
       );
       await saveConfig(project, config);
+      await installShippedFiles(project);
     }
 
     it('asks, and a decline keeps the lock entries', async () => {

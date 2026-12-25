@@ -23,6 +23,7 @@ import {
 import { type UpdateOptions, update } from '../../../src/core/updater.js';
 import { initI18n } from '../../../src/i18n/index.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
+import { installShippedFiles } from '../../helpers/installed-state.js';
 
 const HOOKS_JSON = '.claude/hooks/hooks.json';
 const SHARED = '.claude/settings.json';
@@ -122,6 +123,7 @@ describe('update() registers missing hooks (#2117)', () => {
       version,
       componentVersions: Object.fromEntries(components.map((name) => [name, version])),
     });
+    await installShippedFiles(project);
     await put(LOCAL, pretty({ mine: 1 }));
 
     const result = await runUpdate();
