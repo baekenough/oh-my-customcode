@@ -83,13 +83,34 @@ If yes: delegate wiki page creation/update to the wiki-curator agent (R010 — o
 
 ### Step 6: Log Query
 
-Insert into `wiki/log.duckdb`:
+The query log line is a `wiki/` write like any other, with no exception: the orchestrator delegates it to `wiki-curator` (R010, R022), which appends one line to `wiki/log.jsonl`. Field names follow the "log.jsonl Format" section of the `wiki` skill.
+
+`wiki-curator` builds the line with `jq`, never by joining strings. Put the question verbatim between the `WIKI_QUERY` markers (the quoted marker stops shell expansion; if a line of the question is exactly `WIKI_QUERY`, use a different marker) and set the five values below for this query:
 
 ```bash
-duckdb wiki/log.duckdb "INSERT INTO wiki_log (operation, target, pages_consulted, coverage, details) VALUES ('query', '{question}', N, 'full/partial/miss', '{\"fallback\": false, \"new_page_created\": false}');"
+IFS= read -r -d '' question <<'WIKI_QUERY' || true
+{question}
+WIKI_QUERY
+jq -cn \
+  --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg target "${question%$'\n'}" \
+  --arg coverage "full" \
+  --argjson consulted 3 \
+  --argjson created 0 \
+  --argjson updated 0 \
+  --argjson new_page false \
+  '{timestamp: $ts, operation: "query", target: $target, pages_created: $created, pages_updated: $updated,
+    details: {pages_consulted: $consulted, coverage: $coverage, new_concept_page: $new_page}}' \
+  >> wiki/log.jsonl
 ```
 
-Log writes are delegated to a subagent (R010).
+| Value | Meaning |
+|-------|---------|
+| `coverage` | `full`, `partial`, or `miss` (Step 5) |
+| `consulted` | Number of wiki pages read |
+| `created` | Number of wiki pages created for this query |
+| `updated` | Number of existing wiki pages updated for this query |
+| `new_page` | `true` if a new concept page was created, else `false` |
 
 ## Integration with Intent Detection
 
@@ -121,7 +142,7 @@ For partial and miss cases: always acknowledge what the wiki covered before pivo
 |------|-------------|
 | R000 | Answers to user in Korean; wiki content and citations reference English file paths |
 | R009 | Parallel reads for identified wiki pages (Step 3) |
-| R010 | All wiki write operations (log.duckdb, new pages) delegated to subagents |
+| R010 | All `wiki/` writes (the query log line and new pages) delegated to `wiki-curator` |
 | R013 | Ecomode: return concise answers when context pressure is high; suppress "See also" section |
 
 ## What Makes a Good Wiki-RAG Answer
@@ -139,14 +160,14 @@ For partial and miss cases: always acknowledge what the wiki covered before pivo
 | `wiki` | Builds and maintains the wiki (ingest, update, lint) |
 | `wiki-rag` | Queries the wiki as a RAG source; surfaces gaps; triggers ingest offers |
 
-wiki-rag is the read-path; wiki is the write-path. They share `wiki/index.yaml` and `wiki/log.duckdb` as the coordination layer.
+wiki-rag is the read-path; wiki is the write-path. They share `wiki/index.yaml` and `wiki/log.jsonl` as the coordination layer.
 
 ## Integration
 
 | Rule / Skill | Integration |
 |--------------|-------------|
 | R009 | Parallel page reads in Step 3 |
-| R010 | Log writes and wiki page creation delegated to subagents |
+| R010 | Log writes and wiki page creation delegated to `wiki-curator` |
 | R000 | Korean user responses; English wiki content and paths |
 | R013 | Ecomode: suppress extended "See also" section; summary answer only |
 | R015 | Intent detection routes architecture/agent/rule questions here at 75–90% confidence |

@@ -14,10 +14,17 @@
 #   done    -> hc has no `--if done`: re-checked right before a plain send.
 #   working -> refused unless --force (deliberate steering); the watch then
 #              waits for one more turn.
-#   blocked, error, no agent status -> always refused (a person is needed;
-#              typed text could answer a permission dialog). hc's own
-#              `send --force` is never used.
-# The terminal must be live and must not be this session's own terminal.
+#   blocked, error -> always refused (a person is needed; typed text could
+#              answer a permission dialog). hc's own `send --force` is never
+#              used.
+#   no agent status -> always refused, and the message says which case it is
+#              (hc-lib.sh hd_state, as in hc-watch.sh): a startup dialog, named
+#              by its record; a shell in the foreground (the agent exited); or
+#              not reported, which is no evidence of an exit.
+# The terminal must be live and must not be this session's own terminal. All
+# these refusals are exit 1 with nothing sent. The second look at a `done`
+# terminal is judged by the same rule; when that hc get fails, the first answer
+# is not used again.
 #
 # Codex without --no-daemon in its foreground argv: warning (the user opened
 # that terminal; the dispatcher cannot relaunch it). Identify the report by
@@ -58,7 +65,7 @@
 # Exit codes: 1 refused or send failed (nothing resent), 2 usage error,
 #             HC_TERMINAL_ID unset, or a --no-report result-file refusal
 #             (nothing sent or created), 8 disabled; otherwise hc-watch.sh's exit
-#             code (0/3/4/5/6/7), or 0 with --no-watch.
+#             code (0/3/4/5/6/7/9), or 0 with --no-watch.
 # Env: HC (hc binary; tests point it at a stub), HC_TERMINAL_ID (report
 #      target, required), OMCUSTOM_STATE_DIR, OMCUSTOM_HERDR_ORCHESTRATION,
 #      OMCUSTOM_HERDR_AGY_AUTOALLOW.
@@ -170,7 +177,7 @@ if [ "$NO_REPORT" -eq 1 ]; then
   RESULTS=("${BRIEF_RESULTS[@]}")
 fi
 
-STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"; P_SELF="0"; P_NODAEMON="0"
+STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"; P_SELF="0"; P_NODAEMON="0"; FG="-"
 PROBE_JSON=""
 read_probe() {
   local out json
@@ -180,7 +187,16 @@ read_probe() {
   [ -n "$out" ] || return 1
   PROBE_JSON="$json"
   # shellcheck disable=SC2034  # EXITCODE is part of the probe line
-  read -r STATUS TURN LIVE EXITCODE APP P_SELF P_NODAEMON <<<"$out"
+  read -r STATUS TURN LIVE EXITCODE APP P_SELF P_NODAEMON FG <<<"$out"
+  hd_state "$json" "$LIVE" "$STATUS" "$FG"
+}
+# state_words: what the last answer of hc get says, for a refusal.
+state_words() {
+  case "$HD_STATE" in
+    blocked|error) printf '%s' "status is '$STATUS': a person is needed" ;;
+    working|idle|done) printf '%s' "status is '$STATUS'" ;;
+    *) printf '%s' "$HD_STATE_WHY" ;;
+  esac
 }
 
 if ! read_probe; then
@@ -223,8 +239,12 @@ case "$STATUS" in
   idle)
     IF_ARGS=(--if idle) ;;
   done)
-    if ! read_probe || [ "$LIVE" != "live" ] || [ "$STATUS" != "done" ]; then
-      echo "hc-dispatch: terminal $TERMINAL changed before the send (now '$STATUS', $LIVE); nothing sent" >&2
+    if ! read_probe; then
+      echo "hc-dispatch: hc get $TERMINAL failed right before the send, so its state is unknown; nothing sent" >&2
+      exit "$HD_EXIT_REFUSED"
+    fi
+    if [ "$HD_STATE" != "done" ]; then
+      echo "hc-dispatch: terminal $TERMINAL ($APP) changed before the send: $(state_words). Refusing. Nothing sent." >&2
       exit "$HD_EXIT_REFUSED"
     fi ;;
   working)
@@ -234,7 +254,7 @@ case "$STATUS" in
     fi
     echo "hc-dispatch: --force given; sending to a working terminal" >&2 ;;
   *)
-    echo "hc-dispatch: terminal $TERMINAL ($APP) status is '$STATUS' (blocked/error need a person; '-' = no agent status); refusing. Nothing sent. Inspect with: hc read $TERMINAL" >&2
+    echo "hc-dispatch: terminal $TERMINAL ($APP): $(state_words). Refusing. Nothing sent. Inspect with: hc read $TERMINAL" >&2
     exit "$HD_EXIT_REFUSED" ;;
 esac
 PRE_STATUS="$STATUS"

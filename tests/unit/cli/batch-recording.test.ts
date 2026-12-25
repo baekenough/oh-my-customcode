@@ -39,6 +39,7 @@ let lines: string[];
 let spies: Array<{ mockRestore: () => void }>;
 let cwd: string;
 let originalHome: string | undefined;
+let originalExitCode: typeof process.exitCode;
 
 const config = async (): Promise<OmccConfig> =>
   JSON.parse(await readFile(join(project, CONFIG), 'utf-8'));
@@ -107,6 +108,7 @@ beforeEach(async () => {
   ];
   cwd = process.cwd();
   originalHome = process.env.HOME;
+  originalExitCode = process.exitCode;
   home = await realpath(await mkdtemp(join(tmpdir(), 'omcustom-batch-')));
   process.env.HOME = home;
   _setRegistryDirForTesting(join(home, '.registry'));
@@ -118,6 +120,7 @@ beforeEach(async () => {
 afterEach(async () => {
   process.chdir(cwd);
   process.env.HOME = originalHome;
+  process.exitCode = originalExitCode ?? 0;
   _setRegistryDirForTesting(undefined);
   for (const spy of spies) spy.mockRestore();
   await rm(home, { recursive: true, force: true });
@@ -319,13 +322,11 @@ describe('init', () => {
   ])(
     'exits non-zero when %s',
     async (_name, block) => {
-      const before = process.exitCode;
       await block();
       process.chdir(project);
       const result = await initAction({ yes: true });
       expect(result.failed).toBe(true);
       expect(process.exitCode).toBe(1);
-      process.exitCode = before ?? 0;
     },
     SLOW_TEST_MS
   );

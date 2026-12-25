@@ -135,6 +135,11 @@ const KEPT_AS_WRITTEN: readonly Case[] = [
   ],
   ['unclosed quoted fence, then a real fence', `> ${F}\n\n${F}\n> ${F}\n<!-- KEEP -->\n${F}`, null],
   ['unclosed fence', `${F}\n<!-- KEEP -->`, null],
+  [
+    'tildes inside a <pre> of a list item, then a fence with a comment',
+    '- item\n  <pre>\n   ~~~\n  x\n  </pre>\n  ~~~\n  <!--\n  VISIBLE RULE\n  -->\n  ~~~',
+    null,
+  ],
 ];
 
 const OTHER_REVIEW_INPUTS: readonly Case[] = [

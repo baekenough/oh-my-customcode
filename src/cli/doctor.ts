@@ -18,12 +18,13 @@ import {
 } from '../core/hook-registration.js';
 import { getProviderLayout } from '../core/layout.js';
 import { computeFileHash, RETIRED_RTK_PATHS, readLockfile } from '../core/lockfile.js';
-import { outsideFolderReason } from '../core/project-path.js';
+import { makeProjectFolder, removeProjectLink } from '../core/project-path.js';
 import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
 import { checkSelfUpdate } from '../core/self-update.js';
 import {
   type DeletionCustomizations,
   deletionPreservedReason,
+  isSourceProject,
   loadDeletionCustomizations,
   templatePathExists,
   UNREADABLE_MANIFEST,
@@ -631,6 +632,16 @@ export async function checkContexts(
   const contextsDir = path.join(targetDir, rootDir, 'contexts');
   const exists = await isDirectory(contextsDir);
 
+  if (!exists && (await isSourceProject(targetDir).catch(() => false))) {
+    // Not tracked there: `omcustom init` makes the folder in a project, templates/ holds the source
+    return {
+      name: 'Contexts',
+      status: 'warn',
+      message: i18n.t('cli.doctor.checks.contexts.sourceProject', { path: `${rootDir}/contexts` }),
+      fixable: false,
+    };
+  }
+
   if (!exists) {
     return {
       name: 'Contexts',
@@ -772,15 +783,16 @@ async function couldBeForbidden(
  * @param brokenSymlinks - List of broken symlink paths
  * @returns Number of fixed symlinks
  */
-async function fixBrokenSymlinks(_targetDir: string, brokenSymlinks: string[]): Promise<number> {
+async function fixBrokenSymlinks(targetDir: string, brokenSymlinks: string[]): Promise<number> {
   let fixed = 0;
 
   for (const symlink of brokenSymlinks) {
     try {
-      await fs.unlink(symlink);
+      // Refuses one whose folder is really outside the project: it stays, and stays a failure
+      await removeProjectLink(targetDir, symlink);
       fixed++;
     } catch {
-      // Ignore errors
+      // The check runs again and names what is left
     }
   }
 
@@ -796,8 +808,7 @@ async function fixBrokenSymlinks(_targetDir: string, brokenSymlinks: string[]): 
 async function createMissingDirectory(targetDir: string, name: string): Promise<boolean> {
   const dirPath = path.join(targetDir, name);
   try {
-    if ((await outsideFolderReason(targetDir, dirPath)) !== null) return false;
-    await fs.mkdir(dirPath, { recursive: true });
+    await makeProjectFolder(targetDir, dirPath);
     return true;
   } catch {
     return false;
@@ -826,7 +837,7 @@ async function fixSingleIssue(
       if (!check.details || check.details.length === 0) return false;
       const fullPaths = check.details.map((d) => path.join(targetDir, d));
       const fixedCount = await fixBrokenSymlinks(targetDir, fullPaths);
-      return fixedCount > 0;
+      return fixedCount === fullPaths.length;
     },
     Codex: async () => Promise.resolve(installCodex()),
   };
@@ -874,7 +885,10 @@ export async function fixIssues(
     fixedChecks.push(
       fixed
         ? { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) }
-        : check
+        : // Some of the links may be gone: name the ones that are left
+          check.name === 'Symlinks'
+          ? await checkSymlinks(targetDir, rootDir)
+          : check
     );
   }
 

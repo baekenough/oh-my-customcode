@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InitOptions } from '../../../src/cli/init.js';
 import { installFromSnapshot } from '../../../src/core/snapshot.js';
+import { initI18n } from '../../../src/i18n/index.js';
 
 describe('installFromSnapshot', () => {
   let targetDir: string;
@@ -26,6 +27,26 @@ describe('installFromSnapshot', () => {
     await writeFile(join(claudeDir, 'agents', 'sample-agent.md'), '# sample-agent\n');
     await writeFile(join(claudeDir, 'rules', 'MUST-sample.md'), '# Sample Rule\n');
   }
+
+  it.skipIf(process.getuid?.() === 0)(
+    'stops before the first write on a config that cannot be written, like init and update',
+    async () => {
+      await initI18n('en');
+      await createMinimalSnapshot(snapshotDir);
+      const config = join(targetDir, '.omcustomrc.json');
+      await writeFile(config, '{"version": "1.0.0"}');
+      await chmod(config, 0o444);
+
+      const result = await installFromSnapshot(targetDir, snapshotDir, {});
+
+      expect(result.failed).toBe(true);
+      expect(result.errors?.[0]).toContain(`Cannot write ${config}`);
+      expect(await readdir(targetDir)).toEqual(['.omcustomrc.json']);
+
+      await chmod(config, 0o644);
+      expect((await installFromSnapshot(targetDir, snapshotDir, {})).success).toBe(true);
+    }
+  );
 
   describe('success cases', () => {
     it('succeeds with a valid snapshot', async () => {

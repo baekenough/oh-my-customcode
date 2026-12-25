@@ -14,7 +14,7 @@ Each sub-agent declares a model preference for its task type. Model specificatio
 
 ## Parallel Execution
 
-Claude Code selects the appropriate model and parallelizes independent tasks (up to 4 concurrent sub-agents). The `:model` suffix below is the **Agent-tool `model` param** (Tier 3) — this position accepts ONLY the 4-value enum (`sonnet`\|`opus`\|`haiku`\|`fable`), not full model IDs or `sonnet5`/`opus5`:
+Claude Code selects the appropriate model and parallelizes independent tasks (4 concurrent sub-agents by default, hard cap 5). The `:model` suffix below is the **Agent-tool `model` param** (Tier 3) — this position accepts ONLY the 4-value enum (`sonnet`\|`opus`\|`haiku`\|`fable`), not full model IDs or `sonnet5`/`opus5`:
 
 ```
 /create-agent

@@ -55,6 +55,8 @@ export const LEGACY_OMCUSTOM_DESCRIPTIONS: readonly string[] = [
   'Validate externally modified files — advisory staleness warning (v2.1.83+)',
   // PreToolUse .md/.txt group; description reworded in v2.0.32 (#2009): exit 1 -> exit 0 with additionalContext.
   'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated',
+  // SessionStart re-inject group; present in v1.1.57..v2.0.47, reworded when the text became opt-in (#2133).
+  'Re-inject project CLAUDE.md into model context on compact re-entry only — CC already natively auto-loads CLAUDE.md on startup/resume/clear, so re-injecting there is pure duplication (~13.8KB/session); matcher narrowed to "compact" to keep the original #1617 purpose (post-compact amnesia defense) without the startup double-injection (#1626)',
 ];
 
 /**
@@ -443,7 +445,9 @@ type GeneratedHooks = Record<string, unknown[]>;
  */
 export const LEGACY_SUCCESSORS: Readonly<Record<string, string>> = {
   'Re-inject project CLAUDE.md into model context on session start/resume/clear and compact re-entry — matcher "*" covers all SessionStart sources including "compact" (#1617)':
-    'Re-inject project CLAUDE.md into model context on compact re-entry only — CC already natively auto-loads CLAUDE.md on startup/resume/clear, so re-injecting there is pure duplication (~13.8KB/session); matcher narrowed to "compact" to keep the original #1617 purpose (post-compact amnesia defense) without the startup double-injection (#1626)',
+    'After compaction only: point the model to the task state saved by PreCompact, and list the herdr terminals of this folder inside a herdr terminal (#2048, #2065). The CLAUDE.md text is left out unless OMCUSTOM_CLAUDEMD_REINJECT is 1 or on, because Claude Code reloads CLAUDE.md itself (#1617, #1626, #2133)',
+  'Re-inject project CLAUDE.md into model context on compact re-entry only — CC already natively auto-loads CLAUDE.md on startup/resume/clear, so re-injecting there is pure duplication (~13.8KB/session); matcher narrowed to "compact" to keep the original #1617 purpose (post-compact amnesia defense) without the startup double-injection (#1626)':
+    'After compaction only: point the model to the task state saved by PreCompact, and list the herdr terminals of this folder inside a herdr terminal (#2048, #2065). The CLAUDE.md text is left out unless OMCUSTOM_CLAUDEMD_REINJECT is 1 or on, because Claude Code reloads CLAUDE.md itself (#1617, #1626, #2133)',
   'Block dev servers outside tmux - ensures you can access logs':
     'Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible',
   'Block creation of random .md files - keeps docs consolidated':

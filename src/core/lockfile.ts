@@ -24,7 +24,13 @@ import { debug, warn } from '../utils/logger.js';
 import { isProtectedFile } from './file-preservation.js';
 import { gitChildEnv } from './git-env.js';
 import { getComponentPath, getProviderLayout, type InstallComponent } from './layout.js';
-import { outsideFolderReason, outsideLinkReason, writeProjectFile } from './project-path.js';
+import {
+  assertReplaceable,
+  outsideFolderReason,
+  outsideLinkReason,
+  placeToWrite,
+} from './project-path.js';
+import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
 export const LOCKFILE_NAME = '.omcustom.lock.json';
 export const LOCKFILE_VERSION = 1 as const;
@@ -69,6 +75,10 @@ export interface Lockfile {
    * it also recorded edited files as they were on disk (#2128).
    */
   recordsShipped?: true;
+  /** Written by `init`, and kept by `update`: the installed version, and since when */
+  version?: string;
+  installedAt?: string;
+  updatedAt?: string;
   /**
    * Per-file entries, keyed by relative path from project root. Generated in ascending
    * code-unit (locale-independent) path order so the serialized lockfile does not depend on
@@ -237,6 +247,10 @@ export interface LockfileWriteOptions extends LockfileGenerationOptions {
   rulesIndex?: Buffer;
   /** False when a carried entry is not known to be shipped content: the lockfile then proves nothing */
   carriedAreShipped?: boolean;
+  /** The guard of the run, which saves a file that is not a lockfile of ours */
+  guard?: ReplaceGuard;
+  /** Also record the version as installed, in the same write (`init`) */
+  asInstalled?: boolean;
 }
 
 const execFileAsync = promisify(execFile);
@@ -377,51 +391,170 @@ export function computeFileHash(filePath: string): Promise<string> {
   });
 }
 
+/** Every top-level key that a version of ours wrote. Any other one is somebody's own. */
+const OWN_KEYS: ReadonlySet<string> = new Set([
+  'lockfileVersion',
+  'generatorVersion',
+  'generatedAt',
+  'templateVersion',
+  'recordsShipped',
+  'files',
+  'version',
+  'installedAt',
+  'updatedAt',
+  'components',
+  'customizations',
+  'snapshot',
+]);
+
+/** What is at the place of the lockfile. No file, one that cannot be read and another format differ. */
+export type LockfileState =
+  | { kind: 'absent' }
+  | { kind: 'unreadable'; reason: string }
+  | {
+      kind: 'present';
+      /** The parsed file; undefined when it is not JSON */
+      data: unknown;
+      /** Why it is not JSON */
+      reason?: string;
+      /** It has the shape of a lockfile, or of the record that a snapshot install writes */
+      isRecord: boolean;
+      /** A record that holds nothing but what we wrote: it may be replaced without a copy */
+      isOurs: boolean;
+    };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function isRecordShape(data: unknown): data is Record<string, unknown> {
+  if (!isObject(data)) return false;
+  if (data.lockfileVersion === LOCKFILE_VERSION) return isObject(data.files);
+  return (
+    data.lockfileVersion === undefined &&
+    typeof data.version === 'string' &&
+    typeof data.installedAt === 'string'
+  );
+}
+
+export async function readLockfileState(targetDir: string): Promise<LockfileState> {
+  let text: string;
+  try {
+    text = await readFile(join(targetDir, LOCKFILE_NAME), 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
+    return { kind: 'unreadable', reason: String(err) };
+  }
+  try {
+    const data = parseJsonWithoutBom(text);
+    const isRecord = isRecordShape(data);
+    const isOurs = isRecord && Object.keys(data).every((key) => OWN_KEYS.has(key));
+    return { kind: 'present', data, isRecord, isOurs };
+  } catch (err) {
+    const reason = String(err);
+    return { kind: 'present', data: undefined, reason, isRecord: false, isOurs: false };
+  }
+}
+
 /**
  * Read the lockfile from targetDir.
  * Returns null if the file does not exist or has an invalid lockfileVersion.
  */
 export async function readLockfile(targetDir: string): Promise<Lockfile | null> {
-  const lockfilePath = join(targetDir, LOCKFILE_NAME);
-
-  const exists = await fileExists(lockfilePath);
-  if (!exists) {
-    debug('lockfile.not_found', { path: lockfilePath });
+  const path = join(targetDir, LOCKFILE_NAME);
+  const state = await readLockfileState(targetDir);
+  if (state.kind === 'absent') {
+    debug('lockfile.not_found', { path });
     return null;
   }
-
-  try {
-    const data = await readJsonFile<unknown>(lockfilePath);
-
-    if (
-      typeof data !== 'object' ||
-      data === null ||
-      (data as Record<string, unknown>).lockfileVersion !== LOCKFILE_VERSION
-    ) {
-      warn('lockfile.invalid_version', { path: lockfilePath });
-      return null;
-    }
-
-    const record = data as Record<string, unknown>;
-    if (typeof record.files !== 'object' || record.files === null) {
-      warn('lockfile.invalid_structure', { path: lockfilePath });
-      return null;
-    }
-
-    return data as Lockfile;
-  } catch (err) {
-    warn('lockfile.read_failed', { path: lockfilePath, error: String(err) });
+  const reason = state.reason;
+  if (state.kind === 'unreadable' || reason !== undefined) {
+    warn('lockfile.read_failed', { path, error: reason ?? '' });
     return null;
   }
+  const { data } = state;
+  if (!isObject(data) || data.lockfileVersion !== LOCKFILE_VERSION) {
+    warn('lockfile.invalid_version', { path });
+    return null;
+  }
+  if (typeof data.files !== 'object' || data.files === null) {
+    warn('lockfile.invalid_structure', { path });
+    return null;
+  }
+  return data as unknown as Lockfile;
 }
+
+/** The guard of a command that has none of its own. */
+const ownGuard = (targetDir: string): ReplaceGuard =>
+  new ReplaceGuard(targetDir, new RunBackup(targetDir, '.omcustom-backup-', 'retired'));
+
+/** Throws when it cannot be replaced; otherwise whether the project itself holds it. */
+async function assertLockfileReplaceable(targetDir: string): Promise<boolean> {
+  const { file, replacedLink } = await placeToWrite(targetDir, join(targetDir, LOCKFILE_NAME));
+  await assertReplaceable(file);
+  return replacedLink === null;
+}
+
+/** Whether the lockfile on disk already says all of `next`, whatever else it holds. */
+const isSameRecord = (next: Lockfile, previous: Lockfile | null): boolean =>
+  previous !== null &&
+  next.recordsShipped === previous.recordsShipped &&
+  hasSameLockfileContent(next, previous);
+
+/**
+ * The one writer of the lockfile. A file there that is not provably ours, for example notes that a
+ * link of that name leads to, is saved like every other file, or nothing is written.
+ */
+async function replaceLockfile(
+  targetDir: string,
+  content: string,
+  carriesOld: (state: LockfileState) => boolean,
+  guard: ReplaceGuard
+): Promise<void> {
+  await assertLockfileReplaceable(targetDir);
+  const merged = carriesOld(await readLockfileState(targetDir));
+  await guard.writeText(join(targetDir, LOCKFILE_NAME), content, { merged, inProject: true });
+}
+
+const holdsOnlyOurs = (state: LockfileState): boolean => state.kind === 'present' && state.isOurs;
 
 /**
  * Write a lockfile to targetDir with 2-space indented JSON.
  */
-export async function writeLockfile(targetDir: string, lockfile: Lockfile): Promise<void> {
-  const lockfilePath = join(targetDir, LOCKFILE_NAME);
-  await writeProjectFile(targetDir, lockfilePath, JSON.stringify(lockfile, null, 2));
-  debug('lockfile.written', { path: lockfilePath });
+export async function writeLockfile(
+  targetDir: string,
+  lockfile: Lockfile,
+  guard: ReplaceGuard = ownGuard(targetDir)
+): Promise<void> {
+  await replaceLockfile(targetDir, JSON.stringify(lockfile, null, 2), holdsOnlyOurs, guard);
+  debug('lockfile.written', { path: join(targetDir, LOCKFILE_NAME) });
+}
+
+/** The keys that say which version is installed, and since when. */
+function installRecord(previous: unknown, version: string): Record<string, string> {
+  const now = new Date().toISOString();
+  const since = isObject(previous) ? previous.installedAt : undefined;
+  return {
+    version,
+    installedAt: typeof since === 'string' && since !== '' ? since : now,
+    updatedAt: now,
+  };
+}
+
+/** Record an installed version (a snapshot install), keeping everything a lockfile there holds. */
+export async function recordInstalledVersion(
+  targetDir: string,
+  version: string,
+  guard: ReplaceGuard = ownGuard(targetDir)
+): Promise<void> {
+  const state = await readLockfileState(targetDir);
+  const existing = state.kind === 'present' && state.isRecord ? state.data : undefined;
+  const record = { ...(isObject(existing) ? existing : {}), ...installRecord(existing, version) };
+  await replaceLockfile(
+    targetDir,
+    JSON.stringify(record, null, 2),
+    (current) => current.kind === 'present' && current.isRecord,
+    guard
+  );
 }
 
 /**
@@ -919,6 +1052,8 @@ export async function generateLockfileForDir(
     shippedBaseline,
     rulesIndex,
     carriedAreShipped,
+    guard: _guard,
+    asInstalled: _asInstalled,
     ...generationOptions
   } = options;
   const retiredPaths = getRetiredPaths(generationOptions);
@@ -966,10 +1101,24 @@ export async function generateAndWriteLockfileForDir(
   options: LockfileWriteOptions = {}
 ): Promise<{ fileCount: number; warning?: string }> {
   try {
-    const generated = await generateLockfileForDir(targetDir, options);
-    const previous = await readLockfile(targetDir);
-    const lockfile = preserveGeneratedAt(generated, previous);
-    await writeLockfile(targetDir, lockfile);
+    const { guard, asInstalled, ...generation } = options;
+    const generated = await generateLockfileForDir(targetDir, generation);
+    const previous =
+      generation.shippedBaseline === undefined
+        ? await readLockfile(targetDir)
+        : generation.shippedBaseline;
+    const kept = preserveGeneratedAt(generated, previous);
+    // As before every other write, so that a dry run, which cannot compare, says the same
+    const isInProject = await assertLockfileReplaceable(targetDir);
+    const isUpdate = !asInstalled && generation.shippedBaseline;
+    if (isUpdate && isInProject && isSameRecord(kept, previous)) {
+      return { fileCount: Object.keys(kept.files).length };
+    }
+    const isRecorded = asInstalled || (isUpdate && previous?.installedAt !== undefined);
+    const lockfile = isRecorded
+      ? { ...kept, ...installRecord(previous, kept.generatorVersion) }
+      : kept;
+    await writeLockfile(targetDir, lockfile, guard);
     return { fileCount: Object.keys(lockfile.files).length };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

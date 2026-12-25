@@ -10,7 +10,7 @@ Rules define coding standards, workflow patterns, and agent behavior. oh-my-cust
 | SHOULD | 8 | Recommended - strongly encouraged |
 | MAY | 1 | Optional - guidelines |
 
-Some rules carry a `paths:` frontmatter and load only when files matching those paths are read or written (for example R006, R017, R019, R022, R023); the others are always loaded.
+Some rules carry a `paths:` frontmatter and load only when files matching those paths are read or written (for example R006, R017, R019, R021, R022, R023); the others are always loaded.
 
 ## MUST Rules
 

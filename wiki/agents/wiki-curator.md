@@ -1,7 +1,7 @@
 ---
 title: Wiki Curator
 type: agent
-updated: 2026-12-22
+updated: 2026-12-25
 sources:
   - .claude/agents/wiki-curator.md
 related:
@@ -26,6 +26,7 @@ All wiki/ directory writes go through this agent per R010 delegation rules (Prot
 |---------|-------|
 | Single Page Update | Read source → read existing page → diff → write with fresh `updated` date → propagate cross-refs |
 | Batch Update (Category) | Glob category sources → compare mtimes vs page `updated` → write only changed/new → batch-update index.yaml |
+| Parallel Batch Member | When the delegation says other curators work in parallel: write only the assigned category's pages and skip the index.yaml and log.jsonl updates; one curator updates both after all have finished |
 | Lint Fix | Receive findings from orchestrator → remove orphans, repair broken refs, refresh stale pages → append to log.jsonl |
 
 ## Key Details

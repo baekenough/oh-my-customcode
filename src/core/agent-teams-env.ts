@@ -6,14 +6,7 @@
  * init records the flag there. This is separate from `.omcustomrc.json` `teamMode`.
  */
 
-import { dirname } from 'node:path';
-import {
-  ensureDirectory,
-  fileExists,
-  parseJsonText,
-  readTextFile,
-  stringifyJson,
-} from '../utils/fs.js';
+import { fileExists, parseJsonText, readTextFile, stringifyJson } from '../utils/fs.js';
 import { writeSettingsFile } from './project-path.js';
 
 /** Environment variable that enables Claude Code Agent Teams. */
@@ -67,7 +60,6 @@ function skipped(settingsPath: string, reason: string): AgentTeamsEnvResult {
 export async function ensureAgentTeamsEnv(settingsPath: string): Promise<AgentTeamsEnvResult> {
   try {
     if (!(await fileExists(settingsPath))) {
-      await ensureDirectory(dirname(settingsPath));
       await writeSettingsFile(
         settingsPath,
         stringifyJson(

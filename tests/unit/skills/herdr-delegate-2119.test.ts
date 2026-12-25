@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, test as bunTest, describe, expect } from 'bun:test';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import {
   buildFakeAgy,
   installFakeAgy,
@@ -653,6 +654,92 @@ describe('the git directory of the delegation folder is protected too (#2119, re
   });
 });
 
+describe('names and numbers are checked the same way in every locale', () => {
+  // Where the locale is not installed, bash uses C: these hold there without the fix too.
+  const locales = [{ LC_ALL: 'C' }, { LC_ALL: 'en_US.UTF-8' }, { LC_ALL: 'ko_KR.UTF-8' }];
+
+  test('accented letters, a Roman numeral sign and capital hex digits are refused', async () => {
+    const lab = newLab();
+    // A copy of the skill in a folder whose name the report command cannot carry.
+    const copy = join(lab.dir, 'é', 'skills', 'herdr-delegate', 'scripts');
+    cpSync(SCRIPTS, copy, { recursive: true });
+    const cases: Array<[string, string[], number, RegExp]> = [
+      ['agy-allow.sh', ['--list-tools', 'é'], 2, /invalid tool name: é/],
+      ['agy-allow.sh', ['--list-tools', ''], 2, /invalid tool name: $/m],
+      ['hc-watch.sh', ['té'], 2, /invalid terminal name/],
+      ['hc-watch.sh', ['t2', '--max-minutes', '\u2185'], 2, /must be non-negative integers/],
+      ['agy-answer.sh', ['té', '--cwd', lab.work], 2, /invalid terminal name/],
+      ['hc-dispatch.sh', ['té', brief(lab)], 2, /invalid terminal name/],
+      ['hc-report.sh', ['--token', 'A'.repeat(32), '/r.md', 'x'], 2, /invalid token/],
+      ['hc-report.sh', ['--token', 'é'.repeat(32), '/r.md', 'x'], 2, /invalid token/],
+      [
+        'hc-launch.sh',
+        ['--name', 'a1', '--no-report', brief(lab), 'claude', '--model', 'é'],
+        1,
+        /not a valid model id/,
+      ],
+      [
+        relative(SCRIPTS, join(copy, 'hc-launch.sh')),
+        ['--name', 'a1', brief(lab), 'claude'],
+        1,
+        /hc-report\.sh is missing or its path has unsupported characters/,
+      ],
+    ];
+    for (const locale of locales) {
+      for (const [script, args, code, why] of cases) {
+        const r = await run(lab, script, args, locale);
+        expect({ locale, script, args, code: r.code }).toEqual({ locale, script, args, code });
+        expect(r.stderr).toMatch(why);
+      }
+      expect(labFile(lab, 'calls.log')).not.toMatch(/^(run|send|keys|wait) /m);
+      const fine = ['aZ09_.-', 'update_steps'];
+      const ok = await run(lab, 'agy-allow.sh', ['--list-tools', ...fine], locale);
+      expect({ code: ok.code, out: ok.stdout }).toEqual({
+        code: 0,
+        out: 'update_steps\nmanage_task\nask_question\naZ09_.-\n',
+      });
+    }
+  });
+
+  test('lower case: A to Z only, not the Turkish dotted I or the Kelvin sign', () => {
+    const code = '. "$1/hc-lib.sh"; hd_lower "$2"';
+    for (const locale of locales) {
+      const text = 'OFF aZ \u0130 \u212a É';
+      const p = Bun.spawnSync(['/bin/bash', '-c', code, 'x', SCRIPTS, text], {
+        env: { PATH: '/usr/bin:/bin', HOME: '/', ...locale },
+      });
+      expect(p.stdout.toString()).toBe('off az \u0130 \u212a É');
+    }
+  });
+
+  test('a message shows every character that is not printable as its code point', () => {
+    const code = '. "$1/hc-lib.sh"; echo "$2"; echo; echo "-n $3"';
+    const text = '한글 é a\u202eb\u200dc\u3000d\ufe0f\u{e0001}\tx\n둘';
+    for (const locale of locales) {
+      const p = Bun.spawnSync(['/bin/bash', '-c', code, 'x', SCRIPTS, text, 'plain'], {
+        env: { PATH: '/usr/bin:/bin', HOME: '/', ...locale },
+      });
+      expect(p.stdout.toString()).toBe(
+        '한글 é a\\u202eb\\u200dc\\u3000d\ufe0f\\U000e0001\\u0009x\n둘\n\n-n plain\n'
+      );
+      expect(p.stderr.toString()).toBe('');
+    }
+  });
+
+  test('no script has a [!...] range of its own: hd_only does it', () => {
+    const own = readdirSync(SCRIPTS)
+      .filter((name) => name.endsWith('.sh'))
+      .flatMap((name) =>
+        readFileSync(join(SCRIPTS, name), 'utf8')
+          .split('\n')
+          // `[!` is a shell pattern; the ranges of Python ([^) go by code point.
+          .filter((l) => /^[^#]*\[!\S*[A-Za-z0-9]-[A-Za-z0-9]/.test(l))
+          .map((l) => `${name}: ${l.trim()}`)
+      );
+    expect(own).toEqual([]);
+  });
+});
+
 describe('a delegation folder that the shell would turn into another one (third review, H-2)', () => {
   const calls = (lab: Lab, cwd: string[]): Array<[string, string[]]> => [
     ['hc-detect.sh', cwd],
@@ -676,6 +763,29 @@ describe('a delegation folder that the shell would turn into another one (third 
     expect(labFile(lab, 'calls.log')).toBe('');
     const ok = await run(lab, 'hc-detect.sh', ['--cwd', join(lab.dir, 'plain')]);
     expect(ok.code).toBe(0);
+  });
+
+  test('the answer is the same in every locale: C1 (U+0080 to U+009F) refused, others not', async () => {
+    const lab = newLab();
+    const refused = ['a\u0080b', 'a\u0085b', 'a\u009fb', 'a\u007fb'];
+    // Their UTF-8 bytes hold 0x80 to 0x9f as well, and 0xc2 is the lead byte of U+00A0.
+    const fine = ['한글 폴더', 'é'.normalize('NFD'), 'a\u00a0b', 'a\u2005b', 'Â©'];
+    for (const name of [...refused, ...fine]) mkdirSync(join(lab.dir, name));
+    const locales = [{}, { LC_ALL: 'C' }, { LC_ALL: 'en_US.UTF-8' }, { LC_ALL: 'C.UTF-8' }];
+    for (const locale of locales) {
+      const env = { LANG: '', LC_CTYPE: '', LC_ALL: '', ...locale };
+      for (const name of [...refused, ...fine]) {
+        const cwd = join(lab.dir, name);
+        const code = refused.includes(name) ? 2 : 0;
+        const given = await run(lab, 'hc-detect.sh', ['--cwd', cwd], env);
+        const standing = await run(lab, 'hc-detect.sh', [], env, cwd);
+        expect({ locale, name, codes: [given.code, standing.code] }).toEqual({
+          locale,
+          name,
+          codes: [code, code],
+        });
+      }
+    }
   });
 
   test('the current directory as the default is checked the same way', async () => {

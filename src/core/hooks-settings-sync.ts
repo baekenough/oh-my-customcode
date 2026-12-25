@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
 import { mergeHooksIntoSettings } from './hooks-settings.js';
+import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
 export interface HookSyncTarget {
   /** Settings file to regenerate, relative to the root directory. */
@@ -105,7 +106,8 @@ async function planTarget(
     const merged = await mergeHooksIntoSettings(scratchPath, hooksPath, {
       preserveUserHooks: target.settings === LOCAL_HOOK_SYNC_TARGET.settings,
     });
-    for (const warning of merged.warnings) {
+    const { failure } = merged;
+    for (const warning of failure === undefined ? merged.warnings : [...merged.warnings, failure]) {
       warnings.push(`${target.settings}: ${warning}`);
     }
     const generated = await readTextFile(scratchPath);
@@ -135,13 +137,15 @@ export async function syncHooksSettings(options: SyncHooksOptions): Promise<Hook
     plans.push(await planTarget(rootDir, target, warnings));
   }
 
+  // The new text carries every setting of the old one; its hooks block is generated from hooks.json
+  const guard = new ReplaceGuard(rootDir, new RunBackup(rootDir, '.omcustom-backup-'));
   const canWrite = !check && warnings.length === 0;
   const files: HookSyncFileResult[] = [];
   for (const plan of plans) {
     if (plan.generated === plan.original) {
       files.push({ file: plan.file, status: 'unchanged' });
     } else if (canWrite) {
-      await writeTextFile(plan.settingsPath, plan.generated);
+      await guard.writeText(plan.settingsPath, plan.generated, { merged: true });
       files.push({ file: plan.file, status: 'updated' });
     } else {
       files.push({ file: plan.file, status: 'drifted' });

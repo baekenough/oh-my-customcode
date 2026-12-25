@@ -4,7 +4,8 @@
  * Extracts critical user files before backup, restores them after installation.
  */
 
-import { basename, join } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import {
   copyDirectory,
   copyFile,
@@ -17,6 +18,7 @@ import {
 import { debug, warn } from '../utils/logger.js';
 import { mergeHookBlocks } from './hook-group-merge.js';
 import { writeSettingsFile } from './project-path.js';
+import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
 /**
  * Files/directories that must be preserved during init backup.
@@ -205,11 +207,16 @@ export async function extractCriticalFiles(
  *
  * @param rootDir - The .claude directory path
  * @param preservation - Result from extractCriticalFiles
+ * @param guard - The guard of the run; nothing is restored through a link that leads out
  * @returns RestorationResult
  */
 export async function restoreCriticalFiles(
   rootDir: string,
-  preservation: PreservationResult
+  preservation: PreservationResult,
+  guard: ReplaceGuard = new ReplaceGuard(
+    dirname(rootDir),
+    new RunBackup(dirname(rootDir), '.claude-backup-')
+  )
 ): Promise<RestorationResult> {
   const result: RestorationResult = {
     restoredFiles: [],
@@ -226,7 +233,7 @@ export async function restoreCriticalFiles(
       if (fileName.endsWith('.json')) {
         await mergeJsonFile(preservedPath, targetPath);
       } else {
-        await copyFile(preservedPath, targetPath);
+        await guard.copyFile(preservedPath, targetPath);
       }
       result.restoredFiles.push(fileName);
       debug('preserve.restored_file', { file: fileName });
@@ -243,7 +250,7 @@ export async function restoreCriticalFiles(
     const targetPath = join(rootDir, dirName);
 
     try {
-      await copyDirectory(preservedPath, targetPath, {
+      await guard.copyTree(preservedPath, targetPath, {
         overwrite: false,
         preserveTimestamps: true,
       });
@@ -307,7 +314,8 @@ export async function mergeJsonFile(preservedPath: string, targetPath: string): 
     debug('preserve.merged_json', { file: basename(targetPath) });
   } else {
     // No new file installed, just copy preserved file back
-    await copyFile(preservedPath, targetPath);
+    const { mode } = await stat(preservedPath);
+    await writeSettingsFile(targetPath, await readFile(preservedPath), { mode });
     debug('preserve.copied_json', { file: basename(targetPath) });
   }
 }

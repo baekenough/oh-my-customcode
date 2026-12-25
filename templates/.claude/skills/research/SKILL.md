@@ -134,7 +134,7 @@ Teams operate in breadth/depth pairs across 5 domains:
 | 5 | Innovation | T9 | Breadth | Novel pattern identification, idea extraction |
 | | | T10 | Depth | Feasibility validation, adaptation design |
 
-**Batching order** (max 4 concurrent per R009):
+**Batching order** (4 concurrent per batch: the R009 default; its hard cap is 5):
 ```
 Batch 1: T1, T2, T3, T4    (Architecture + Security)
 Batch 2: T5, T6, T7, T8    (Integration + Comparative)
@@ -193,7 +193,7 @@ Reference: R006/R010 sensitive-path handling (direct `.claude/**` write under by
 
 | Rule | Detail |
 |------|--------|
-| Max parallel teams | 4 concurrent (R009) |
+| Max parallel teams | 4 concurrent, this skill's batch size (R009 default 4, hard cap 5) |
 | Batching | T1-T4 → T5-T8 → T9-T10 |
 | Agent Teams gate | If enabled, use for cross-team coordination (R018) |
 | Orchestrator only | Main conversation manages all phases (R010) |
@@ -440,7 +440,7 @@ Agent(
 
 ### Constraints
 
-- Each Teams member running research still respects R009 (max 4 concurrent sub-agents)
+- Each Teams member running research still respects R009 (default 4 concurrent sub-agents, hard cap 5)
 - Batching order remains: T1-T4 → T5-T8 → T9-T10
 - Cost is identical to orchestrator mode (~USD 8-15 per research invocation)
 - Multiple Teams members running research simultaneously will multiply costs proportionally
@@ -449,7 +449,7 @@ Agent(
 
 | Rule | Integration |
 |------|-------------|
-| R009 | Max 4 parallel teams; batch in groups of 4/4/2 |
+| R009 | 4 parallel teams per batch (default 4, hard cap 5); batch in groups of 4/4/2 |
 | R010 | Orchestrator manages all phases; teams are subagents |
 | R013 | Ecomode auto-activates for 10-team aggregation |
 | R015 | Display research plan with team breakdown before execution |

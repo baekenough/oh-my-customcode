@@ -72,7 +72,6 @@ const CLASSES: Record<string, PathClass> = {
   'hook script': shipped('.claude/hooks/scripts/stuck-detector.sh'),
   context: shipped('.claude/contexts/dev.md'),
   statusline: shipped('.claude/statusline.sh'),
-  'install-hooks.sh': { ...shipped('.claude/install-hooks.sh'), snapshot: 'kept' },
   schema: shipped('.claude/schemas/tool-inputs.json'),
   'tests/tsconfig.json': {
     path: 'tests/tsconfig.json',
@@ -116,6 +115,12 @@ const CLASSES: Record<string, PathClass> = {
     snapshot: 'kept',
     update: ['saved', 'saved'],
   },
+  'install-hooks.sh': {
+    path: '.claude/install-hooks.sh',
+    init: 'saved',
+    snapshot: 'kept',
+    update: ['saved', 'saved'],
+  },
   'retired file': own('guides/java21/index.yaml'),
   // Deleted without a backup on purpose (README, "Legacy RTK retirement")
   'RTK leftover': {
@@ -132,7 +137,7 @@ const COVERED = [
     (name) => `.claude/${name}/`
   ),
   ...['output-styles', 'config', 'profiles'].map((name) => `.claude/${name}/`),
-  ...['statusline.sh', 'install-hooks.sh', 'uninstall-hooks.sh'].map((name) => `.claude/${name}`),
+  '.claude/statusline.sh',
   '.claude/settings.json',
   'guides/',
   'tests/tsconfig.json',
@@ -169,13 +174,12 @@ async function plant(project: string, path: string, text: string): Promise<strin
   return content;
 }
 
-async function fateOf(
-  project: string,
+function fateOf(
+  contents: ReadonlyMap<string, string>,
   path: string,
   text: string,
   planted: string
-): Promise<{ fate: Fate; backups: string[] }> {
-  const contents = await contentsBelow(project);
+): { fate: Fate; backups: string[] } {
   const holding = [...contents].filter(([, content]) => content.includes(text)).map(([p]) => p);
   const live = contents.get(path);
   let fate: Fate = holding.length > 0 ? 'saved' : 'lost';
@@ -201,8 +205,9 @@ async function runTable(
   expect(outcome.failure).toBeNull();
   const actual: Record<string, Fate> = {};
   const wanted: Record<string, Fate> = {};
+  const contents = await contentsBelow(project);
   for (const [name, row] of Object.entries(CLASSES)) {
-    const found = await fateOf(project, row.path, `TEXT(${name})`, planted.get(name) ?? '');
+    const found = fateOf(contents, row.path, `TEXT(${name})`, planted.get(name) ?? '');
     actual[name] = found.fate;
     wanted[name] = expected(row);
     // Nothing in a backup may load as an instruction file

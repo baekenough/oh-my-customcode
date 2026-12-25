@@ -550,7 +550,7 @@ describe.each(SCRIPT_CASES)('#2110 item 12: strict Result file lines, %s', (_scr
     const r = call(lab, brief(lab, `${line}\n`));
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('malformed Result file declaration');
-    expect(r.stderr).toContain(line.replace('\t', '?'));
+    expect(r.stderr).toContain(line.replace('\t', '\\u0009'));
     expect(labFile(lab, 'calls.log')).toBe('');
   });
 

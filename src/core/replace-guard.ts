@@ -5,7 +5,6 @@
  * not through a link. The folder can be any project, not only the current one.
  */
 
-import { randomBytes } from 'node:crypto';
 import { constants as fsConstants, type Stats } from 'node:fs';
 import {
   access,
@@ -14,8 +13,6 @@ import {
   mkdir,
   readFile,
   readlink,
-  realpath,
-  rename,
   rmdir,
   stat,
   symlink,
@@ -31,10 +28,25 @@ import {
   copyDirectory,
 } from '../utils/fs.js';
 import { isInstructionFileName } from './backup-layout.js';
-import { linkedPathOf, lstatOrNull, outsideFolderReason } from './project-path.js';
+import {
+  assertFolderWritable,
+  linkedPathOf,
+  lstatOrNull,
+  outsideFolderReason,
+  realPlace,
+  removeProjectLink,
+  swapFile,
+} from './project-path.js';
 
 const codeOf = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | null)?.code;
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const isWithin = (path: string, root: string): boolean =>
+  path === resolve(root) || path.startsWith(resolve(root) + sep);
+
+/** Where `path` really is, without following a link at its end. */
+const placeOf = async (path: string): Promise<string> =>
+  join(await realPlace(dirname(path)), basename(path));
 
 /** Upper bound on the names tried for one folder or file. */
 const MAX_NAMES = 1000;
@@ -211,6 +223,8 @@ type NewContent =
 export interface WriteOptions {
   /** The new content was made from the old one and carries the user's text: nothing to save */
   merged?: boolean;
+  /** A link that leads out of the project gives way also when it leads to the same content */
+  inProject?: boolean;
 }
 
 export interface GuardOptions {
@@ -220,6 +234,39 @@ export interface GuardOptions {
   linkAdvice?: string;
   /** Whether the command writes this path as well: then no link to it is written through */
   writesToo?: (path: string) => Promise<boolean>;
+  /** Every link gives way to what is written, also one that stays in the folder (the export) */
+  replaceLinks?: boolean;
+  /** Write nothing: only find out what would be replaced or refused */
+  preview?: boolean;
+}
+
+/** A copy of a file that another writer replaces, see {@link ReplaceGuard.saveFor}. */
+export interface SavedCopy {
+  place: string;
+  /** The file was replaced: list it with the others */
+  confirm(): void;
+  /** The file was not replaced: remove the copy */
+  discard(): Promise<void>;
+}
+
+/** The absolute path for a relative `link` at `source`. */
+async function absoluteTarget(source: string, link: string): Promise<string> {
+  // `..` behind a link depends on where that link leads, so the short form can be another place
+  const exact = `${dirname(source)}${sep}${link}`;
+  const short = join(dirname(source), link);
+  const [real, other] = await Promise.all([exact, short].map(realPlace));
+  return real === other ? short : exact;
+}
+
+/** Make the file that will take the place of `current`. */
+async function makeFile(path: string, next: NewContent, current: Stats | null): Promise<void> {
+  if ('link' in next) return symlink(next.link, path);
+  const wanted = next.mode ?? (current?.isFile() ? current.mode : undefined);
+  const mode = wanted === undefined ? undefined : wanted & 0o777;
+  // Never wider than the file it replaces, not even for a moment
+  await writeFile(path, next.bytes, { flag: 'wx', mode });
+  if (mode !== undefined) await chmod(path, mode);
+  if (next.times) await utimes(path, next.times.atime, next.times.mtime);
 }
 
 /** Writes files into one project folder. Use one per run: a path is saved once, the first time. */
@@ -229,6 +276,8 @@ export class ReplaceGuard implements CopyGuard {
   private readonly refused: string[] = [];
   /** What this run wrote, by real place: not the user's any more. The value is the first path. */
   private readonly written = new Map<string, string>();
+  /** The paths whose content this run changed, or on a preview would change */
+  readonly changed = new Set<string>();
 
   constructor(
     private readonly targetDir: string,
@@ -250,24 +299,29 @@ export class ReplaceGuard implements CopyGuard {
    * Write `next` to `dest`, or refuse and remember why. The new content is complete in a temporary
    * file before one rename puts it in place, so a full disk leaves the old file as it was.
    */
-  private async put(dest: string, next: NewContent, merged = false): Promise<void> {
+  private async put(
+    dest: string,
+    next: NewContent,
+    { merged = false, inProject = false }: WriteOptions = {}
+  ): Promise<void> {
     const path = this.pathOf(dest);
     try {
       const reason = await this.refusalIn(dirname(dest));
       if (reason !== null) throw new Error(reason);
-      await mkdir(dirname(dest), { recursive: true });
-      const linkedPath = 'link' in next ? null : await linkedPathOf(this.targetDir, dest);
+      const isFollowed = !('link' in next || this.options.replaceLinks);
+      const linkedPath = isFollowed ? await linkedPathOf(this.targetDir, dest) : null;
       if (linkedPath !== null && (await this.options.writesToo?.(linkedPath))) return;
       // A link that stays in the project stays a link: its file is written
       const target = linkedPath === null ? dest : join(this.targetDir, linkedPath);
-      await mkdir(dirname(target), { recursive: true });
-      const place = join(await realpath(dirname(target)), basename(target));
+      const place = await placeOf(target);
       const owner = this.written.get(place);
       if (owner !== undefined && owner !== path) return;
+      if (!this.options.preview) await mkdir(dirname(target), { recursive: true });
       const current = await lstatOrNull(target);
-      if (current === null) await this.swap(target, next, null);
-      else if (current.isSymbolicLink()) await this.putOverLink(target, path, next, current);
-      else if (current.isFile()) {
+      if (current === null) await this.swap(target, path, next, null);
+      else if (current.isSymbolicLink()) {
+        await this.putOverLink(target, path, next, current, inProject);
+      } else if (current.isFile()) {
         await this.putOverFile(target, path, next, current, merged || owner !== undefined);
       } else throw new Error('it is not a regular file');
       this.written.set(place, path);
@@ -282,18 +336,24 @@ export class ReplaceGuard implements CopyGuard {
     return reason?.includes(' is a link to ') ? `${reason}. ${advice}` : reason;
   }
 
-  /** The link gives way to what is written, unless it already leads to the new content. */
+  /** The link gives way to what is written, unless it may stay and leads to the new content. */
   private async putOverLink(
     dest: string,
     path: string,
     next: NewContent,
-    current: Stats
+    current: Stats,
+    inProject: boolean
   ): Promise<void> {
     const target = await readlink(dest);
     if ('link' in next) {
       if (next.link === target) return;
-    } else if ((await readFile(dest).catch(() => null))?.equals(next.bytes)) return;
-    await this.swap(dest, next, current);
+    } else if (
+      !(this.options.replaceLinks || inProject) &&
+      (await readFile(dest).catch(() => null))?.equals(next.bytes)
+    ) {
+      return;
+    }
+    await this.swap(dest, path, next, current);
     this.links.push({ path, target });
   }
 
@@ -305,31 +365,35 @@ export class ReplaceGuard implements CopyGuard {
     isOurs: boolean
   ): Promise<void> {
     const old = await readFile(dest);
-    if ('bytes' in next && old.equals(next.bytes)) {
-      if (next.mode !== undefined && (next.mode ^ current.mode) & 0o111) {
-        await chmod(dest, next.mode & 0o777);
-      }
-      return;
-    }
+    const isSame = 'bytes' in next && old.equals(next.bytes);
+    const mode = 'bytes' in next ? next.mode : undefined;
+    if (isSame && (mode === undefined || ((mode ^ current.mode) & 0o111) === 0)) return;
     // The rename would replace it all the same
     await access(dest, fsConstants.W_OK).catch(() => {
       throw new Error('it is read-only');
     });
-    const saving = !(isOurs || this.options.isShipped?.(path, old));
+    // Another mode is a new file too: a hard link can share this one with a place outside
+    const saving = !(isSame || isOurs || this.options.isShipped?.(path, old));
     const backup = saving ? await this.save(path, old, current.mode) : null;
     try {
-      await this.swap(dest, next, current);
+      await this.swap(dest, path, next, current);
     } catch (err) {
       if (backup !== null) await this.backup.discard(backup);
       throw err;
     }
-    if (backup !== null) {
-      this.saved.push({ path, backup: relative(this.backup.dir, backup).split(sep).join('/') });
-    }
+    if (backup !== null) this.recordSaved(path, backup);
+  }
+
+  private recordSaved(path: string, place: string): void {
+    this.saved.push({ path, backup: relative(this.backup.dir, place).split(sep).join('/') });
   }
 
   private async save(path: string, bytes: Buffer, mode: number): Promise<string> {
     try {
+      if (this.options.preview) {
+        await access(this.targetDir, fsConstants.W_OK);
+        return join(this.backup.dir, retiredBackupPath(path));
+      }
       return await this.backup.save(path, bytes, mode);
     } catch (err) {
       throw new Error(`it may hold your edits and could not be backed up (${reasonOf(err)})`);
@@ -337,29 +401,28 @@ export class ReplaceGuard implements CopyGuard {
   }
 
   /** Put `next` in place of `current`, the state of `dest` that was looked at. */
-  private async swap(dest: string, next: NewContent, current: Stats | null): Promise<void> {
-    const temporary = `${dest}.omcustom-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
-    try {
-      if ('link' in next) await symlink(next.link, temporary);
-      else {
-        const wanted = next.mode ?? (current?.isFile() ? current.mode : undefined);
-        const mode = wanted === undefined ? undefined : wanted & 0o777;
-        // Never wider than the file it replaces, not even for a moment
-        await writeFile(temporary, next.bytes, { flag: 'wx', mode });
-        if (mode !== undefined) await chmod(temporary, mode);
-        if (next.times) await utimes(temporary, next.times.atime, next.times.mtime);
-      }
-      const now = await lstatOrNull(dest);
-      const isSame =
-        now?.ino === current?.ino &&
-        now?.size === current?.size &&
-        now?.mtimeMs === current?.mtimeMs;
-      if (!isSame) throw new Error('it changed during this run. Run the command again');
-      await rename(temporary, dest);
-    } catch (err) {
-      await unlink(temporary).catch(() => undefined);
-      throw err;
+  private async swap(
+    dest: string,
+    path: string,
+    next: NewContent,
+    current: Stats | null
+  ): Promise<void> {
+    if (this.options.preview) await assertFolderWritable(dirname(dest));
+    else {
+      await swapFile(
+        dest,
+        (temporary) => makeFile(temporary, next, current),
+        async () => {
+          const now = await lstatOrNull(dest);
+          const isSame =
+            now?.ino === current?.ino &&
+            now?.size === current?.size &&
+            now?.mtimeMs === current?.mtimeMs;
+          if (!isSame) throw new Error('it changed during this run. Run the command again');
+        }
+      );
     }
+    this.changed.add(path);
   }
 
   /** Run `writes`, and throw when one was refused: the others are in place. */
@@ -368,14 +431,35 @@ export class ReplaceGuard implements CopyGuard {
     await writes();
     const refused = this.refused.slice(before).sort();
     if (refused.length === 0) return;
-    const more = refused.length - MAX_REASONS;
-    const shown = refused.slice(0, MAX_REASONS).join('; ');
+    // A preview names them all: that is what it is for
+    const limit = this.options.preview ? refused.length : MAX_REASONS;
+    const more = refused.length - limit;
+    const shown = refused.slice(0, limit).join('; ');
     throw new Error(more > 0 ? `${shown}; and ${more} more` : shown);
   }
 
-  /** For {@link copyDirectory}: whether to copy into `dir`. */
+  /**
+   * Save a file that a writer of its own replaces (the merged rules index), read back like every
+   * other copy. Throws when it cannot be saved. A preview lists it and writes nothing.
+   */
+  async saveFor(path: string, bytes: Buffer, mode: number): Promise<SavedCopy> {
+    const place = await this.save(path, bytes, mode);
+    return {
+      place,
+      confirm: () => this.recordSaved(path, place),
+      discard: () => (this.options.preview ? Promise.resolve() : this.backup.discard(place)),
+    };
+  }
+
+  /** For {@link copyDirectory}: whether to copy into `dir`, which exists afterwards. */
   async enterDirectory(dir: string): Promise<boolean> {
-    const reason = await this.refusalIn(dir).catch(reasonOf);
+    const enter = async (): Promise<string | null> => {
+      if (this.options.replaceLinks) await this.removeLink(dir);
+      const refusal = await this.refusalIn(dir);
+      if (refusal === null && !this.options.preview) await mkdir(dir, { recursive: true });
+      return refusal;
+    };
+    const reason = await enter().catch(reasonOf);
     if (reason === null) return true;
     this.refused.push(`${this.pathOf(dir)}: ${reason}`);
     return false;
@@ -385,12 +469,27 @@ export class ReplaceGuard implements CopyGuard {
   async copyEntry(source: string, dest: string, options: CopyEntryOptions = {}): Promise<void> {
     if ((await lstat(source)).isSymbolicLink()) {
       const link = await readlink(source);
-      const isKept = isAbsolute(link) || !options.absoluteLinks;
-      return this.put(dest, { link: isKept ? link : resolve(dirname(source), link) });
+      const place = resolve(dirname(source), link);
+      const isCopied = (options.relativeWithin ?? []).some((root) => isWithin(place, root));
+      const isKept = isAbsolute(link) || !options.absoluteLinks || isCopied;
+      return this.put(dest, { link: isKept ? link : await absoluteTarget(source, link) });
     }
     const { mode, atime, mtime } = await stat(source);
     const times = options.preserveTimestamps ? { atime, mtime } : undefined;
     return this.put(dest, { bytes: await readFile(source), mode, times });
+  }
+
+  /** For the export: make a link at `dest`; a refusal is remembered, not thrown. */
+  async makeLink(dest: string, link: string): Promise<void> {
+    await this.put(dest, { link });
+  }
+
+  /** A link where a folder has to be gives way, and is named; what it leads to stays. */
+  private async removeLink(dest: string): Promise<void> {
+    const target = await readlink(dest).catch(() => null);
+    if (target === null) return;
+    await removeProjectLink(this.targetDir, dest);
+    this.links.push({ path: this.pathOf(dest), target });
   }
 
   async copyFile(source: string, dest: string): Promise<void> {
@@ -404,10 +503,10 @@ export class ReplaceGuard implements CopyGuard {
   }
 
   async copyTree(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
-    await this.all(() => copyDirectory(source, dest, { ...options, overwrite: true, guard: this }));
+    await this.all(() => copyDirectory(source, dest, { overwrite: true, ...options, guard: this }));
   }
 
   async writeText(dest: string, content: string, options: WriteOptions = {}): Promise<void> {
-    await this.all(() => this.put(dest, { bytes: Buffer.from(content) }, options.merged));
+    await this.all(() => this.put(dest, { bytes: Buffer.from(content) }, options));
   }
 }

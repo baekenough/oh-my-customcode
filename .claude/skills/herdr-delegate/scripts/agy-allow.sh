@@ -72,9 +72,7 @@ while [ $# -gt 0 ]; do
     -h|--help) sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "agy-allow: unknown option $1" >&2; exit 2 ;;
     *)
-      case "$1" in
-        *[!A-Za-z0-9_.-]*) echo "agy-allow: invalid tool name: $1" >&2; exit 2 ;;
-      esac
+      hd_only 'A-Za-z0-9_.-' "$1" || { echo "agy-allow: invalid tool name: $1" >&2; exit 2; }
       TOOLS+=("$1"); shift ;;
   esac
 done
@@ -110,9 +108,10 @@ if [ "$MODE" = add ]; then
   fi
 fi
 
-python3 -I - "$MODE" "$SETTINGS" "$AGY_LOG_PATH" "${TOOLS[@]}" <<'PY'
+python3 -I - "$HD_PY_SHOWN" "$MODE" "$SETTINGS" "$AGY_LOG_PATH" "${TOOLS[@]}" <<'PY'
 import json, os, re, stat, sys, tempfile
 
+exec(sys.argv.pop(1))  # HD_PY_SHOWN of hc-lib.sh: shown()
 mode, path, log_path = sys.argv[1:4]
 tools = list(dict.fromkeys(sys.argv[4:]))
 wanted = [f"custom(tool:{t})" for t in tools]
@@ -124,7 +123,7 @@ try:
     raw = raw_bytes.decode("utf-8")
     data = json.loads(raw)
 except Exception as exc:
-    print(f"agy-allow: cannot read or parse {path}: {type(exc).__name__}", file=sys.stderr)
+    print(f"agy-allow: cannot read or parse {shown(path)}: {type(exc).__name__}", file=sys.stderr)
     sys.exit(2)
 if not isinstance(data, dict):
     print("agy-allow: settings root is not an object", file=sys.stderr)
@@ -148,7 +147,7 @@ missing = [w for w in wanted if w not in allow]
 # agy stores command grants as prefixes and how it matches them is unmeasured).
 for e in allow:
     if isinstance(e, str) and e.startswith("command("):
-        print(f"agy-allow: WARNING command grant {e} may let agy run commands that merely start with it without asking (prefix matching is unmeasured); remove it while agy is not running")
+        print(f"agy-allow: WARNING command grant {shown(e)} may let agy run commands that merely start with it without asking (prefix matching is unmeasured); remove it while agy is not running")
 
 if mode == "check":
     for w in missing:
@@ -181,7 +180,7 @@ except FileExistsError:
 if bfd is not None:
     with os.fdopen(bfd, "wb") as fh:
         fh.write(raw_bytes)
-    print(f"agy-allow: backup {backup}")
+    print(f"agy-allow: backup {shown(backup)}")
 allow.extend(missing)
 text = json.dumps(data, indent=2, ensure_ascii=False)
 if raw.endswith("\n"):

@@ -4,6 +4,7 @@
 
 import { constants as fsConstants } from 'node:fs';
 import {
+  access,
   copyFile,
   link,
   lstat,
@@ -14,7 +15,7 @@ import {
   stat,
   unlink,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { dirname as posixDirname } from 'node:path/posix';
 import packageJson from '../../package.json';
 import { i18n } from '../i18n/index.js';
@@ -26,8 +27,6 @@ import {
   resolveTemplatePath,
   shouldSkipPath,
   validatePreserveFilePath,
-  writeJsonFile,
-  writeTextFile,
 } from '../utils/fs.js';
 import { debug, error, info, success, warn } from '../utils/logger.js';
 import {
@@ -87,11 +86,11 @@ import {
   retireOntologyRagMcpServer,
 } from './ontology-rag-retirement.js';
 import {
+  assertFolderWritable,
   linkedPathOf,
   outsideFolderReason,
   outsideLinkReason,
   writeProjectFile,
-  writeSettingsFile,
 } from './project-path.js';
 import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
 import {
@@ -103,6 +102,7 @@ import {
   commitRulesIndexPlan,
   planRulesIndexUpdate,
   RULES_INDEX_FILE,
+  type RulesIndexCommitOutcome,
   type RulesIndexPlan,
 } from './rules-index-merge.js';
 import {
@@ -212,6 +212,10 @@ export interface UpdateResult {
   dryRun?: boolean;
   /** True when only some components were selected */
   partial?: true;
+  /** Dry run only: what the real run could not write, as `path: reason` */
+  wouldFail?: string[];
+  /** Dry run only: what the real run would list in `failedComponents` */
+  wouldFailComponents?: UpdateComponent[];
   /** True when the run wrote nothing in the project (on a dry run: would write nothing) */
   unchanged?: true;
   /** True when nothing was done because the project is newer than this CLI */
@@ -255,14 +259,28 @@ export interface UpdateResult {
    * Protected files (`MUST-*.md` rules) that differ from the template and are not covered by
    * preserve settings. `keptEdited`: the lockfile proves the user edited them, so they stay on
    * their old text. `backedUp`: the lockfile does not know them, so they were updated after the
-   * existing file was copied into `retiredBackupDir`. Present when either list has an entry.
+   * existing file was copied into `retiredBackupDir`. Present when either list has an entry. On a
+   * dry run `backedUp` names the ones that would be.
    */
   protectedFiles?: { keptEdited: string[]; backedUp: string[] };
   /**
    * The files this run replaced that may have held edits (#2128), and where their previous versions
-   * are; without the rules that `protectedFiles` names. Also present when the run failed.
+   * are; without the rules that `protectedFiles` names. Also present when the run failed. On a dry
+   * run: the files it would replace, in a folder that does not exist.
    */
   replacedFiles?: ReplacedFiles;
+  /**
+   * Settings files and `.mcp.json`, changed with the user's content kept in them; on a dry run, that
+   * would be. Project-relative.
+   */
+  mergedFiles?: string[];
+  /**
+   * Rule files were written (on a dry run: would be), but not CLAUDE.md, whose index conditional
+   * rules rely on, and rows of that index are missing or outdated there. `rules` names them;
+   * `preserved` says whether the user's settings keep CLAUDE.md, else only the selected components
+   * left it out. `template` is the shipped document to copy the rows from.
+   */
+  outdatedRuleIndex?: { rules: string[]; preserved: boolean; template: string };
   /** Files whose frontmatter name: was synced from upstream */
   namespaceSynced: string[];
   /** True when the target was skipped because it is the source project itself */
@@ -424,7 +442,11 @@ export async function validateOwnedTarget(
   if (within === '' || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) {
     throw new Error('resolved path escapes project');
   }
-  if (exactLocation && resolvedFile !== resolve(root, path)) {
+  const expected = resolve(root, path);
+  if (exactLocation && resolvedFile !== expected) {
+    if (resolvedFile.toLowerCase() === expected.toLowerCase()) {
+      throw new Error('its name has other upper and lower case letters');
+    }
     throw new Error('path goes through a symlinked directory');
   }
 }
@@ -557,6 +579,20 @@ async function noteRtkDeletion(
   }
 }
 
+/** Throws when a file, a link or a folder with everything in it could not be removed. */
+async function assertRemovable(absolute: string): Promise<void> {
+  await assertFolderWritable(dirname(absolute));
+  if (!(await lstat(absolute)).isDirectory()) return;
+  for (const name of await readdir(absolute)) await assertRemovable(join(absolute, name));
+}
+
+/** Throws when the file could not be moved into the backup folder of the project. */
+async function assertMovable(targetDir: string, path: string): Promise<void> {
+  await access(join(targetDir, path), fsConstants.R_OK);
+  await assertFolderWritable(dirname(join(targetDir, path)));
+  await assertFolderWritable(targetDir);
+}
+
 /**
  * Delete one RTK target (a file, a directory tree or a symlink; a symlink is removed itself and
  * never followed). The target's parent must resolve inside the project, else it is skipped with a
@@ -597,20 +633,22 @@ async function deleteRtkTarget(
         deletionPreservedReason(path, config, customizations)
       );
     }
+    deleting = true;
     if (options.dryRun) {
+      await assertRemovable(absolute);
       retirement.wouldRemove.push(...entries);
       return;
     }
-    deleting = true;
     if (isDirectory) await rm(absolute, { recursive: true });
     else await unlink(absolute);
     retirement.removed.push(...entries);
     result.removedDeprecatedFiles.push(...entries);
   } catch (err) {
     const reason = errorMessage(err, String(err));
-    if (deleting) markRepairFailed(result, relativePath, reason);
+    const warning = `RTK retirement did not delete ${relativePath}: ${reason}`;
+    if (deleting) markRepairFailed(result, relativePath, reason, warning);
+    else result.warnings.push(warning);
     retirement.preserved.push({ path: relativePath, reason });
-    result.warnings.push(`RTK retirement did not delete ${relativePath}: ${reason}`);
   }
 }
 
@@ -796,6 +834,8 @@ interface RunWriter {
   lockfile: Lockfile | null;
   /** Protected files whose origin the lockfile does not know */
   unknownRules: Set<string>;
+  /** Settings and other merged files that this run changed (dry run: would), besides the guard's */
+  touched: Set<string>;
 }
 
 const runWriters = new WeakMap<UpdateResult, RunWriter>();
@@ -817,9 +857,11 @@ function writerOf(targetDir: string, result: UpdateResult): RunWriter {
   const writer: RunWriter = {
     lockfile: null,
     unknownRules: new Set(),
+    touched: new Set(),
     guard: new ReplaceGuard(targetDir, backup, {
       writesToo: isShippedPath,
       isShipped: (path, bytes) => provesShipped(writer.lockfile, path, bytes),
+      preview: result.dryRun === true,
       linkAdvice:
         'Replace the link with a folder, or add it to preserveFiles in .omcustomrc.json to keep it as it is',
     }),
@@ -831,12 +873,27 @@ function writerOf(targetDir: string, result: UpdateResult): RunWriter {
 const planRetiredBackup = (targetDir: string, result: UpdateResult): RunBackup =>
   writerOf(targetDir, result).guard.backup;
 
+/** Whether the run changed anything in the project; on a dry run, whether it would. */
+function changedAnything(result: UpdateResult): boolean {
+  const writer = runWriters.get(result);
+  const removed = [
+    result.removedDeprecatedFiles,
+    result.rtkRetirement?.wouldRemove ?? [],
+    result.orphanRetirement?.wouldRemove ?? [],
+  ];
+  return (
+    (writer !== undefined && writer.guard.changed.size + writer.touched.size > 0) ||
+    removed.some((paths) => paths.length > 0)
+  );
+}
+
 /** Report what was replaced: rules of unknown origin in `protectedFiles`, the rest on its own. */
 function reportReplacedFiles(result: UpdateResult): void {
   const writer = runWriters.get(result);
   const replaced = writer?.guard.replaced;
+  if (writer && writer.touched.size > 0) result.mergedFiles = [...writer.touched].sort();
   if (!writer || !replaced) return;
-  if (replaced.files.length > 0) result.retiredBackupDir = replaced.folder;
+  if (replaced.files.length > 0 && !result.dryRun) result.retiredBackupDir = replaced.folder;
   const isRule = ({ path }: { path: string }): boolean => writer.unknownRules.has(path);
   const rules = replaced.files.filter(isRule).map(({ path }) => path);
   if (rules.length > 0) {
@@ -1024,13 +1081,16 @@ async function keepAfterFailedMove(
   // The file disappeared meanwhile: neither moved nor kept, like a missing file. An unreadable
   // state is not "disappeared": the file is kept.
   if ((await presenceOf(source)) === 'absent') return false;
-  const reason =
-    err instanceof SourceChangedError
-      ? err.message
-      : `not moved to the backup: ${errorMessage(err, String(err))}`;
-  if (!(err instanceof SourceChangedError)) markRepairFailed(result, path, reason);
-  keepOrphan(result, path, reason);
+  if (err instanceof SourceChangedError) keepOrphan(result, path, err.message);
+  else keepUnmovedOrphan(result, path, err);
   return false;
+}
+
+function keepUnmovedOrphan(result: UpdateResult, path: string, err: unknown): void {
+  const reason = `not moved to the backup: ${errorMessage(err, String(err))}`;
+  markRepairFailed(result, path, reason);
+  if (result.dryRun) result.preservedFiles.push(path);
+  else keepOrphan(result, path, reason);
 }
 
 /**
@@ -1140,7 +1200,8 @@ async function collectOrphanCandidates(
     const componentRoot = RTK_RETIRED_PATHS.has(entry.path)
       ? null
       : orphanComponentRoot(resolveLockfileComponent(entry.path), options);
-    if (componentRoot === null) continue;
+    // On a dry run it is still there, though the real run has moved it already
+    if (componentRoot === null || result.removedDeprecatedFiles.includes(entry.path)) continue;
     const candidate = await retireOrphanFile(
       entry,
       componentRoot,
@@ -1222,7 +1283,14 @@ async function retireOrphanTemplateFiles(
   if (candidates.length === 0) return;
 
   if (options.dryRun) {
-    retirement.wouldRemove.push(...candidates.map((candidate) => candidate.path));
+    for (const { path } of candidates) {
+      try {
+        await assertMovable(options.targetDir, path);
+        retirement.wouldRemove.push(path);
+      } catch (err) {
+        keepUnmovedOrphan(result, path, err);
+      }
+    }
     return;
   }
   const paths = candidates.map((candidate) => candidate.path).sort();
@@ -1285,8 +1353,11 @@ async function retireOntologyRag(
   });
   if (mcpServer !== null) {
     retirement.mcpServer = mcpServer;
-    if (mcpServer.status === 'failed' && !options.dryRun) {
+    if (mcpServer.status === 'failed') {
       markRepairFailed(result, MCP_CONFIG_FILE, mcpServer.detail);
+    }
+    if (mcpServer.status === 'removed' || mcpServer.status === 'would-remove') {
+      writerOf(options.targetDir, result).touched.add(MCP_CONFIG_FILE);
     }
     if (mcpServer.status === 'removed') {
       result.retiredBackupDir = planRetiredBackup(options.targetDir, result).dir;
@@ -1398,14 +1469,14 @@ async function collectCarriedOwnership(
  * entries that are no longer carriable — moved, modified, missing — and every RTK entry are
  * dropped from the old lock, and it is written only when something was dropped. The retired RTK
  * feature is deleted here too, so doctor's RTK hint holds on an up-to-date project. Dry-run
- * changes nothing; an unreadable list skips the orphans and leaves their ownership alone.
+ * finds out the same and changes nothing; an unreadable list skips the orphans and leaves their ownership alone.
  */
 async function retireOrphansWithoutUpdates(
   options: UpdateOptions,
   result: UpdateResult,
-  config: OmccConfig
+  config: OmccConfig,
+  lockfile: Lockfile | null
 ): Promise<void> {
-  const lockfile = await readLockfile(options.targetDir);
   const customizations = await loadDeletionCustomizations(options);
   // Same order as a full update: RTK (settings wiring, then files), then the orphans. An
   // unreadable retired list skips only the orphans.
@@ -1413,28 +1484,37 @@ async function retireOrphansWithoutUpdates(
   const entries = await loadRetiredList(result);
   await retireOrphanTemplateFiles(options, entries, lockfile, result, config, customizations);
   await retireOntologyRag(options, result, config, customizations);
-  if (options.dryRun || lockfile === null) return;
+  if (lockfile === null) return;
 
   const dropped = await droppedLockEntries(options.targetDir, lockfile, entries, result);
+  // Still on disk on a dry run
+  for (const path of result.orphanRetirement?.wouldRemove ?? []) dropped.add(path);
   if (dropped.size === 0) return;
 
   const files = Object.fromEntries(
     Object.entries(lockfile.files).filter(([path]) => !dropped.has(path))
   );
   try {
-    await writeLockfile(options.targetDir, {
+    const next: Lockfile = {
       lockfileVersion: LOCKFILE_VERSION,
       generatorVersion: lockfile.generatorVersion,
       generatedAt: new Date().toISOString(),
       templateVersion: lockfile.templateVersion,
       ...(lockfile.recordsShipped === true ? { recordsShipped: true } : {}),
+      ...(lockfile.installedAt === undefined
+        ? {}
+        : {
+            version: lockfile.version,
+            installedAt: lockfile.installedAt,
+            updatedAt: new Date().toISOString(),
+          }),
       files,
-    });
+    };
+    await writeLockfile(options.targetDir, next, writerOf(options.targetDir, result).guard);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    result.warnings.push(`Lockfile update failed: ${message}`);
-    markRepairFailed(result, LOCKFILE_NAME, message);
-    warn('update.lockfile_failed', { error: message });
+    markRepairFailed(result, LOCKFILE_NAME, message, `Lockfile update failed: ${message}`);
+    if (!options.dryRun) warn('update.lockfile_failed', { error: message });
   }
 }
 
@@ -1510,16 +1590,29 @@ function createUpdateResult(options: UpdateOptions): UpdateResult {
   };
 }
 
-/** Handle backup if requested */
-async function handleBackupIfRequested(
-  targetDir: string,
-  backup: boolean,
-  result: UpdateResult
-): Promise<void> {
-  if (!backup) return;
-  const backupPath = await backupInstallation(targetDir);
+/** Make the `--backup` copy, or on a dry run find out that it could not be made: throws then. */
+async function makeRequestedBackup(options: UpdateOptions, result: UpdateResult): Promise<void> {
+  if (!options.backup) return;
+  if (options.dryRun) {
+    await assertFolderWritable(options.targetDir);
+    for (const name of await listBackupItems(options.targetDir)) {
+      await assertCopyable(join(options.targetDir, name));
+    }
+    return;
+  }
+  const backupPath = await backupInstallation(options.targetDir);
   result.backedUpPaths.push(backupPath);
   info('update.backup_created', { path: backupPath });
+}
+
+/** Throws when a file, or a folder with everything in it, cannot be read. Links are copied as such. */
+async function assertCopyable(path: string): Promise<void> {
+  const isDirectory = (await stat(path)).isDirectory();
+  await access(path, isDirectory ? fsConstants.R_OK | fsConstants.X_OK : fsConstants.R_OK);
+  if (!isDirectory) return;
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) await assertCopyable(join(path, entry.name));
+  }
 }
 
 /**
@@ -1528,27 +1621,52 @@ async function handleBackupIfRequested(
  */
 const plannedRulesIndexUpdates = new WeakMap<UpdateResult, RulesIndexPlan>();
 
-/** Report a repair whose write failed; the next run finds it again. */
-function markRepairFailed(result: UpdateResult, target: string, reason: string): void {
+/** Report a repair whose write failed, or on a dry run would fail; the next run finds it again. */
+function markRepairFailed(
+  result: UpdateResult,
+  target: string,
+  reason: string,
+  /** What the real run says besides; a dry run only predicts */
+  warning?: string
+): void {
+  if (result.dryRun) {
+    markWouldFail(result, `${target}: ${reason}`);
+    return;
+  }
   result.failedRepairs = [...(result.failedRepairs ?? []), `${target}: ${reason}`];
+  if (warning !== undefined) result.warnings.push(warning);
 }
 
-/** Report a component as failed and drop its version record. */
+const countFailures = (result: UpdateResult): number =>
+  (result.failedRepairs?.length ?? 0) + (result.wouldFail?.length ?? 0);
+
+/** Report what a dry run found that the real run could not write. */
+function markWouldFail(result: UpdateResult, reason: string): void {
+  result.wouldFail = [...(result.wouldFail ?? []), reason];
+}
+
+/** Report a component as failed, or on a dry run as one that would fail; drop its version record. */
 function markComponentFailed(
   result: UpdateResult,
   config: OmccConfig,
   component: UpdateComponent,
   reason: string
 ): void {
-  result.warnings.push(`Failed to update ${component}: ${reason}`);
-  result.failedComponents = [...(result.failedComponents ?? []), component];
+  if (result.dryRun) {
+    markWouldFail(result, `${component}: ${reason}`);
+    result.wouldFailComponents = [...(result.wouldFailComponents ?? []), component];
+  } else {
+    result.warnings.push(`Failed to update ${component}: ${reason}`);
+    result.failedComponents = [...(result.failedComponents ?? []), component];
+  }
   const { [component]: _failed, ...records } = config.componentVersions ?? {};
   config.componentVersions = records;
 }
 
 /**
  * Process a single component update. The version is recorded in `config` only when it succeeds; a
- * failure drops an earlier record (#2127). A dry run only reports what the update would keep.
+ * failure drops an earlier record (#2127). A dry run takes the same steps with a guard that writes
+ * nothing, so it names what the update would keep and replace.
  */
 async function processComponentUpdate(
   targetDir: string,
@@ -1565,20 +1683,7 @@ async function processComponentUpdate(
     return;
   }
 
-  if (options.dryRun) {
-    debug('update.dry_run', { component });
-    result.updatedComponents.push(component);
-    reportKeptFiles(result, [
-      await inspectComponent(options, component, {
-        config,
-        customizations,
-        lockfile,
-        lockfileAbsent: lockfile === null,
-      }),
-    ]);
-    return;
-  }
-
+  if (options.dryRun) debug('update.dry_run', { component });
   try {
     const { preserved, rulesIndexPlan } = await updateComponent(
       targetDir,
@@ -1589,8 +1694,7 @@ async function processComponentUpdate(
       lockfile,
       result
     );
-    result.updatedComponents.push(component);
-    result.preservedFiles.push(...preserved);
+    reportKeptPaths(result, preserved);
 
     if (options.hard) {
       const synced = await applyNamespaceSync(
@@ -1603,6 +1707,14 @@ async function processComponentUpdate(
       result.namespaceSynced.push(...synced);
     }
 
+    // `--force` also goes through components that turn out to need nothing
+    const { changed } = writerOf(targetDir, result).guard;
+    const isUpdated =
+      !(options.force || options.forceOverwriteAll) ||
+      config.componentVersions?.[component] !== result.newVersion ||
+      rulesIndexPlan?.action === 'replace' ||
+      [...changed].some((path) => path.startsWith(`${getComponentPath(component)}/`));
+    (isUpdated ? result.updatedComponents : result.skippedComponents).push(component);
     config.componentVersions = { ...config.componentVersions, [component]: result.newVersion };
 
     // Last statement of the try: a failed copy or namespace sync leaves no plan to carry out
@@ -1612,6 +1724,21 @@ async function processComponentUpdate(
     result.skippedComponents.push(component);
     markComponentFailed(result, config, component, message);
   }
+}
+
+/** Carry out the plan for the rules index, or on a dry run find out what it would do. */
+function commitIndexPlan(
+  options: UpdateOptions,
+  result: UpdateResult,
+  plan: RulesIndexPlan
+): Promise<RulesIndexCommitOutcome> {
+  const { guard } = writerOf(options.targetDir, result);
+  return commitRulesIndexPlan(
+    plan,
+    result.warnings,
+    (path, original, mode) => guard.saveFor(path, original, mode),
+    { preview: options.dryRun }
+  );
 }
 
 /** Update all components */
@@ -1781,59 +1908,65 @@ async function renderEntryDoc(
   );
 }
 
+/** The shipped text between the markers of the existing document, whose other sections stay. */
+function mergeWithEntryDoc(existing: string, template: string, { dryRun }: UpdateOptions): string {
+  const { content, managedSections, customSections, warnings } = mergeEntryDoc(existing, template);
+  debug('update.entry_doc_merged', {
+    path: getProviderLayout().entryFile,
+    managed: String(managedSections),
+    custom: String(customSections),
+  });
+  for (const warning of dryRun ? [] : warnings) warn('update.entry_merge_warning', { warning });
+  return content;
+}
+
 /**
- * Update entry document with merge support. A document that cannot be read stops the run; one that
- * cannot be written is a failed repair.
+ * Update entry document with merge support. One that cannot be read or written is a failed repair.
+ * `skillCount`: see {@link renderEntryDoc}, for a dry run.
  */
 async function updateEntryDoc(
   targetDir: string,
   config: OmccConfig,
   options: UpdateOptions,
-  result: UpdateResult
+  result: UpdateResult,
+  skillCount?: number
 ): Promise<void> {
   const layout = getProviderLayout();
   const entryPath = join(targetDir, layout.entryFile);
-  const templateContent = await renderEntryDoc(targetDir, config);
+  const templateContent = await renderEntryDoc(targetDir, config, skillCount);
   if (templateContent === null) return;
 
   const { guard, lockfile } = writerOf(targetDir, result);
   const exists = await fileExists(entryPath);
+  let existing: string | null = null;
+  // Inside the markers, so the next update merges (#1991). --force replaces the document, and it
+  // is saved like any other file
   let content = wrapInManagedMarkers(templateContent);
-  // --force replaces the document, and it is saved like any other file
-  let merged = false;
-  if (exists && !options.force) {
-    // Merge: preserve custom sections
-    const existing = await readTextFile(entryPath);
-    const mergeResult = mergeEntryDoc(existing, templateContent);
-    content = mergeResult.content;
-    // Without records nothing says that the text between the markers is ours to replace
-    merged =
-      lockfile !== null || parseEntryDoc(existing).sections.every((s) => s.type !== 'managed');
-
-    debug('update.entry_doc_merged', {
-      path: layout.entryFile,
-      managed: String(mergeResult.managedSections),
-      custom: String(mergeResult.customSections),
-    });
-    for (const warning of mergeResult.warnings) {
-      warn('update.entry_merge_warning', { warning });
-    }
-  }
-
   try {
-    // Inside the markers, so the next update merges (#1991)
-    await guard.writeText(entryPath, content, { merged });
+    if (exists) existing = await readTextFile(entryPath);
+    const isMerged = existing !== null && !options.force;
+    if (existing !== null && isMerged) {
+      content = mergeWithEntryDoc(existing, templateContent, options);
+    }
+    // Without records nothing says that the text between the markers is ours to replace
+    const isOurs =
+      lockfile !== null ||
+      parseEntryDoc(existing ?? '').sections.every((s) => s.type !== 'managed');
+    await guard.writeText(entryPath, content, { merged: isMerged && isOurs });
   } catch (err) {
     markRootWriteFailed(result, layout.entryFile, err);
     return;
   }
+  // With the content it already had, nothing was written
+  if (options.dryRun || existing === content) return;
   if (!exists) info('update.entry_doc_created', { path: layout.entryFile });
   else if (options.force) info('update.entry_doc_force_updated', { path: layout.entryFile });
 }
 
 /** settings.local.json when its statusLine lacks refreshInterval, else null. */
 async function readStatusLineToBackfill(
-  settingsPath: string
+  settingsPath: string,
+  options: UpdateOptions
 ): Promise<{ settings: Record<string, unknown>; statusLine: Record<string, unknown> } | null> {
   if (!(await fileExists(settingsPath))) return null;
   try {
@@ -1843,10 +1976,21 @@ async function readStatusLineToBackfill(
     return statusLine.refreshInterval === undefined ? { settings, statusLine } : null;
   } catch {
     // Non-blocking: parse failure should not abort the update
-    warn('update.settings_local_backfill_failed', {
-      path: settingsPath,
-    });
+    if (!options.dryRun) warn('update.settings_local_backfill_failed', { path: settingsPath });
     return null;
+  }
+}
+
+/** Write a settings file; a dry run only finds out whether it could. Throws when it cannot. */
+async function writeSettings(
+  targetDir: string,
+  options: UpdateOptions,
+  result: UpdateResult,
+  settingsPath: string,
+  content: string
+): Promise<void> {
+  if (await writeProjectFile(targetDir, settingsPath, content, { preview: options.dryRun })) {
+    writerOf(targetDir, result).touched.add(relative(targetDir, settingsPath));
   }
 }
 
@@ -1863,25 +2007,20 @@ async function backfillStatusLineRefreshInterval(
   options: UpdateOptions,
   result: UpdateResult
 ): Promise<void> {
-  if (options.dryRun) {
-    return;
-  }
-
   const settingsPath = statusLineSettingsPath(targetDir);
-  const pending = await readStatusLineToBackfill(settingsPath);
+  const pending = await readStatusLineToBackfill(settingsPath, options);
   if (pending === null) return;
 
   try {
     pending.statusLine.refreshInterval = 10;
-    await writeSettingsFile(settingsPath, JSON.stringify(pending.settings, null, 2));
+    const content = JSON.stringify(pending.settings, null, 2);
+    await writeSettings(targetDir, options, result, settingsPath, content);
     debug('update.settings_local_refreshInterval_backfilled', {});
   } catch (err) {
     // Non-blocking: a write failure should not abort the update
     const target = `${getProviderLayout().rootDir}/settings.local.json (statusLine refreshInterval)`;
     markRepairFailed(result, target, errorMessage(err, String(err)));
-    warn('update.settings_local_backfill_failed', {
-      path: settingsPath,
-    });
+    if (!options.dryRun) warn('update.settings_local_backfill_failed', { path: settingsPath });
   }
 }
 
@@ -1961,7 +2100,6 @@ async function migrateRtkSettingsFile(
   const retirement = getRtkRetirement(result);
   let writing = false;
   try {
-    await validateOwnedTarget(targetDir, path);
     const raw = await readTextFile(settingsPath);
     const { bom, current } = parseSettingsText(raw);
     const projectDirs = [...new Set([targetDir, await realpath(targetDir)])];
@@ -1982,35 +2120,26 @@ async function migrateRtkSettingsFile(
       return;
     }
 
+    const trailingNewline = raw.endsWith('\n') ? '\n' : '';
+    writing = true;
+    const content = `${bom}${JSON.stringify(settings, null, 2)}${trailingNewline}`;
+    await writeSettings(targetDir, options, result, settingsPath, content);
     if (options.dryRun) {
       retirement.wouldChangeSettings.push(path);
       return;
     }
-
-    const trailingNewline = raw.endsWith('\n') ? '\n' : '';
-    await validateOwnedTarget(targetDir, path);
-    writing = true;
-    await writeTextFile(
-      settingsPath,
-      `${bom}${JSON.stringify(settings, null, 2)}${trailingNewline}`
-    );
     retirement.settingsChanged.push(path);
     info('update.hook_commands_migrated', { count: String(rewritten) });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if (!writing && (err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    getRtkRetirement(result).settingsConflicts.push(path);
+    const warning = `RTK retirement could not safely migrate ${path}; its RTK files are deleted anyway`;
     // Only a failed write is a failed repair; a file that cannot be parsed is reported as before
-    if (writing) markRepairFailed(result, path, errorMessage(err, String(err)));
-    reportUnmigratedSettings(result, path, settingsPath);
+    if (writing) markRepairFailed(result, path, errorMessage(err, String(err)), warning);
+    else result.warnings.push(warning);
+    // Non-blocking: a parse, read or write failure should not abort the update
+    if (!options.dryRun) warn('update.hook_commands_migration_failed', { path: settingsPath });
   }
-}
-
-/** Non-blocking: a parse, read or write failure should not abort the update. */
-function reportUnmigratedSettings(result: UpdateResult, path: string, settingsPath: string): void {
-  getRtkRetirement(result).settingsConflicts.push(path);
-  result.warnings.push(
-    `RTK retirement could not safely migrate ${path}; its RTK files are deleted anyway`
-  );
-  warn('update.hook_commands_migration_failed', { path: settingsPath });
 }
 
 const HOOKS_JSON_FILE = '.claude/hooks/hooks.json';
@@ -2036,13 +2165,14 @@ async function registerHooksAfterUpdate(
   });
   if (problem !== undefined) {
     const warning = `Missing hooks were not registered: ${problem}. The settings files were left unchanged; fix the file and run 'omcustom update' again`;
-    result.warnings.push(warning);
     result.hookRegistration = { registered: 0, wouldRegister: 0, problem: warning };
-    if (!options.dryRun) {
-      const target = `${getProviderLayout().rootDir}/settings.local.json (hook registration)`;
-      markRepairFailed(result, target, problem);
-    }
+    const target = `${getProviderLayout().rootDir}/settings.local.json (hook registration)`;
+    markRepairFailed(result, target, problem, warning);
     return;
+  }
+  if (registered > 0) {
+    const path = relative(options.targetDir, statusLineSettingsPath(options.targetDir));
+    writerOf(options.targetDir, result).touched.add(path);
   }
   result.hookRegistration = {
     registered: options.dryRun ? 0 : registered,
@@ -2066,7 +2196,7 @@ function dryRunHooksJson(
 
 /** The success line of an update; none with a failure, which the CLI summary names. */
 function logUpdateSuccess(result: UpdateResult): void {
-  if (result.failedComponents || result.failedRepairs) return;
+  if (result.dryRun || result.failedComponents || result.failedRepairs) return;
   if (result.previousVersion !== result.newVersion) {
     success('update.success', { from: result.previousVersion, to: result.newVersion });
   } else if (result.updatedComponents.length > 0) {
@@ -2075,6 +2205,57 @@ function logUpdateSuccess(result: UpdateResult): void {
       components: result.updatedComponents.join(', '),
     });
   }
+}
+
+/** The entry doc on a full update, unless the user's settings keep it. */
+async function updateOrKeepEntryDoc(
+  options: UpdateOptions,
+  result: UpdateResult,
+  config: OmccConfig,
+  customizations: CustomizationManifest | null
+): Promise<void> {
+  const { targetDir, dryRun } = options;
+  const { entryFile } = getProviderLayout();
+  const isKept = overwriteGuard(config, customizations, options);
+  if (!isKept(entryFile)) {
+    // The skills of the real run are not on disk yet on a dry run
+    const skillCount = dryRun ? await expectedSkillCount(targetDir, isKept) : undefined;
+    await updateEntryDoc(targetDir, config, options, result, skillCount);
+  } else if (await fileExists(join(targetDir, entryFile))) {
+    reportKeptPaths(result, [entryFile]);
+  }
+}
+
+/** The rows of the rule index in the entry doc by rule ID. */
+function ruleIndexRows(content: string): Map<string, string> {
+  const rows = new Map<string, string>();
+  for (const line of content.split('\n')) {
+    const id = /^\|\s*(R\d{3})\s*\|/.exec(line.trim())?.[1];
+    if (id !== undefined) rows.set(id, line.trim());
+  }
+  return rows;
+}
+
+/** See {@link UpdateResult.outdatedRuleIndex}: only when this run left the entry doc alone. */
+async function findOutdatedRuleIndex(
+  options: UpdateOptions,
+  result: UpdateResult,
+  config: OmccConfig,
+  customizations: CustomizationManifest | null
+): Promise<void> {
+  const { targetDir } = options;
+  const { entryFile } = getProviderLayout();
+  const preserved = overwriteGuard(config, customizations, options)(entryFile);
+  if (isFullUpdate(options) && !preserved) return;
+  const rulesDir = `${getComponentPath('rules')}/`;
+  const { changed } = writerOf(targetDir, result).guard;
+  if (![...changed].some((path) => path.startsWith(rulesDir) && path.endsWith('.md'))) return;
+
+  const template = resolveTemplatePath(getEntryTemplateName(config.language));
+  const shipped = ruleIndexRows(await readTextFile(template).catch(() => ''));
+  const current = ruleIndexRows(await readTextFile(join(targetDir, entryFile)).catch(() => ''));
+  const rules = [...shipped].filter(([id, row]) => current.get(id) !== row).map(([id]) => id);
+  if (rules.length > 0) result.outdatedRuleIndex = { rules, preserved, template };
 }
 
 /**
@@ -2089,32 +2270,19 @@ async function runFullUpdatePostProcessing(
   const fullUpdate = isFullUpdate(options);
 
   if (fullUpdate) {
-    // A dry run writes nothing below, but names the root files the real run keeps
-    if (options.dryRun) {
-      const isKept = overwriteGuard(config, customizations, options);
-      reportKeptPaths(result, await listKeptRootFiles(options.targetDir, isKept));
-    }
     const { synced, preserved } = await syncRootLevelFiles(
       options.targetDir,
-      options,
       overwriteGuard(config, customizations, options),
       result
     );
     result.syncedRootFiles = synced;
-    result.preservedFiles.push(...preserved);
+    reportKeptPaths(result, preserved);
 
     const removed = await removeDeprecatedFiles(options.targetDir, options, result, config);
     result.removedDeprecatedFiles = removed;
 
-    if (!options.dryRun) {
-      const { entryFile } = getProviderLayout();
-      if (!overwriteGuard(config, customizations, options)(entryFile)) {
-        await updateEntryDoc(options.targetDir, config, options, result);
-      } else if (await fileExists(join(options.targetDir, entryFile))) {
-        result.preservedFiles.push(entryFile);
-      }
-      await backfillStatusLineRefreshInterval(options.targetDir, options, result);
-    }
+    await updateOrKeepEntryDoc(options, result, config, customizations);
+    await backfillStatusLineRefreshInterval(options.targetDir, options, result);
   }
 
   // The hooks component copies a new-form hooks.json, but CC reads the installed
@@ -2132,21 +2300,29 @@ async function runFullUpdatePostProcessing(
 
 /**
  * Record the run in the config: written last, after the index and the lockfile, so that an
- * interrupted run records nothing (#2127).
+ * interrupted run records nothing (#2127). A run that changed nothing, as a second `--force`, leaves
+ * the config alone too; `previous` is what it recorded before ({@link recordOf}).
  */
 async function recordRun(
   options: UpdateOptions,
   result: UpdateResult,
-  config: OmccConfig
+  config: OmccConfig,
+  previous: string
 ): Promise<void> {
-  if (!options.dryRun) {
-    config.version = result.newVersion;
+  config.version = result.newVersion;
+  const isUnchanged = !changedAnything(result) && recordOf(config) === previous;
+  if (isUnchanged && countFailures(result) === 0) result.unchanged = true;
+  if (!options.dryRun && !isUnchanged) {
     config.lastUpdated = new Date().toISOString();
     await saveConfig(options.targetDir, config);
   }
   result.success = true;
   logUpdateSuccess(result);
 }
+
+/** What the config says about the installed versions. */
+const recordOf = ({ version, configVersion, componentVersions = {} }: OmccConfig): string =>
+  JSON.stringify([version, configVersion, Object.entries(componentVersions).sort()]);
 
 /**
  * Update the project registry with the new version after a successful update.
@@ -2181,8 +2357,9 @@ async function regenerateLockfile(
   previousLockfile: Lockfile | null,
   rulesIndex?: Buffer
 ): Promise<void> {
-  if (options.dryRun) return;
   const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir, {
+    // On a dry run its guard writes nothing
+    guard: writerOf(options.targetDir, result).guard,
     retiredPaths,
     carriedEntries: carried.entries,
     carriedAreShipped: carried.areShipped,
@@ -2190,9 +2367,9 @@ async function regenerateLockfile(
     rulesIndex,
   });
   if (lockfileResult.warning) {
-    result.warnings.push(lockfileResult.warning);
-    markRepairFailed(result, LOCKFILE_NAME, lockfileResult.warning);
-    warn('update.lockfile_failed', { error: lockfileResult.warning });
+    const { warning } = lockfileResult;
+    markRepairFailed(result, LOCKFILE_NAME, warning, warning);
+    if (!options.dryRun) warn('update.lockfile_failed', { error: warning });
   } else {
     debug('update.lockfile_regenerated', {
       files: String(lockfileResult.fileCount),
@@ -2230,13 +2407,15 @@ async function retireLeftoversAndRegenerateLockfile(
     deletionCustomizations
   );
   await retireOntologyRag(options, result, config, deletionCustomizations);
-  if (options.dryRun) return;
   // Before the lockfile is regenerated, which records the bytes the merge made (#1992)
   const rulesIndexPlan = plannedRulesIndexUpdates.get(result);
   let rulesIndex: Buffer | undefined;
   if (rulesIndexPlan !== undefined) {
-    const outcome = await commitRulesIndexPlan(rulesIndexPlan, result.warnings);
+    const outcome = await commitIndexPlan(options, result, rulesIndexPlan);
     if (outcome !== 'kept' && 'content' in rulesIndexPlan) rulesIndex = rulesIndexPlan.content;
+    // The merge has a writer of its own, which the guard does not see
+    const indexPath = `${getComponentPath('rules')}/${RULES_INDEX_FILE}`;
+    if (outcome === 'replaced') writerOf(options.targetDir, result).guard.changed.add(indexPath);
     if (rulesIndexPlan.action === 'replace' && outcome === 'kept') {
       markComponentFailed(result, config, 'rules', 'the rules index was not written');
     }
@@ -2251,18 +2430,19 @@ async function retireLeftoversAndRegenerateLockfile(
  * Returns true if the update should be skipped.
  */
 async function shouldSkipSelfUpdate(targetDir: string, result: UpdateResult): Promise<boolean> {
-  const targetPkgPath = join(targetDir, 'package.json');
-  if (await fileExists(targetPkgPath)) {
-    const targetPkg = await readJsonFile<{ name?: string }>(targetPkgPath);
-    if (targetPkg.name === 'oh-my-customcode') {
-      warn('update.self_update_skipped');
-      result.success = true;
-      result.skippedSource = true;
-      result.warnings.push('Skipped: source project cannot update itself');
-      return true;
-    }
-  }
-  return false;
+  if (!(await isSourceProject(targetDir))) return false;
+  warn('update.self_update_skipped');
+  result.success = true;
+  result.skippedSource = true;
+  result.warnings.push('Skipped: source project cannot update itself');
+  return true;
+}
+
+/** Whether the folder is the oh-my-customcode source project. Throws for a broken package.json. */
+export async function isSourceProject(targetDir: string): Promise<boolean> {
+  const packagePath = join(targetDir, 'package.json');
+  if (!(await fileExists(packagePath))) return false;
+  return (await readJsonFile<{ name?: string }>(packagePath)).name === 'oh-my-customcode';
 }
 
 /**
@@ -2286,12 +2466,88 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
   const result = createUpdateResult(options);
   await runUpdate(options, result);
   // Also after a failure: the user has to know where the previous versions are
+  const hasBackup = runWriters.get(result)?.guard.replaced !== undefined;
+  if (!result.success && hasBackup) await ignoreBackups(options, result);
   reportReplacedFiles(result);
-  if (result.replacedFiles || result.protectedFiles?.backedUp.length) {
-    await ensureBackupGitignore(options.targetDir);
-  }
   return result;
 }
+
+/** Keep the backup folders out of git; on a dry run also the one that the real run would make. */
+async function ignoreBackups(options: UpdateOptions, result: UpdateResult): Promise<void> {
+  const { targetDir, dryRun } = options;
+  const { guard, touched } = writerOf(targetDir, result);
+  const isMade =
+    options.backup ||
+    guard.replaced?.files.length ||
+    result.removedDeprecatedFiles.length ||
+    result.orphanRetirement?.wouldRemove.length ||
+    result.ontologyRagRetirement?.mcpServer?.status === 'would-remove';
+  const isChanged = await ensureBackupGitignore(targetDir, {
+    dryRun,
+    ...(dryRun && isMade ? { upcoming: basename(guard.backup.root) } : {}),
+    ...(dryRun
+      ? {
+          onFailure: (reason: string): void => {
+            result.warnings.push(
+              `.gitignore could not be updated for the backup folder: ${reason}`
+            );
+          },
+        }
+      : {}),
+  });
+  if (isChanged) touched.add('.gitignore');
+}
+
+/** The steps after every write to the installation itself; see {@link recordRun} for `previous`. */
+async function finishRun(
+  options: UpdateOptions,
+  result: UpdateResult,
+  config: OmccConfig,
+  previous: string
+): Promise<void> {
+  // After every backup of this run (the --backup copy and the retired-file backup) exists
+  await ignoreBackups(options, result);
+  await recordRun(options, result, config, previous);
+  if (options.dryRun) return;
+
+  checkAndInstallCodexAfterUpdate();
+
+  // Update project registry with the recorded version (non-blocking)
+  const onlyIfChanged = result.unchanged === true;
+  await updateProjectRegistry(options.targetDir, config.version, { onlyIfChanged });
+}
+
+/**
+ * Whether a step without which nothing is written fails: the check of the config, or the `--backup`
+ * copy. The real run stops with that error; a dry run says so, and lists nothing that would not
+ * happen.
+ */
+async function isBlocked(
+  options: UpdateOptions,
+  result: UpdateResult,
+  target: string,
+  step: () => Promise<void>
+): Promise<boolean> {
+  try {
+    await step();
+    return false;
+  } catch (err) {
+    result.rewrittenRootFiles = undefined;
+    if (!options.dryRun) throw err;
+    markWouldFail(result, `${target}: ${errorMessage(err, String(err))}`);
+    result.success = true;
+    return true;
+  }
+}
+
+/** See {@link isBlocked}: the run writes the config at its end, so find out now that it cannot. */
+const isBlockedByConfig = (options: UpdateOptions, result: UpdateResult): Promise<boolean> =>
+  isBlocked(options, result, relative(options.targetDir, getConfigPath(options.targetDir)), () =>
+    assertConfigWritable(options.targetDir)
+  );
+
+const isBlockedByBackup = (options: UpdateOptions, result: UpdateResult): Promise<boolean> =>
+  isBlocked(options, result, '--backup', () => makeRequestedBackup(options, result));
 
 /** The update itself; every outcome, also a failure, goes into `result`. */
 async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<void> {
@@ -2301,6 +2557,7 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
     // Throws for a config file that cannot be used, before any write
     const { config, migrated } = await readConfig(options.targetDir);
     result.previousVersion = config.version;
+    const recorded = recordOf(config);
 
     // What the folder is decides whether anything may be written; --force and --dry-run too
     // (#579, #2127)
@@ -2346,14 +2603,13 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
     }
 
     const hasWork = hasWorkToDo(options, result, upToDate);
-    // Both paths write the config at their end: find out now that it cannot be written
-    if (!options.dryRun && (hasWork || migrated)) await assertConfigWritable(options.targetDir);
+    if ((hasWork || migrated) && (await isBlockedByConfig(options, result))) return;
     if (!hasWork) {
       await runWithoutCopies(options, result, context, upToDate, migrated);
       return;
     }
 
-    await handleBackupIfRequested(options.targetDir, !!options.backup && !options.dryRun, result);
+    if (await isBlockedByBackup(options, result)) return;
     writerOf(options.targetDir, result).lockfile = lockfile;
 
     // Update all components
@@ -2370,21 +2626,11 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
     );
 
     await runFullUpdatePostProcessing(options, result, config, customizations);
+    await findOutdatedRuleIndex(options, result, config, customizations);
 
     await retireLeftoversAndRegenerateLockfile(options, lockfile, result, config);
 
-    await recordRun(options, result, config);
-
-    // After every backup of this run (the --backup copy and the retired-file backup) exists
-    await ensureBackupGitignore(options.targetDir, { dryRun: options.dryRun });
-
-    // Check Codex CLI after update
-    if (!options.dryRun) checkAndInstallCodexAfterUpdate();
-
-    // Update project registry with the recorded version (non-blocking)
-    if (result.success && !options.dryRun) {
-      await updateProjectRegistry(options.targetDir, config.version);
-    }
+    await finishRun(options, result, config, migrated ? '' : recorded);
   } catch (err) {
     recordFailure(result, err);
   }
@@ -2430,8 +2676,9 @@ export async function applyUpdates(
   targetDir: string,
   updates: { path: string; content: string }[]
 ): Promise<void> {
+  const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, BACKUP_PREFIX));
   for (const update of updates) {
-    await writeProjectFile(targetDir, join(targetDir, update.path), update.content);
+    await guard.writeText(join(targetDir, update.path), update.content);
     debug('update.file_applied', { path: update.path });
   }
 }
@@ -2657,17 +2904,21 @@ async function handleProtectedFiles(
 ): Promise<string[]> {
   const componentPath = getComponentPath(component);
   const srcPath = resolveTemplatePath(componentPath);
+  // The log says what happens to each one; a dry run only fills the result
+  const isLogged = !options.dryRun;
   if (options.forceOverwriteAll) {
-    for (const file of await findProtectedFilesInDir(srcPath, componentPath)) {
+    for (const file of isLogged ? await findProtectedFilesInDir(srcPath, componentPath) : []) {
       warn('update.protected_file_force_overwrite', { file, component });
     }
     return [];
   }
 
   const plan = await planProtectedFiles(srcPath, componentPath, lockfile, targetDir, isKept);
-  for (const file of plan.edited) warn('update.protected_file_skipped', { file, component });
-  for (const file of [...plan.update, ...plan.unknown]) {
-    info('update.protected_file_updated', { file, component });
+  if (isLogged) {
+    for (const file of plan.edited) warn('update.protected_file_skipped', { file, component });
+    for (const file of [...plan.update, ...plan.unknown]) {
+      info('update.protected_file_updated', { file, component });
+    }
   }
   if (plan.edited.length > 0) {
     result.protectedFiles ??= { keptEdited: [], backedUp: [] };
@@ -3124,40 +3375,20 @@ function hasWorkToDo(
   return (result.rewrittenRootFiles?.length ?? 0) > 0;
 }
 
-/** Whether a dry pass of the repairs found something it would change. */
-function plansAChange(plan: UpdateResult): boolean {
-  const planned = [
-    plan.removedDeprecatedFiles,
-    plan.rtkRetirement?.wouldRemove,
-    plan.rtkRetirement?.wouldChangeSettings,
-    plan.orphanRetirement?.wouldRemove,
-  ];
-  return (
-    planned.some((paths) => (paths?.length ?? 0) > 0) ||
-    (plan.hookRegistration?.wouldRegister ?? 0) > 0 ||
-    plan.ontologyRagRetirement?.mcpServer?.status === 'would-remove'
-  );
-}
-
 /**
  * Whether {@link finishUpToDateRun} will write something in the project, so that `--backup` runs
- * first. Found by a dry pass of the same steps, plus the two writes a dry run does not report.
+ * first. Found by a dry pass of the same steps.
  */
 async function hasPendingRepairs(
   options: UpdateOptions,
   config: OmccConfig,
   lockfile: Lockfile | null
 ): Promise<boolean> {
-  const plan = createUpdateResult({ ...options, dryRun: true });
-  await finishUpToDateRun({ ...options, dryRun: true }, plan, config);
-  if (plansAChange(plan)) return true;
-  const statusLinePath = statusLineSettingsPath(options.targetDir);
-  if (isFullUpdate(options) && (await readStatusLineToBackfill(statusLinePath)) !== null) {
-    return true;
-  }
-  if (lockfile === null) return false;
-  const entries = await loadRetiredList(plan);
-  return (await droppedLockEntries(options.targetDir, lockfile, entries, plan)).size > 0;
+  const dryRun = { ...options, dryRun: true, backup: false };
+  const plan = createUpdateResult(dryRun);
+  await finishUpToDateRun(dryRun, plan, config, lockfile);
+  await ignoreBackups(dryRun, plan);
+  return changedAnything(plan) || countFailures(plan) > 0;
 }
 
 /** A lockfile without a usable version is written again, though nothing is copied (#2127). */
@@ -3166,14 +3397,12 @@ async function rewriteStaleLockfile(
   result: UpdateResult,
   lockfile: Lockfile | null
 ): Promise<void> {
-  const failures = result.failedRepairs?.length ?? 0;
-  if (!options.dryRun) {
-    const retired = await loadRetiredList(result);
-    const carried = await collectCarriedOwnership(options.targetDir, lockfile, retired, result);
-    await regenerateLockfile(options, result, [], carried, lockfile);
-  }
+  const failures = countFailures(result);
+  const retired = await loadRetiredList(result);
+  const carried = await collectCarriedOwnership(options.targetDir, lockfile, retired, result);
+  await regenerateLockfile(options, result, [], carried, lockfile);
   // Listed with the root files, unless the write failed
-  if ((result.failedRepairs?.length ?? 0) === failures) {
+  if (countFailures(result) === failures) {
     result.rewrittenRootFiles = [...(result.rewrittenRootFiles ?? []), LOCKFILE_NAME];
   }
 }
@@ -3189,7 +3418,6 @@ async function runWithoutCopies(
   upToDate: ReadonlyMap<UpdateComponent, ComponentState>,
   migrated: boolean
 ): Promise<void> {
-  info('update.no_updates');
   result.skippedComponents = componentsToUpdate(options);
   reportKeptFiles(result, upToDate.values());
   if (isFullUpdate(options)) {
@@ -3198,13 +3426,17 @@ async function runWithoutCopies(
   }
   const staleLockfile = await lockfileNeedsRewrite(options.targetDir);
   const pending = migrated || staleLockfile || (await hasPendingRepairs(options, config, lockfile));
-  if (!pending) result.unchanged = true;
+  if (!pending) {
+    result.unchanged = true;
+    info('update.no_updates');
+  }
   // `--backup` covers the writes below too, but a run that writes nothing makes no backup
-  const backup = !!options.backup && !options.dryRun && pending;
-  await handleBackupIfRequested(options.targetDir, backup, result);
-  await finishUpToDateRun(options, result, config);
+  const pendingOptions = { ...options, backup: options.backup && pending };
+  if (await isBlockedByBackup(pendingOptions, result)) return;
+  await finishUpToDateRun(options, result, config, lockfile);
   if (staleLockfile) await rewriteStaleLockfile(options, result, lockfile);
   if (migrated && !options.dryRun) await saveConfig(options.targetDir, config);
+  await ignoreBackups(pendingOptions, result);
   result.success = true;
 }
 
@@ -3215,7 +3447,8 @@ async function runWithoutCopies(
 async function finishUpToDateRun(
   options: UpdateOptions,
   result: UpdateResult,
-  config: OmccConfig
+  config: OmccConfig,
+  lockfile: Lockfile | null
 ): Promise<void> {
   const fullUpdate = isFullUpdate(options);
   if (fullUpdate) {
@@ -3230,10 +3463,9 @@ async function finishUpToDateRun(
     await migrateHookCommandsInSettingsLocal(options.targetDir, options, result);
   }
   if (fullUpdate) await backfillStatusLineRefreshInterval(options.targetDir, options, result);
-  await retireOrphansWithoutUpdates(options, result, config);
+  await retireOrphansWithoutUpdates(options, result, config, lockfile);
   // An up-to-date project can still have lost its registrations (#2117)
   await registerHooksAfterUpdate(options, result, config);
-  await ensureBackupGitignore(options.targetDir, { dryRun: options.dryRun });
   if (!options.dryRun) {
     checkAndInstallCodexAfterUpdate();
     await updateProjectRegistry(options.targetDir, config.version, { onlyIfChanged: true });
@@ -3242,21 +3474,18 @@ async function finishUpToDateRun(
 
 /** A root file or the entry doc that could not be written is not listed as written. */
 function markRootWriteFailed(result: UpdateResult, path: string, err: unknown): void {
-  markRepairFailed(result, path, errorMessage(err, String(err)));
+  const message = errorMessage(err, String(err));
+  // The guard names the path as well
+  markRepairFailed(result, path, message.replace(`${path}: `, ''));
   result.rewrittenRootFiles = result.rewrittenRootFiles?.filter((written) => written !== path);
 }
 
 /**
- * Root-level files in .claude/ that should be synced during update
+ * Root-level files in .claude/ that should be synced during update: the ones that init installs.
  * Most live directly under templates/.claude/; entries may also be relative subpaths
  * (e.g. schemas/tool-inputs.json) — the parent directory is created on copy.
  */
-const ROOT_LEVEL_FILES = [
-  'statusline.sh',
-  'install-hooks.sh',
-  'uninstall-hooks.sh',
-  'schemas/tool-inputs.json',
-];
+const ROOT_LEVEL_FILES = ['statusline.sh', 'schemas/tool-inputs.json'];
 
 /**
  * Sync root-level files from templates/.claude/ to target .claude/ directory
@@ -3268,14 +3497,9 @@ const ROOT_LEVEL_FILES = [
  */
 async function syncRootLevelFiles(
   targetDir: string,
-  options: UpdateOptions,
   isKept: (path: string) => boolean,
   result: UpdateResult
 ): Promise<{ synced: string[]; preserved: string[] }> {
-  if (options.dryRun) {
-    return { synced: ROOT_LEVEL_FILES, preserved: [] };
-  }
-
   const { guard } = writerOf(targetDir, result);
   const layout = getProviderLayout();
   const synced: string[] = [];
@@ -3394,16 +3618,20 @@ async function retireDeprecatedEntry(
   }
   if (keepPreservedDeprecated(entry.path, config, customizations, result)) return false;
   if (options.dryRun) {
+    let isOwned = false;
     try {
       await validateOwnedTarget(targetDir, entry.path, true);
+      isOwned = true;
+      await assertMovable(targetDir, entry.path);
       return true;
     } catch (err) {
       // Same outcome as a real run: an absent entry is quiet, an unsafe one is warned about
+      const reason = errorMessage(err, String(err));
       const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        result.warnings.push(
-          `Deprecated file kept ${entry.path}: ${errorMessage(err, String(err))}`
-        );
+      // One that cannot be read may fail either check, by platform
+      if (isOwned || code === 'EACCES') markRepairFailed(result, entry.path, reason);
+      else if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        result.warnings.push(`Deprecated file kept ${entry.path}: ${reason}`);
       }
       return false;
     }
@@ -3462,8 +3690,10 @@ async function moveDeprecatedFile(
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     const reason = errorMessage(err, String(err));
-    if (moving && !(err instanceof SourceChangedError)) markRepairFailed(result, path, reason);
-    result.warnings.push(`Deprecated file kept ${path}: ${reason}`);
+    const warning = `Deprecated file kept ${path}: ${reason}`;
+    const isFailure = (moving && !(err instanceof SourceChangedError)) || code === 'EACCES';
+    if (isFailure) markRepairFailed(result, path, reason, warning);
+    else result.warnings.push(warning);
     return null;
   }
 }
@@ -3554,7 +3784,9 @@ async function applyNamespaceSync(
 
   const synced: string[] = [];
   for (const relPath of await listFilesBelow(srcPath)) {
-    if (!relPath.endsWith('.md') || isKept(`${componentPath}/${relPath}`)) continue;
+    const path = `${componentPath}/${relPath}`;
+    // One that this run copies has the name already
+    if (!relPath.endsWith('.md') || isKept(path) || guard.changed.has(path)) continue;
     const syncedPath = await processNamespaceSyncEntry(
       relPath,
       join(srcPath, relPath),
@@ -3584,38 +3816,31 @@ function getComponentPath(component: UpdateComponent): string {
 }
 
 /**
+ * What `--backup` copies, of what is there. The config file and the lockfile are part of it, so that
+ * a migrated or rewritten one can be restored.
+ */
+async function listBackupItems(targetDir: string): Promise<string[]> {
+  const { rootDir, entryFile } = getProviderLayout();
+  const config = relative(targetDir, getConfigPath(targetDir));
+  const found: string[] = [];
+  for (const name of [rootDir, 'guides', entryFile, config, LOCKFILE_NAME]) {
+    if (await fileExists(join(targetDir, name))) found.push(name);
+  }
+  return found;
+}
+
+/**
  * Backup the current installation
  */
 async function backupInstallation(targetDir: string): Promise<string> {
   const backupDir = await new RunBackup(targetDir, BACKUP_PREFIX).claim();
-  const fs = await import('node:fs/promises');
 
   // Stored under backupEntryName so nothing in the backup loads as active configuration (#1943)
-  const layout = getProviderLayout();
-  const backedUp: string[] = [];
-  const dirsToBackup = [layout.rootDir, 'guides'];
-  for (const dir of dirsToBackup) {
-    const srcPath = join(targetDir, dir);
-    if (await fileExists(srcPath)) {
-      const destPath = join(backupDir, backupEntryName(dir));
-      await copyDirectory(srcPath, destPath, { overwrite: true });
-      backedUp.push(dir);
-    }
-  }
-
-  // Backup entry doc
-  const entryPath = join(targetDir, layout.entryFile);
-  if (await fileExists(entryPath)) {
-    await fs.copyFile(entryPath, join(backupDir, backupEntryName(layout.entryFile)));
-    backedUp.push(layout.entryFile);
-  }
-
-  // The config file and the lockfile, so that a migrated or rewritten one can be restored
-  for (const path of [getConfigPath(targetDir), join(targetDir, LOCKFILE_NAME)]) {
-    if (!(await fileExists(path))) continue;
-    const name = relative(targetDir, path);
-    await fs.copyFile(path, join(backupDir, backupEntryName(name)));
-    backedUp.push(name);
+  const backedUp = await listBackupItems(targetDir);
+  for (const name of backedUp) {
+    const [source, copy] = [join(targetDir, name), join(backupDir, backupEntryName(name))];
+    if ((await stat(source)).isDirectory()) await copyDirectory(source, copy, { overwrite: true });
+    else await copyFile(source, copy);
   }
 
   // Instruction files deeper in the copied trees load from nested directories too
@@ -3635,17 +3860,6 @@ export async function loadCustomizationManifest(
     return readJsonFile<CustomizationManifest>(manifestPath);
   }
   return null;
-}
-
-/**
- * Save customization manifest
- */
-export async function saveCustomizationManifest(
-  targetDir: string,
-  manifest: CustomizationManifest
-): Promise<void> {
-  const manifestPath = join(targetDir, CUSTOMIZATION_MANIFEST_FILE);
-  await writeJsonFile(manifestPath, manifest);
 }
 
 /**

@@ -455,6 +455,9 @@ describe('screens a person would tell apart', () => {
       () => edit(agy(), 'here.\n\n> Yes', 'here. >\n\n  Yes'),
       NOT_AGY,
     ],
+    ['agy: a fraction in the status line', () => status(agy(), ' auto · ½ X'), HINTS],
+    ['agy: a Roman numeral in the status line', () => status(agy(), ' Ⅳ · X'), HINTS],
+    ['agy: a superscript in the status line', () => status(agy(), ' auto · ²'), HINTS],
     ['agy: a cursor in the status line', () => status(agy(), '> 3. Run it'), HINTS],
     ['agy: another folder', () => naming(agy(), main), NOT_AGY],
     ['agy: a symlinked spelling', () => naming(agy(), join(root, 'alias')), NOT_AGY],
@@ -493,6 +496,51 @@ describe('screens a person would tell apart', () => {
       expect(said[i]).toMatch(why);
     });
   }
+});
+
+describe('marks of one letter on both sides of a row break', () => {
+  // NFD puts the dot below (U+0323) before the acute (U+0301), whatever a terminal shows.
+  const DOT = '\u0323';
+  const ACUTE = '\u0301';
+  const DIAERESIS = '\u0308';
+  const splits = (name: string, ...rows: string[]): Case[] => {
+    const cwd = join(root, name);
+    mkdirSync(cwd, { recursive: true });
+    return [agyScreen(cwd, 200), codexScreen(cwd, cwd, 200)].map((s) => {
+      const [first = '', ...rest] = rows;
+      const shownRows = [join(root, first), ...rest];
+      const indent = s.program === 'codex' ? '  ' : '';
+      return { s, rows: splice(s.rows, 2, 1, ...shownRows.map((r) => indent + r)) };
+    });
+  };
+  const name = `a${DOT}${ACUTE}z`;
+
+  test('accepted: the joined rows are this folder after normalising', () => {
+    const same = [
+      splits(name, `a${ACUTE}`, `${DOT}z`),
+      splits(name, 'a', `${ACUTE}${DOT}z`),
+      splits(name, 'a', ACUTE, DOT, 'z'),
+      splits(name, `\u00e1`, `${DOT}z`), // the acute composed with its letter
+      splits(`b ${name}`, 'b', `a${ACUTE}`, `${DOT}z`), // a dropped blank before it
+    ].flat();
+    expect(accepts(same)).toEqual(Array(same.length).fill(true));
+  });
+
+  test('refused: a mark more, less, other or in another order that counts', () => {
+    const other = [
+      splits(name, `a${ACUTE}`, 'z'),
+      splits(name, `a${ACUTE}`, `${ACUTE}z`),
+      splits(name, `a${ACUTE}`, `${DOT}${DOT}z`),
+      splits(name, `a${ACUTE}`, DOT, `z${DOT}`),
+      splits(name, `a${ACUTE}`, `${DOT}`),
+      splits(name, `a${ACUTE} `, `${DOT}z`),
+      // Two marks above: their order is part of the letter.
+      splits(`a${DIAERESIS}${ACUTE}z`, `a${ACUTE}`, `${DIAERESIS}z`),
+      // The blank of the folder is not a row break inside a letter.
+      splits(`a ${DOT}z`, `a${DOT}`, 'z'),
+    ].flat();
+    expect(accepts(other)).toEqual(Array(other.length).fill(false));
+  });
 });
 
 describe('one edit of a recorded dialog', () => {

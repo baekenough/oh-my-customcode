@@ -4,7 +4,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import packageJson from '../../../package.json';
@@ -353,17 +363,16 @@ describe('update() registers missing hooks (#2117)', () => {
     expect(await read(LOCAL)).toBe(first);
   });
 
-  it('refuses to write through a symlinked settings.local.json', async () => {
+  it('writes through a settings.local.json that is a link to a file of the project', async () => {
     await put('elsewhere.json', '{}\n');
     await rm(join(project, LOCAL));
     await symlink(join(project, 'elsewhere.json'), join(project, LOCAL));
 
     const result = await runUpdate();
 
-    expect(await read('elsewhere.json')).toBe('{}\n');
-    expect(result.warnings.some((w) => w.includes('is a symlink or not a regular file'))).toBe(
-      true
-    );
+    expect(result.failedRepairs).toBeUndefined();
+    expect(countHooks(JSON.parse(await read('elsewhere.json')).hooks)).toBe(total);
+    expect((await lstat(join(project, LOCAL))).isSymbolicLink()).toBe(true);
   });
 
   it('--backup keeps the settings as they were before the registration', async () => {
@@ -413,15 +422,16 @@ describe('update() registers missing hooks (#2117)', () => {
     await expect(stat(join(project, '.claude'))).rejects.toThrow();
   });
 
-  it('a dry run reports a dangling .claude symlink without its path', async () => {
+  it('a dry run with a dangling .claude symlink says that the component would fail', async () => {
     await rm(join(project, '.claude'), { recursive: true });
     await symlink(join(project, 'gone'), join(project, '.claude'));
 
     const result = await runUpdate({ dryRun: true, components: ['hooks'] });
 
-    expect(result.hookRegistration?.problem).toContain(
-      '.claude/settings.local.json is outside the project'
-    );
+    // No hooks.json is installed then, so the real run finds nothing to register either
+    expect(result.hookRegistration).toEqual({ registered: 0, wouldRegister: 0 });
+    expect(result.wouldFailComponents).toEqual(['hooks']);
+    expect(result.wouldFail).toEqual([expect.stringContaining('.claude is a broken link')]);
   });
 
   it('prints the count for one project, for --all and for a dry run, and nothing at zero', async () => {
@@ -526,7 +536,7 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
 
       const result = await registerMissingHooks(project);
 
-      expect(result.problem).toBe('.claude/settings.local.json is outside the project');
+      expect(result.problem).toContain('outside the project, and nothing is written there');
       expect(result.missing).toHaveLength(total);
       await expect(stat(join(outside, 'settings.local.json'))).rejects.toThrow();
     } finally {

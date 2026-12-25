@@ -131,11 +131,29 @@ describe('ensureBackupGitignore (#1943)', () => {
     expect(await ensureBackupGitignore(dir)).toBe(false);
   });
 
-  it('writes nothing in a dry run', async () => {
+  it('writes nothing in a dry run, and says whether it would', async () => {
     gitInit(dir);
-    await mkdir(join(dir, '.omcustom-backup-1'));
     expect(await ensureBackupGitignore(dir, { dryRun: true })).toBe(false);
+    const upcoming = '.omcustom-backup-2';
+    expect(await ensureBackupGitignore(dir, { dryRun: true, upcoming })).toBe(true);
+    await mkdir(join(dir, '.omcustom-backup-1'));
+    expect(await ensureBackupGitignore(dir, { dryRun: true })).toBe(true);
     expect(existsSync(join(dir, '.gitignore'))).toBe(false);
+    await writeFile(join(dir, '.gitignore'), '.omcustom-backup-*/\n');
+    expect(await ensureBackupGitignore(dir, { dryRun: true, upcoming })).toBe(false);
+  });
+
+  it.each([
+    ['.gitignore', '!.omcustom-backup-*/'],
+    ['.git/info/exclude', '!.omcustom-backup-*/'],
+    ['.git/info/exclude', '!.omcustom-*'],
+  ])('a dry run respects a negation in %s (%s), like the real run', async (file, pattern) => {
+    gitInit(dir);
+    await writeFile(join(dir, file), `node_modules\n${pattern}\n`);
+    const upcoming = '.omcustom-backup-2';
+    expect(await ensureBackupGitignore(dir, { dryRun: true, upcoming })).toBe(false);
+    await mkdir(join(dir, upcoming));
+    expect(await ensureBackupGitignore(dir)).toBe(false);
   });
 
   it('covers the init backup prefix as well', async () => {

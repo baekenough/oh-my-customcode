@@ -847,7 +847,12 @@ Current CC versions (>=2.1.121): direct Write/Edit/Bash on `.claude/**` paths ar
 -->
 ## Session Continuity
 
+재시작·압축 뒤 CLAUDE.md를 다시 읽습니다.
+
+<!-- DETAIL: Session Continuity, visible wording until v2.0.47
 재시작·압축 뒤 CLAUDE.md를 다시 읽고 위임 규칙을 그대로 지킵니다.
+-->
+
 <!-- DETAIL: Session Continuity original wording (pre-#1970 visible text)
 After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. Never write code directly from orchestrator.
 -->

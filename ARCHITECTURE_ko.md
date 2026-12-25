@@ -91,21 +91,23 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | de-lead-routing | de-* 에이전트 |
 | qa-lead-routing | qa-* 에이전트 |
 
-**오케스트레이션 스킬 (10개, context: fork)**
+**오케스트레이션 스킬 (6개, context: fork)**
 
-secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing, dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
+dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
+
+위 라우팅 스킬 4개를 더하면 `context: fork` 스킬은 10개입니다.
 
 **베스트 프랙티스 스킬 (26개)**
 
 go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, kotlin-best-practices, typescript-best-practices, java-best-practices, react-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, postgres-best-practices, supabase-postgres-best-practices, redis-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, pipeline-architecture-patterns, vercel-deploy, alembic-best-practices
 
-**슬래시 커맨드 / 사용자 직접 호출 스킬 (48개)**
+**슬래시 커맨드 / 사용자 직접 호출 스킬 (45개)**
 
-analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, deep-plan, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, professor-triage, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, post-release-followup, token-efficiency-audit
+analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
 
-**시스템 / 내부 스킬 (27개)**
+**시스템 / 내부 스킬 (28개)**
 
-intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate
+intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate, post-release-followup
 
 **디자인 & 제품 스킬 (6개)**
 
@@ -522,8 +524,8 @@ packages/memory-mcp-server/
 | 항목 | 수량 |
 |------|------|
 | 규칙 (23개 파일) | 총 23개 (MUST 14 / SHOULD 8 / MAY 1) |
-| 세션 시작 시 상시 로드 | 15개 (R000–R005, R007–R011, R013, R015, R020, R021) |
-| 조건부 (`paths:` frontmatter, 일치하는 파일을 읽거나 쓸 때 로드) | 8개 (R006, R012, R016, R017, R018, R019, R022, R023) |
+| 세션 시작 시 상시 로드 | 14개 (R000–R005, R007–R011, R013, R015, R020) |
+| 조건부 (`paths:` frontmatter, 일치하는 파일을 읽거나 쓸 때 로드) | 9개 (R006, R012, R016, R017, R018, R019, R021, R022, R023) |
 
 이전의 파일별 토큰 추정치(CLAUDE.md 약 5K, 규칙 약 29K)는 다시 측정하지 않았으므로 삭제했습니다. 스킬과 가이드는 호출될 때만 온디맨드로 로드됩니다 -- 사전 로드하지 않습니다.
 

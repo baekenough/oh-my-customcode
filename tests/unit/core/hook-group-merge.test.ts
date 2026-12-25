@@ -481,7 +481,7 @@ describe('mergeHookBlocks', () => {
       );
       // v2.0.32 (#2009): .md-notice group moved from exit 1 to exit 0 + additionalContext.
       expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(LEGACY_MD_NOTICE_EXIT1);
-      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toHaveLength(7);
+      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toHaveLength(8);
     });
 
     it('replaces the pre-#2009 exit-1 .md notice group with the generated one (#2009)', () => {

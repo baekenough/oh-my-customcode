@@ -189,7 +189,7 @@ fi
 
 echo "herdr-delegate: active (hc: $HC_BIN; self: $HC_TERMINAL_ID)"
 hooks_line
-printf '%s' "$LS_OUT" | python3 -I -c '
+printf '%s' "$LS_OUT" | python3 -I -c "$HD_PY_SHOWN"'
 import json, os, re, subprocess, sys
 
 hc, cwd, show_all = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3] == "1"
@@ -200,7 +200,7 @@ def text(v):
     if v is None or v == "":
         return "-"
     v = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", str(v))
-    return re.sub(r"\s+", "_", v) or "-"
+    return re.sub(r"\s+", "_", shown(v)) or "-"
 
 def status_of(d):
     st = d.get("status")

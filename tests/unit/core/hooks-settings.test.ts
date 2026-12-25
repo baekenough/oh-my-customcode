@@ -604,10 +604,9 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
       });
 
       expect(await readFile(settingsPath, 'utf-8')).toBe(original);
-      expect(result.warnings).toHaveLength(1);
-      expect(result.warnings[0]).toContain(settingsPath);
-      expect(result.warnings[0]).toContain('hooks were NOT installed');
-      expect(result.warnings[0]).toContain('omcustom init');
+      expect(result.failure).toContain(settingsPath);
+      expect(result.failure).toContain('hooks were NOT installed');
+      expect(result.failure).toContain('omcustom init');
     });
 
     it('refuses to overwrite a file whose top-level JSON value is not an object', async () => {
@@ -619,8 +618,7 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
         });
 
         expect(await readFile(settingsPath, 'utf-8')).toBe(original);
-        expect(result.warnings).toHaveLength(1);
-        expect(result.warnings[0]).toContain('not a JSON object');
+        expect(result.failure).toContain('not a JSON object');
       }
     });
 

@@ -1,7 +1,7 @@
 ---
 title: Intent Detection
 type: skill
-updated: 2026-12-14
+updated: 2026-12-25
 sources:
   - .claude/skills/intent-detection/SKILL.md
 related:
@@ -17,6 +17,12 @@ Automatically detect user intent and route to the appropriate agent or skill.
 ## Overview
 
 Pattern-based intent detection for routing decisions. Analyzes user input using keyword matching (40%), file pattern detection (30%), action verbs (20%), and conversational context (10%) to identify the most appropriate agent. Confidence thresholds determine routing behavior: ≥90% auto-route, 70-89% confirm, <70% present options. Patterns defined in `.claude/skills/intent-detection/patterns/agent-triggers.yaml`.
+
+## Precedence Rules
+
+- **Pipeline resume and state** are decided before scoring. Data-engineering pipelines (Airflow, dbt, Spark, Kafka, "data pipeline") are excluded first and go to the data-engineering agents. A request to resume a named or so-called `/pipeline` workflow invokes `pipeline` with `resume [name]`; a question about its state uses `status [name]`. A bare "resume" or "재개" with no pipeline context asks what to resume.
+- **Language vs framework agent**: when both match, the framework or service agent wins only if the request matches something the language agent does not list (or otherwise asks for such a service).
+- **Go service clues** (HTTP server, gRPC, microservice, gin, echo, fiber) count for `be-go-backend-expert` only when the request names Go or gives Go files and a server or service is being built. A CLI that is only a gRPC client and plain `*.go` work go to `lang-golang-expert`; an unclear role is asked about; without Go neither Go agent is selected.
 
 ## Key Details
 

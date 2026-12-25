@@ -1,7 +1,7 @@
 ---
 title: Wiki RAG
 type: skill
-updated: 2026-04-12
+updated: 2026-12-25
 sources:
   - .claude/skills/wiki-rag/SKILL.md
 related:
@@ -16,6 +16,8 @@ Use the project wiki as a RAG knowledge source — search wiki pages to answer c
 ## Overview
 
 When users ask about project architecture, agent roles, or rule behavior, wiki-rag searches wiki/index.yaml for relevant pages, reads them in parallel, and synthesizes an answer with citations. Falls back to raw codebase exploration when wiki coverage is insufficient.
+
+Each query is logged: the orchestrator delegates to [[wiki-curator]], which appends one `jq`-built line to `wiki/log.jsonl` ([[r010]]).
 
 ## Key Details
 

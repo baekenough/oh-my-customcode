@@ -19,7 +19,7 @@
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   type Document,
   isAlias,
@@ -34,6 +34,8 @@ import {
 } from 'yaml';
 import { info } from '../utils/logger.js';
 import { isTrustedLockfile, type Lockfile, provesShipped } from './lockfile.js';
+import { assertFolderWritable } from './project-path.js';
+import type { SavedCopy } from './replace-guard.js';
 import {
   loadRetiredTemplatePaths,
   type RetiredTemplatePathEntry,
@@ -775,26 +777,11 @@ async function changedSincePlan(plan: ReplacePlan, fs: RulesIndexCommitFs): Prom
   return 'it changed while the update was running. Run the update again.';
 }
 
-/** `<indexPath>.backup-<ISO timestamp with : and . replaced by ->` (the backupFile naming) */
-function backupPathFor(indexPath: string, now: Date): string {
-  return `${indexPath}.backup-${now.toISOString().replace(/[:.]/g, '-')}`;
-}
-
-/** Write the byte-identical backup; a keep reason when it cannot be written */
-async function writeBackup(
-  path: string,
-  original: Buffer,
-  fs: RulesIndexCommitFs
-): Promise<string | null> {
-  try {
-    await fs.writeFile(path, original, { flag: 'wx' });
-    return null;
-  } catch (err) {
-    // A file at `path` after a failure other than EEXIST was created by this write
-    if (errorCode(err) !== 'EEXIST') await fs.unlink(path).catch(() => undefined);
-    return `the backup ${path} could not be written (${errorText(err)}), and the index is not replaced without one. Free disk space or fix the permissions and run the update again.`;
-  }
-}
+/**
+ * Saves the previous index in the run's backup folder and reads it back; throws when it cannot
+ * (`ReplaceGuard.saveFor`)
+ */
+export type SaveIndex = (label: string, original: Buffer, mode: number) => Promise<SavedCopy>;
 
 /** Why the replacement failed, and a warning naming a temporary file that could not be removed */
 interface ReplaceFailure {
@@ -847,19 +834,27 @@ function kept(plan: RulesIndexPlan, reason: string, warnings: string[]): RulesIn
   return 'kept';
 }
 
+/** The rename needs the folder, also for a new index, and a dry run gets no further than this. */
+async function folderProblem(plan: ReplacePlan): Promise<{ keepReason: string } | null> {
+  return assertFolderWritable(dirname(plan.indexPath)).then(
+    () => null,
+    (err: unknown) => ({ keepReason: `the new index could not be written (${errorText(err)}).` })
+  );
+}
+
 /**
  * The checks before the rename: the index is still what the plan read (D-12), it is writable
- * (D-7), and a needed backup was written (G6). Returns the backup path (null for none), or a keep
+ * (D-7), and a needed backup was written (G6). Returns the backup (null for none), or a keep
  * reason.
  */
 async function prepareReplace(
   plan: ReplacePlan,
-  fs: RulesIndexCommitFs,
-  now: () => Date
-): Promise<{ backupPath: string | null } | { keepReason: string }> {
+  save: SaveIndex,
+  fs: RulesIndexCommitFs
+): Promise<{ backup: SavedCopy | null } | { keepReason: string }> {
   const changed = await changedSincePlan(plan, fs);
   if (changed !== null) return { keepReason: changed };
-  if (plan.original === null) return { backupPath: null };
+  if (plan.original === null) return (await folderProblem(plan)) ?? { backup: null };
   try {
     await fs.access(plan.indexPath, fsConstants.W_OK);
   } catch (err) {
@@ -867,23 +862,30 @@ async function prepareReplace(
       keepReason: `it is read-only (${errorText(err)}). To get the new index, make it writable (chmod u+w) and run the update again.`,
     };
   }
-  if (plan.backupReason === null) return { backupPath: null };
-  const backupPath = backupPathFor(plan.indexPath, now());
-  const failed = await writeBackup(backupPath, plan.original, fs);
-  return failed === null ? { backupPath } : { keepReason: failed };
+  const problem = await folderProblem(plan);
+  if (problem !== null) return problem;
+  if (plan.backupReason === null) return { backup: null };
+  try {
+    return { backup: await save(plan.label, plan.original, plan.mode) };
+  } catch (err) {
+    return {
+      keepReason: `${errorText(err)}. It is not replaced without a backup. Free disk space or fix the permissions and run the update again.`,
+    };
+  }
 }
 
 /**
  * Carry out a plan of {@link planRulesIndexUpdate}: the only write that changes the index is one
  * rename of a temporary file over it. Before it, the index is read again and must still be what
  * the plan read (D-12), it must be writable (D-7), and a needed backup must have been written
- * (G6); otherwise nothing is replaced. Warnings go to `warnings` (one per keep); never throws.
+ * (G6); otherwise nothing is replaced. Warnings go to `warnings` (one per keep); never throws. With
+ * `preview` (and a `save` that writes nothing) it only checks whether the index would be replaced.
  */
 export async function commitRulesIndexPlan(
   plan: RulesIndexPlan,
   warnings: string[],
-  fs: RulesIndexCommitFs = NODE_COMMIT_FS,
-  now: () => Date = () => new Date()
+  save: SaveIndex,
+  { preview = false, fs = NODE_COMMIT_FS }: { preview?: boolean; fs?: RulesIndexCommitFs } = {}
 ): Promise<RulesIndexCommitOutcome> {
   if (plan.action === 'keep') {
     warnings.push(plan.warning);
@@ -891,22 +893,24 @@ export async function commitRulesIndexPlan(
   }
   if (plan.action !== 'replace') return 'unchanged';
 
-  const prepared = await prepareReplace(plan, fs, now);
+  const prepared = await prepareReplace(plan, save, fs);
   if ('keepReason' in prepared) return kept(plan, prepared.keepReason, warnings);
-  const { backupPath } = prepared;
+  const { backup } = prepared;
+  if (preview) {
+    backup?.confirm();
+    return 'replaced';
+  }
   const failure = await replaceViaRename(plan, fs);
   if (failure !== null) {
-    const note =
-      backupPath === null
-        ? ''
-        : ` A copy of it is at ${backupPath}; delete that copy from your own terminal if you do not need it.`;
-    kept(plan, `${failure.reason}${note}`, warnings);
+    await backup?.discard();
+    kept(plan, failure.reason, warnings);
     if (failure.cleanupWarning !== null) warnings.push(failure.cleanupWarning);
     return 'kept';
   }
+  backup?.confirm();
   warnings.push(...plan.warnings);
-  if (backupPath !== null && plan.backupReason !== null) {
-    warnings.push(savedWarning(plan.label, backupPath, plan.backupReason));
+  if (backup !== null && plan.backupReason !== null) {
+    warnings.push(savedWarning(plan.label, backup.place, plan.backupReason));
   }
   if (plan.carried.length > 0) {
     info('update.rules_index_entries_carried', {

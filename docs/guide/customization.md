@@ -115,7 +115,8 @@ The `/pipeline` skill runs YAML-defined pipelines by name. Bundled pipeline defi
 ```
 /pipeline auto-dev          # Run the auto-dev pipeline
 /pipeline                   # List available pipelines
-/pipeline resume            # Resume a halted pipeline
+/pipeline resume [name]     # Resume a halted pipeline
+/pipeline status [name]     # Show pipeline state (changes nothing)
 ```
 
 Use `.claude/skills/pipeline/workflows/auto-dev.yaml` as the reference for the file format.
@@ -170,11 +171,20 @@ When running `omcustom update`, paths listed in `preserveFiles` in `.omcustomrc.
 
 `update` also registers omcustom hooks that no project settings file registers, without changing your own hooks. To keep hooks you removed from coming back, set `preferences.autoRegisterHooks` to `false` in `.omcustomrc.json`.
 
-To bypass the preservation logic and overwrite everything:
+To get the shipped version of files that these settings keep, and of `MUST-*.md` rules that you edited:
 
 ```bash
 omcustom update --force-overwrite-all
 ```
+
+This is not a full overwrite:
+
+- Every file that may hold your edits is first saved in `.omcustom-backup-<timestamp>/retired/`.
+- `CLAUDE.md` is merged: only the text between the `omcustom:start` and `omcustom:end` markers is replaced, without a copy, and your text outside them stays. Add `--force` to replace the whole document; it is then saved first.
+- `.claude/rules/index.yaml` and the settings files are merged as well.
+- Your own files, and paths in `customComponents` of `.omcustomrc.json`, are not touched.
+
+`omcustom update --force-overwrite-all --dry-run` lists the files that would be replaced.
 
 ::: tip
 Always use version control (git) so you can revert if needed.

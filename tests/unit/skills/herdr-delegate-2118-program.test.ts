@@ -175,6 +175,16 @@ describe('templates that start codex or agy', () => {
     const r = await launch(lab, { agent, env: { XDG_CONFIG_HOME: join(lab.dir, 'xdg') } });
     expect(r.code).toBe(0);
     expect(labFile(lab, 'sent.txt')).toContain('- Be strict.');
+    const empty = newLab();
+    const args = { agent: template(empty, 'reviewer', 'agy'), env: { XDG_CONFIG_HOME: '' } };
+    expect((await launch(empty, args)).code).toBe(0);
+    // The documents name both places, never the default alone.
+    for (const name of ['SKILL.md', 'hc-templates/README.md']) {
+      const text = readFileSync(join(SCRIPTS, '..', name), 'utf8');
+      const lines = text.split('\n').filter((l) => l.includes('.config'));
+      expect(lines.length).toBeGreaterThan(0);
+      for (const l of lines) expect(l).toContain('$XDG_CONFIG_HOME/herdr-core/templates');
+    }
   });
 
   test('an unreadable file of another template is skipped with a warning, its own refuses (L-2)', async () => {

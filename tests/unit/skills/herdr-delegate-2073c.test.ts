@@ -269,10 +269,12 @@ const trust = (path: string, level = 'trusted') =>
   `[projects."${path}"]\ntrust_level = "${level}"\n`;
 const NET_ON = '[sandbox_workspace_write]\nnetwork_access = true\n';
 
-/** The python3 -I -c '...' blocks embedded in a script. */
+/** The python3 -I -c '...' and python3 -I -c "$HD_PY_..."'...' blocks embedded in a script. */
 function embeddedPython(file: string): string[] {
   const src = readFileSync(join(SCRIPTS, file), 'utf8');
-  return [...src.matchAll(/python3 -I -c '([\s\S]*?)\n'/g)].map((m) => m[1] ?? '');
+  return [...src.matchAll(/python3 -I -c (?:"\$HD_PY_\w+")?'([\s\S]*?)\n'/g)].map(
+    (m) => m[1] ?? ''
+  );
 }
 
 function sysPyMinor(): number {

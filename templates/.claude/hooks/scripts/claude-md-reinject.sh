@@ -41,7 +41,8 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-source_field=$(printf '%s' "$input" | jq -r '.source // "unknown"' 2>/dev/null) || source_field="unknown"
+# A label for the log header; Claude Code sends at most 7 characters, and a longer value is cut.
+source_field=$(printf '%s' "$input" | jq -r '.source // "unknown" | tostring | .[0:64]' 2>/dev/null) || source_field="unknown"
 
 # BEGIN omcustom-state-dir (#2048)
 # Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
@@ -227,6 +228,8 @@ fi
 # stays. Inline code does not protect such a line: in CommonMark it starts an HTML block and
 # interrupts the paragraph, so removing it is correct. A UTF-8 BOM at the very start of the file is
 # dropped from the output, so the first line is classified like any other.
+# Contract: visible text must not be lost, so in a doubtful layout a comment stays. Known gap: fence
+# characters inside an HTML block such as `<pre>` are taken for a fence.
 strip_comments() {
   LC_ALL=C awk '
     # Returns 1 when line s belongs to a fenced block; a doubtful line counts as inside. Fences on
@@ -360,8 +363,11 @@ fi
 # stderr로만 남긴다 — additionalContext 본문에는 섞지 않는다).
 printf '%s\n' "$header" >&2
 
-jq -cn --arg ctx "$context" \
-  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}' \
-  2>/dev/null || exit 0
+# An argument has a length limit (128 KiB on Linux, about 1 MB for all of them on macOS); a longer
+# text goes through stdin. Not always, because --rawfile needs jq 1.6. A plain `jq -Rs` would break
+# characters that straddle its 64 KiB reads.
+to_json='{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'
+jq -cn --arg ctx "$context" "$to_json" 2>/dev/null ||
+  printf '%s' "$context" | jq -cn --rawfile ctx /dev/stdin "$to_json" 2>/dev/null || exit 0
 
 exit 0

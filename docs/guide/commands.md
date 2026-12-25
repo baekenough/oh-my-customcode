@@ -48,7 +48,7 @@ If an old global CLI cannot update itself, install the latest once with `npm ins
 
 ## init
 
-Initialize the agent system in your current project. An `init` that fails after it started, also on a single component, exits with a non-zero code. Over an existing `.claude/`, `init` moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` first and then restores your settings and agent memory. With `--from-snapshot` nothing is moved: only the files that the snapshot replaces are saved there. See [Replaced files](#replaced-files). A snapshot install records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
+Initialize the agent system in your current project. An `init` that fails after it started, also on a single component or on the lockfile, exits with a non-zero code. The same holds for `init --from-snapshot`. The last line of the output is the result. Over an existing `.claude/`, `init` moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` first and then restores your settings and agent memory. When a file cannot be restored, for example a `settings.local.json` that is not valid JSON, or a settings file cannot be written, the rest is installed, the message names the original in the backup, and the exit code is non-zero. With `--from-snapshot` nothing is moved: only the files that the snapshot replaces are saved there. See [Replaced files](#replaced-files). A snapshot install records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
 
 ```bash
 omcustom init [options]
@@ -100,7 +100,7 @@ omcustom update [options]
 |--------|-------------|
 | `--dry-run` | Show what would change without writing files |
 | `--force` | Force update even if already at latest version |
-| `--force-overwrite-all` | Bypass preservation logic (manifest/config preserve rules) |
+| `--force-overwrite-all` | Also replace files that your preserve settings keep (`preserveFiles` and the customization manifest) and `MUST-*.md` rules that you edited. Each one is saved first. `CLAUDE.md` is still merged, see [Replaced files](#replaced-files) |
 | `--hard` | Sync the namespace (`name:` field) of unmodified files from upstream |
 | `--backup` | Create backup before updating |
 | `--agents` | Update only agents |
@@ -119,10 +119,14 @@ omcustom update [options]
 
 - A run with nothing to do writes nothing in the project. It can still repair what is wrong: root files and `CLAUDE.md`, hook registrations, old hook commands, and retired files.
 - `--backup` makes the backup before the first write. A run that writes nothing makes none.
-- `--dry-run` names the components, the preserved file count, the kept rules, and the root files that would be written, without writing.
-- A component that fails (a `rules/index.yaml` that cannot be written counts for `rules`) is listed as failed with the reason, and the summary says so. The exit code stays `0`; the next run tries that component again.
-- A repair that cannot be written (hook registration, `statusLine.refreshInterval`, an old hook command, a retired file, a root file, `CLAUDE.md`, the lockfile) is reported the same way, with the same exit code. It is not counted as repaired or updated, and the next run finds it again.
-- `--all` runs the update on every registered project, whatever version it states: the content decides. An unchanged project is reported as up to date and nothing is written in it. A project newer than the CLI is skipped. So a failed, partial or interrupted run is repaired by the next one. `--all` writes only to registered projects. With an empty registry it also searches the current and parent folder; what it finds there is named as `found, not registered` and nothing is written to it or to the registry. To update and register such a project, run `omcustom update` in its folder.
+- `--force` goes through every component. When there is no difference, it writes nothing either, and counts nothing as updated.
+- `--dry-run` takes the same steps as the real run, without the writes. It names, without a limit, the components, the files that stay, the root and settings files and the `.gitignore` that would change, the files that would be moved or deleted, and every file that would be saved and replaced, `CLAUDE.md` and rules of unknown origin included. What could not be written, also because a folder or the config is read-only, is named as `would fail` and not counted as an update. The exit code is still `0`; it is `1` only when the preview itself fails. The last line says that nothing was written, with `--all` also not the project registry: entries of missing folders are listed instead of removed.
+- Some files are written in nearly every run that changes something, and a dry run does not list them: the unedited shipped files of a component that it names, `.omcustomrc.json`, and `.omcustom.lock.json`. The lockfile is listed when it is written again because it states no usable version, or when the file at its place is not a lockfile and would be saved. When the config or the lockfile could not be written, that is named as `would fail`. The project registry in your home folder is not listed either.
+- A component that fails (a `rules/index.yaml` that cannot be written counts for `rules`) is listed as failed with the reason, and the summary says so. The other components are still updated, and the exit code is `1`; the next run tries that component again.
+- A repair that cannot be written (hook registration, `statusLine.refreshInterval`, an old hook command, a retired file, a root file, `CLAUDE.md`, the lockfile) is reported the same way, with the same exit code. A `.gitignore` that cannot be changed is only a warning. It is not counted as repaired or updated, and the next run finds it again.
+- Conditional rules rely on the index in `CLAUDE.md`. When rule files are written but `CLAUDE.md` is not, because of the component options or because you preserve it, and index rows are missing or outdated there, `update` names the rules and what to do: run `omcustom update` without component options, or copy the rows by hand. The exit code does not change.
+- `--all` runs the update on every registered project, whatever version it states: the content decides. An unchanged project is reported as up to date and nothing is written in it. A project newer than the CLI is skipped. So a failed, partial or interrupted run is repaired by the next one. `--all` writes only to registered projects. When at least one project failed, the others are still updated and the exit code is `1`; a skipped project is no failure. With an empty registry it also searches the current and parent folder; what it finds there is named as `found, not registered` and nothing is written to it or to the registry. To update and register such a project, run `omcustom update` in its folder.
+- In a terminal, `update` without `--all` lists the projects it finds when there is more than one. Outdated registered projects are preselected; a folder that is not registered is marked as such and is updated only when you select it. When you select nothing, nothing is updated.
 - The project's version is what the last run was made with. It and the component records are written last.
 - A project newer than the CLI is never written by `update`: `--all`, `--dry-run`, `--force` and `--force-overwrite-all` all refuse it.
 
@@ -142,19 +146,22 @@ A config without a `version` key counts as an installation.
 - A missing lockfile is not by itself a reason to copy; it is written again with the next component that is.
 - A missing `.omcustomrc.json` is normal. One that exists is checked field by field. If it cannot be read or parsed, or a setting or preserve entry is of the wrong kind (for example a number in `preserveFiles`, a path outside the project, or `"autoRegisterHooks": "false"`), `update` and `init` stop before any write and name the file and field, with a non-zero exit code, also with `--dry-run` and `init --from-snapshot`. With `--all`, the other projects are still updated. Entries that name nothing (`""`, `"/"`, `"./"`) are ignored.
 - An older config format is converted in memory and written at the end of a run, after the backup; every setting is kept. If the file cannot be written and the run would have to write it, the run stops before the first change.
-- `--backup` also copies `.omcustomrc.json` and `.omcustom.lock.json`.
+- `--backup` also copies `.omcustomrc.json` and `.omcustom.lock.json`. When the copy cannot be made, the run stops before the first change.
 
 ### Replaced files
 
-`init`, `init --from-snapshot` and `update` keep the text of every file they replace, except for the two cases at the end of this list. Before a file is replaced by different content, the previous version is saved in this run's backup folder and read back. The command lists up to ten saved files with their place in that folder.
+`init`, `init --from-snapshot` and `update` keep the text of every file they replace, except for the two cases at the end of this list. Before a file is replaced by different content, the previous version is saved in this run's backup folder and read back. The command lists up to ten saved files with their place in that folder; a dry run lists all.
 
 - `init` saves to `.claude-backup-<timestamp>/`, `update` to `.omcustom-backup-<timestamp>/retired/`. A run that saves nothing makes no folder. Two runs never share one.
 - An edited shipped file is still replaced by `update`; add it to `preserveFiles` to keep it. Edited `MUST-*.md` rules are kept.
 - `update` makes no copy of a file that the lockfile proves to be unedited. A lockfile written before 2.0.46 proves nothing, so the first update after it saves every file that changes, up to a few MiB, also in a project without edits.
-- A file that cannot be saved is not written. The component is reported as failed, and `init` exits with a non-zero code. The same holds for a read-only file.
+- A file that cannot be saved is not written. The component is reported as failed, and the exit code is `1`. The same holds for a read-only file.
 - A folder may be a link to another folder of the same project, for example `.claude/skills` to `tools/skills`: it is written as usual, and backups use the path under `.claude/`. Nothing is written through a link that leads out of the project. That component is reported as failed, and the others go on; replace the link with a folder, or add it to `preserveFiles` so that `update` leaves it alone.
-- The same holds for a linked file, for example `CLAUDE.md` to `AGENTS.md`: the link stays, and the file it leads to is saved and written. When that file is one oh-my-customcode ships itself, it gets its own content. A file that is linked to a place outside the project is replaced by a regular file; the outside file stays as it is, and the command names both. This also holds for the files the command merges or keeps for itself: `.omcustom.lock.json`, `.omcustomrc.json`, the settings files and `.gitignore`.
-- In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->` without a copy; write your own text outside these markers. `update --force` replaces the whole document and saves it, and so does `update` in a folder without a lockfile when there is text between the markers.
+- The same holds for a linked file, for example `CLAUDE.md` to `AGENTS.md`: the link stays, and the file it leads to is saved and written. When that file is one oh-my-customcode ships itself, it gets its own content. A file that is linked to a place outside the project is replaced by a regular file; the outside file stays as it is, and the command names both. This also holds for the files the command merges or keeps for itself: `.omcustom.lock.json`, `.omcustomrc.json`, the settings files and `.gitignore`. So a `settings.local.json` that is a link to another file of the project is a normal setup: hooks are registered in that file. When the file at the place of the lockfile is not a lockfile, for example your notes behind a link of that name, it is saved like any other file.
+- In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->` without a copy; write your own text outside these markers. `update --force` replaces the whole document and saves it, and so does `update` in a folder without a lockfile when there is text between the markers. When the new document equals the current one, nothing is written or saved.
+- `--force-overwrite-all` treats `CLAUDE.md` in the same way, also when it is in `preserveFiles`: your text outside the markers stays. Only together with `--force` is the whole document replaced, and then it is saved.
+- A `CLAUDE.md` without markers, from an older version or your own, is kept as it is below the new block. When it is an old copy of the shipped document, its headings are then there twice, for example `# AI Agent System`, and a run that processes the document says so. The command cannot tell whether you edited that copy, so it does not remove it: delete the part outside the markers that you do not need.
+- `rules/index.yaml` is merged with your entries. When the merge drops something, or you edited the file, the previous version is saved in the same folder as the others.
 - RTK leftovers are the exception: `update` deletes them without a backup, see the README.
 
 ### Retired files
@@ -177,7 +184,7 @@ Claude Code runs only the hooks that a settings file registers. A full update or
 - It only adds. Your own hooks, existing hook groups, and other settings keys stay as they are.
 - `--dry-run` prints how many hooks would be registered.
 - If you replaced a hook inside an omcustom hook group (a group that still has its omcustom `description`), `update` treats that group as yours and leaves it; to get the omcustom hook back, delete the group and run `update` again.
-- A settings file that is not valid JSON is left unchanged, with a warning.
+- A settings file that is not valid JSON is left unchanged and counts as a repair that failed: the exit code is `1`.
 - To turn it off, for example because you removed the hooks on purpose, set this in `.omcustomrc.json`:
 
 ```json
@@ -258,10 +265,25 @@ omcustom sync [options]
 | does not exist, or is an empty folder | exported |
 | an earlier export | exported again. A file with other content is saved in `.omcustom-backup-<timestamp>/` in the target first; an export without changes writes nothing |
 | a project with oh-my-customcode, another folder with files in it, or a link to a folder | refused, nothing written, exit code `1`; with `--force`, every file that is replaced is saved first |
-| a file or a broken link | refused, also with `--force` |
-| the current project, or a folder in its `.claude/` or `guides/` | refused, also with `--force` |
+| a file, a broken link, or a folder that cannot be read | refused, nothing written, exit code `1`, also with `--force` |
+| the current project, or a folder in its `.claude/` or `guides/` | refused, nothing written, exit code `1`, also with `--force` |
 
 An export is recognised by what it wrote into its `.omcustom.lock.json`. Snapshots made before 2.0.46 do not have this: export into them once with `--force`.
+
+No link in a snapshot leads out of it, so that it also works on another machine:
+
+| A link in `.claude/` or `guides/` that leads to | In the snapshot |
+|------------|--------|
+| something that is exported too | a relative link |
+| a folder that holds the link or the snapshot | nothing; the command names the link and the reason |
+| another file or folder of the project | the content it leads to; the command names the link |
+| a place outside the project, nothing (broken), or local files that are never exported (`agent-memory`, `outputs`, local settings) | nothing; the command names the link and the reason |
+
+Every step of a link counts, not only its end: a link that goes through a local folder is local, and one that goes through a link outside the project leads outside. `.claude/` and `guides/` themselves are judged in the same way: a `guides/` that is a link to another folder of the project is exported as a folder. The place that a link named `agent-memory` or `outputs` leads to is local as well, unless it holds `.claude/` or `guides/`. When one of these two folders has files and all of them count as local, nothing is written and the exit code is `1`.
+
+In an existing target, a link where the export writes gives way to what belongs there, and is named; what it led to stays. A link that leads out of the target and that the export does not write is named and left alone, and the exit code is `1`: delete it, or replace it with a file, and export again.
+
+An export deletes nothing in the target. Files below its `.claude/` and `guides/` that the project does not have, for example because you deleted them there since the last export, stay and are named, up to ten of them. `init --from-snapshot` installs them too, so delete the ones you do not want. The exit code does not change.
 
 ### Examples
 
@@ -287,6 +309,8 @@ omcustom doctor [options]
 |--------|-------------|
 | `--fix` | Automatically fix issues that can be repaired |
 | `--updates` | Check for oh-my-customcode updates |
+
+`doctor` exits with `1` when at least one check still fails at the end. A check that `--fix` repaired is not a failure, and neither is a warning. In a folder without oh-my-customcode the checks fail. In a clone of the oh-my-customcode repository, a missing `.claude/contexts/` is only a warning, because the repository does not track it. `--fix` writes and deletes inside the project only: a broken link in a folder that is really outside, for example behind a linked `.claude/skills`, stays, and the check fails and names it.
 
 ### Hooks check
 
@@ -406,4 +430,4 @@ omcustom unregister [path]
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Error (including invalid arguments or unknown options, which Commander reports with exit code 1) |
+| `1` | Error, also when only a part of the work failed: a component or repair of `update`, a project of `update --all`, a check of `doctor` (including invalid arguments or unknown options, which Commander reports with exit code 1) |

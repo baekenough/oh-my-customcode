@@ -121,7 +121,9 @@ export function createProgram(): Command {
     .option('--fix', i18n.t('cli.doctor.fixOption'))
     .option('--updates', i18n.t('cli.doctor.updatesOption'))
     .action(async (options) => {
-      await doctorCommand(options);
+      // A check that still fails at the end is a failure; a repaired one is not
+      const result = await doctorCommand(options);
+      if (!result.success) process.exitCode = 1;
     });
 
   // omcustom security

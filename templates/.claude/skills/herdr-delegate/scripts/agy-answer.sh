@@ -166,10 +166,7 @@ if hd_agy_persist_on; then DIALOG_ARGS=(--persist); fi
 # the foreground pid of the first probe and its argv[0] basename feed the
 # unboxed layout's version gate.
 DIALOG_ARGS+=(--cwd "$CWD_ROOT" --agy-bin "$(hd_pinned_agy)" --agy-argv0 "$FG_ARGV0")
-case "$FG_PID" in
-  ''|*[!0-9]*) ;;
-  *) DIALOG_ARGS+=(--agy-pid "$FG_PID") ;;
-esac
+if hd_uint "$FG_PID"; then DIALOG_ARGS+=(--agy-pid "$FG_PID"); fi
 VERDICT="$(printf '%s' "$SCREEN" | python3 -I "$HERE/agy-dialog.py" ${DIALOG_ARGS[@]+"${DIALOG_ARGS[@]}"} 2>/dev/null)" || VERDICT="reject screen could not be classified"
 read -r V_KIND V_OPT V_TYPE V_WHAT <<<"$VERDICT"
 [ "$V_KIND" = answer ] || not_answered "not auto-answerable: ${VERDICT#reject }"

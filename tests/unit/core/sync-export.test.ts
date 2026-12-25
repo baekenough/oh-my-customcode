@@ -6,8 +6,21 @@
 
 import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { appendFile, cp, lstat, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import {
+  appendFile,
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Command } from 'commander';
 import { syncCommand } from '../../../src/cli/sync.js';
 import { i18n } from '../../../src/i18n/index.js';
@@ -236,6 +249,26 @@ describe('sync --export', () => {
     );
   }
 
+  it.skipIf(process.getuid?.() === 0)(
+    'a folder that cannot be read: refused, also with --force',
+    async () => {
+      const { project, target } = await setUp();
+      await put(target, GUIDE, TEXT);
+      await chmod(target, 0o000);
+      try {
+        for (const flags of [[], ['--force']]) {
+          const { code, output } = await runExport(project, target, ...flags);
+          expect(code).toBe(1);
+          expect(output).toContain(i18n.t('cli.sync.refused.unreadable', { path: target }));
+        }
+      } finally {
+        await chmod(target, 0o755);
+      }
+      expect([...(await contentsBelow(target))]).toEqual([[GUIDE, TEXT]]);
+    },
+    SLOW_TEST_MS
+  );
+
   it.each(['.', '.claude', '.claude/snapshots/new', 'guides/snapshot'])(
     'into its own source, %s: refused, also with --force',
     async (path) => {
@@ -354,7 +387,6 @@ describe('sync --export', () => {
       const { project, target } = await setUp();
       expect((await runExport(project, target)).code).toBe(0);
       for (const path of [AGENT, GUIDE]) await appendFile(join(target, path), TEXT);
-      const { chmod } = await import('node:fs/promises');
       await chmod(join(target, GUIDE), 0o444);
 
       const { code, output } = await runExport(project, target);
@@ -363,6 +395,449 @@ describe('sync --export', () => {
       expect(output).toContain(`${GUIDE}: it is read-only`);
       expect(output).toContain(`  - ${AGENT} -> `);
       expect(await holding(target, TEXT)).toHaveLength(2);
+    },
+    SLOW_TEST_MS
+  );
+});
+
+describe('files of the target that the project does not have', () => {
+  it(
+    'stay and are named, at most ten of them, and only below the exported folders',
+    async () => {
+      const { project, target } = await setUp();
+      const first = await runExport(project, target);
+      const note = 'that are not in this project';
+      expect(first.output).not.toContain(note);
+
+      const { output: again } = await runExport(project, target);
+      expect(again).not.toContain(note);
+
+      await rm(join(project, AGENT));
+      await put(target, 'README.md', 'NOT BELOW AN EXPORTED FOLDER');
+      const one = await runExport(project, target);
+      expect(one.code).toBe(0);
+      expect(one.output).toContain(i18n.t('cli.sync.notInProject', { count: '1' }));
+      expect(one.output).toContain(`  - ${AGENT}`);
+      expect(one.output).not.toContain('  - README.md');
+      expect((await lstat(join(target, AGENT))).isFile()).toBe(true);
+      expect(await backupFolders(target)).toEqual([]);
+
+      for (let i = 0; i < 12; i++) await put(target, `guides/mine/${i}.md`, TEXT);
+      const many = await runExport(project, target);
+      expect(many.code).toBe(0);
+      expect(many.output).toContain(i18n.t('cli.sync.notInProject', { count: '13' }));
+      expect(many.output).toContain('... and 3 more');
+      expect(await holding(target, TEXT)).toHaveLength(12);
+    },
+    SLOW_TEST_MS
+  );
+});
+
+describe('links in the project', () => {
+  /** Links of every kind, by path, with where they lead. */
+  async function withLinks(): Promise<{ project: string; target: string; links: string[][] }> {
+    const { project, target } = await setUp();
+    const outside = join(dirname(project), 'outside');
+    await put(project, 'tools/skill/SKILL.md', 'SHARED SKILL');
+    await symlink('SKILL.md', join(project, 'tools/skill/ALIAS.md'));
+    await put(project, 'notes/one.md', 'ONE NOTE');
+    await put(project, '.claude/agent-memory/x/MEMORY.md', 'LOCAL ONLY TEXT');
+    await put(outside, 'private.md', 'OUTSIDE TEXT');
+    const links = [
+      ['.claude/rules/same.md', 'MUST-safety.md'],
+      ['.claude/rules/guide.md', '../../guides/agent-eval/README.md'],
+      ['.claude/rules/absolute.md', join(project, '.claude/rules/MUST-safety.md')],
+      ['.claude/skills/alias', 'dev-review'],
+      ['.claude/skills/tool', '../../tools/skill'],
+      ['guides/note.md', '../notes/one.md'],
+      ['.claude/rules/outside.md', join(outside, 'private.md')],
+      ['.claude/skills/outside', outside],
+      ['.claude/rules/broken.md', 'nowhere.md'],
+      ['.claude/rules/memory.md', '../agent-memory/x/MEMORY.md'],
+      ['.claude/skills/loop', '../..'],
+    ];
+    for (const [path = '', to = ''] of links) await symlink(to, join(project, path));
+    return { project, target, links };
+  }
+  /** Every link below `dir` with its text. */
+  async function linksBelow(dir: string): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    for (const [path, content] of await contentsBelow(dir)) {
+      if (content.startsWith('link:')) found.set(path, await readlink(join(dir, path)));
+    }
+    return found;
+  }
+  const IN_SNAPSHOT = new Map([
+    ['.claude/rules/absolute.md', 'MUST-safety.md'],
+    ['.claude/rules/guide.md', '../../guides/agent-eval/README.md'],
+    ['.claude/rules/same.md', 'MUST-safety.md'],
+    ['.claude/skills/alias', 'dev-review'],
+  ]);
+
+  it(
+    'lead to the snapshot itself, are exported as their content, or are left out and named',
+    async () => {
+      const { project, target } = await withLinks();
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      expect(await linksBelow(target)).toEqual(IN_SNAPSHOT);
+      for (const [path, link] of IN_SNAPSHOT) {
+        expect(isAbsolute(link)).toBe(false);
+        expect(resolve(dirname(join(target, path)), link).startsWith(target)).toBe(true);
+      }
+      const at = (path: string): Promise<string> => readFile(join(target, path), 'utf-8');
+      expect(await at('.claude/skills/tool/SKILL.md')).toBe('SHARED SKILL');
+      expect(await at('.claude/skills/tool/ALIAS.md')).toBe('SHARED SKILL');
+      expect(await at('guides/note.md')).toBe('ONE NOTE');
+      for (const path of ['.claude/skills/tool -> ../../tools/skill', 'guides/note.md -> ']) {
+        expect(output).toContain(`  - ${path}`);
+      }
+      expect(output).toContain(i18n.t('cli.sync.notExported', { count: '5' }));
+      const leftOut = [
+        ['.claude/rules/outside.md', 'outside'],
+        ['.claude/skills/outside', 'outside'],
+        ['.claude/rules/broken.md', 'broken'],
+        ['.claude/rules/memory.md', 'local'],
+        ['.claude/skills/loop', 'loop'],
+      ];
+      for (const [path = '', reason] of leftOut) {
+        const line = output.split('\n').find((shown) => shown.startsWith(`  - ${path} -> `));
+        expect(line).toContain(i18n.t(`cli.sync.notExportedReason.${reason}`));
+        await expect(lstat(join(target, path))).rejects.toThrow('ENOENT');
+      }
+      expect(await holding(target, 'OUTSIDE TEXT')).toEqual([]);
+      expect(await holding(target, 'LOCAL ONLY TEXT')).toEqual([]);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'keep working in a project that installs the snapshot, without the snapshot',
+    async () => {
+      const { project, target } = await withLinks();
+      expect((await runExport(project, target)).code).toBe(0);
+      const other = await lab.project('empty');
+      await lab.run(other, async () => {
+        const { installFromSnapshot } = await import('../../../src/core/snapshot.js');
+        expect((await installFromSnapshot(other, target, {})).success).toBe(true);
+      });
+      await rm(target, { recursive: true });
+
+      expect(await linksBelow(other)).toEqual(IN_SNAPSHOT);
+      for (const path of IN_SNAPSHOT.keys()) await lstat(resolve(join(other, path)));
+      expect(await readFile(join(other, '.claude/rules/same.md'), 'utf-8')).toBe(
+        await readFile(join(other, '.claude/rules/MUST-safety.md'), 'utf-8')
+      );
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'that an earlier version exported as absolute links: replaced, or named when nothing takes their place',
+    async () => {
+      const { project, target, links } = await withLinks();
+      expect((await runExport(project, target)).code).toBe(0);
+      for (const [path = '', to = ''] of links) {
+        await rm(join(target, path), { recursive: true, force: true });
+        await symlink(resolve(dirname(join(project, path)), to), join(target, path));
+      }
+      const source = await contentsBelow(dirname(project));
+
+      const first = await runExport(project, target);
+
+      // The five that are not exported stay, and the snapshot is not finished
+      expect(first.code).toBe(1);
+      expect(first.output).toContain(i18n.t('cli.sync.leavingLinks', { count: '5' }));
+      const rest = [...(await linksBelow(target)).keys()].filter((path) => !IN_SNAPSHOT.has(path));
+      expect(rest).toHaveLength(5);
+      for (const path of rest) {
+        expect(first.output).toContain(`  - ${path} -> /`);
+        await rm(join(target, path));
+      }
+      expect((await runExport(project, target)).code).toBe(0);
+      expect(await linksBelow(target)).toEqual(IN_SNAPSHOT);
+      expect(await backupFolders(target)).toEqual([]);
+      const before = await contentsBelow(target);
+      expect((await runExport(project, target)).code).toBe(0);
+      expect(await contentsBelow(target)).toEqual(before);
+      // The project and what lies outside are as they were
+      const now = await contentsBelow(dirname(project));
+      for (const [path, content] of source) {
+        if (!path.startsWith('target/')) expect([path, now.get(path)]).toEqual([path, content]);
+      }
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'that became a folder since the last export: exported as a folder',
+    async () => {
+      const { project, target } = await withLinks();
+      expect((await runExport(project, target)).code).toBe(0);
+      const alias = '.claude/skills/alias';
+      await rm(join(project, alias));
+      await put(project, `${alias}/SKILL.md`, 'A SKILL OF ITS OWN');
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      expect(output).toContain(`  - ${alias} -> dev-review`);
+      expect(await readFile(join(target, alias, 'SKILL.md'), 'utf-8')).toBe('A SKILL OF ITS OWN');
+      const skill = '.claude/skills/dev-review/SKILL.md';
+      expect(await readFile(join(target, skill), 'utf-8')).toBe(
+        await readFile(join(project, skill), 'utf-8')
+      );
+    },
+    SLOW_TEST_MS
+  );
+});
+
+describe('links in the target', () => {
+  const OTHER_AGENT = '.claude/agents/lang-golang-expert.md';
+
+  it.each([
+    ['.claude/agent-memory/notes.md', 'a place that the export leaves out'],
+    ['CLAUDE.md', 'a file that the export does not write'],
+  ])(
+    'to %s, %s: the link gives way, and the file it leads to stays as it is',
+    async (place) => {
+      const { project, target } = await setUp();
+      // The project has a file of that name too, which is not exported
+      await put(project, place, 'NOT EXPORTED');
+      await put(target, place, TEXT);
+      await mkdir(join(target, '.claude/agents'), { recursive: true });
+      await symlink(join(target, place), join(target, AGENT));
+
+      const { code, output } = await runExport(project, target, '--force');
+
+      expect(code).toBe(0);
+      expect(await readFile(join(target, AGENT), 'utf-8')).toBe(
+        await readFile(join(project, AGENT), 'utf-8')
+      );
+      expect((await lstat(join(target, AGENT))).isFile()).toBe(true);
+      expect(output).toContain(`  - ${AGENT} -> ${join(target, place)}`);
+      expect(await holding(target, TEXT)).toEqual([place]);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'to another exported file, or two to one file: each path gets its own content, and is named',
+    async () => {
+      const { project, target } = await setUp();
+      await put(target, 'mine.md', TEXT);
+      await put(target, OTHER_AGENT, 'old');
+      await mkdir(join(target, 'guides/agent-eval'), { recursive: true });
+      await symlink(join(target, OTHER_AGENT), join(target, AGENT));
+      const skill = '.claude/skills/dev-review/SKILL.md';
+      await mkdir(join(target, dirname(skill)), { recursive: true });
+      for (const path of [GUIDE, skill]) await symlink(join(target, 'mine.md'), join(target, path));
+
+      const { code, output } = await runExport(project, target, '--force');
+
+      expect(code).toBe(0);
+      for (const path of [AGENT, OTHER_AGENT, GUIDE, skill]) {
+        expect([path, await readFile(join(target, path), 'utf-8')]).toEqual([
+          path,
+          await readFile(join(project, path), 'utf-8'),
+        ]);
+      }
+      expect(output).toContain(`  - ${AGENT} -> ${join(target, OTHER_AGENT)}`);
+      expect(await holding(target, TEXT)).toHaveLength(1);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'a linked folder where another exported folder is: gives way to a folder of its own',
+    async () => {
+      const { project, target } = await setUp();
+      await mkdir(join(target, '.claude/skills/dev-review'), { recursive: true });
+      await symlink('dev-review', join(target, '.claude/skills/dev-refactor'));
+
+      const { code, output } = await runExport(project, target, '--force');
+
+      expect(code).toBe(0);
+      expect(output).toContain('  - .claude/skills/dev-refactor -> dev-review');
+      for (const skill of ['dev-review', 'dev-refactor']) {
+        const path = `.claude/skills/${skill}/SKILL.md`;
+        expect(await readFile(join(target, path), 'utf-8')).toBe(
+          await readFile(join(project, path), 'utf-8')
+        );
+      }
+    },
+    SLOW_TEST_MS
+  );
+});
+
+describe('links that lead somewhere through other links', () => {
+  it(
+    'a link through a local folder is local, whatever that folder leads to',
+    async () => {
+      const { project, target } = await setUp();
+      const agent = join(project, '.claude/agents/alias');
+      await put(project, 'private/notes', 'LOCAL_ONLY');
+      await symlink('../private', join(project, '.claude/agent-memory'));
+      await symlink('../agent-memory/notes', agent);
+      // Straight to the same place, and to a folder of local files inside an exported one
+      await symlink('../../private', join(project, '.claude/skills/direct'));
+      await put(project, '.claude/skills/dev-review/outputs/a.md', 'LOCAL_ONLY');
+      await symlink('dev-review/outputs', join(project, '.claude/skills/reports'));
+      // Only the way there is local: the end is a file of the project like any other
+      await put(project, 'shared/plan.md', 'LOCAL_ONLY');
+      await mkdir(join(project, '.claude/outputs'), { recursive: true });
+      await symlink('../../shared/plan.md', join(project, '.claude/outputs/pointer'));
+      await symlink('../outputs/pointer', join(project, '.claude/agents/plan.md'));
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      expect(await holding(target, 'LOCAL_ONLY')).toEqual([]);
+      const reason = i18n.t('cli.sync.notExportedReason.local');
+      for (const line of [
+        `.claude/agents/alias -> ../agent-memory/notes (${reason})`,
+        `.claude/agents/plan.md -> ../outputs/pointer (${reason})`,
+        `.claude/skills/direct -> ../../private (${reason})`,
+        `.claude/skills/reports -> dev-review/outputs (${reason})`,
+      ]) {
+        expect(output).toContain(`  - ${line}`);
+      }
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'exported content that a local link leads to is named, once per folder or file',
+    async () => {
+      const { project, target } = await setUp();
+      await symlink('agents', join(project, '.claude/agent-memory'));
+      await symlink('../guides/index.yaml', join(project, '.claude/outputs'));
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      expect(output).toContain(i18n.t('cli.sync.notExported', { count: '2' }));
+      const reason = i18n.t('cli.sync.notExportedReason.claimed');
+      for (const path of ['.claude/agents', 'guides/index.yaml']) {
+        expect(output).toContain(`  - ${path} (${reason})`);
+        await expect(lstat(join(target, path))).rejects.toThrow('ENOENT');
+      }
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'local files below a linked folder of the project are found as well, also in a circle',
+    async () => {
+      const { project, target } = await setUp();
+      await rename(join(project, '.claude/skills'), join(project, 'real-skills'));
+      await symlink('../real-skills', join(project, '.claude/skills'));
+      await put(project, 'secret-mem/private.txt', 'LOCAL_ONLY');
+      await symlink('../secret-mem', join(project, 'real-skills/agent-memory'));
+      await symlink('../../secret-mem/private.txt', join(project, '.claude/agents/via-mem.md'));
+      await symlink('..', join(project, 'real-skills/up'));
+
+      const { output } = await runExport(project, target);
+
+      expect(await holding(target, 'LOCAL_ONLY')).toEqual([]);
+      const reason = i18n.t('cli.sync.notExportedReason.local');
+      expect(output).toContain(
+        `.claude/agents/via-mem.md -> ../../secret-mem/private.txt (${reason})`
+      );
+      expect((await lstat(join(target, '.claude/skills/dev-review/SKILL.md'))).isFile()).toBe(true);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'a chain that leaves the project and comes back leads outside; a parent folder is a loop',
+    async () => {
+      const { project, target } = await setUp();
+      await symlink(join(project, AGENT), join(dirname(project), 'detour'));
+      await symlink('../../../detour', join(project, '.claude/agents/back.md'));
+      await symlink('..', join(project, '.claude/agents/parent'));
+      await symlink('.', join(project, '.claude/agents/self'));
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      for (const [name, to, reason] of [
+        ['back.md', '../../../detour', 'outside'],
+        ['parent', '..', 'loop'],
+        ['self', '.', 'loop'],
+      ]) {
+        const why = i18n.t(`cli.sync.notExportedReason.${reason}`);
+        expect(output).toContain(`  - .claude/agents/${name} -> ${to} (${why})`);
+        await expect(lstat(join(target, '.claude/agents', name ?? ''))).rejects.toThrow('ENOENT');
+      }
+    },
+    SLOW_TEST_MS
+  );
+
+  it.each([
+    ['outside', '../shared-guides'],
+    ['local', '.claude/outputs'],
+  ])(
+    'a top folder that is a link, %s: left out and named',
+    async (reason, to) => {
+      const { project, target } = await setUp();
+      await rm(join(project, 'guides'), { recursive: true });
+      await put(resolve(project, to), 'secret.md', 'NOT FOR OTHERS');
+      await symlink(to, join(project, 'guides'));
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      const why = i18n.t(`cli.sync.notExportedReason.${reason}`);
+      expect(output).toContain(`  - guides -> ${to} (${why})`);
+      expect(await holding(target, 'NOT FOR OTHERS')).toEqual([]);
+      await expect(lstat(join(target, 'guides'))).rejects.toThrow('ENOENT');
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'names every link that is left out, without a limit',
+    async () => {
+      const { project, target } = await setUp();
+      for (let i = 0; i < 12; i++) {
+        await symlink(`/nowhere/${i}`, join(project, `.claude/agents/link-${i}`));
+      }
+      const { output } = await runExport(project, target);
+      for (let i = 0; i < 12; i++) expect(output).toContain(`link-${i} -> /nowhere/${i}`);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'links of an earlier export that leave it: replaced where the export writes, else named',
+    async () => {
+      const { project, target } = await setUp();
+      const outside = join(dirname(project), 'outside');
+      expect((await runExport(project, target)).code).toBe(0);
+      const text = await readFile(join(project, AGENT), 'utf-8');
+      // Equal in content, so that only the link itself is wrong
+      await put(outside, 'agent.md', text);
+      await rm(join(target, AGENT));
+      await symlink(join(outside, 'agent.md'), join(target, AGENT));
+      await symlink(join(outside, 'agent.md'), join(target, '.claude/shortcut'));
+      const before = await contentsBelow(outside);
+
+      const first = await runExport(project, target);
+
+      expect(first.code).toBe(1);
+      expect((await lstat(join(target, AGENT))).isFile()).toBe(true);
+      expect(await readFile(join(target, AGENT), 'utf-8')).toBe(text);
+      expect(first.output).toContain(i18n.t('cli.sync.leavingLinks', { count: '1' }));
+      expect(first.output).toContain(`  - .claude/shortcut -> ${join(outside, 'agent.md')}`);
+      expect(first.output).toContain(i18n.t('cli.sync.notPortable', { path: target }));
+      expect((await lstat(join(target, '.claude/shortcut'))).isSymbolicLink()).toBe(true);
+      expect(await contentsBelow(outside)).toEqual(before);
+
+      await rm(join(target, '.claude/shortcut'));
+      expect((await runExport(project, target)).code).toBe(0);
     },
     SLOW_TEST_MS
   );

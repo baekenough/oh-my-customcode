@@ -12,15 +12,8 @@
  * and what one machine's home directory contains must not decide a project's wiring.
  */
 
-import { lstat, realpath } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
-import {
-  type JsonTextFormat,
-  parseJsonText,
-  readTextFile,
-  stringifyJson,
-  writeTextFile,
-} from '../utils/fs.js';
+import { join } from 'node:path';
+import { type JsonTextFormat, parseJsonText, readTextFile, stringifyJson } from '../utils/fs.js';
 import type { OmccConfig } from './config.js';
 import { migrateHookCommands } from './hook-command-migration.js';
 import {
@@ -31,6 +24,7 @@ import {
 } from './hook-group-merge.js';
 import { convertHooksJson, type RawHooksJson, type SettingsHooksBlock } from './hooks-settings.js';
 import { getComponentPath, getProviderLayout } from './layout.js';
+import { writeProjectFile } from './project-path.js';
 
 /** Where the opt-out lives, for messages. */
 export const AUTO_REGISTER_HOOKS_SETTING = 'preferences.autoRegisterHooks';
@@ -200,29 +194,6 @@ export async function inspectHookRegistration(
   }
 }
 
-/** Refuses a symlink, a non-regular file and a parent directory outside the project. */
-async function assertWritableTarget(targetDir: string, path: string, label: string): Promise<void> {
-  const root = await realpath(targetDir);
-  const directory = dirname(path);
-  // A dry run can come before the directory exists. A dangling symlink is not "missing".
-  const isAbsent = await lstat(directory).then(
-    () => false,
-    (err: unknown) => isMissingFile(err)
-  );
-  if (isAbsent) return;
-  const parent = await realpath(directory).catch(() => undefined);
-  if (parent === undefined || (parent !== root && !parent.startsWith(root + sep))) {
-    throw new Error(`${label} is outside the project`);
-  }
-  try {
-    if (!(await lstat(path)).isFile()) {
-      throw new Error(`${label} is a symlink or not a regular file`);
-    }
-  } catch (err) {
-    if (!isMissingFile(err)) throw err;
-  }
-}
-
 /**
  * Registers in settings.local.json every hook of hooks.json that neither project settings file
  * registers. The file is written only when a hook is missing, so a second call changes nothing.
@@ -246,12 +217,13 @@ export async function registerMissingHooks(
     if (state.missing.length === 0) {
       return { ...state, registered: 0 };
     }
-    const label = `${options.rootDir ?? getProviderLayout().rootDir}/settings.local.json`;
-    await assertWritableTarget(targetDir, localPath, label);
-    if (!options.dryRun) {
-      const hooks = addUnregisteredHooks(local.settings.hooks, generated, shared.settings.hooks);
-      await writeTextFile(localPath, stringifyJson({ ...local.settings, hooks }, local.format));
-    }
+    const hooks = addUnregisteredHooks(local.settings.hooks, generated, shared.settings.hooks);
+    await writeProjectFile(
+      targetDir,
+      localPath,
+      stringifyJson({ ...local.settings, hooks }, local.format),
+      { preview: options.dryRun }
+    );
     return { ...state, registered: state.missing.length };
   } catch (err) {
     return { ...state, registered: 0, problem: errorText(err) };

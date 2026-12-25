@@ -36,14 +36,7 @@
  * silently mis-converted (R020 "attempt ≠ outcome" / R016 "text ≠ wiring").
  */
 
-import { dirname } from 'node:path';
-import {
-  ensureDirectory,
-  parseJsonText,
-  readJsonFile,
-  readTextFile,
-  stringifyJson,
-} from '../utils/fs.js';
+import { parseJsonText, readJsonFile, readTextFile, stringifyJson } from '../utils/fs.js';
 import { mergeHookBlocks } from './hook-group-merge.js';
 import { writeSettingsFile } from './project-path.js';
 
@@ -866,6 +859,8 @@ export function convertHooksJson(hooksJson: RawHooksJson): ConvertHooksJsonResul
 
 export interface MergeHooksResult {
   warnings: string[];
+  /** Why the file was left as it is, without the hooks */
+  failure?: string;
 }
 
 export interface MergeHooksOptions {
@@ -889,16 +884,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Reads an existing settings file, tolerating one leading BOM. A missing/unreadable file and
- * an empty (whitespace/BOM-only) file are valid empty settings; invalid JSON or a non-object
- * top-level value is reported as `ok: false` so the caller can decide whether to overwrite.
+ * Reads an existing settings file, tolerating one leading BOM. A missing file and an empty
+ * (whitespace/BOM-only) one are valid empty settings; one that cannot be read, invalid JSON or a
+ * non-object top-level value is reported as `ok: false` so the caller can decide whether to overwrite.
  */
 async function readExistingSettings(settingsPath: string): Promise<ExistingSettings> {
   let raw: string;
   try {
     raw = await readTextFile(settingsPath);
-  } catch {
-    return { ok: true, settings: {}, bom: false };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ok: true, settings: {}, bom: false };
+    }
+    return { ok: false, reason: err instanceof Error ? err.message : String(err), bom: false };
   }
   const bom = raw.startsWith(UTF8_BOM);
   if ((bom ? raw.slice(UTF8_BOM.length) : raw).trim() === '') {
@@ -923,7 +921,7 @@ async function readExistingSettings(settingsPath: string): Promise<ExistingSetti
  * By default the prior `hooks` value is replaced wholesale. With
  * `options.preserveUserHooks` the user's own hook groups and events survive (see
  * {@link mergeHookBlocks}) and an existing file that cannot be parsed is left untouched with
- * a warning instead of being overwritten.
+ * a `failure` instead of being overwritten.
  *
  * A leading UTF-8 BOM on the existing file is tolerated and kept on write; the file always
  * ends with a newline. In default mode a missing or unparsable file is treated as `{}`.
@@ -939,16 +937,15 @@ export async function mergeHooksIntoSettings(
 
   const existing = await readExistingSettings(settingsPath);
   if (!existing.ok && preserve) {
-    warnings.push(
-      `hooks: could not parse existing ${settingsPath} (${existing.reason}); the file was left unchanged and hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``
-    );
-    return { warnings };
+    return {
+      warnings,
+      failure: `hooks: could not parse existing ${settingsPath} (${existing.reason}); the file was left unchanged and hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``,
+    };
   }
 
   const settings = existing.ok ? existing.settings : {};
   settings.hooks = preserve ? mergeHookBlocks(settings.hooks, hooks) : hooks;
 
-  await ensureDirectory(dirname(settingsPath));
   await writeSettingsFile(
     settingsPath,
     stringifyJson(settings, { bom: existing.bom, trailingNewline: true })

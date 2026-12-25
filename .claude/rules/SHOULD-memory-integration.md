@@ -16,7 +16,11 @@
 
 ## Native Auto Memory
 
-백엔드는 네이티브 auto memory(frontmatter `memory: project|user|local`)뿐입니다(#1253). 설정하면 MEMORY.md 첫 200줄이 프롬프트에 로드되고, 자동 메모리에는 25KB 한도도 있습니다(에이전트 스코프는 미측정). 위치는 `user` `~/.claude/agent-memory/<name>/`, `project` `.claude/agent-memory/<name>/`(git 추적), `local` `.claude/agent-memory-local/<name>/`이며 `autoMemoryDirectory`로 바꿀 수 있습니다.
+백엔드는 네이티브 auto memory(frontmatter `memory: project|user|local`)뿐입니다(#1253). 설정하면 MEMORY.md 첫 200줄이 프롬프트에 로드됩니다. 위치는 `user` `~/.claude/agent-memory/<name>/`, `project` `.claude/agent-memory/<name>/`(git 추적), `local` `.claude/agent-memory-local/<name>/`이며 `autoMemoryDirectory`로 바꿀 수 있습니다.
+
+<!-- DETAIL: Native Auto Memory, visible wording until v2.0.47
+설정하면 MEMORY.md 첫 200줄이 프롬프트에 로드되고, 자동 메모리에는 25KB 한도도 있습니다(에이전트 스코프는 미측정).
+-->
 
 <!-- DETAIL: Architecture and Native Auto Memory, visible wording until v2.0.44
 백엔드는 네이티브 auto memory(frontmatter `memory:`)뿐입니다(#1253).

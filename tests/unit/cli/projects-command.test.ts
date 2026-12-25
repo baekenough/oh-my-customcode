@@ -1,11 +1,10 @@
 /**
- * Unit tests for projectsCommand(), writeLockFile(), and formatting helpers
+ * Unit tests for projectsCommand() and formatting helpers
  * in src/cli/projects.ts — covers lines not exercised by projects.test.ts
  *
  * Focused on:
  *   - projectsCommand() with table / json / simple formats
  *   - projectsCommand() returns success shape
- *   - writeLockFile() create and merge behaviour
  *   - shortenHome() ~ path output via table format
  *
  * NOTE: These tests avoid relying on specific project names in output
@@ -16,14 +15,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  buildMigrationSearchDirs,
-  projectsCommand,
-  writeLockFile,
-} from '../../../src/cli/projects.js';
+import { buildMigrationSearchDirs, projectsCommand } from '../../../src/cli/projects.js';
 import { _setRegistryDirForTesting } from '../../../src/core/registry.js';
 
 // ---------------------------------------------------------------------------
@@ -185,80 +180,6 @@ describe('projectsCommand() — simple format', () => {
     const output = consoleLogSpy.mock.calls.flat().join('\n');
     // simple format always logs "현재 설치 버전: v{version}"
     expect(output).toContain('현재 설치 버전');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// writeLockFile — create and merge
-// ---------------------------------------------------------------------------
-
-describe('writeLockFile()', () => {
-  it('creates a new lock file with version and timestamps', async () => {
-    const projectDir = await mkDir(tempRoot, 'new-lock-project');
-
-    await writeLockFile(projectDir, '0.46.0');
-
-    const content = await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8');
-    const parsed = JSON.parse(content);
-    expect(parsed.version).toBe('0.46.0');
-    expect(parsed.installedAt).toBeDefined();
-    expect(parsed.updatedAt).toBeDefined();
-  });
-
-  it('preserves existing fields when merging with existing lock file', async () => {
-    const projectDir = await mkDir(tempRoot, 'existing-lock-project');
-    const existing = {
-      version: '0.45.0',
-      installedAt: '2026-01-01T00:00:00.000Z',
-      customField: 'preserved-value',
-    };
-
-    await writeLockFile(projectDir, '0.46.0', existing);
-
-    const content = await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8');
-    const parsed = JSON.parse(content);
-    expect(parsed.version).toBe('0.46.0');
-    expect(parsed.installedAt).toBe('2026-01-01T00:00:00.000Z'); // preserved
-    expect(parsed.customField).toBe('preserved-value'); // preserved
-    expect(parsed.updatedAt).toBeDefined();
-  });
-
-  it('sets installedAt to now when existing lock file has no installedAt', async () => {
-    const projectDir = await mkDir(tempRoot, 'no-installed-at-project');
-    const existing = { version: '0.44.0' };
-
-    await writeLockFile(projectDir, '0.46.0', existing);
-
-    const content = await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8');
-    const parsed = JSON.parse(content);
-    expect(parsed.installedAt).toBeDefined();
-    expect(typeof parsed.installedAt).toBe('string');
-  });
-
-  it('creates lock file when existing is null', async () => {
-    const projectDir = await mkDir(tempRoot, 'null-existing-project');
-
-    await writeLockFile(projectDir, '0.46.0', null);
-
-    const content = await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8');
-    const parsed = JSON.parse(content);
-    expect(parsed.version).toBe('0.46.0');
-  });
-
-  it('updates updatedAt on second write while keeping installedAt from first write', async () => {
-    const projectDir = await mkDir(tempRoot, 'update-lock-project');
-
-    await writeLockFile(projectDir, '0.45.0');
-    const first = JSON.parse(await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8'));
-
-    await new Promise((r) => setTimeout(r, 10));
-
-    await writeLockFile(projectDir, '0.46.0', first);
-    const second = JSON.parse(await readFile(join(projectDir, '.omcustom.lock.json'), 'utf-8'));
-
-    expect(second.version).toBe('0.46.0');
-    expect(second.installedAt).toBe(first.installedAt); // preserved
-    expect(second.updatedAt).not.toBe(first.updatedAt); // updated
   });
 });
 

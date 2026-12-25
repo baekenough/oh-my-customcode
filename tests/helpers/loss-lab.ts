@@ -5,7 +5,7 @@
  * `update --all` is not run from here: it needs projects under HOME, and skips others silently.
  */
 
-import { spyOn } from 'bun:test';
+import { afterAll, beforeAll, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   cp,
@@ -71,6 +71,8 @@ export async function filesBelow(dir: string): Promise<string[]> {
   return found.sort();
 }
 
+export const UNREADABLE = '(cannot be read)';
+
 /** The content of every regular file below `dir`, by path. */
 export async function contentsBelow(dir: string): Promise<Map<string, string>> {
   const contents = new Map<string, string>();
@@ -80,7 +82,11 @@ export async function contentsBelow(dir: string): Promise<Map<string, string>> {
       path,
       (await lstat(full)).isSymbolicLink()
         ? `link:${await readlink(full)}`
-        : await readFile(full, 'latin1')
+        : await readFile(full, 'latin1').catch((err: NodeJS.ErrnoException) => {
+            // A file of a permission test: its text cannot be compared, but nobody else's is lost
+            if (err.code !== 'EACCES') throw err;
+            return UNREADABLE;
+          })
     );
   }
   return contents;
@@ -110,6 +116,17 @@ async function shippedByOlderVersion(project: string, paths: readonly string[]):
   await writeFile(lockPath, JSON.stringify(lock, null, 2));
 }
 
+/** The lab of the running test file, see {@link useLossLab}. */
+export let lab: LossLab;
+
+/** One lab for all tests of the file that calls this. */
+export function useLossLab(): void {
+  beforeAll(async () => {
+    lab = await createLossLab();
+  });
+  afterAll(() => lab.dispose());
+}
+
 export async function createLossLab(): Promise<LossLab> {
   await initI18n('en');
   await i18n.changeLanguage('en');
@@ -134,10 +151,13 @@ export async function createLossLab(): Promise<LossLab> {
   ): Promise<CommandOutcome> => {
     output = [];
     const cwd = spyOn(process, 'cwd').mockReturnValue(project);
+    // A command that fails sets it, and the test run would end with it
+    const { exitCode } = process;
     try {
       return { failure: await run(), output };
     } finally {
       cwd.mockRestore();
+      process.exitCode = exitCode ?? 0;
     }
   };
   const failedInit = (result: { failed?: true; errors?: string[] }): string | null =>

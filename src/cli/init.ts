@@ -13,7 +13,6 @@ import { registerProject } from '../core/registry.js';
 import { type InitOptions, type InitResult, installFromSnapshot } from '../core/snapshot.js';
 import { i18n } from '../i18n/index.js';
 import { fileExists } from '../utils/fs.js';
-import { readLockFile, writeLockFile } from './projects.js';
 import { printReplacedFiles } from './replaced-files.js';
 import { getDefaultWizardResult, isInteractiveMode, runInitWizard } from './wizard.js';
 
@@ -78,11 +77,8 @@ function logItems(items: string[], formatter: (item: string) => void): void {
   }
 }
 
-/**
- * Log installation success details
- */
-function logSuccessDetails(installedPaths: string[], skippedComponents: string[]): void {
-  console.log(i18n.t('cli.init.success'));
+/** Log what is installed, and the steps that are left to the user. */
+function logDetails({ installedPaths = [] }: InitResult, skippedComponents: string[]): void {
   console.log('\nInstalled paths:');
   logItems(installedPaths, (path) => console.log(`  - ${path}`));
 
@@ -90,6 +86,16 @@ function logSuccessDetails(installedPaths: string[], skippedComponents: string[]
     console.log('\nSkipped (already exist):');
     logItems(skippedComponents, (component) => console.log(`  - ${component}`));
   }
+  console.log('');
+  console.log('Required plugins (install manually):');
+  console.log('  /plugin marketplace add obra/superpowers-marketplace');
+  console.log('  /plugin install superpowers');
+  console.log('  /plugin install superpowers-developing-for-claude-code');
+  console.log('  /plugin install elements-of-style');
+  console.log('  /plugin install context7');
+  console.log('');
+  console.log('See CLAUDE.md "외부 의존성" section for details.');
+  console.log('');
 }
 
 /**
@@ -104,17 +110,8 @@ function createFailureResult(errorMessage: string): InitResult {
   };
 }
 
-/** Write the version into the lock file and the registry; neither may block init. */
+/** Add the project to the registry in the home folder, which may not block init. */
 async function recordInstall(targetDir: string): Promise<void> {
-  // Update lock file with installed version (non-blocking)
-  try {
-    const existing = await readLockFile(targetDir);
-    await writeLockFile(targetDir, packageJson.version, existing);
-  } catch {
-    // Lock file write is informational only — never block init
-  }
-
-  // Register project in the local registry (non-blocking)
   try {
     await registerProject(targetDir, packageJson.version);
   } catch {
@@ -129,10 +126,25 @@ function createSuccessResult(
 ): InitResult {
   return {
     success: true,
-    ...(failedComponents || notWritten ? { failed: true as const } : {}),
-    message: i18n.t('cli.init.success'),
+    ...(failedComponents || notWritten
+      ? { failed: true as const, message: i18n.t('cli.init.finishedWithErrors') }
+      : { message: i18n.t('cli.init.success') }),
     installedPaths,
   };
+}
+
+/** The installer stopped: nothing was written when the config was the reason. */
+function installFailure({ error = 'Unknown error', configError }: InstallerResult): InitResult {
+  if (configError) return stopBeforeWriting(error);
+  console.error(i18n.t('cli.init.failed'), error);
+  return createFailureResult(error);
+}
+
+/** The outcome comes last, so that nothing after it looks like another one. */
+function sayOutcome(result: InitResult): InitResult {
+  if (result.failed) console.error(result.message);
+  else console.log(result.message);
+  return result;
 }
 
 /** Say why init may not write; nothing was changed. */
@@ -252,28 +264,15 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
       agentTeams: options.agentTeams !== false,
     });
 
-    if (!installResult.success) {
-      const reason = installResult.error || 'Unknown error';
-      logInstallResultInfo(installResult);
-      return installResult.configError ? stopBeforeWriting(reason) : createFailureResult(reason);
-    }
+    logInstallResultInfo(installResult);
+    if (!installResult.success) return installFailure(installResult);
 
     const installedPaths = buildInstalledPaths(targetDir, installResult.installedComponents);
-    logInstallResultInfo(installResult);
-    logSuccessDetails(installedPaths, installResult.skippedComponents);
-
+    const initResult = createSuccessResult(installedPaths, installResult);
+    logDetails(initResult, installResult.skippedComponents);
     await recordInstall(targetDir);
-    console.log('');
-    console.log('Required plugins (install manually):');
-    console.log('  /plugin marketplace add obra/superpowers-marketplace');
-    console.log('  /plugin install superpowers');
-    console.log('  /plugin install superpowers-developing-for-claude-code');
-    console.log('  /plugin install elements-of-style');
-    console.log('  /plugin install context7');
-    console.log('');
-    console.log('See CLAUDE.md "외부 의존성" section for details.');
 
-    return createSuccessResult(installedPaths, installResult);
+    return sayOutcome(initResult);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(i18n.t('cli.init.failed'), errorMessage);

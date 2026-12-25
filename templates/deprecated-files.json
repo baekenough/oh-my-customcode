@@ -1,10 +1,20 @@
 {
-  "description": "Files deprecated or renamed in this version. These will be removed during omcustom update.",
+  "description": "Files that are renamed or no longer shipped. omcustom update moves an existing copy into its backup folder.",
   "files": [
     {
       "path": ".claude/rules/SHOULD-agent-teams.md",
       "reason": "Renamed to MUST-agent-teams.md",
       "since": "0.17.0"
+    },
+    {
+      "path": ".claude/install-hooks.sh",
+      "reason": "Removed: it copied a folder that is no longer shipped",
+      "since": "2.0.48"
+    },
+    {
+      "path": ".claude/uninstall-hooks.sh",
+      "reason": "Removed: it deleted every hook in ~/.claude/settings.json",
+      "since": "2.0.48"
     }
   ]
 }

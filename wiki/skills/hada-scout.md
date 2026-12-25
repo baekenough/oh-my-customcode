@@ -1,7 +1,7 @@
 ---
 title: Hada Scout
 type: skill
-updated: 2026-12-02
+updated: 2026-12-25
 sources:
   - .claude/skills/hada-scout/SKILL.md
 related:
@@ -30,7 +30,7 @@ hada-scout replaces the v1.0 keyword-regex filter with context-aware LLM pre-sco
 
 1. **Fetch and parse** - WebFetch the feed (`https://feeds.feedburner.com/geeknews-feed`), parse title, URL and date, default to the latest 50 items (`--limit` or `HADA_SCOUT_LIMIT`).
 2. **Pre-scout (haiku batch)** - one haiku agent receives all titles, judges each against the project's domains (agent orchestration, harness/eval, Claude Code and MCP, workflow automation), and returns a 0-100 score with a one-line reason. Items scoring 60 or more pass (`--threshold` or `HADA_SCOUT_THRESHOLD`).
-3. **Scout dispatch** - deduplicate against existing `hada-scout` issues, then run `/scout` on each passing item (max 5 per run, `MAX_SCOUT_PER_RUN`), up to 4 in parallel ([[R009]]). Scores and reasons are shown before dispatch ([[R015]]).
+3. **Scout dispatch** - deduplicate against existing `hada-scout` issues, then run `/scout` on each passing item (max 5 per run, `MAX_SCOUT_PER_RUN`), 4 in parallel by default, hard cap 5 ([[R009]]). Scores and reasons are shown before dispatch ([[R015]]).
 
 ## Label Scheme
 

@@ -3,10 +3,11 @@
  * skip never hides a repair. Runs the real `init` and `update` with the packaged templates.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -116,10 +117,22 @@ async function installedByEarlierBuild(path: string, content: string): Promise<v
   await writeFile(join(project, LOCKFILE_NAME), JSON.stringify(lockfile, null, 2));
 }
 
-/** init, then one update: the state a second update starts from. */
+/** The project of {@link installAndUpdate}, made by the first test that needs it. */
+let prepared: string | undefined;
+afterAll(async () => {
+  if (prepared !== undefined) await rm(prepared, { recursive: true, force: true });
+});
+
+/** init, then one update: the state a second update starts from. Every test gets a copy. */
 async function installAndUpdate(): Promise<void> {
-  await install({ targetDir: project, language: 'en' });
-  await run();
+  if (prepared === undefined) {
+    const dir = await mkdtemp(join(tmpdir(), 'omcustom-same-version-prepared-'));
+    await install({ targetDir: dir, language: 'en' });
+    await update({ targetDir: dir });
+    prepared = dir;
+  }
+  await rm(project, { recursive: true });
+  await cp(prepared, project, { recursive: true });
 }
 
 function printed(print: () => unknown): string[] {
@@ -219,12 +232,17 @@ describe('a second update at the same version (#2127)', () => {
     ['--force', { force: true }],
     ['--force-overwrite-all', { forceOverwriteAll: true }],
   ])(
-    '%s processes every component',
+    '%s goes through every component, and counts the one that differs',
     async (_name, options) => {
       await installAndUpdate();
+      const again = await run(options);
+      expect(again.updatedComponents).toEqual([]);
+      expect(again.skippedComponents).toEqual(ALL);
+      expect(again.unchanged).toBe(true);
+      await put(SKILL, EDIT);
       const result = await run(options);
-      expect(result.updatedComponents).toEqual(ALL);
-      expect(result.skippedComponents).toEqual([]);
+      expect(result.updatedComponents).toEqual(['skills']);
+      expect(result.unchanged).toBeUndefined();
     },
     SLOW_TEST_MS
   );
@@ -432,7 +450,7 @@ describe('which versions are recorded', () => {
       await rm(join(project, '.claude/rules'), { recursive: true });
       await writeFile(join(project, '.claude/rules'), 'not a directory');
       const result = await run({ force: true });
-      expect(result.skippedComponents).toEqual(['rules']);
+      expect(result.failedComponents).toEqual(['rules']);
       expect(Object.keys((await config()).componentVersions ?? {}).sort()).toEqual(
         ALL.filter((name) => name !== 'rules').sort()
       );
@@ -788,14 +806,14 @@ describe('--dry-run names what the real run names', () => {
       await rm(join(project, RULE_INDEX));
       await rm(join(project, '.claude/skills/analysis'), { recursive: true });
       await rm(join(project, 'CLAUDE.md'));
-      await rm(join(project, '.claude/uninstall-hooks.sh'));
+      await rm(join(project, '.claude/schemas/tool-inputs.json'));
       const dry = await run({ dryRun: true });
       const real = await run();
       expect(real.updatedComponents).toEqual(['rules', 'skills']);
       expect(dry.updatedComponents).toEqual(real.updatedComponents);
       expect(dry.wouldPreserveFiles?.sort()).toEqual(real.preservedFiles.sort());
       expect(dry.protectedFiles).toEqual(real.protectedFiles);
-      expect(real.rewrittenRootFiles).toEqual(['.claude/uninstall-hooks.sh', 'CLAUDE.md']);
+      expect(real.rewrittenRootFiles).toEqual(['.claude/schemas/tool-inputs.json', 'CLAUDE.md']);
       expect(dry.rewrittenRootFiles).toEqual(real.rewrittenRootFiles);
       const count = String(real.preservedFiles.length);
       const lines = printed(() => printUpdateResults(dry));

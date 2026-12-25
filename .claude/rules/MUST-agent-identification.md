@@ -171,7 +171,11 @@ Origin: #1507 (장기 자율 릴리즈 루프 몰입 중 상태줄 브래킷이 
 
 #### Insight/분석 블록 선행 ≠ 헤더 면제
 
-The header MUST be the first line, before any `★ Insight` block, analysis, table, or code block. This is a writing-order failure, distinct from the bracket confusion above.
+The header MUST be the first line, before any `★ Insight` block, analysis, table, or code block.
+
+<!-- DETAIL: Insight/분석 블록 선행 ≠ 헤더 면제, visible wording until v2.0.47
+This is a writing-order failure, distinct from the bracket confusion above.
+-->
 
 <!-- DETAIL: Insight/분석 블록 선행 ≠ 헤더 면제 original wording
 #### Insight/분석 블록 선행 ≠ 헤더 면제

@@ -43,7 +43,7 @@ CronJob deployment under `infra/hada-scout/` was removed in v2.0.27, #1982).
    - Run full `/scout` analysis via Skill tool invocation
    - Scout creates GitHub issue with verdict label on `baekenough/oh-my-customcode`
    - Add `hada-scout` label to the created issue
-3. Dispatch up to 4 scouts in parallel per R009
+3. Dispatch up to 4 scouts in parallel (R009 default; its hard cap is 5)
 
 ## Pre-Scout Prompt Template
 
@@ -124,7 +124,7 @@ Items:
 
 | Rule | How |
 |------|-----|
-| R009 | Phase 3 scout dispatches run in parallel (up to 4 concurrent) |
+| R009 | Phase 3 scout dispatches run in parallel (4 concurrent by default, hard cap 5) |
 | R010 | Orchestrator manages phases; analysis delegated to haiku/sonnet agents |
 | R015 | Pre-scout scores and reasons displayed before dispatching full scouts |
 | scout skill | Phase 3 invokes `/scout` via Skill tool for each candidate URL |

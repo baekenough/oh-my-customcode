@@ -1342,6 +1342,7 @@ describe('measureInstructionBudget', () => {
         'MUST-agent-design.md',
         'MUST-agent-teams.md',
         'MUST-continuous-improvement.md',
+        'MUST-enforcement-policy.md',
         'MUST-sync-verification.md',
         'SHOULD-hud-statusline.md',
         'SHOULD-ontology-rag-routing.md',

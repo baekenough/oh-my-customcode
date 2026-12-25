@@ -33,6 +33,9 @@ Routes agent management tasks to the appropriate manager agent. This skill conta
 | mgr-claude-code-bible | Claude Code spec compliance | "spec check", "verify compliance" |
 | sys-memory-keeper | Memory operations | "save memory", "recall", "memory search" |
 | sys-naggy | TODO management | "todo", "track tasks", "task list" |
+| wiki-curator | Wiki page create/update (all `wiki/` writes, R022) | "wiki page", "wiki write"; wiki generate/ingest/lint requests enter through the `wiki` skill |
+
+**Pipeline-internal (no user triggers)**: `tracker-checkpoint` keeps pipeline state (`.claude-pipeline-*.json`); `dag-orchestration` and `pipeline-guards` delegate to it. Do not route a user request to it directly: a request to resume a halted pipeline goes to `/pipeline resume [name]`, and a question about pipeline state to `/pipeline status [name]` (the `pipeline` skill). It is soft-deprecated for new use (see its agent file).
 
 ## Routing Decision (Priority Order)
 
@@ -62,6 +65,7 @@ verify   → mgr-sauron
 spec     → mgr-claude-code-bible
 memory   → sys-memory-keeper
 todo            → sys-naggy
+wiki page       → wiki-curator
 improve-report  → omcustom-improve-report (skill invocation)
 auto-improve    → omcustom-auto-improve (skill invocation)
 batch           → multiple (parallel)
@@ -109,7 +113,7 @@ When command requires multiple independent operations:
 
 ```
 1. Break down into sub-tasks
-2. Identify parallelizable tasks (max 4)
+2. Identify parallelizable tasks (default 4, R009 hard cap 5)
 3. Spawn parallel Task instances
 4. Aggregate results
 5. Report summary to user
@@ -127,6 +131,8 @@ When command requires multiple independent operations:
 | mgr-claude-code-bible | sonnet | Spec compliance checks |
 | sys-memory-keeper | sonnet | Memory operations, search |
 | sys-naggy | haiku | Simple TODO tracking |
+| wiki-curator | sonnet | Wiki page writing |
+| tracker-checkpoint | haiku | State file read/write (pipeline-internal) |
 
 ## herdr Delegation (herdr-delegate)
 

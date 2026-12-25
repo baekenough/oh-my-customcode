@@ -48,9 +48,15 @@ import {
   getProviderLayout,
   type InstallComponent,
 } from './layout.js';
-import { generateAndWriteLockfileForDir, isShippedPath, readLockfile } from './lockfile.js';
-import { outsideFolderReason, writeSettingsFile } from './project-path.js';
-import { type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
+import {
+  generateAndWriteLockfileForDir,
+  isShippedPath,
+  LOCKFILE_NAME,
+  type Lockfile,
+  readLockfile,
+} from './lockfile.js';
+import { makeProjectFolder, outsideFolderReason, writeSettingsFile } from './project-path.js';
+import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
 import {
   countSkillDirectories,
   getAgentDomain,
@@ -268,6 +274,12 @@ async function installAllComponents(
   }
 }
 
+/** A file that is not as it should be is a failure of the install, though the rest goes on. */
+function markNotWritten(result: InstallResult, path: string, warning: string): void {
+  result.warnings.push(warning);
+  result.notWritten = [...new Set([...(result.notWritten ?? []), path])];
+}
+
 /** Install a file outside the components: one that cannot be written does not stop the rest. */
 async function installFile(
   path: string,
@@ -278,8 +290,7 @@ async function installFile(
     await write();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    result.warnings.push(`Failed to install ${path}: ${message}`);
-    result.notWritten = [...(result.notWritten ?? []), path];
+    markNotWritten(result, path, `Failed to install ${path}: ${message}`);
   }
 }
 
@@ -397,6 +408,8 @@ async function installTestsConfig(
   debug('install.tests_config_installed', {});
 }
 
+const settingsLocalName = (): string => `${getProviderLayout().rootDir}/settings.local.json`;
+
 /** Default refreshInterval (seconds) backfilled into an existing statusLine. */
 const STATUSLINE_REFRESH_INTERVAL = 10;
 
@@ -481,9 +494,8 @@ async function installSettingsLocal(targetDir: string, result: InstallResult): P
       );
       await mergeStatusLineIntoExisting(settingsPath, existing, format, statusLineConfig);
     } catch {
-      result.warnings.push(
-        'Failed to parse existing settings.local.json, skipping statusLine config'
-      );
+      const warning = 'Failed to parse existing settings.local.json, skipping statusLine config';
+      markNotWritten(result, settingsLocalName(), warning);
     }
     return;
   }
@@ -532,10 +544,12 @@ async function installHooksSettings(
     if (mergeResult && Array.isArray(mergeResult.warnings) && mergeResult.warnings.length > 0) {
       result.warnings.push(...mergeResult.warnings);
     }
+    if (mergeResult?.failure) markNotWritten(result, settingsLocalName(), mergeResult.failure);
     debug('install.hooks_settings_merged', {});
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    result.warnings.push(`Failed to merge hooks into settings.local.json: ${message}`);
+    const warning = `Failed to merge hooks into settings.local.json: ${message}`;
+    markNotWritten(result, settingsLocalName(), warning);
     warn('install.hooks_settings_failed', { error: message });
   }
 }
@@ -568,7 +582,7 @@ async function installAgentTeamsEnv(
   // Surfaced through result.warnings only: init prints them, and logger.ts has no message
   // entry for this step (an unknown logger key would print as a raw key).
   if (outcome.warning) {
-    result.warnings.push(outcome.warning);
+    markNotWritten(result, `${layout.rootDir}/settings.json`, outcome.warning);
   }
 }
 
@@ -610,7 +624,8 @@ export async function migrateRestoredHookCommands(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    result.warnings.push(`Failed to migrate hook commands in settings.local.json: ${message}`);
+    const warning = `Failed to migrate hook commands in settings.local.json: ${message}`;
+    markNotWritten(result, settingsLocalName(), warning);
     warn('install.hook_commands_migration_failed', { error: message });
   }
 }
@@ -695,7 +710,7 @@ async function restorePreserved(
 ): Promise<void> {
   const layout = getProviderLayout();
   const rootDir = join(targetDir, layout.rootDir);
-  const restoration = await restoreCriticalFiles(rootDir, preservation);
+  const restoration = await restoreCriticalFiles(rootDir, preservation, guard);
 
   if (restoration.restoredFiles.length > 0 || restoration.restoredDirs.length > 0) {
     info('install.restored', {
@@ -704,8 +719,15 @@ async function restorePreserved(
     });
   }
 
-  for (const failure of restoration.failures) {
-    result.warnings.push(`Failed to restore ${failure.path}: ${failure.reason}`);
+  // One that could not even be read before the backup is not restored either
+  for (const failure of [...preservation.failures, ...restoration.failures]) {
+    const path = `${layout.rootDir}/${failure.path}`;
+    const original = join(guard.backup.dir, retiredBackupPath(path));
+    markNotWritten(
+      result,
+      path,
+      `Failed to restore ${failure.path}: ${failure.reason}. The original is in ${original}`
+    );
   }
 
   await migrateRestoredHookCommands(targetDir, result);
@@ -722,6 +744,26 @@ async function restorePreserved(
       result.warnings.push(`Could not refresh the skill count in the entry doc: ${message}`);
       warn('install.entry_count_refresh_failed', { error: message });
     }
+  }
+}
+
+/** Generate the lockfile for three-way merge support (#316); a failure is a file not written. */
+async function installLockfile(
+  targetDir: string,
+  previous: Lockfile | null,
+  guard: ReplaceGuard,
+  result: InstallResult
+): Promise<void> {
+  const { fileCount, warning } = await generateAndWriteLockfileForDir(targetDir, {
+    shippedBaseline: previous,
+    asInstalled: true,
+    guard,
+  });
+  if (warning) {
+    markNotWritten(result, LOCKFILE_NAME, warning);
+    warn('install.lockfile_failed', { error: warning });
+  } else {
+    info('install.lockfile_generated', { files: String(fileCount) });
   }
 }
 
@@ -777,16 +819,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
 
     await updateInstallConfig(config, options, result);
 
-    // Generate lockfile for three-way merge support (#316)
-    const lockfileResult = await generateAndWriteLockfileForDir(targetDir, {
-      shippedBaseline: previousLockfile,
-    });
-    if (lockfileResult.warning) {
-      result.warnings.push(lockfileResult.warning);
-      warn('install.lockfile_failed', { error: lockfileResult.warning });
-    } else {
-      info('install.lockfile_generated', { files: String(lockfileResult.fileCount) });
-    }
+    await installLockfile(targetDir, previousLockfile, guard, result);
 
     // Install Codex CLI for AI-assisted development
     installCodexIfNeeded(result);
@@ -816,12 +849,10 @@ export async function copyTemplates(
   templatePath: string,
   options?: { overwrite?: boolean; preserveSymlinks?: boolean }
 ): Promise<void> {
-  const srcPath = resolveTemplatePath(templatePath);
-  const destPath = join(targetDir, templatePath);
-
-  await copyDirectory(srcPath, destPath, {
+  const { backupDirPrefix } = getProviderLayout();
+  const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, backupDirPrefix));
+  await guard.copyTree(resolveTemplatePath(templatePath), join(targetDir, templatePath), {
     overwrite: options?.overwrite ?? false,
-    preserveSymlinks: options?.preserveSymlinks ?? true,
     preserveTimestamps: true,
   });
 }
@@ -831,9 +862,9 @@ export async function copyTemplates(
  */
 export async function createDirectoryStructure(targetDir: string): Promise<void> {
   const layout = getProviderLayout();
+  await ensureTargetDirectory(targetDir);
   for (const dir of layout.directoryStructure) {
-    const fullPath = join(targetDir, dir);
-    await ensureDirectory(fullPath);
+    await makeProjectFolder(targetDir, join(targetDir, dir));
   }
 }
 

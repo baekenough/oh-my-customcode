@@ -196,9 +196,14 @@ function precheck(lab: Lab, extra: Record<string, string> = {}, timeout = TIMEOU
 /** The real embedded python of hd_codex_precheck (hc-lib.sh). */
 function precheckPython(): string {
   const src = readFileSync(join(SCRIPTS, 'hc-lib.sh'), 'utf8');
-  const m = src.match(/hd_codex_precheck\(\) \{\n {2}python3 -I -c '([^']*)' "\$1" "\$2"/);
-  if (!m?.[1]) throw new Error('hd_codex_precheck python block not found in hc-lib.sh');
-  return m[1];
+  const shown = src.match(/^HD_PY_SHOWN='([^']*)'/m)?.[1];
+  const m = src.match(
+    /hd_codex_precheck\(\) \{\n {2}python3 -I -c "\$HD_PY_SHOWN"'([^']*)' "\$1" "\$2"/
+  );
+  if (!shown || !m?.[1]) {
+    throw new Error('hd_codex_precheck python block not found in hc-lib.sh');
+  }
+  return shown + m[1];
 }
 
 // Runs the extracted pre-check with a fake `tomllib` in sys.modules whose

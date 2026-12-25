@@ -8,9 +8,9 @@
  * installed there, the caller only prints a notice.
  */
 
-import { randomBytes } from 'node:crypto';
-import { chmod, lstat, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { assertReplaceable, swapFile } from './project-path.js';
 
 /** The project-relative MCP configuration file Claude Code reads. */
 export const MCP_CONFIG_FILE = '.mcp.json';
@@ -192,24 +192,6 @@ async function readIfPossible(path: string): Promise<Buffer | null> {
   }
 }
 
-/**
- * Write `content` to `path` through a temporary file in the same directory and a rename, so
- * `.mcp.json` is never left half-written. The temporary file is created with the original
- * permission bits (narrowed by the umask, never wider) before any content is in it, then set to
- * exactly those bits, so the replaced file keeps them.
- */
-async function replaceFile(path: string, content: string, mode: number): Promise<void> {
-  const temporary = `${path}.omcustom-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await writeFile(temporary, content, { flag: 'wx', mode: mode & 0o777 });
-    await chmod(temporary, mode & 0o777);
-    await rename(temporary, path);
-  } catch (err) {
-    await unlink(temporary).catch(() => undefined);
-    throw err;
-  }
-}
-
 /** What {@link inspectMcpConfig} found: a final outcome, or the file to continue with. */
 type Inspection =
   | { kind: 'stop'; outcome: McpEntryRetirement | null }
@@ -267,7 +249,6 @@ function decideRetirement(
   if (options.preservedBy === 'unreadable-manifest') {
     return stop({ status: 'kept', reason: 'manifest-unreadable' });
   }
-  if (options.dryRun) return stop({ status: 'would-remove' });
   return { kind: 'rewrite', content: plan.content };
 }
 
@@ -297,7 +278,11 @@ async function rewriteWithBackup(
       await backup.discard();
       return { status: 'kept', reason: 'changed' };
     }
-    await replaceFile(path, content, mode);
+    // Created with the permission bits of the original, never wider
+    await swapFile(path, async (temporary) => {
+      await writeFile(temporary, content, { flag: 'wx', mode: mode & 0o777 });
+      await chmod(temporary, mode & 0o777);
+    });
   } catch (err) {
     await backup.discard();
     return failed(errorDetail(err));
@@ -325,6 +310,12 @@ export async function retireOntologyRagMcpServer(
   const plan = planMcpConfigBytes(original);
   const decision = decideRetirement(plan, regular, options);
   if (decision.kind === 'stop') return decision.outcome;
+  try {
+    await assertReplaceable(path);
+  } catch (err) {
+    return failed(errorDetail(err));
+  }
+  if (options.dryRun) return { status: 'would-remove' };
   return rewriteWithBackup(path, original, decision.content, mode, options);
 }
 

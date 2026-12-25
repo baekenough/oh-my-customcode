@@ -73,6 +73,7 @@
       "symlinking": "Creating symlinks...",
       "verifying": "Verifying installation...",
       "success": "Successfully initialized oh-my-customcode!",
+      "finishedWithErrors": "Initialization finished with errors: the files named in the warnings above were not written.",
       "verificationFailed": "Installation verification failed. Run 'omcustom doctor' for details.",
       "failed": "Failed to initialize:",
       "alreadyInitialized": "oh-my-customcode is already initialized in this directory",
@@ -104,7 +105,9 @@
     },
     "replacedFiles": {
       "saved": "Replaced {{count}} file(s) that may hold your edits. The previous versions are in {{path}}:",
-      "links": "Replaced {{count}} link(s) with regular files. The files they lead to were not changed:"
+      "links": "Replaced {{count}} link(s). Nothing was written through them:",
+      "wouldSave": "Would replace {{count}} file(s) that may hold your edits. The previous versions would be saved in .omcustom-backup-<timestamp>/retired first:",
+      "wouldReplaceLinks": "Would replace {{count}} link(s). Nothing would be written through them:"
     },
     "update": {
       "description": "Update agents and configurations to latest version",
@@ -127,7 +130,7 @@
       "skipped": "Update skipped",
       "dryRunOption": "Show what would be updated without making changes",
       "forceOption": "Force update even if already at latest version",
-      "forceOverwriteAllOption": "Bypass all file preservation (manifest and config)",
+      "forceOverwriteAllOption": "Also replace files that your preserve settings keep and MUST rules that you edited; each one is saved first. CLAUDE.md is still merged: only the text between the omcustom markers is replaced",
       "backupOption": "Create backup before updating",
       "agentsOption": "Update only agents",
       "skillsOption": "Update only skills",
@@ -145,6 +148,14 @@
       "componentFailed": "✗ {{component}} failed: {{error}}",
       "preservedFiles": "Preserved {{count}} user-customized files",
       "protectedBackedUp": "Updated {{count}} rule(s) that differed from the shipped version and are not recorded in the lockfile, so they may have held your edits. The previous files are in {{path}}:",
+      "ruleIndexNotSelected": "ℹ Conditional rules rely on the index in CLAUDE.md, and its rows for {{rules}} are missing or outdated. Run 'omcustom update' without component options to update CLAUDE.md too.",
+      "ruleIndexPreserved": "ℹ Conditional rules rely on the index in CLAUDE.md, and its rows for {{rules}} are missing or outdated. Your settings keep CLAUDE.md, so copy these rows into it by hand from {{template}}",
+      "componentWouldUpdate": "~ {{component}} would be updated",
+      "summaryDryRun": "Dry run complete: {{updated}} component(s) would be updated, {{skipped}} skipped",
+      "wouldFail": "! would fail: {{reason}}",
+      "protectedWouldBackUp": "Would update {{count}} rule(s) that differ from the shipped version and are not recorded in the lockfile, so they may hold your edits. The previous files would be saved in .omcustom-backup-<timestamp>/retired first:",
+      "allRegistryWouldClean": "Would remove {{count}} project(s) from the registry, because the folder is missing or temporary:",
+      "interactiveUnregistered": "not registered",
       "protectedKept": "Kept {{count}} rule(s) that you edited. They stay on their old text and do not get this version's changes:",
       "protectedKeptHint": "To take the new version of a rule, save your edits elsewhere, delete it and run 'omcustom update' again.",
       "andMore": "... and {{count}} more",
@@ -173,6 +184,14 @@
       "orphanConfirmInterrupted": "Input interrupted. Kept these files; the next update asks again (use --yes to move them to a backup without asking, or add their paths to 'preserveFiles' in .omcustomrc.json to keep them and stop being asked).",
       "backupCreated": "Backup created at {{path}}",
       "summary": "Update complete: {{updated}} updated, {{skipped}} skipped",
+      "dryRunNothingWritten": "Dry run: nothing was written.",
+      "summaryDryRunWithFailures": "Dry run complete: {{updated}} component(s) would be updated, {{skipped}} skipped, {{failed}} would fail",
+      "mergedWritten": "Changed {{count}} file(s), keeping your content:",
+      "mergedWouldWrite": "Would change {{count}} file(s), keeping your content:",
+      "deprecatedMoved": "Moved {{count}} file(s) that were renamed or removed in oh-my-customcode to a backup: {{path}}",
+      "deprecatedWouldMove": "Would move {{count}} file(s) that were renamed or removed in oh-my-customcode to a backup ({{path}}):",
+      "rtkDeleted": "Deleted {{count}} file(s) of the retired RTK feature:",
+      "rtkWouldDelete": "Would delete {{count}} file(s) of the retired RTK feature:",
       "summaryFailed": "Update failed: {{error}}",
       "hardOption": "Sync namespace (name: field) in unmodified files from upstream",
       "namespaceSynced": "↻ Namespace synced: {{count}} file(s)",
@@ -188,7 +207,7 @@
       "allProjectWouldUpdate": "  ~ would update (components: {{components}})",
       "allProjectSkippedNewer": "  ℹ skipped: {{error}}",
       "allProjectNotInstalled": "  ℹ registered, but no installation found here (nothing written): {{path}} (run `omcustom init` in that folder, or `omcustom unregister {{path}}`)",
-      "allDryRunDone": "Dry run complete: {{updated}} would be updated, {{unchanged}} up to date, {{failed}} failed.",
+      "allDryRunDone": "Dry run complete: {{updated}} would be updated, {{unchanged}} up to date, {{failed}} would fail or could not be checked.",
       "allProjectUpdating": "  [{{current}}/{{total}}] {{name}}",
       "allProjectUpdated": "  ✓ updated ({{from}} → {{to}})",
       "allProjectFailed": "  ✗ failed: {{error}}",
@@ -271,6 +290,9 @@
       "repaired": "Issues repaired successfully",
       "repairFailed": "Failed to repair some issues",
       "checks": {
+        "contexts": {
+          "sourceProject": "{{path}}/ is missing. This repository does not track it; copy it from the templates: cp -R templates/{{path}} {{path}}"
+        },
         "config": {
           "componentsNotChecked": "Custom components were not checked: the config file cannot be read.",
           "unreadable": "Cannot read {{path}}: {{reason}}. Fix the file and run doctor again; until then --fix does not register hooks or remove links."
@@ -370,6 +392,18 @@
       "description": "Check .claude/ configuration drift or export snapshot",
       "forceOption": "With --export: also write into a folder that is not empty and not an earlier export. What is replaced is saved first",
       "exportFailed": "Export failed: {{error}}",
+      "copiedLinks": "The snapshot holds the content of {{count}} link(s), not the link:",
+      "leavingLinks": "Links in the snapshot folder that lead out of it: {{count}}. The export did not make them and left them there:",
+      "notPortable": "Snapshot not finished: {{path}} would not work anywhere else. Delete the links named above, or replace them with files, and export again.",
+      "notInProject": "The snapshot folder also holds {{count}} file(s) that are not in this project. They were left there, and 'omcustom init --from-snapshot' installs them too; delete the ones you do not want:",
+      "notExported": "Not in the snapshot ({{count}}):",
+      "notExportedReason": {
+        "outside": "leads out of the project; put the files into the project to share them",
+        "broken": "broken link",
+        "local": "leads to local files that are never exported",
+        "loop": "leads to a folder that holds the link or the snapshot itself",
+        "claimed": "counts as local, because a link such as agent-memory or outputs leads to it"
+      },
       "refused": {
         "source": "Export refused: {{path}} is this project, or in a folder that the export reads. Nothing was written. Choose another folder, for example ./team-snapshot.",
         "file": "Export refused: {{path}} is not a folder. Nothing was written.",

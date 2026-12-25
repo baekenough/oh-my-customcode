@@ -26,7 +26,7 @@ Invoke and resume YAML-defined pipelines — `/pipeline auto-dev` runs the full 
 
 ## Overview
 
-YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and displays available pipelines. In run mode, loads and validates a pipeline YAML, then executes steps sequentially (skill steps via Skill tool, prompt steps via agent delegation, parallel steps via Agent tool). Tracks state per step in `<state-dir>/.claude-pipeline-{name}-{PPID}.json` (`<state-dir>` is printed by `omcustom-state-dir.sh`; list mode reports and stops if the helper fails). Resume mode re-executes from the failed step. Max 4 concurrent parallel steps (pipeline-guards).
+YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and displays available pipelines. In run mode, loads and validates a pipeline YAML, then executes steps sequentially (skill steps via Skill tool, prompt steps via agent delegation, parallel steps via Agent tool). Tracks state per step in `<state-dir>/.claude-pipeline-{name}-{PPID}.json` (`<state-dir>` is printed by `omcustom-state-dir.sh`; list mode reports and stops if the helper fails). Resume mode re-executes from the failed step; status mode only reads state. Parallel steps run 4 at a time ([[r009]] default; hard cap 5).
 
 ## Key Details
 
@@ -35,8 +35,15 @@ YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and display
 - **Command**: `/pipeline`
 - **Effort**: high
 - **Parallel blocks**: at most 4 concurrent steps (the [[r009]] default; its hard cap is 5)
-- **Argument hint**: `<pipeline-name> | resume | (no args to list available)`
+- **Argument hint**: `<pipeline-name> | status [name] | resume [name] | (no args to list available)`
 - **Source**: external (github: baekenough/baekenough-skills v1.0.0)
+
+## Resume and Status
+
+`status` and `resume` are reserved words, checked before a pipeline name is looked up; no workflow may use them as its name.
+
+- `/pipeline resume [name]` considers only `halted` state files (of that name if given), asks which one if several remain, shows the failed step and error, and offers retry, skip or abort for that pipeline only.
+- `/pipeline status [name]` reports each state file's name, status, current step and any failure. It runs, retries, skips and deletes nothing. State is saved on failure, so a missing file does not show that no pipeline is running.
 
 ## auto-dev Pipeline Steps
 

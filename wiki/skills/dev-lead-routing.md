@@ -1,7 +1,7 @@
 ---
 title: Dev Lead Routing
 type: skill
-updated: 2026-12-14
+updated: 2026-12-25
 sources:
   - .claude/skills/dev-lead-routing/SKILL.md
 related:
@@ -25,6 +25,10 @@ Routing skill for software development tasks. Detects the appropriate language o
 ## Routing Order
 
 Step 1 evaluates Agent Teams eligibility ([[R018]]), Step 2 selects the expert agent. Teams is available only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` is present in the tool list — the env var alone is not sufficient, and `SendMessage` presence is not evidence of Teams. When that Detection resolves to **No**, Step 1 is skipped entirely and routing proceeds via the Agent tool under [[R009]]/[[R010]]; the skill loses no capability, since expert selection never depended on Teams. Teams is preferred for multi-language feature work, full-stack implementation, and cross-layer (FE + BE + DB) debugging; the Agent tool for single-language tasks and simple file search/validation.
+
+## Go Routing
+
+"go backend" and "go api" go to [[be-go-backend-expert]]. HTTP server, gRPC, microservice, gin, echo and fiber are clues only when the request names Go or gives Go files (`*.go`, `go.mod`); without Go they select neither Go agent. With Go established, building a server or service goes to [[be-go-backend-expert]] and other Go code (including a CLI that is only a gRPC client) to [[lang-golang-expert]]; an unclear role is asked about. Multi-language work runs experts in parallel (default 4, [[r009]] hard cap 5).
 
 ## Diagram Routing
 

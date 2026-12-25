@@ -60,6 +60,9 @@ Every page must:
 3. Write only changed/new pages
 4. Batch-update index.yaml once at end
 
+### Parallel Batch Member
+When the delegation says other curators are working in parallel, write only the pages of your assigned category and skip the `index.yaml` and `log.jsonl` updates; this overrides the steps above. One curator updates both after all have finished.
+
 ### Lint Fix
 1. Receive lint findings from orchestrator
 2. Fix each category: remove orphans, repair broken refs, update stale pages

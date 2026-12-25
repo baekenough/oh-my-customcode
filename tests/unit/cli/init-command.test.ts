@@ -348,27 +348,13 @@ describe('initCommand', () => {
       expect(result.success).toBe(true);
     });
 
-    it('records the CLI version in the lock file and keeps existing fields', async () => {
-      await writeFile(
-        join(tempDir, '.omcustom.lock.json'),
-        JSON.stringify({ version: '0.0.1', installedAt: '2020-01-01T00:00:00.000Z', extra: 'kept' })
-      );
+    it('leaves the lock file to the installer, which writes it once', async () => {
+      const lock = '{"version":"0.0.1"}';
+      await writeFile(join(tempDir, '.omcustom.lock.json'), lock);
 
       await initCommand({ yes: true, lang: 'en' });
 
-      const lock = JSON.parse(await readFile(join(tempDir, '.omcustom.lock.json'), 'utf-8'));
-      expect(lock.version).toBe(packageJson.version);
-      expect(lock.installedAt).toBe('2020-01-01T00:00:00.000Z');
-      expect(lock.extra).toBe('kept');
-    });
-
-    it('still succeeds when the lock file cannot be written', async () => {
-      // A directory at the lock file path makes the lock file write fail.
-      await mkdir(join(tempDir, '.omcustom.lock.json'));
-
-      const result = await initCommand({ yes: true, lang: 'en' });
-
-      expect(result.success).toBe(true);
+      expect(await readFile(join(tempDir, '.omcustom.lock.json'), 'utf-8')).toBe(lock);
     });
   });
 

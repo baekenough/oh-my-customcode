@@ -53,8 +53,8 @@ Research-only analysis produces findings based on assumptions about the codebase
 | Rule | Detail |
 |------|--------|
 | Phase 1 | Full `/research` skill invocation (10 teams) |
-| Phase 2 | Max 3 parallel Explore agents (R009) |
-| Phase 3 | Max 3 parallel verification teams (R009) |
+| Phase 2 | Max 3 parallel Explore agents (this skill's limit) |
+| Phase 3 | Max 3 parallel verification teams (this skill's limit) |
 | Orchestrator only | Main conversation manages all phases (R010) |
 | Intent display | Show phase plan before execution (R015) |
 | Ecomode | Auto-activate for team result aggregation (R013) |

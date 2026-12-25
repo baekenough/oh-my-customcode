@@ -672,7 +672,7 @@ describe('#2048 refusal path', () => {
   it('session-env-check passes stdin through when the dir is accepted (negative control)', () => {
     const r = envCheck({});
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toBe('{"hook_event_name":"SessionStart","source":"startup"}\n');
+    expect(r.stdout).toBe('{"hook_event_name":"SessionStart","source":"startup"}');
     expect(readFileSync(join(shownDir(), `.claude-env-status-${PID}`), 'utf-8')).toContain(
       'agent_teams='
     );

@@ -60,20 +60,23 @@ export function validatePreserveFilePath(
 
 /** Makes the writes of a copy into a project (src/core/replace-guard.ts). */
 export interface CopyGuard {
-  /** Whether the copy may create this directory and write in it */
+  /** Make this directory; false when nothing may be written in it, which the guard remembers */
   enterDirectory(dir: string): Promise<boolean>;
   /** Copy one file or symlink, or refuse it and remember why */
   copyEntry(source: string, dest: string, options: CopyEntryOptions): Promise<void>;
 }
 
 /** The options of a copy that matter for one entry. */
-export type CopyEntryOptions = Pick<CopyOptions, 'preserveTimestamps' | 'absoluteLinks'>;
+export type CopyEntryOptions = Pick<
+  CopyOptions,
+  'preserveTimestamps' | 'absoluteLinks' | 'relativeWithin'
+>;
 
 /**
  * Options for copying directories
  */
 export interface CopyOptions {
-  /** Whether to overwrite existing files */
+  /** Whether to overwrite existing files; a `guard` does unless this is `false` */
   overwrite?: boolean;
   /** File patterns to exclude (glob patterns) */
   exclude?: string[];
@@ -93,6 +96,11 @@ export interface CopyOptions {
   guard?: CopyGuard;
   /** With `guard`: a relative symlink still leads to the same place as in the source */
   absoluteLinks?: boolean;
+  /**
+   * With `absoluteLinks`: files and folders that are copied too. A relative link to one of them, or
+   * into it, stays as it is, so that the copy does not depend on its source.
+   */
+  relativeWithin?: readonly string[];
 }
 
 /**
@@ -261,10 +269,11 @@ async function copyTree(
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
 
-  if (options.guard && !(await options.guard.enterDirectory(dest))) {
-    return;
+  if (options.guard) {
+    if (!(await options.guard.enterDirectory(dest))) return;
+  } else {
+    await ensureDirectory(dest);
   }
-  await ensureDirectory(dest);
 
   const entries = await fs.readdir(src, { withFileTypes: true });
 
@@ -299,6 +308,7 @@ async function copyTreeEntry(
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
   if (options.guard) {
+    if (options.overwrite === false && (await isTaken(destPath))) return;
     await options.guard.copyEntry(srcPath, destPath, options);
   } else if (entry.isSymbolicLink()) {
     await handleSymlink(srcPath, destPath, options, destRoot, fs);

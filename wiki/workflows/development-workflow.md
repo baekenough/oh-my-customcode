@@ -1,7 +1,7 @@
 ---
 title: Development Workflow
 type: workflow
-updated: 2026-12-22
+updated: 2026-12-25
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-parallel-execution.md
@@ -55,7 +55,7 @@ Per [[wiki/rules/r015]]:
             Agent(lang-golang-expert→file3)   [same message]
 ```
 
-Maximum 4 concurrent Claude subagents (soft default; 5 supported with monitoring); herdr children have their own per-CLI caps ([[wiki/rules/r009]]). When Agent Teams is active (the env flag AND the `TeamCreate` tool present) and the task involves 3+ agents or review cycles, [[wiki/rules/r018]] requires Agent Teams instead.
+Claude subagents run 4 at a time by default (hard cap 5); herdr children have their own per-CLI caps ([[wiki/rules/r009]]). When Agent Teams is active (the env flag AND the `TeamCreate` tool present) and the task involves 3+ agents or review cycles, [[wiki/rules/r018]] requires Agent Teams instead.
 
 ## Stage 4: Implementation
 
@@ -77,7 +77,7 @@ For structural changes (new agents, skills, guides), [[quality-workflow]] adds a
 
 ## Pipeline Execution
 
-Complex multi-step workflows can be encoded as YAML pipelines and executed via `/pipeline auto-dev`. The `pipeline` skill supports resumption after interruption via `/pipeline resume`.
+Complex multi-step workflows can be encoded as YAML pipelines and executed via `/pipeline auto-dev`. The `pipeline` skill supports resumption after interruption via `/pipeline resume [name]`, and `/pipeline status [name]` shows pipeline state without changing it.
 
 The `structured-dev-cycle` skill encodes a 6-stage loop: Plan → Verify → Implement → Verify → Compound → Done.
 

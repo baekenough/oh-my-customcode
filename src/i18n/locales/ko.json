@@ -73,6 +73,7 @@
       "symlinking": "심볼릭 링크 생성 중...",
       "verifying": "설치 확인 중...",
       "success": "oh-my-customcode 초기화 완료!",
+      "finishedWithErrors": "초기화를 마쳤지만 오류가 있습니다. 위 경고에 나온 파일을 쓰지 못했습니다.",
       "verificationFailed": "설치 확인 실패. 'omcustom doctor'를 실행하여 자세한 내용을 확인하세요.",
       "failed": "초기화 실패:",
       "alreadyInitialized": "이 디렉토리에 oh-my-customcode가 이미 초기화되어 있습니다",
@@ -104,7 +105,9 @@
     },
     "replacedFiles": {
       "saved": "수정했을 수 있는 파일 {{count}}개를 교체했습니다. 이전 내용은 {{path}}에 있습니다:",
-      "links": "링크 {{count}}개를 일반 파일로 바꿨습니다. 링크가 가리키던 파일은 바뀌지 않았습니다:"
+      "links": "링크 {{count}}개를 교체했습니다. 링크를 통해서는 아무것도 쓰지 않았습니다:",
+      "wouldSave": "수정했을 수 있는 파일 {{count}}개를 교체할 예정입니다. 이전 내용은 먼저 .omcustom-backup-<timestamp>/retired에 저장합니다:",
+      "wouldReplaceLinks": "링크 {{count}}개를 교체할 예정입니다. 링크를 통해서는 아무것도 쓰지 않습니다:"
     },
     "update": {
       "description": "에이전트 및 설정을 최신 버전으로 업데이트",
@@ -127,7 +130,7 @@
       "skipped": "업데이트 건너뜀",
       "dryRunOption": "변경 없이 업데이트할 내용 표시",
       "forceOption": "이미 최신 버전이어도 강제 업데이트",
-      "forceOverwriteAllOption": "모든 파일 보존 무시 (manifest 및 config)",
+      "forceOverwriteAllOption": "보존 설정으로 유지하는 파일과 직접 수정한 MUST 규칙도 교체(교체 전에 각각 저장). CLAUDE.md는 계속 병합하며 omcustom 표식 사이의 내용만 교체",
       "backupOption": "업데이트 전 백업 생성",
       "agentsOption": "에이전트만 업데이트",
       "skillsOption": "스킬만 업데이트",
@@ -145,6 +148,14 @@
       "componentFailed": "✗ {{component}} 실패: {{error}}",
       "preservedFiles": "사용자 커스터마이징 파일 {{count}}개 보존됨",
       "protectedBackedUp": "배포본과 다르지만 lockfile에 기록이 없어 사용자가 수정했을 수 있는 규칙 {{count}}개를 업데이트했습니다. 이전 파일은 {{path}}에 있습니다:",
+      "ruleIndexNotSelected": "ℹ 조건부 규칙은 CLAUDE.md의 색인에 의존하는데, {{rules}} 행이 없거나 이전 내용입니다. 구성 요소 옵션 없이 'omcustom update'를 실행하면 CLAUDE.md도 업데이트합니다.",
+      "ruleIndexPreserved": "ℹ 조건부 규칙은 CLAUDE.md의 색인에 의존하는데, {{rules}} 행이 없거나 이전 내용입니다. 보존 설정이 CLAUDE.md를 유지하므로 {{template}}에서 해당 행을 직접 복사하십시오",
+      "componentWouldUpdate": "~ {{component}} 업데이트 예정",
+      "summaryDryRun": "미리보기 완료: 구성 요소 {{updated}}개 업데이트 예정, {{skipped}}개 건너뜀",
+      "wouldFail": "! 실패할 것으로 보입니다: {{reason}}",
+      "protectedWouldBackUp": "배포본과 다르지만 lockfile에 기록이 없어 사용자가 수정했을 수 있는 규칙 {{count}}개를 업데이트할 예정입니다. 이전 파일은 먼저 .omcustom-backup-<timestamp>/retired에 저장합니다:",
+      "allRegistryWouldClean": "폴더가 없거나 임시 폴더이므로 레지스트리에서 제거할 예정인 프로젝트 {{count}}개:",
+      "interactiveUnregistered": "등록되지 않음",
       "protectedKept": "사용자가 수정한 규칙 {{count}}개를 그대로 두었습니다. 이전 내용이 유지되며 이번 버전의 변경 사항은 반영되지 않습니다:",
       "protectedKeptHint": "규칙의 새 버전을 받으려면 수정한 내용을 다른 곳에 보관하고 파일을 삭제한 뒤 'omcustom update'를 다시 실행하십시오.",
       "andMore": "... 외 {{count}}개",
@@ -173,6 +184,14 @@
       "orphanConfirmInterrupted": "입력이 중단되었습니다. 파일을 남겨 두었으며 다음 update에서 다시 묻습니다(묻지 않고 백업으로 옮기려면 --yes를 사용하고, 더 묻지 않고 계속 남겨 두려면 .omcustomrc.json의 'preserveFiles'에 경로를 추가하세요).",
       "backupCreated": "백업 생성됨: {{path}}",
       "summary": "업데이트 완료: {{updated}}개 업데이트, {{skipped}}개 건너뜀",
+      "dryRunNothingWritten": "미리보기이므로 아무것도 쓰지 않았습니다.",
+      "summaryDryRunWithFailures": "미리보기 완료: 구성 요소 {{updated}}개 업데이트 예정, {{skipped}}개 건너뜀, {{failed}}개 실패 예상",
+      "mergedWritten": "사용자 내용을 유지한 채 파일 {{count}}개를 변경했습니다:",
+      "mergedWouldWrite": "사용자 내용을 유지한 채 파일 {{count}}개를 변경할 예정입니다:",
+      "deprecatedMoved": "oh-my-customcode에서 이름이 바뀌었거나 제거된 파일 {{count}}개를 백업으로 옮겼습니다: {{path}}",
+      "deprecatedWouldMove": "oh-my-customcode에서 이름이 바뀌었거나 제거된 파일 {{count}}개를 백업({{path}})으로 옮길 예정입니다:",
+      "rtkDeleted": "폐기된 RTK 기능의 파일 {{count}}개를 삭제했습니다:",
+      "rtkWouldDelete": "폐기된 RTK 기능의 파일 {{count}}개를 삭제할 예정입니다:",
       "summaryFailed": "업데이트 실패: {{error}}",
       "hardOption": "미수정 파일의 네임스페이스(name: 필드)를 upstream에서 동기화",
       "namespaceSynced": "↻ 네임스페이스 동기화: {{count}}개 파일",
@@ -188,7 +207,7 @@
       "allProjectWouldUpdate": "  ~ 업데이트 예정 (구성 요소: {{components}})",
       "allProjectSkippedNewer": "  ℹ 건너뜀: {{error}}",
       "allProjectNotInstalled": "  ℹ 등록되어 있으나 설치를 찾지 못해 아무것도 쓰지 않았습니다: {{path}} (해당 폴더에서 `omcustom init`을 실행하거나 `omcustom unregister {{path}}`를 실행합니다)",
-      "allDryRunDone": "미리보기 완료: {{updated}}개 업데이트 예정, {{unchanged}}개 최신, {{failed}}개 실패.",
+      "allDryRunDone": "미리보기 완료: {{updated}}개 업데이트 예정, {{unchanged}}개 최신, {{failed}}개 실패 예상 또는 확인 불가.",
       "allProjectUpdating": "  [{{current}}/{{total}}] {{name}}",
       "allProjectUpdated": "  ✓ 업데이트됨 ({{from}} → {{to}})",
       "allProjectFailed": "  ✗ 실패: {{error}}",
@@ -271,6 +290,9 @@
       "repaired": "문제 수정 완료",
       "repairFailed": "일부 문제를 수정하지 못했습니다",
       "checks": {
+        "contexts": {
+          "sourceProject": "{{path}}/ 폴더가 없습니다. 이 저장소에서는 추적하지 않으므로 템플릿에서 복사하십시오: cp -R templates/{{path}} {{path}}"
+        },
         "config": {
           "componentsNotChecked": "설정 파일을 읽을 수 없어 사용자 구성 요소를 확인하지 않았습니다.",
           "unreadable": "{{path}} 파일을 읽을 수 없습니다: {{reason}}. 파일을 고친 뒤 doctor를 다시 실행하십시오. 그전까지 --fix는 훅을 등록하거나 링크를 삭제하지 않습니다."
@@ -370,6 +392,18 @@
       "description": ".claude/ 설정 드리프트 확인 또는 스냅샷 내보내기",
       "forceOption": "--export와 함께: 비어 있지 않고 이전에 내보낸 스냅샷도 아닌 폴더에도 씁니다. 교체하는 파일은 먼저 저장합니다",
       "exportFailed": "내보내기에 실패했습니다: {{error}}",
+      "copiedLinks": "링크 {{count}}개는 링크 대신 내용을 스냅샷에 넣었습니다:",
+      "leavingLinks": "스냅샷 폴더 밖을 가리키는 링크 {{count}}개. 내보내기가 만든 것이 아니므로 그대로 두었습니다:",
+      "notPortable": "스냅샷을 완성하지 못했습니다. {{path}}은(는) 다른 곳에서 동작하지 않습니다. 위에 나온 링크를 삭제하거나 파일로 바꾼 뒤 다시 내보내십시오.",
+      "notInProject": "스냅샷 폴더에 이 프로젝트에 없는 파일이 {{count}}개 더 있습니다. 그대로 두었으며 'omcustom init --from-snapshot'은 이 파일도 설치합니다. 필요 없는 파일은 직접 삭제하십시오:",
+      "notExported": "스냅샷에 넣지 않은 항목 {{count}}개:",
+      "notExportedReason": {
+        "outside": "프로젝트 밖을 가리킵니다. 공유하려면 파일을 프로젝트 안에 두십시오",
+        "broken": "끊어진 링크입니다",
+        "local": "내보내지 않는 로컬 파일을 가리킵니다",
+        "loop": "링크 자신이나 스냅샷이 들어 있는 폴더를 가리킵니다",
+        "claimed": "agent-memory나 outputs 같은 링크가 가리키므로 로컬 내용으로 처리합니다"
+      },
       "refused": {
         "source": "내보내지 않았습니다. {{path}}은(는) 현재 프로젝트이거나 내보낼 내용을 읽는 폴더 안에 있습니다. 아무것도 쓰지 않았습니다. 다른 폴더(예: ./team-snapshot)를 지정하십시오.",
         "file": "내보내지 않았습니다. {{path}}은(는) 폴더가 아닙니다. 아무것도 쓰지 않았습니다.",

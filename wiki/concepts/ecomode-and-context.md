@@ -110,7 +110,7 @@ Use cases:
 - Validation checksums: `<!-- validate-docs: hash=abc123 -->`
 - Conditional context: `<!-- detailed-architecture: see guides/architecture/ -->`
 
-This allows metadata to live alongside content without inflating the model's context window. Since v2.0.26 the same mechanism carries the rule rewrite: each rule keeps a short visible norm and its original wording moves losslessly into `<!-- DETAIL: … -->` comments (readable via Read). Loading is also tiered — 15 rules and `CLAUDE.md` always load, 8 rules with `paths:` frontmatter load only when a matching file is touched, and two event packs are injected on demand — and the R016 budget gate is two-stage (always-loaded 38,000 warn / 40,000 error; total 120,000 warn / 140,000 error).
+This allows metadata to live alongside content without inflating the model's context window. Since v2.0.26 the same mechanism carries the rule rewrite: each rule keeps a short visible norm and its original wording moves losslessly into `<!-- DETAIL: … -->` comments (readable via Read). Loading is also tiered — 14 rules and `CLAUDE.md` always load, 9 rules with `paths:` frontmatter load only when a matching file is touched, and two event packs are injected on demand — and the R016 budget gate is two-stage (always-loaded 38,000 warn / 40,000 error; total 120,000 warn / 140,000 error).
 
 In v2.0.45 (#2078) the always-loaded text went from 57,708 to about 39,700 characters, measured with the corrected validator. Comments that started mid-line had been delivered to the model, although they were meant to be hidden. `validate-docs` now fails on them.
 

@@ -6,11 +6,12 @@
  */
 
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseJsonWithoutBom } from '../utils/fs.js';
 import { resolveHomeDir } from '../utils/home.js';
+import { realPlace, swapFile } from './project-path.js';
 
 /**
  * Override for the registry directory path, used in tests only.
@@ -145,12 +146,22 @@ async function readRegistryRaw(): Promise<Registry> {
 }
 
 /**
- * Persist the registry to disk, creating the directory if necessary.
+ * Change the registry on disk. It is read again right before the write, because another `omcustom`
+ * may have written it, and replaced in one step, so nobody reads half of it.
  */
-async function writeRegistry(registry: Registry): Promise<void> {
-  const dir = registryDir();
-  await mkdir(dir, { recursive: true });
-  await writeFile(registryPath(), JSON.stringify(registry, null, 2), 'utf-8');
+async function changeRegistry(change: (registry: Registry) => void): Promise<void> {
+  await mkdir(registryDir(), { recursive: true });
+  // A registry that is a link stays one
+  const file = await realPlace(registryPath());
+  const mode = (await stat(file).catch(() => null))?.mode;
+  await swapFile(file, async (temporary) => {
+    const registry = await readRegistryRaw();
+    change(registry);
+    await writeFile(temporary, JSON.stringify(registry, null, 2), {
+      flag: 'wx',
+      mode: mode && mode & 0o777,
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -179,17 +190,11 @@ export async function registerProject(projectPath: string, version: string): Pro
     if (isTempPath(normalizedPath)) return;
   }
 
-  const registry = await readRegistryRaw();
-  const existing = registry.projects[normalizedPath];
   const now = new Date().toISOString();
-
-  registry.projects[normalizedPath] = {
-    version,
-    installedAt: existing?.installedAt ?? now,
-    updatedAt: now,
-  };
-
-  await writeRegistry(registry);
+  await changeRegistry(({ projects }) => {
+    const installedAt = projects[normalizedPath]?.installedAt ?? now;
+    projects[normalizedPath] = { version, installedAt, updatedAt: now };
+  });
 }
 
 /**
@@ -200,12 +205,31 @@ export async function registerProject(projectPath: string, version: string): Pro
  */
 export async function unregisterProject(projectPath: string): Promise<void> {
   const normalizedPath = resolve(projectPath);
-  const registry = await readRegistryRaw();
-  if (!(normalizedPath in registry.projects)) return;
+  if (!(normalizedPath in (await readRegistryRaw()).projects)) return;
+  await changeRegistry(({ projects }) => {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+    delete projects[normalizedPath];
+  });
+}
 
-  // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-  delete registry.projects[normalizedPath];
-  await writeRegistry(registry);
+/** The registered paths that no longer exist on disk, or are temporary ones. Writes nothing. */
+export async function findStaleProjects(): Promise<string[]> {
+  const { access: fsAccess } = await import('node:fs/promises');
+  const registry = await readRegistryRaw();
+  // Only purge temp paths when running in production (not test isolation mode)
+  const purgeTempPaths = !process.env.OMCUSTOM_REGISTRY_DIR && _registryDirOverride === undefined;
+  const stale: string[] = [];
+
+  for (const projectPath of Object.keys(registry.projects)) {
+    // #859: temp paths that slipped in via pre-0.88.0 writes
+    const isGone = await fsAccess(projectPath).then(
+      () => false,
+      () => true
+    );
+    if (isGone || (purgeTempPaths && isTempPath(projectPath))) stale.push(projectPath);
+  }
+
+  return stale;
 }
 
 /**
@@ -214,36 +238,16 @@ export async function unregisterProject(projectPath: string): Promise<void> {
  * @returns Number of stale entries removed
  */
 export async function cleanRegistry(): Promise<number> {
-  const { access: fsAccess } = await import('node:fs/promises');
-  const registry = await readRegistryRaw();
-  const paths = Object.keys(registry.projects);
-  let removed = 0;
+  const stale = await findStaleProjects();
+  if (stale.length === 0) return 0;
 
-  // Only purge temp paths when running in production (not test isolation mode)
-  const purgeTempPaths = !process.env.OMCUSTOM_REGISTRY_DIR && _registryDirOverride === undefined;
-
-  for (const projectPath of paths) {
-    // #859: drop temp paths that slipped in via pre-0.88.0 writes
-    if (purgeTempPaths && isTempPath(projectPath)) {
+  await changeRegistry(({ projects }) => {
+    for (const projectPath of stale) {
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-      delete registry.projects[projectPath];
-      removed++;
-      continue;
+      delete projects[projectPath];
     }
-    try {
-      await fsAccess(projectPath);
-    } catch {
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-      delete registry.projects[projectPath];
-      removed++;
-    }
-  }
-
-  if (removed > 0) {
-    await writeRegistry(registry);
-  }
-
-  return removed;
+  });
+  return stale.length;
 }
 
 /** Names of directories to skip when scanning for lock files. */
@@ -324,22 +328,13 @@ export async function migrateFromLockfiles(searchDirs: string[]): Promise<number
 
   if (discovered.size === 0) return 0;
 
-  // Single read-modify-write to avoid race conditions
-  const registry = await readRegistryRaw();
-  let imported = 0;
-
-  for (const [projectPath, entry] of discovered) {
-    if (!(projectPath in registry.projects)) {
-      registry.projects[projectPath] = entry;
-      imported++;
-    }
-  }
-
-  if (imported > 0) {
-    await writeRegistry(registry);
-  }
-
-  return imported;
+  const known = (await readRegistryRaw()).projects;
+  const added = [...discovered].filter(([projectPath]) => !(projectPath in known));
+  if (added.length === 0) return 0;
+  await changeRegistry(({ projects }) => {
+    for (const [projectPath, entry] of added) projects[projectPath] ??= entry;
+  });
+  return added.length;
 }
 
 /**

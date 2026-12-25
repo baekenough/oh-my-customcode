@@ -111,7 +111,7 @@ MUST (Never violate):
   R006  Agent Design         Structure, separation
   R007  Agent Identification Display agent in responses
   R008  Tool Identification  Display agent when using tools
-  R009  Parallel Execution   Max 4 parallel instances
+  R009  Parallel Execution   Default 4 parallel instances, hard cap 5
 
 SHOULD (Strongly recommended):
   R003  Interaction Rules    Response format
