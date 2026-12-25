@@ -242,7 +242,7 @@ oh-my-customcode ships 46 lifecycle hook scripts covering security, drift detect
 | secret-filter | Bash, Read, Grep output | Detects AWS keys, API tokens, private keys, bearer tokens |
 | audit-log | Edit, Write, Bash, Agent | Append-only JSONL at `~/.claude/audit.jsonl` |
 | schema-validator | Write, Edit, Bash input | Validates tool inputs, flags dangerous patterns |
-| claude-md-reinject | SessionStart (compact re-entry only) | Reinjects CLAUDE.md, without its HTML comments, after compaction — prevents rule amnesia |
+| claude-md-reinject | SessionStart (compact re-entry only) | Points the model to the saved task state after compaction. Re-injecting CLAUDE.md is off by default, because Claude Code reloads it itself; on with `OMCUSTOM_CLAUDEMD_REINJECT=1` (or `on`) |
 | stuck-detector | PostToolUse, repeated edits | Flags an agent looping on the same file/edit without progress |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | Advisory check that the last turn carried the required agent/tool identification headers |
 | herdr-idle-advisor | PreToolUse (Agent, Task), only inside herdr | Advisory naming idle Codex/agy/claude-code terminals in the same directory before a subagent spawn; off with `OMCUSTOM_HERDR_ORCHESTRATION=off` |

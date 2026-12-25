@@ -53,6 +53,7 @@ async function inject(content: string, extra: Record<string, string> = {}): Prom
         ...env,
         CLAUDE_PROJECT_DIR: workDir,
         OMCUSTOM_STATE_DIR: join(workDir, 'state'),
+        OMCUSTOM_CLAUDEMD_REINJECT: '1', // the body is opt-in (#2133)
         ...extra,
       },
     });

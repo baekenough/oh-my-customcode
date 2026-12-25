@@ -725,10 +725,15 @@ describe('#2048 claude-md-reinject task-state restore note', () => {
     return dir;
   }
 
+  /** Runs the hook with the CLAUDE.md body opted in (#2133), unless `extra` says otherwise. */
   function reinject(extra: Record<string, string>, withClaudeMd = true): Run {
     return spawnRun(
       ['bash', REINJECT],
-      darwinEnv({ CLAUDE_PROJECT_DIR: project(withClaudeMd), ...extra }),
+      darwinEnv({
+        CLAUDE_PROJECT_DIR: project(withClaudeMd),
+        OMCUSTOM_CLAUDEMD_REINJECT: '1',
+        ...extra,
+      }),
       '{"source":"compact"}'
     );
   }

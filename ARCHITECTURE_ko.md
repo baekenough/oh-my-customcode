@@ -141,7 +141,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 | 이벤트 | 스크립트 / 핸들러 | 목적 |
 |--------|------------------|------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인 및 안내; codex CLI + Agent Teams 가용성 감지; 오래된 TODO 스캔; 프로젝트 프로파일 스탈 여부 확인; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); node_modules가 없는 공유 플러그인 캐시 감지; 압축 재진입 시 CLAUDE.md 재주입(herdr 위임 안내 포함) |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, stale-todo-scanner.sh, adaptive-harness-scan.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인 및 안내; codex CLI + Agent Teams 가용성 감지; 오래된 TODO 스캔; 프로젝트 프로파일 스탈 여부 확인; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); node_modules가 없는 공유 플러그인 캐시 감지; 압축 재진입 시 작업 상태 복원 안내와 herdr 위임 안내 출력(CLAUDE.md 재주입은 `OMCUSTOM_CLAUDEMD_REINJECT=1` 또는 `on`일 때만) |
 | PreToolUse (Write/Edit) | stage-blocker.sh | implement 단계 외 쓰기 차단 |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact 카운터: 어드바이저리(exit 0), 논리적 간격마다 수동 compaction 알림을 stdout JSON 한 줄(`hookSpecificOutput.additionalContext`)로 모델에 전달하며 stdin 패스스루와 stderr 알림은 없음(#2053) |
 | PreToolUse (Bash dev server) | 인라인 스크립트 | 어드바이저리(항상 exit 0): tmux/백그라운드 밖에서 포그라운드 dev 서버 시작 시 additionalContext 전달 |
@@ -157,7 +157,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 | PostToolUse (Bash/Read) | secret-filter.sh | 출력에서 잠재적 시크릿 탐지 (어드바이저리) |
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | 상태 변경 작업의 추가 전용 감사 로그 |
 | PostToolUse (모든 도구) | context-budget-advisor.sh, stuck-detector.sh, cost-cap-advisor.sh | Ecomode 어드바이저리, 반복 루프 감지, 비용 모니터링 |
-| PostCompact | compact-rules-reinforcement (인라인) | 컨텍스트 압축 후 규칙 재활성화 프롬프트 (효과 미보장; 재주입 경로는 SessionStart matcher `compact`, R021) |
+| PostCompact | compact-rules-reinforcement (인라인) | 컨텍스트 압축 후 규칙 재활성화 프롬프트 (효과 미보장; CLAUDE.md와 상시 규칙은 Claude Code가 스스로 다시 로드, R021) |
 | SubagentStart | HUD 인라인 표시 | 서브에이전트 시작 시 agent type:model 로그 |
 | PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task) | 무출력 실패 계측; additionalContext로 서브에이전트 실패 어드바이저리 |
 | SubagentStop | task-outcome-recorder.sh, stall-detection-advisor.sh, auto-continue-guard.sh(연속 완료 가드), r007-r008-drift-advisor.sh | 완료 기록(항상 outcome=success, 이 이벤트에는 실패 신호 없음); 정체, 연속 완료, R007/R008 드리프트 어드바이저리(워크플로를 이어가거나 차단하지 않음) |
@@ -555,7 +555,7 @@ packages/memory-mcp-server/
 | Agent maxTurns | 아니오 | 예 | 예 (프론트매터: maxTurns) |
 | Agent hooks | 아니오 | 예 | 예 (프론트매터: hooks) |
 | Agent permissionMode | 아니오 | 예 | 예 (프론트매터: permissionMode) |
-| PostCompact 훅 이벤트 | 아니오 | 예 (v2.1.72+) | 예 (v0.38.0+) -- 압축 후 규칙 재활성화 프롬프트 (효과 미보장; 재주입 경로는 SessionStart matcher `compact`) |
+| PostCompact 훅 이벤트 | 아니오 | 예 (v2.1.72+) | 예 (v0.38.0+) -- 압축 후 규칙 재활성화 프롬프트 (효과 미보장; CLAUDE.md와 상시 규칙은 Claude Code가 스스로 다시 로드) |
 | 스킬 effort 프론트매터 | 아니오 | 예 (v2.1.80+) | 예 (R006 문서화) |
 | 상태줄 rate_limits | 아니오 | 예 (v2.1.80+) | 예 (statusline.sh, R012) |
 | source: 'settings' 플러그인 | 아니오 | 예 (v2.1.80+) | 미채택 |
@@ -647,7 +647,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 | Takeover | 기존 프로젝트의 `.claude/` 구성을 oh-my-customcode 사양으로 역컴파일하는 패턴. |
 | Evaluator-Optimizer | 구현-평가-피드백 루프를 통한 반복적 품질 개선 패턴. |
 | 시간 감쇠 (Temporal Decay) | 메모리 항목의 관련성이 시간 경과에 따라 감소하는 수명 주기 모델. |
-| PostCompact 훅 | 컨텍스트 압축 후 발생하는 Claude Code 라이프사이클 이벤트 (v2.1.72+); 규칙 재활성화 프롬프트에 사용 (효과 미보장; 재주입 경로는 SessionStart matcher `compact`). |
+| PostCompact 훅 | 컨텍스트 압축 후 발생하는 Claude Code 라이프사이클 이벤트 (v2.1.72+); 규칙 재활성화 프롬프트에 사용 (효과 미보장; CLAUDE.md와 상시 규칙은 Claude Code가 스스로 다시 로드). |
 | eval-core | `packages/eval-core/` 독립형 패키지. SQLite 기반 훅 결과 원장 수집(원장 레코드에서 세션과 프로젝트 도출)으로 오프라인 평가를 지원. |
 | Init 위자드 | 새 프로젝트에 `.claude/`를 구성하는 대화형 최초 설정 플로우 (`omcustom init`). |
 

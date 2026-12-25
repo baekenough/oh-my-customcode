@@ -1,8 +1,11 @@
 // claude-md-reinject.test.ts — SessionStart: CLAUDE.md re-injection hook (#1617)
 //
-// Verifies claude-md-reinject.sh:
+// The re-injection is opt-in since #2133: runHookScript sets OMCUSTOM_CLAUDEMD_REINJECT=1 unless a
+// test overrides it. The default (off) is covered by claude-md-reinject-default-2133.test.ts.
+//
+// Verifies claude-md-reinject.sh with the body opted in:
 //   - re-injects project CLAUDE.md via hookSpecificOutput.additionalContext on SessionStart
-//     (covers all sources: startup/resume/clear/compact, per matcher "*")
+//     (the script itself does not filter by source)
 //   - stays silent (R023 Conditional-Output Verification positive/negative pair):
 //       negative 1: OMCUSTOM_CLAUDEMD_REINJECT=off
 //       negative 2: CLAUDE.md absent
@@ -35,9 +38,10 @@ interface ScriptResult {
  * example `git rev-parse --show-toplevel`), so an inherited GIT_DIR or GIT_INDEX_FILE from a
  * parent git context would redirect them to another repository. The strip itself is the shared
  * helper tests/helpers/git-env.ts (`envWithoutGit()`).
+ * OMCUSTOM_CLAUDEMD_* is dropped too: an inherited size limit would silence the body.
  */
 function inheritedEnvWithoutGit(): NodeJS.ProcessEnv {
-  return envWithoutGit();
+  return envWithoutGit({ dropPrefixes: ['OMCUSTOM_CLAUDEMD_'] });
 }
 
 /** Run the hook script with a given stdin payload, env, and working directory. */
@@ -52,7 +56,11 @@ function runHookScript(
     // inherited value (set when `bun test` runs inside a Claude Code session or CI) so the
     // fixture cwd is used; a test that wants it passes it explicitly via `env`.
     const { CLAUDE_PROJECT_DIR: _inheritedProjectDir, ...inheritedEnv } = inheritedEnvWithoutGit();
-    const childEnv: NodeJS.ProcessEnv = { ...inheritedEnv, ...env };
+    const childEnv: NodeJS.ProcessEnv = {
+      ...inheritedEnv,
+      OMCUSTOM_CLAUDEMD_REINJECT: '1',
+      ...env,
+    };
     const child = spawn('bash', [scriptPath], {
       env: childEnv,
       cwd: cwd ?? tmpdir(),
