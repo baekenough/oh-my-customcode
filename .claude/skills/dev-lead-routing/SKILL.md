@@ -148,7 +148,7 @@ Multi-language: detect all languages, route to parallel experts (default 4, R009
 
 ## herdr Delegation (herdr-delegate)
 
-At session start and at every delegation point (before spawning an expert agent, or while waiting on one), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`.
+At session start and before every spawn or dispatch (an expert agent or a herdr child), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`. Do not run it before or during a wait, where only the result files are checked (`herdr-delegate` skill, "Roles: before you spawn").
 
 | Exit | Action |
 |------|--------|

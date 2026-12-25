@@ -7,7 +7,13 @@
 import { basename, join, resolve } from 'node:path';
 import packageJson from '../../package.json';
 import { readRegistry } from '../core/registry.js';
-import { fileExists, parseJsonWithoutBom, readJsonFile, resolveTemplatePath } from '../utils/fs.js';
+import {
+  fileExists,
+  parseJsonWithoutBom,
+  readJsonFile,
+  readSortedDirectory,
+  resolveTemplatePath,
+} from '../utils/fs.js';
 import { isPathWithin, isUnderHome, resolveHomeDir, shortenHome } from '../utils/home.js';
 
 /**
@@ -234,7 +240,7 @@ async function _scanDirForLockfiles(
 
   let entries: import('node:fs').Dirent[];
   try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
+    entries = await readSortedDirectory(dir);
   } catch {
     return;
   }

@@ -654,9 +654,48 @@ describe('the git directory of the delegation folder is protected too (#2119, re
   });
 });
 
+test('every script ends with 8 and does nothing when herdr-delegate is switched off', async () => {
+  const lab = newLab();
+  const settings = join(lab.dir, '.gemini', 'antigravity-cli', 'settings.json');
+  mkdirSync(join(settings, '..'), { recursive: true });
+  writeFileSync(settings, '{}');
+  const off = {
+    OMCUSTOM_HERDR_ORCHESTRATION: 'off',
+    OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+    HERDR_DELEGATE_AGY_PROCESS: 'herdr-delegate-2119-no-such-process',
+  };
+  const calls: Array<[string, string[]]> = [
+    ['hc-detect.sh', []],
+    ['hc-launch.sh', ['--name', 'a1', '--no-report', brief(lab), 'claude']],
+    ['hc-dispatch.sh', ['t2', brief(lab)]],
+    ['hc-watch.sh', ['t2']],
+    ['hc-report.sh', ['--token', 'a'.repeat(32), '/abs/r.md', 'ok']],
+    ['agy-answer.sh', ['t2', '--cwd', lab.work]],
+    ['agy-allow.sh', []],
+    ['agy-allow.sh', ['--check']],
+    ['agy-allow.sh', ['--list-tools']],
+  ];
+  expect(new Set(calls.map(([script]) => script))).toEqual(
+    new Set(readdirSync(SCRIPTS).filter((n) => n.endsWith('.sh') && n !== 'hc-lib.sh'))
+  );
+  for (const [script, args] of calls) {
+    const r = await run(lab, script, args, off);
+    expect({ script, args, code: r.code }).toEqual({ script, args, code: 8 });
+  }
+  expect(readFileSync(settings, 'utf8')).toBe('{}');
+  expect(readdirSync(join(settings, '..'))).toEqual(['settings.json']);
+  expect(labFile(lab, 'calls.log')).toBe('');
+});
+
 describe('names and numbers are checked the same way in every locale', () => {
   // Where the locale is not installed, bash uses C: these hold there without the fix too.
   const locales = [{ LC_ALL: 'C' }, { LC_ALL: 'en_US.UTF-8' }, { LC_ALL: 'ko_KR.UTF-8' }];
+  /** What bash itself says at its start: nothing, or one warning when the locale is not there. */
+  const bashSays = (env: Record<string, string>): string => {
+    const said = Bun.spawnSync(['/bin/bash', '-c', ':'], { env }).stderr.toString();
+    expect(said).toMatch(/^(\/bin\/bash: warning: setlocale: LC_ALL: cannot change locale .*\n)?$/);
+    return said;
+  };
 
   test('accented letters, a Roman numeral sign and capital hex digits are refused', async () => {
     const lab = newLab();
@@ -716,13 +755,24 @@ describe('names and numbers are checked the same way in every locale', () => {
     const code = '. "$1/hc-lib.sh"; echo "$2"; echo; echo "-n $3"';
     const text = '한글 é a\u202eb\u200dc\u3000d\ufe0f\u{e0001}\tx\n둘';
     for (const locale of locales) {
-      const p = Bun.spawnSync(['/bin/bash', '-c', code, 'x', SCRIPTS, text, 'plain'], {
-        env: { PATH: '/usr/bin:/bin', HOME: '/', ...locale },
-      });
+      const env = { PATH: '/usr/bin:/bin', HOME: '/', ...locale };
+      const p = Bun.spawnSync(['/bin/bash', '-c', code, 'x', SCRIPTS, text, 'plain'], { env });
       expect(p.stdout.toString()).toBe(
         '한글 é a\\u202eb\\u200dc\\u3000d\ufe0f\\U000e0001\\u0009x\n둘\n\n-n plain\n'
       );
-      expect(p.stderr.toString()).toBe('');
+      expect(p.stderr.toString()).toBe(bashSays(env));
+    }
+  });
+
+  test('a locale that is installed nowhere: no script adds a warning to that of bash', async () => {
+    const lab = newLab();
+    const results = await runAll(lab, `${lab.bin}:${lab.py}:/usr/bin:/bin`, {
+      LC_ALL: 'xx_XX.UTF-8',
+    });
+    for (const [script, { stderr }] of Object.entries(results)) {
+      // The start of a bash has no line number; a script's own assignment has one.
+      const own = stderr.split('\n').filter((l) => /: line \d+: .*setlocale/.test(l));
+      expect({ script, own }).toEqual({ script, own: [] });
     }
   });
 

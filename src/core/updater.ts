@@ -23,12 +23,14 @@ import {
   copyDirectory,
   fileExists,
   readJsonFile,
+  readSortedDirectory,
   readTextFile,
   resolveTemplatePath,
   shouldSkipPath,
   validatePreserveFilePath,
 } from '../utils/fs.js';
 import { debug, error, info, success, warn } from '../utils/logger.js';
+import { parseJson } from '../utils/parse.js';
 import {
   backupEntryName,
   ensureBackupGitignore,
@@ -90,6 +92,7 @@ import {
   linkedPathOf,
   outsideFolderReason,
   outsideLinkReason,
+  stricterMode,
   writeProjectFile,
 } from './project-path.js';
 import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
@@ -545,7 +548,7 @@ const rtkSettingsHandled = new WeakSet<UpdateResult>();
 async function listRtkEntries(absolute: string, relativePath: string): Promise<string[]> {
   if (!(await lstat(absolute)).isDirectory()) return [relativePath];
   const entries: string[] = [];
-  for (const name of await readdir(absolute)) {
+  for (const name of (await readdir(absolute)).sort()) {
     entries.push(...(await listRtkEntries(join(absolute, name), `${relativePath}/${name}`)));
   }
   return entries.length > 0 ? entries : [relativePath];
@@ -2080,7 +2083,7 @@ function warnAboutKeptRtkHooks(
  */
 function parseSettingsText(raw: string): { bom: string; current: Record<string, unknown> } {
   const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const parsed: unknown = JSON.parse(bom ? raw.slice(bom.length) : raw);
+  const parsed = parseJson(bom ? raw.slice(bom.length) : raw);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('unknown settings shape');
   }
@@ -2819,12 +2822,9 @@ function isEntryProtected(relPath: string, componentRelativePrefix: string): boo
 /**
  * Read directory entries, returning an empty array on error (e.g. directory not found).
  */
-async function safeReaddir(
-  dir: string,
-  fs: typeof import('node:fs/promises')
-): Promise<import('node:fs').Dirent[]> {
+async function safeReaddir(dir: string): Promise<import('node:fs').Dirent[]> {
   try {
-    return await fs.readdir(dir, { withFileTypes: true });
+    return await readSortedDirectory(dir);
   } catch {
     return [];
   }
@@ -2838,7 +2838,6 @@ async function findProtectedFilesInDir(
   dirPath: string,
   componentRelativePrefix: string
 ): Promise<string[]> {
-  const fs = await import('node:fs/promises');
   const path = await import('node:path');
 
   // Iterative BFS walk to avoid recursive async function complexity
@@ -2848,7 +2847,7 @@ async function findProtectedFilesInDir(
   while (queue.length > 0) {
     // biome-ignore lint/style/noNonNullAssertion: queue.length > 0 guarantees shift() returns a value
     const { dir, relDir } = queue.shift()!;
-    const entries = await safeReaddir(dir, fs);
+    const entries = await safeReaddir(dir);
 
     for (const entry of entries) {
       const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
@@ -2931,11 +2930,10 @@ async function handleProtectedFiles(
 
 /** Files and symlinks below `dir`, relative to it with '/'; symlinked directories are not entered. */
 async function listFilesBelow(dir: string): Promise<string[]> {
-  const fs = await import('node:fs/promises');
   const files: string[] = [];
   const queue = [''];
   for (let relDir = queue.shift(); relDir !== undefined; relDir = queue.shift()) {
-    for (const entry of await safeReaddir(join(dir, relDir), fs)) {
+    for (const entry of await safeReaddir(join(dir, relDir))) {
       const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
       if (entry.isDirectory()) queue.push(relPath);
       else files.push(relPath);
@@ -3078,7 +3076,7 @@ function executableBits(mode: number): number {
 
 /**
  * The hash and size of `targetPath` when a new copy of `templatePath` would not change it: same
- * bytes and the same executable bits (`executable` overrides the template's). Null otherwise, also
+ * bytes and the same executable bits (`executable` adds to the template's). Null otherwise, also
  * when unreadable.
  */
 async function installedCopy(
@@ -3089,7 +3087,9 @@ async function installedCopy(
   try {
     const [shipped, installed] = await Promise.all([stat(templatePath), stat(targetPath)]);
     if (!installed.isFile() || installed.size !== shipped.size) return null;
-    if (executableBits(installed.mode) !== executableBits(executable ?? shipped.mode)) return null;
+    // The copy would not be executable for somebody who cannot read the file
+    const copied = stricterMode(installed.mode, shipped.mode | (executable ?? 0));
+    if (executableBits(installed.mode) !== executableBits(copied)) return null;
     const hash = await computeFileHash(templatePath);
     return (await computeFileHash(targetPath)) === hash ? { hash, size: installed.size } : null;
   } catch {

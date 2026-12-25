@@ -433,6 +433,29 @@ describe('files of the target that the project does not have', () => {
   );
 });
 
+describe('what an export finds in the target and did not write', () => {
+  it(
+    'a CLAUDE.md is named too, and private files of an older export come first',
+    async () => {
+      const { project, target } = await setUp();
+      expect((await runExport(project, target)).code).toBe(0);
+      const others = Array.from({ length: 12 }, (_, n) => `.claude/agents/a-${n}.md`);
+      const secrets = ['.claude/skills/dev-review/.env', 'guides/golang/Id_Rsa'];
+      for (const path of [...others, ...secrets, 'CLAUDE.md']) await put(target, path, TEXT);
+
+      const { code, output } = await runExport(project, target);
+
+      expect(code).toBe(0);
+      expect(output).toContain(i18n.t('cli.sync.notInProject', { count: '15' }));
+      const named = output.split('\n').filter((line) => line.startsWith('  - '));
+      expect(named.slice(0, 2)).toEqual(secrets.map((path) => `  - ${path}`));
+      for (const path of others) await rm(join(target, path));
+      expect((await runExport(project, target)).output).toContain('  - CLAUDE.md');
+    },
+    SLOW_TEST_MS
+  );
+});
+
 describe('links in the project', () => {
   /** Links of every kind, by path, with where they lead. */
   async function withLinks(): Promise<{ project: string; target: string; links: string[][] }> {
@@ -475,7 +498,7 @@ describe('links in the project', () => {
   ]);
 
   it(
-    'lead to the snapshot itself, are exported as their content, or are left out and named',
+    'lead to the snapshot itself, or are left out and named',
     async () => {
       const { project, target } = await withLinks();
 
@@ -487,15 +510,10 @@ describe('links in the project', () => {
         expect(isAbsolute(link)).toBe(false);
         expect(resolve(dirname(join(target, path)), link).startsWith(target)).toBe(true);
       }
-      const at = (path: string): Promise<string> => readFile(join(target, path), 'utf-8');
-      expect(await at('.claude/skills/tool/SKILL.md')).toBe('SHARED SKILL');
-      expect(await at('.claude/skills/tool/ALIAS.md')).toBe('SHARED SKILL');
-      expect(await at('guides/note.md')).toBe('ONE NOTE');
-      for (const path of ['.claude/skills/tool -> ../../tools/skill', 'guides/note.md -> ']) {
-        expect(output).toContain(`  - ${path}`);
-      }
-      expect(output).toContain(i18n.t('cli.sync.notExported', { count: '5' }));
+      expect(output).toContain(i18n.t('cli.sync.notExported', { count: '7' }));
       const leftOut = [
+        ['.claude/skills/tool', 'notShared'],
+        ['guides/note.md', 'notShared'],
         ['.claude/rules/outside.md', 'outside'],
         ['.claude/skills/outside', 'outside'],
         ['.claude/rules/broken.md', 'broken'],
@@ -509,6 +527,8 @@ describe('links in the project', () => {
       }
       expect(await holding(target, 'OUTSIDE TEXT')).toEqual([]);
       expect(await holding(target, 'LOCAL ONLY TEXT')).toEqual([]);
+      expect(await holding(target, 'SHARED SKILL')).toEqual([]);
+      expect(await holding(target, 'ONE NOTE')).toEqual([]);
     },
     SLOW_TEST_MS
   );
@@ -547,11 +567,11 @@ describe('links in the project', () => {
 
       const first = await runExport(project, target);
 
-      // The five that are not exported stay, and the snapshot is not finished
+      // The seven that are not exported stay, and the snapshot is not finished
       expect(first.code).toBe(1);
-      expect(first.output).toContain(i18n.t('cli.sync.leavingLinks', { count: '5' }));
+      expect(first.output).toContain(i18n.t('cli.sync.leavingLinks', { count: '7' }));
       const rest = [...(await linksBelow(target)).keys()].filter((path) => !IN_SNAPSHOT.has(path));
-      expect(rest).toHaveLength(5);
+      expect(rest).toHaveLength(7);
       for (const path of rest) {
         expect(first.output).toContain(`  - ${path} -> /`);
         await rm(join(target, path));
@@ -746,7 +766,10 @@ describe('links that lead somewhere through other links', () => {
       expect(output).toContain(
         `.claude/agents/via-mem.md -> ../../secret-mem/private.txt (${reason})`
       );
-      expect((await lstat(join(target, '.claude/skills/dev-review/SKILL.md'))).isFile()).toBe(true);
+      // The folder is not one of the exported ones, so the link to it is not followed
+      const notShared = i18n.t('cli.sync.notExportedReason.notShared');
+      expect(output).toContain(`  - .claude/skills -> ../real-skills (${notShared})`);
+      await expect(lstat(join(target, '.claude/skills'))).rejects.toThrow('ENOENT');
     },
     SLOW_TEST_MS
   );

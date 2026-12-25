@@ -158,6 +158,9 @@ A config without a `version` key counts as an installation.
 - A file that cannot be saved is not written. The component is reported as failed, and the exit code is `1`. The same holds for a read-only file.
 - A folder may be a link to another folder of the same project, for example `.claude/skills` to `tools/skills`: it is written as usual, and backups use the path under `.claude/`. Nothing is written through a link that leads out of the project. That component is reported as failed, and the others go on; replace the link with a folder, or add it to `preserveFiles` so that `update` leaves it alone.
 - The same holds for a linked file, for example `CLAUDE.md` to `AGENTS.md`: the link stays, and the file it leads to is saved and written. When that file is one oh-my-customcode ships itself, it gets its own content. A file that is linked to a place outside the project is replaced by a regular file; the outside file stays as it is, and the command names both. This also holds for the files the command merges or keeps for itself: `.omcustom.lock.json`, `.omcustomrc.json`, the settings files and `.gitignore`. So a `settings.local.json` that is a link to another file of the project is a normal setup: hooks are registered in that file. When the file at the place of the lockfile is not a lockfile, for example your notes behind a link of that name, it is saved like any other file.
+- A file that is rewritten, merged, restored or replaced never gets readable for more people: a `settings.local.json` with the mode `0600` keeps it, also when `init` makes the file again. The stricter one of the old and the new mode is used; the owner can always read and write, and a shipped script is executable for those who can read it. This also holds when the old file cannot be read or is damaged. A file that was not there before gets the mode that your `umask` leaves. A folder that `init` makes again stays as closed as it was, and only the owner can enter a backup folder.
+- When `init` moves `.claude/` away, a settings file, `agent-memory/` or `agent-memory-local/` that is a link comes back as that link. For agent memory, nothing is copied from where it leads. A settings file is then written as `update` does it: behind a link that stays in the project, the file it leads to gets the merged settings; a link that leads outside becomes a regular file that holds the merged settings, with the content of the outside file, and is named. When the place itself moves into the backup, because it is in `.claude/` or `guides/`, or when `.claude/` itself is a link, the content is restored instead of the link.
+- When a JSON or YAML file cannot be parsed, no message quotes it. The message about a settings file, the config, the lockfile or the rules index says the kind of error and, when it is known, the line and column.
 - In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->` without a copy; write your own text outside these markers. `update --force` replaces the whole document and saves it, and so does `update` in a folder without a lockfile when there is text between the markers. When the new document equals the current one, nothing is written or saved.
 - `--force-overwrite-all` treats `CLAUDE.md` in the same way, also when it is in `preserveFiles`: your text outside the markers stays. Only together with `--force` is the whole document replaced, and then it is saved.
 - A `CLAUDE.md` without markers, from an older version or your own, is kept as it is below the new block. When it is an old copy of the shipped document, its headings are then there twice, for example `# AI Agent System`, and a run that processes the document says so. The command cannot tell whether you edited that copy, so it does not remove it: delete the part outside the markers that you do not need.
@@ -270,20 +273,31 @@ omcustom sync [options]
 
 An export is recognised by what it wrote into its `.omcustom.lock.json`. Snapshots made before 2.0.46 do not have this: export into them once with `--force`.
 
-No link in a snapshot leads out of it, so that it also works on another machine:
+A snapshot holds `.claude/` and `guides/` without these, at any depth and in any upper or lower case:
+
+| Left out | |
+|------------|--------|
+| local files below `.claude/` | `agent-memory`, `agent-memory-local`, `outputs`, and names with `settings.local` |
+| secrets and git data | `.git`, `.env` and `.env.*` (but not `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; the command names each one |
+
+Everything else below the two folders is exported, also files that git ignores, so look at the snapshot before you share it. Its `.omcustom.lock.json` lists only files that are in the snapshot, and `sync --reference` does not report the files that an export leaves out as added. What the export writes is as closed as in the project, also in a later export: a folder in the snapshot gets the mode of its folder in the project, and when the project folder itself is closed to others, `.claude/`, `guides/` and the lockfile in the snapshot are too. The target folder gets the mode of the project folder only when the export makes it; one that exists keeps its mode.
+
+No link in a snapshot leads out of it, so that it also works on another machine, and a link never brings something into it: a snapshot is shared, and a link can lead to private files such as `.env`.
 
 | A link in `.claude/` or `guides/` that leads to | In the snapshot |
 |------------|--------|
 | something that is exported too | a relative link |
+| a file or folder with the name of a secret (see above) | nothing; the command names the link and the reason |
+| something that is neither a file nor a folder, for example a pipe | nothing; the command names the link and the reason |
 | a folder that holds the link or the snapshot | nothing; the command names the link and the reason |
-| another file or folder of the project | the content it leads to; the command names the link |
+| another file or folder of the project | nothing; the command names the link and the reason. This also holds for a whole folder, for example `.claude/skills` to `tools/skills`. Put what you want to share into `.claude/` or `guides/` |
 | a place outside the project, nothing (broken), or local files that are never exported (`agent-memory`, `outputs`, local settings) | nothing; the command names the link and the reason |
 
-Every step of a link counts, not only its end: a link that goes through a local folder is local, and one that goes through a link outside the project leads outside. `.claude/` and `guides/` themselves are judged in the same way: a `guides/` that is a link to another folder of the project is exported as a folder. The place that a link named `agent-memory` or `outputs` leads to is local as well, unless it holds `.claude/` or `guides/`. When one of these two folders has files and all of them count as local, nothing is written and the exit code is `1`.
+Every step of a link counts, not only its end: a link that goes through a local folder is local, one that goes through a folder with the name of a secret is left out like that folder, and one that goes through a link outside the project leads outside. `.claude/` and `guides/` themselves are judged in the same way, with one difference: one that is a link to another folder of the project is exported as a folder, with everything in it except what is always left out. When `guides/` leads to the project folder itself, to a folder that holds `.claude/`, or to `.git` or into it, it is left out and named; a `.claude/` like that stops the export. The place that a link named `agent-memory` or `outputs` leads to is local as well, unless it holds `.claude/` or `guides/`. When one of these two folders has files and all of them are local or secret, nothing is written and the exit code is `1`.
 
 In an existing target, a link where the export writes gives way to what belongs there, and is named; what it led to stays. A link that leads out of the target and that the export does not write is named and left alone, and the exit code is `1`: delete it, or replace it with a file, and export again.
 
-An export deletes nothing in the target. Files below its `.claude/` and `guides/` that the project does not have, for example because you deleted them there since the last export, stay and are named, up to ten of them. `init --from-snapshot` installs them too, so delete the ones you do not want. The exit code does not change.
+An export deletes nothing in the target. Files below its `.claude/` and `guides/`, and a `CLAUDE.md`, that this export did not write stay and are named, up to ten of them: files you deleted in the project since the last export, or a `.env` that an older version exported. Private names come first. `init --from-snapshot` installs them too, so delete the ones you do not want. The exit code does not change.
 
 ### Examples
 

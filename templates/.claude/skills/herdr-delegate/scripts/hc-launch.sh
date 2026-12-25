@@ -715,7 +715,7 @@ ALIVE_SEEN_AGENT=0
 ALIVE_SHELL=0
 STARTUP_BLOCK=""
 alive_check() {
-  local out rc st turn live ec app
+  local out rc st turn live ec app fg
   ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0; STARTUP_BLOCK=""
   [ "${1:-}" = last ] || hc_get
   rc="$GET_RC"
@@ -724,7 +724,7 @@ alive_check() {
   fi
   if [ "$rc" -eq 3 ]; then ALIVE_NOTFOUND=1; ALIVE_WHY="terminal $ADDR no longer exists (hc get: not found)"; return 4; fi
   if [ "$rc" -ne 0 ]; then ALIVE_WHY="hc get --json $ADDR could not be read"; return 2; fi
-  read -r st turn live ec app _ <<<"$out"
+  read -r st turn live ec app _ _ fg <<<"$out"
   ALIVE_ST="$st"
   if [ "$live" = finished ]; then
     ALIVE_WHY="terminal $ADDR has exited (state $live, exit_code $ec)"
@@ -737,9 +737,12 @@ alive_check() {
   fi
   [ "$st" = error ] && { ALIVE_WHY="terminal $ADDR reports status error"; return 5; }
   local shell=0
-  if hd_is_shell_app "$app"; then shell=1; fi
+  # As hc-lib.sh hd_state: without an agent status the foreground program itself
+  # decides, whatever agent hc still names.
+  case "$st" in idle|working|blocked|done) fg="$app" ;; esac
+  if hd_is_shell_app "$fg"; then shell=1; fi
   # What a caller reports for a shell in the foreground: the agent is gone.
-  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $ADDR (status $st, foreground $app)"
+  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $ADDR (status $st, foreground $fg)"
   if [ "$shell" -eq 1 ] && [ "$ALIVE_SEEN_AGENT" -eq 1 ]; then
     ALIVE_WHY="$ALIVE_STRICT_WHY"
     return 4
@@ -751,7 +754,7 @@ alive_check() {
         return 0
       fi ;;
   esac
-  ALIVE_WHY="terminal $ADDR is live but has not reported its agent yet (status $st, foreground $app)"
+  ALIVE_WHY="terminal $ADDR is live but has not reported its agent yet (status $st, foreground $fg)"
   STARTUP_BLOCK="$(hd_startup_block "$GET_JSON")"
   [ -z "$STARTUP_BLOCK" ] || ALIVE_WHY="terminal $ADDR is blocked by a startup dialog: $STARTUP_BLOCK"
   ALIVE_SHELL="$shell"

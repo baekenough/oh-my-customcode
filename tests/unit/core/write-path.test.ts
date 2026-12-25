@@ -296,7 +296,8 @@ describe('a hard link to a file outside the project', () => {
       ]);
       const own = await fsPromises.stat(join(project, STATUSLINE));
       expect(own.ino).not.toBe(after.ino);
-      expect(own.mode & 0o111).toBe(0o111);
+      // Executable for the owner, who alone could read the old one
+      expect(own.mode & 0o777).toBe(0o700);
     },
     SLOW_TEST_MS
   );
@@ -310,7 +311,7 @@ describe('a hard link to a file outside the project', () => {
       const { exportSnapshot } = await import('../../../src/core/sync.js');
       expect((await exportSnapshot(project, target, { force: true })).success).toBe(true);
       expect((await fsPromises.stat(outside)).mode & 0o777).toBe(0o600);
-      expect((await fsPromises.stat(join(target, STATUSLINE))).mode & 0o111).toBe(0o111);
+      expect((await fsPromises.stat(join(target, STATUSLINE))).mode & 0o777).toBe(0o700);
     },
     SLOW_TEST_MS
   );

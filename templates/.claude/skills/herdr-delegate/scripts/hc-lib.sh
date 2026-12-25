@@ -99,7 +99,9 @@ hd_walk() {
 # HD_WHY and 1. `ls -ldn` is the only spelling BSD and GNU share.
 hd_owned() {
   local IFS=' ' what="$2" out
-  out="$(LC_ALL=C /bin/ls -ldn "$1" 2>/dev/null)" || { HD_WHY="could not be inspected"; return 1; }
+  # In braces: bash 5 warns once more when it goes back to a locale of the user
+  # that is not installed.
+  out="$({ LC_ALL=C /bin/ls -ldn "$1"; } 2>/dev/null)" || { HD_WHY="could not be inspected"; return 1; }
   # shellcheck disable=SC2086  # split into the mode, link count and uid fields
   set -- $out
   case "${3:-}" in

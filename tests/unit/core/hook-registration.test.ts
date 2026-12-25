@@ -482,16 +482,16 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
   });
 
   it.each([
-    ['invalid JSON', '{ nope'],
-    ['a non-array event', '{"hooks":{"Stop":5}}'],
-    ['a group without hooks', '{"hooks":{"Stop":[{}]}}'],
-  ])('reports hooks.json with %s and writes nothing', async (_label, content) => {
+    ['invalid JSON', '{ nope', 'is not valid JSON (unexpected text at line 1, column 3)'],
+    ['a non-array event', '{"hooks":{"Stop":5}}', 'is not a valid hooks file'],
+    ['a group without hooks', '{"hooks":{"Stop":[{}]}}', 'is not a valid hooks file'],
+  ])('reports hooks.json with %s and writes nothing', async (_label, content, reason) => {
     await put(HOOKS_JSON, content);
     const before = await read(LOCAL);
 
     const result = await registerMissingHooks(project);
 
-    expect(result.problem).toBe('.claude/hooks/hooks.json is not a valid hooks file');
+    expect(result.problem).toBe(`.claude/hooks/hooks.json ${reason}`);
     expect(await read(LOCAL)).toBe(before);
   });
 

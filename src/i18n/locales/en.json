@@ -392,16 +392,18 @@
       "description": "Check .claude/ configuration drift or export snapshot",
       "forceOption": "With --export: also write into a folder that is not empty and not an earlier export. What is replaced is saved first",
       "exportFailed": "Export failed: {{error}}",
-      "copiedLinks": "The snapshot holds the content of {{count}} link(s), not the link:",
       "leavingLinks": "Links in the snapshot folder that lead out of it: {{count}}. The export did not make them and left them there:",
       "notPortable": "Snapshot not finished: {{path}} would not work anywhere else. Delete the links named above, or replace them with files, and export again.",
-      "notInProject": "The snapshot folder also holds {{count}} file(s) that are not in this project. They were left there, and 'omcustom init --from-snapshot' installs them too; delete the ones you do not want:",
+      "notInProject": "The snapshot folder also holds {{count}} file(s) that this export did not write. They were left there, and 'omcustom init --from-snapshot' installs them too; delete the ones you do not want:",
       "notExported": "Not in the snapshot ({{count}}):",
       "notExportedReason": {
         "outside": "leads out of the project; put the files into the project to share them",
         "broken": "broken link",
         "local": "leads to local files that are never exported",
-        "loop": "leads to a folder that holds the link or the snapshot itself",
+        "secret": "never exported, because its name or a name on the way says that it is private: .env, .git or a key",
+        "special": "leads to something that is neither a file nor a folder",
+        "loop": "leads to a folder that holds the link, an exported folder or the snapshot itself",
+        "notShared": "leads to a place that is not exported; put the files into .claude/ or guides/ to share them",
         "claimed": "counts as local, because a link such as agent-memory or outputs leads to it"
       },
       "refused": {

@@ -6,7 +6,6 @@
 import { constants, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
 import { ConfigUnreadableError, loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
@@ -31,6 +30,9 @@ import {
   validateOwnedTarget,
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
+import { readSortedDirectory } from '../utils/fs.js';
+import { parseJson } from '../utils/parse.js';
+import { parseYaml } from '../utils/parse-yaml.js';
 
 /**
  * Options for the doctor command
@@ -119,7 +121,7 @@ async function findFiles(dir: string, pattern: RegExp): Promise<string[]> {
   const results: string[] = [];
 
   try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readSortedDirectory(dir);
 
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
@@ -144,7 +146,7 @@ async function findFiles(dir: string, pattern: RegExp): Promise<string[]> {
 async function collectSymlinksFromRefsDir(refsDir: string): Promise<string[]> {
   const symlinks: string[] = [];
   try {
-    const entries = await fs.readdir(refsDir, { withFileTypes: true });
+    const entries = await readSortedDirectory(refsDir);
     for (const entry of entries) {
       const entryPath = path.join(refsDir, entry.name);
       try {
@@ -169,7 +171,7 @@ async function findRefsSymlinks(dir: string): Promise<string[]> {
   const results: string[] = [];
 
   try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readSortedDirectory(dir);
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -931,7 +933,7 @@ function readCurrentVersion(): string {
   try {
     const __filename = fileURLToPath(import.meta.url);
     const packageJsonPath = path.resolve(path.dirname(__filename), '../../package.json');
-    const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8')) as { version: string };
+    const packageJson = parseJson(readFileSync(packageJsonPath, 'utf-8')) as { version: string };
     return packageJson.version;
   } catch {
     return '0.0.0';

@@ -329,7 +329,9 @@ export async function migrateFromLockfiles(searchDirs: string[]): Promise<number
   if (discovered.size === 0) return 0;
 
   const known = (await readRegistryRaw()).projects;
-  const added = [...discovered].filter(([projectPath]) => !(projectPath in known));
+  const added = [...discovered]
+    .filter(([projectPath]) => !(projectPath in known))
+    .sort(([a], [b]) => (a < b ? -1 : 1));
   if (added.length === 0) return 0;
   await changeRegistry(({ projects }) => {
     for (const [projectPath, entry] of added) projects[projectPath] ??= entry;

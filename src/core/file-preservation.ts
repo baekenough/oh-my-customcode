@@ -4,8 +4,8 @@
  * Extracts critical user files before backup, restores them after installation.
  */
 
-import { readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, join, sep } from 'node:path';
 import {
   copyDirectory,
   copyFile,
@@ -17,7 +17,7 @@ import {
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { mergeHookBlocks } from './hook-group-merge.js';
-import { writeSettingsFile } from './project-path.js';
+import { followPath, lstatOrNull, writeSettingsFile } from './project-path.js';
 import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
 /**
@@ -95,6 +95,8 @@ export interface PreservationResult {
   extractedDirs: string[];
   /** Files that failed to extract (with reasons) */
   failures: { path: string; reason: string }[];
+  /** Files or directories that are links to a place which stays: the link comes back, no copy */
+  links?: { path: string; target: string }[];
 }
 
 /**
@@ -160,7 +162,58 @@ async function extractSingleDir(
 }
 
 /**
- * Extract critical user files from .claude/ to a temp directory before backup.
+ * The text of the link at `path` when it still leads to the same place after `.claude/` and
+ * `guides/` moved into the backup, else null.
+ */
+async function stayingLink(rootDir: string, path: string): Promise<string | null> {
+  const target = await readlink(path).catch(() => null);
+  if (target === null) return null;
+  // A linked .claude/ becomes a folder in another place: a relative link would lead elsewhere
+  if ((await lstat(rootDir)).isSymbolicLink()) return null;
+  const project = await realpath(dirname(rootDir));
+  const moved = [basename(rootDir), 'guides'].map((name) => join(project, name));
+  const full = join(await realpath(rootDir), basename(path));
+  const isMoved = (place: string): boolean =>
+    moved.some((dir) => place === dir || place.startsWith(dir + sep));
+  let isBehindLink = false;
+  let isMoving = false;
+  await followPath(full, (place) => {
+    if (isBehindLink && isMoved(place)) isMoving = true;
+    if (place === full) isBehindLink = true;
+  });
+  // The real place has the real names, also when the link spells them in another case
+  const real = await realpath(full).catch(() => null);
+  return isMoving || (real !== null && isMoved(real)) ? null : target;
+}
+
+/** The permission bits of `names` in the project and of everything below them, by path. */
+export async function readModes(
+  targetDir: string,
+  names: readonly string[]
+): Promise<Map<string, number>> {
+  const modes = new Map<string, number>();
+  const read = async (path: string): Promise<void> => {
+    const full = join(targetDir, path);
+    const found = await stat(full).catch(() => null);
+    if (found === null) return;
+    modes.set(path, found.mode & 0o777);
+    if (!found.isDirectory()) return;
+    for (const entry of await readdir(full, { withFileTypes: true }).catch(() => [])) {
+      const child = `${path}/${entry.name}`;
+      if (entry.isDirectory()) await read(child);
+      else {
+        const mode = (await stat(join(targetDir, child)).catch(() => null))?.mode;
+        if (mode !== undefined) modes.set(child, mode & 0o777);
+      }
+    }
+  };
+  for (const name of names) await read(name);
+  return modes;
+}
+
+/**
+ * Extract critical user files from .claude/ to a temp directory before backup. A link that still
+ * works afterwards is noted instead: its content is not copied into the project.
  *
  * @param rootDir - The .claude directory path (e.g., /project/.claude)
  * @param tempDir - Temporary directory to extract files to
@@ -177,20 +230,50 @@ export async function extractCriticalFiles(
     extractedFiles: [],
     extractedDirs: [],
     failures: [],
+    links: [],
   };
 
   await ensureDirectory(tempDir);
 
+  const isKeptAsLink = async (path: string): Promise<boolean> => {
+    const target = await stayingLink(rootDir, join(rootDir, path)).catch(() => null);
+    if (target !== null) result.links?.push({ path, target });
+    return target !== null;
+  };
   const filesToExtract = [...DEFAULT_CRITICAL_FILES, ...additionalFiles];
   for (const fileName of filesToExtract) {
+    if (await isKeptAsLink(fileName)) continue;
     await extractSingleFile(fileName, rootDir, tempDir, result);
   }
 
   for (const dirName of DEFAULT_CRITICAL_DIRECTORIES) {
+    if (await isKeptAsLink(dirName)) continue;
     await extractSingleDir(dirName, rootDir, tempDir, result);
   }
 
   return result;
+}
+
+/**
+ * Put the links back that `extractCriticalFiles` noted, right after `.claude/` moved away: the
+ * install then treats them like an update does. A failure is reported with those of the extraction.
+ */
+export async function restoreLinks(
+  rootDir: string,
+  { links = [], failures }: PreservationResult,
+  guard: ReplaceGuard
+): Promise<void> {
+  for (const { path, target } of links) {
+    const place = join(rootDir, path);
+    try {
+      // Still there when the backup could not move the folder
+      if ((await lstatOrNull(place)) === null) await guard.all(() => guard.makeLink(place, target));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      failures.push({ path, reason });
+      warn('preserve.restore_failed', { file: path, error: reason });
+    }
+  }
 }
 
 /**
@@ -301,6 +384,7 @@ export async function mergeJsonFile(preservedPath: string, targetPath: string): 
   const { data: preservedData, format } = parseJsonText<Record<string, unknown>>(
     await readTextFile(preservedPath)
   );
+  const { mode } = await stat(preservedPath);
 
   if (await fileExists(targetPath)) {
     const { data: targetData } = parseJsonText<Record<string, unknown>>(
@@ -310,11 +394,10 @@ export async function mergeJsonFile(preservedPath: string, targetPath: string): 
     if (HOOKS_MERGE_FILES.has(basename(targetPath)) && isGeneratedHookBlock(targetData.hooks)) {
       merged.hooks = mergeHookBlocks(preservedData.hooks, targetData.hooks);
     }
-    await writeSettingsFile(targetPath, stringifyJson(merged, format));
+    await writeSettingsFile(targetPath, stringifyJson(merged, format), { mode });
     debug('preserve.merged_json', { file: basename(targetPath) });
   } else {
     // No new file installed, just copy preserved file back
-    const { mode } = await stat(preservedPath);
     await writeSettingsFile(targetPath, await readFile(preservedPath), { mode });
     debug('preserve.copied_json', { file: basename(targetPath) });
   }

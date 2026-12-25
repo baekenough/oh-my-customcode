@@ -27,16 +27,10 @@ interface SyncOptions {
 }
 
 /**
- * Say which links are in the snapshot as their content, which are not in it at all, and which files
- * of the target the project does not have.
+ * Say what is not in the snapshot, and which files and links of the target are not from the project.
  */
 function printSnapshotNotes(result: SyncExportResult): void {
-  const { copiedLinks = [], notExported = [], notInProject = [], leavingLinks = [] } = result;
-  printSome(
-    i18n.t('cli.sync.copiedLinks', { count: String(copiedLinks.length) }),
-    copiedLinks.map(({ path, target }) => `${path} -> ${target}`),
-    Number.POSITIVE_INFINITY
-  );
+  const { notExported = [], notInProject = [], leavingLinks = [] } = result;
   printSome(
     i18n.t('cli.sync.notExported', { count: String(notExported.length) }),
     notExported.map(

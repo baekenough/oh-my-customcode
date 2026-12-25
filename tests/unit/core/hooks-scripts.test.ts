@@ -226,11 +226,13 @@ function runHookScript(
     let stdout = '';
     let stderr = '';
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
     });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
     });
 
     child.on('close', (code: number | null) => {
@@ -299,8 +301,9 @@ function bashSyntaxCheck(scriptPath: string): Promise<{ exitCode: number; stderr
   return new Promise((res) => {
     const child = spawn('bash', ['-n', scriptPath]);
     let stderr = '';
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d: string) => {
+      stderr += d;
     });
     child.on('close', (code: number | null) => res({ exitCode: code ?? -1, stderr }));
   });

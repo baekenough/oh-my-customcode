@@ -267,7 +267,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     await expectUntouched('rules:\n  - id: [\n');
     const warnings = indexWarnings(result.warnings);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toStartWith(`Kept ${LABEL} unchanged: it cannot be parsed as YAML (`);
+    expect(warnings[0]).toStartWith(`Kept ${LABEL} unchanged: it is not valid YAML (`);
     expect(warnings[0]).toEndWith(
       'Fix the file, or delete it from your own terminal and run the update again to get the template version.'
     );
@@ -295,7 +295,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     expect(result.success).toBe(true);
     expect(await readFile(indexPath, 'utf-8')).toBe(templateIndex);
     expect(result.warnings).toContain(
-      'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written (serialize boom).'
+      'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written.'
     );
     expect((await readNamedBackup(result.warnings, LOSSY_REASON)).toString()).toBe(existing);
   });
@@ -1407,7 +1407,7 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     await expectUntouched(ORIGINAL);
   });
 
-  it('creates a missing index through the temporary file with the planned mode', async () => {
+  it('creates a missing index through the temporary file with the planned mode and the umask', async () => {
     await rm(indexPath);
 
     const { outcome, warnings } = await commit(
@@ -1417,6 +1417,7 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     expect(outcome).toBe('replaced');
     expect(warnings).toEqual([]);
     expect((await readFile(indexPath)).equals(NEW)).toBe(true);
-    expect((await stat(indexPath)).mode & 0o777).toBe(0o666);
+    // A new file: what the umask of the user leaves of it
+    expect((await stat(indexPath)).mode & 0o777).toBe(0o666 & ~process.umask());
   });
 });

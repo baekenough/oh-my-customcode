@@ -498,6 +498,28 @@ describe('terminal state x foreground x status: exit code and words', () => {
     });
   }
 
+  test('hc-launch.sh: a shell with the agent still named by hc is an exit as well: exit 4', async () => {
+    const lab = newLab();
+    const argv = ['-zsh', '@TASK@']; // keeps the delivery proof of the launch
+    const foreground = { ...zsh, argv, cwd: lab.repo };
+    answers(lab, 'get', codexGet(lab.repo, null, { foreground, agent: 'codex' }));
+    const env = { HERDR_DELEGATE_REPORT_SECONDS: '0' };
+    const r = await launch(lab, { cwd: lab.repo, agent: ['codex', '--no-daemon'], env });
+    expect(r.code).toBe(4);
+    expect(r.stderr).toContain('no longer the foreground program of t9 (status -, foreground zsh)');
+  });
+
+  test('hc-launch.sh: agy was idle, then a shell with agy still named: exit 4, sent once', async () => {
+    const lab = newLab();
+    const agent = 'antigravity';
+    const idle = { agent, status: { app: agent, state: 'idle' } };
+    const shell = { agent, status: null, foreground: { ...zsh, cwd: lab.wt } };
+    answers(lab, 'get', codexGet(lab.wt, null, idle), codexGet(lab.wt, null, shell));
+    const r = await launch(lab);
+    expect(r.code).toBe(4);
+    expect(labFile(lab, 'sent.txt').match(/^send /gm)).toHaveLength(1);
+  });
+
   test('hc-watch.sh: a gap in the status is asked again: the next answer decides', async () => {
     const gap = (l: Lab) => codexGet(l.repo, null);
     for (const [next, code] of [

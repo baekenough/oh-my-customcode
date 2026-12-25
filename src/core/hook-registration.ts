@@ -14,6 +14,7 @@
 
 import { join } from 'node:path';
 import { type JsonTextFormat, parseJsonText, readTextFile, stringifyJson } from '../utils/fs.js';
+import { ParseError } from '../utils/parse.js';
 import type { OmccConfig } from './config.js';
 import { migrateHookCommands } from './hook-command-migration.js';
 import {
@@ -74,7 +75,7 @@ function isMissingFile(err: unknown): boolean {
 
 /**
  * Reads a settings file; a missing or blank one is an empty object. Throws a message that never
- * quotes the file (a parser message can contain a part of it, and settings can hold secrets).
+ * quotes the file: settings can hold secrets.
  */
 async function readSettingsFile(path: string, label: string): Promise<SettingsFile> {
   const empty: SettingsFile = { settings: {}, format: { bom: false, trailingNewline: true } };
@@ -89,13 +90,7 @@ async function readSettingsFile(path: string, label: string): Promise<SettingsFi
   if ((bom ? raw.slice(1) : raw).trim() === '') {
     return { settings: {}, format: { bom, trailingNewline: true } };
   }
-  let parsed: { data: unknown; format: JsonTextFormat };
-  try {
-    parsed = parseJsonText<unknown>(raw);
-  } catch {
-    throw new Error(`${label} is not valid JSON`);
-  }
-  const { data, format } = parsed;
+  const { data, format } = parseJsonText<unknown>(raw, label);
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
     throw new Error(`${label} is not a JSON object`);
   }
@@ -117,10 +112,11 @@ async function readGeneratedHooks(path: string, label: string): Promise<Settings
   }
   if (raw.trim() === '') return {};
   try {
-    const { hooks } = convertHooksJson(parseJsonText<RawHooksJson>(raw).data);
+    const { hooks } = convertHooksJson(parseJsonText<RawHooksJson>(raw, label).data);
     const current = stripRtkInterceptHooks(hooks) as SettingsHooksBlock;
     return migrateHookCommands({ hooks: current }).settings.hooks;
-  } catch {
+  } catch (err) {
+    if (err instanceof ParseError) throw err;
     throw new Error(`${label} is not a valid hooks file`);
   }
 }

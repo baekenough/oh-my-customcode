@@ -23,7 +23,7 @@ Routes management tasks to the appropriate manager: `mgr-creator` (create), `mgr
 
 ## herdr Delegation
 
-New section (2026-12-14, #2065): at session start and at every delegation point the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: manager agents implement, Codex re-verifies after a fix, agy reviews independently, so implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: managers still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]). See [[herdr-delegate]].
+New section (2026-12-14, #2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: manager agents implement, Codex re-verifies after a fix, agy reviews independently, so implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: managers still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]). See [[herdr-delegate]].
 
 ## Key Details
 

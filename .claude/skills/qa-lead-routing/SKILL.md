@@ -86,7 +86,7 @@ All QA agents use `sonnet` by default for balanced quality output.
 
 ## herdr Delegation (herdr-delegate)
 
-At session start and at every delegation point (before spawning a QA agent, or while waiting on one), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`.
+At session start and before every spawn or dispatch (a QA agent or a herdr child), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`. Do not run it before or during a wait, where only the result files are checked (`herdr-delegate` skill, "Roles: before you spawn").
 
 | Exit | Action |
 |------|--------|

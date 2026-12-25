@@ -12,6 +12,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
+import { parseJson } from '../utils/parse.js';
 import { mergeHooksIntoSettings } from './hooks-settings.js';
 import { ReplaceGuard, RunBackup } from './replace-guard.js';
 
@@ -93,7 +94,7 @@ async function planTarget(
 
   const original = await readTextFile(settingsPath);
   try {
-    JSON.parse(original);
+    parseJson(original);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`invalid JSON in ${target.settings}: ${message}`);

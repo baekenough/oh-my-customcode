@@ -35,6 +35,7 @@ import {
   outsideFolderReason,
   realPlace,
   removeProjectLink,
+  stricterMode,
   swapFile,
 } from './project-path.js';
 
@@ -79,7 +80,8 @@ export function retiredBackupPath(path: string): string {
 
 /**
  * The backup folder of one run: `<project>/<prefix><timestamp>/`, created with its first entry. A
- * folder that another run made is never used, whatever its time stamp.
+ * folder that another run made is never used, whatever its time stamp. Only the owner can enter it and
+ * the folders in it: they hold copies out of private folders.
  */
 export class RunBackup {
   /** The directories this run created, absolute. Only these are ever removed again. */
@@ -112,7 +114,7 @@ export class RunBackup {
     const wanted = this.folder;
     for (let n = 1; n <= MAX_NAMES; n++) {
       try {
-        await mkdir(this.folder);
+        await mkdir(this.folder, { mode: 0o700 });
         this.created.add(this.folder);
         return this.folder;
       } catch (err) {
@@ -137,7 +139,7 @@ export class RunBackup {
     for (const part of relative(root, dirname(destination)).split(sep).filter(Boolean)) {
       dir = join(dir, part);
       try {
-        await mkdir(dir);
+        await mkdir(dir, { mode: 0o700 });
         this.created.add(dir);
       } catch (err) {
         // EEXIST: an existing entry, checked below like a created one.
@@ -225,6 +227,8 @@ export interface WriteOptions {
   merged?: boolean;
   /** A link that leads out of the project gives way also when it leads to the same content */
   inProject?: boolean;
+  /** Permission bits of the new content; an existing file can be stricter */
+  mode?: number;
 }
 
 export interface GuardOptions {
@@ -238,6 +242,8 @@ export interface GuardOptions {
   replaceLinks?: boolean;
   /** Write nothing: only find out what would be replaced or refused */
   preview?: boolean;
+  /** Permission bits of the files and folders that this run moved away, by project-relative path */
+  formerModes?: ReadonlyMap<string, number>;
 }
 
 /** A copy of a file that another writer replaces, see {@link ReplaceGuard.saveFor}. */
@@ -258,14 +264,26 @@ async function absoluteTarget(source: string, link: string): Promise<string> {
   return real === other ? short : exact;
 }
 
-/** Make the file that will take the place of `current`. */
-async function makeFile(path: string, next: NewContent, current: Stats | null): Promise<void> {
+/**
+ * Make the file that will take the place of `current`. `old` holds the permission bits of the user's
+ * file at this path, also when a link leads to it or this run moved it away.
+ */
+async function makeFile(
+  path: string,
+  next: NewContent,
+  current: Stats | null,
+  old: number | undefined
+): Promise<void> {
   if ('link' in next) return symlink(next.link, path);
   const wanted = next.mode ?? (current?.isFile() ? current.mode : undefined);
-  const mode = wanted === undefined ? undefined : wanted & 0o777;
   // Never wider than the file it replaces, not even for a moment
+  let mode = wanted === undefined ? undefined : wanted & 0o777;
+  if (old !== undefined)
+    mode = mode === undefined ? (old & 0o666) | 0o600 : stricterMode(old, mode);
   await writeFile(path, next.bytes, { flag: 'wx', mode });
-  if (mode !== undefined) await chmod(path, mode);
+  // Only a file that takes the place of another has exactly this mode: to a new one, and to new
+  // content of ours, the umask of the user applies
+  if (old !== undefined && wanted !== undefined) await chmod(path, stricterMode(old, wanted));
   if (next.times) await utimes(path, next.times.atime, next.times.mtime);
 }
 
@@ -316,7 +334,7 @@ export class ReplaceGuard implements CopyGuard {
       const place = await placeOf(target);
       const owner = this.written.get(place);
       if (owner !== undefined && owner !== path) return;
-      if (!this.options.preview) await mkdir(dirname(target), { recursive: true });
+      if (!this.options.preview) await this.makeFolder(dirname(target));
       const current = await lstatOrNull(target);
       if (current === null) await this.swap(target, path, next, null);
       else if (current.isSymbolicLink()) {
@@ -367,7 +385,10 @@ export class ReplaceGuard implements CopyGuard {
     const old = await readFile(dest);
     const isSame = 'bytes' in next && old.equals(next.bytes);
     const mode = 'bytes' in next ? next.mode : undefined;
-    if (isSame && (mode === undefined || ((mode ^ current.mode) & 0o111) === 0)) return;
+    const wanted = mode === undefined ? current.mode : stricterMode(current.mode, mode);
+    // In an export, a file that is private now is private there too, also with the same content
+    const relevant = this.options.replaceLinks ? 0o777 : 0o111;
+    if (isSame && ((wanted ^ current.mode) & relevant) === 0) return;
     // The rename would replace it all the same
     await access(dest, fsConstants.W_OK).catch(() => {
       throw new Error('it is read-only');
@@ -409,9 +430,11 @@ export class ReplaceGuard implements CopyGuard {
   ): Promise<void> {
     if (this.options.preview) await assertFolderWritable(dirname(dest));
     else {
+      const found = current === null ? null : await stat(dest).catch(() => null);
+      const old = found?.isFile() ? found.mode : this.options.formerModes?.get(path);
       await swapFile(
         dest,
-        (temporary) => makeFile(temporary, next, current),
+        (temporary) => makeFile(temporary, next, current, old),
         async () => {
           const now = await lstatOrNull(dest);
           const isSame =
@@ -451,12 +474,30 @@ export class ReplaceGuard implements CopyGuard {
     };
   }
 
+  /** Make `dir` and what is missing above it; one that this run moved away stays as private. */
+  private async makeFolder(dir: string, mode = 0o777): Promise<void> {
+    if ((await stat(dir).catch(() => null))?.isDirectory()) return;
+    if (dir !== this.targetDir && isWithin(dir, this.targetDir)) {
+      await this.makeFolder(dirname(dir));
+    }
+    const former = this.options.formerModes?.get(this.pathOf(dir)) ?? 0o777;
+    await mkdir(dir, { recursive: true, mode: (former & mode) | 0o700 });
+  }
+
+  /** For the export: a folder of an earlier one is as private as its source is now. */
+  private async closeFolder(dir: string, mode = 0o777): Promise<void> {
+    const { mode: old } = await stat(dir);
+    const wanted = (old & mode & 0o777) | 0o700;
+    if (wanted !== (old & 0o777)) await chmod(dir, wanted);
+  }
+
   /** For {@link copyDirectory}: whether to copy into `dir`, which exists afterwards. */
-  async enterDirectory(dir: string): Promise<boolean> {
+  async enterDirectory(dir: string, mode?: number): Promise<boolean> {
     const enter = async (): Promise<string | null> => {
       if (this.options.replaceLinks) await this.removeLink(dir);
       const refusal = await this.refusalIn(dir);
-      if (refusal === null && !this.options.preview) await mkdir(dir, { recursive: true });
+      if (refusal === null && !this.options.preview) await this.makeFolder(dir, mode);
+      if (refusal === null && this.options.replaceLinks) await this.closeFolder(dir, mode);
       return refusal;
     };
     const reason = await enter().catch(reasonOf);
@@ -507,6 +548,8 @@ export class ReplaceGuard implements CopyGuard {
   }
 
   async writeText(dest: string, content: string, options: WriteOptions = {}): Promise<void> {
-    await this.all(() => this.put(dest, { bytes: Buffer.from(content) }, options));
+    await this.all(() =>
+      this.put(dest, { bytes: Buffer.from(content), mode: options.mode }, options)
+    );
   }
 }

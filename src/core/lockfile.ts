@@ -208,6 +208,8 @@ export interface LockfileGenerationOptions {
    * recorded, with its on-disk hash. When unset, every walked file is recorded.
    */
   templateRoot?: string;
+  /** Record only the paths this accepts; the others are not even read */
+  isIncluded?: (path: string) => boolean;
 }
 
 /**
@@ -450,7 +452,7 @@ export async function readLockfileState(targetDir: string): Promise<LockfileStat
     const isOurs = isRecord && Object.keys(data).every((key) => OWN_KEYS.has(key));
     return { kind: 'present', data, isRecord, isOurs };
   } catch (err) {
-    const reason = String(err);
+    const reason = err instanceof Error ? err.message : String(err);
     return { kind: 'present', data: undefined, reason, isRecord: false, isOurs: false };
   }
 }
@@ -786,6 +788,7 @@ async function buildLockfile(
     for (const absolutePath of allFiles) {
       const relativePath = relative(targetDir, absolutePath).replace(/\\/g, '/');
 
+      if (options.isIncluded?.(relativePath) === false) continue;
       if (!isRecordable(relativePath, gitVisible, templateFiles)) {
         continue;
       }
@@ -1167,10 +1170,10 @@ async function readRawLockfile(targetDir: string): Promise<RawLockfile> {
 
   let data: unknown;
   try {
-    data = parseJsonWithoutBom(text);
+    data = parseJsonWithoutBom(text, LOCKFILE_NAME);
   } catch (err) {
     return {
-      problem: `${LOCKFILE_NAME} is not valid JSON (${err instanceof Error ? err.message : String(err)}) — ${REBUILD_HINT}`,
+      problem: `${err instanceof Error ? err.message : String(err)} — ${REBUILD_HINT}`,
     };
   }
 

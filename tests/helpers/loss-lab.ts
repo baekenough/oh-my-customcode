@@ -17,6 +17,7 @@ import {
   readlink,
   realpath,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,21 @@ export async function put(project: string, path: string, content: string): Promi
   await mkdir(dirname(join(project, path)), { recursive: true });
   await writeFile(join(project, path), content);
 }
+
+/** Who besides the owner can read the file: `g`, `o`, `go` or nobody, given the folders it is in. */
+export async function readersOf(project: string, path: string): Promise<string> {
+  const mode = async (at: string): Promise<number> => (await stat(join(project, at))).mode;
+  let bits = (await mode(path)) >> 2;
+  for (let dir = dirname(path); dir !== '.'; dir = dirname(dir)) bits &= await mode(dir);
+  return `${bits & 0o010 ? 'g' : ''}${bits & 0o001 ? 'o' : ''}`;
+}
+
+/** Whether nobody can read the file who is not in `readers`. */
+export const isAsPrivate = async (
+  project: string,
+  path: string,
+  readers: string
+): Promise<boolean> => [...(await readersOf(project, path))].every((who) => readers.includes(who));
 
 export const backupFolders = async (project: string): Promise<string[]> =>
   (await readdir(project)).filter((name) => /^\.(claude|omcustom)-backup-/.test(name)).sort();

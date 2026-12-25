@@ -1,13 +1,16 @@
 /**
  * What `sync --export` puts into a snapshot, decided before the first write. A snapshot is for other
- * people and other machines, so no link in it leads out of it: a link to something the snapshot
- * holds becomes a relative link, a link to something else in the project becomes its content, and
- * any other link is left out and named. What was in the target before is judged afterwards.
+ * people and other machines, so no link in it leads out of it, and nothing gets into it only because
+ * a link leads there: a link to something the snapshot holds becomes a relative link, and any other
+ * link is left out and named. Local files and files with the name of a secret are left out wherever
+ * they are; anything else below the two folders is exported, also when git ignores it, because many
+ * projects ignore `.claude/` as a whole. What was in the target before is judged afterwards.
  */
 
 import type { Dirent } from 'node:fs';
 import { lstat, readdir, readlink, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { readSortedDirectory } from '../utils/fs.js';
 import { followPath } from './project-path.js';
 
 /** The project folders a snapshot is made of. */
@@ -16,15 +19,44 @@ export const EXPORTED_FOLDERS = ['.claude', 'guides'] as const;
 /** Runtime-local names that stay out of a snapshot, at every depth of `.claude/`. */
 const LOCAL_NAMES: ReadonlySet<string> = new Set(['agent-memory', 'agent-memory-local', 'outputs']);
 
+/** A name as a file system that ignores case and Unicode form (macOS) compares it. */
+const fold = (text: string): string => text.normalize('NFC').toLowerCase();
+
 const isLocalName = (name: string): boolean =>
-  LOCAL_NAMES.has(name) || name.includes('settings.local');
+  LOCAL_NAMES.has(fold(name)) || fold(name).includes('settings.local');
 
 /** Whether the export leaves `path` out on purpose: local state, never the team's. */
 const isLocal = (path: string): boolean =>
-  path.startsWith('.claude/') && path.split('/').some(isLocalName);
+  fold(path).startsWith('.claude/') && path.split('/').some(isLocalName);
 
-/** Why a link, or with `claimed` a file or folder, is not in the snapshot. */
-export type NotExportedReason = 'outside' | 'broken' | 'local' | 'loop' | 'claimed';
+/** Names that hold secrets or a git history, never exported at any depth. */
+const SECRET_NAMES: ReadonlySet<string> = new Set([
+  '.env',
+  '.git',
+  'id_rsa',
+  'id_dsa',
+  'id_ecdsa',
+  'id_ed25519',
+]);
+
+const isSecretName = (name: string): boolean => {
+  const folded = fold(name);
+  if (SECRET_NAMES.has(folded) || /\.(pem|key|p12|pfx)$/.test(folded)) return true;
+  return folded.startsWith('.env.') && !/\.(example|sample|template)$/.test(folded);
+};
+
+const isSecret = (path: string): boolean => path.split('/').some(isSecretName);
+
+/** Why a link, or with `claimed` and `secret` a file or folder, is not in the snapshot. */
+export type NotExportedReason =
+  | 'outside'
+  | 'broken'
+  | 'local'
+  | 'secret'
+  | 'loop'
+  | 'notShared'
+  | 'special'
+  | 'claimed';
 
 /** A link of the project, with where it leads. */
 export interface ExportedLink {
@@ -38,18 +70,46 @@ export type ExportEntry = { source: string } | { link: string };
 export interface ExportPlan {
   /** By project-relative path, which is also the path in the snapshot */
   entries: Map<string, ExportEntry>;
-  /** Every folder, also an empty one; a parent comes before its children */
-  folders: string[];
-  /** Links whose content is copied, because they lead to another place in the project */
-  copiedLinks: ExportedLink[];
-  /** `target` is missing for a file or folder that a link of a local name leads to */
+  /**
+   * Every folder, also an empty one, with its permission bits; a parent before its children. The
+   * bits of the top folders are those that everything on the way to them in the project leaves.
+   */
+  folders: Map<string, number>;
+  /** `target` is missing for a file or folder */
   notExported: { path: string; target?: string; reason: NotExportedReason }[];
   /** Exported folders that hold files, of which not one would be in the snapshot */
   emptied: string[];
 }
 
+/**
+ * Whether the content of `path` is in the snapshot, also when only links of the plan lead there: a
+ * link to a folder gives its files a second path.
+ */
+export function isInPlan({ entries }: ExportPlan, path: string): boolean {
+  const followed = new Set<string>();
+  const pending = path.split('/');
+  let current = '';
+  while (pending.length > 0) {
+    current = posix.join(current, pending.shift() ?? '');
+    const entry = entries.get(current);
+    if (entry === undefined || 'source' in entry) continue;
+    if (followed.has(current)) return false;
+    followed.add(current);
+    // A link of the plan leads straight to a file or folder of the plan
+    pending.unshift(...posix.join(posix.dirname(current), entry.link).split('/'));
+    current = '';
+  }
+  return 'source' in (entries.get(current) ?? {});
+}
+
 const isWithin = (path: string, root: string): boolean =>
   path === root || path.startsWith(root + sep);
+
+/** `place` below `root` as a path with '/', both compared by {@link fold}; null when it is not. */
+function foldedBelow(place: string, root: string): string | null {
+  const [from, to] = [fold(root), fold(place)];
+  return isWithin(to, from) ? relative(from, to).split(sep).join('/') : null;
+}
 
 async function holdsFile(dir: string): Promise<boolean> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -63,12 +123,13 @@ async function holdsFile(dir: string): Promise<boolean> {
 class ExportPlanner {
   readonly plan: ExportPlan = {
     entries: new Map(),
-    folders: [],
-    copiedLinks: [],
+    folders: new Map(),
     notExported: [],
     emptied: [],
   };
   private readonly roots: { name: string; real: string }[] = [];
+  /** Where the exported folders really are */
+  private readonly exported: string[] = [];
   /** Where local files really are when a link of a local name leads to them */
   private readonly localPlaces: string[] = [];
 
@@ -78,14 +139,16 @@ class ExportPlanner {
   ) {}
 
   async run(): Promise<ExportPlan> {
-    const exported: string[] = [];
     for (const name of EXPORTED_FOLDERS) {
       const real = await realpath(join(this.project, name)).catch(() => null);
-      if (real !== null) exported.push(real);
+      if (real !== null) this.exported.push(real);
     }
-    await this.findLocalPlaces(join(this.project, '.claude'), exported);
+    await this.findLocalPlaces(join(this.project, '.claude'));
     for (const name of EXPORTED_FOLDERS) await this.addRoot(name);
-    for (const { name, real } of this.roots) await this.addFolder(real, name, []);
+    for (const { name, real } of this.roots) {
+      await this.addFolder(real, name);
+      this.plan.folders.set(name, await this.modeOfWay(real));
+    }
     const paths = [...this.plan.entries.keys()];
     for (const { name, real } of this.roots) {
       const isEmpty = !paths.some((path) => path.startsWith(`${name}/`));
@@ -96,14 +159,10 @@ class ExportPlanner {
 
   /**
    * Folders of the project that a link leads to are looked through as well, each one once. A link of
-   * a local name makes the place it leads to local, unless that holds one of the `exported` folders:
+   * a local name makes the place it leads to local, unless that holds one of the exported folders:
    * then only the link itself is local.
    */
-  private async findLocalPlaces(
-    dir: string,
-    exported: readonly string[],
-    visited = new Set<string>()
-  ): Promise<void> {
+  private async findLocalPlaces(dir: string, visited = new Set<string>()): Promise<void> {
     const here = await realpath(dir).catch(() => null);
     if (here === null || visited.has(here) || !isWithin(here, this.project)) return;
     // A folder above is never exported, and holds everything else of the project
@@ -112,32 +171,41 @@ class ExportPlanner {
     for (const { name } of await readdir(here, { withFileTypes: true }).catch(() => [])) {
       const full = join(here, name);
       if (!isLocalName(name)) {
-        await this.findLocalPlaces(full, exported, visited);
+        await this.findLocalPlaces(full, visited);
         continue;
       }
       this.localPlaces.push(full);
       const real = await realpath(full).catch(() => full);
-      if (!exported.some((folder) => isWithin(folder, real))) this.localPlaces.push(real);
+      if (!this.exported.some((folder) => isWithin(folder, real))) this.localPlaces.push(real);
     }
   }
 
-  /** A top folder is judged like everything below it; one that is a link is exported as a folder. */
+  /**
+   * A top folder that is a link to a folder of the project is exported as that folder. One that
+   * holds the other top folder, or the project itself, is not: everything in it would be shared.
+   */
   private async addRoot(name: string): Promise<void> {
     const full = join(this.project, name);
     const link = await readlink(full).catch(() => null);
     if (link === null) {
       if ((await stat(full).catch(() => null))?.isDirectory()) {
-        this.roots.push({ name, real: full });
+        // As it is written on the disk, which can be in another case
+        this.roots.push({ name, real: await realpath(full) });
       }
       return;
     }
-    const { real, reason } = await this.judge(full, []);
-    if (real === null || reason !== null) {
-      this.plan.notExported.push({ path: name, target: link, reason: reason ?? 'broken' });
-    } else if ((await stat(real)).isDirectory()) {
-      this.plan.copiedLinks.push({ path: name, target: link });
-      this.roots.push({ name, real });
-    }
+    const { real, reason } = await this.judge(full);
+    const isAbove = this.exported.some((folder) => folder !== real && isWithin(folder, real ?? ''));
+    if (real === null || reason !== null || isAbove) {
+      const why = reason ?? (isAbove ? 'loop' : 'broken');
+      this.plan.notExported.push({ path: name, target: link, reason: why });
+    } else if ((await stat(real)).isDirectory()) this.roots.push({ name, real });
+  }
+
+  /** The permission bits that the project folder and each folder down to `dir` have in common. */
+  private async modeOfWay(dir: string): Promise<number> {
+    const own = (await stat(dir)).mode & 0o777;
+    return dir === this.project ? own : own & (await this.modeOfWay(dirname(dir)));
   }
 
   /** The path in the snapshot of something at the real place `real`, or null. */
@@ -148,28 +216,35 @@ class ExportPlanner {
   }
 
   private isLocalPlace(place: string): boolean {
-    if (this.localPlaces.some((local) => isWithin(place, local))) return true;
-    const inProject = isWithin(place, this.project)
-      ? relative(this.project, place).split(sep).join('/')
-      : '';
-    return isLocal(inProject) || isLocal(this.placeInSnapshot(place) ?? '');
+    if (this.localPlaces.some((local) => foldedBelow(place, local) !== null)) return true;
+    const inFolder = this.roots.some(({ name, real }) => {
+      const path = foldedBelow(place, real);
+      return path !== null && isLocal(`${name}/${path}`);
+    });
+    return inFolder || isLocal(foldedBelow(place, this.project) ?? '');
+  }
+
+  /** Whether something on the way from the project folder to `place` has the name of a secret. */
+  private isSecretPlace(place: string): boolean {
+    return isSecret(foldedBelow(place, this.project) ?? '');
   }
 
   /**
    * Judge the link `full` by every place it goes through, not only by where it ends: one step in a
-   * local folder makes it local, one link of somebody else outside makes it lead out. `above` holds
-   * the real folders the link is in.
+   * local folder makes it local, one link of somebody else outside makes it lead out. The folder
+   * the link is in is a real path.
    */
   private async judge(
-    full: string,
-    above: readonly string[]
+    full: string
   ): Promise<{ real: string | null; reason: NotExportedReason | null }> {
     const steps: { place: string; link: string | null }[] = [];
     const walked = await followPath(full, (place, link) => steps.push({ place, link })).catch(
       () => null
     );
-    if (steps.some(({ place }) => this.isLocalPlace(place))) return { real: null, reason: 'local' };
     const real = walked === null ? null : await realpath(full).catch(() => null);
+    const places = [...steps.map(({ place }) => place), ...(real === null ? [] : [real])];
+    if (places.some((place) => this.isLocalPlace(place))) return { real: null, reason: 'local' };
+    if (places.some((place) => this.isSecretPlace(place))) return { real: null, reason: 'secret' };
     if (real === null) return { real, reason: 'broken' };
     if (!isWithin(real, this.project)) return { real, reason: 'outside' };
     for (const { place, link } of steps) {
@@ -178,56 +253,49 @@ class ExportPlanner {
       const leadsTo = await realpath(place).catch(() => null);
       if (leadsTo === null || !isWithin(this.project, leadsTo)) return { real, reason: 'outside' };
     }
-    const isLoop = [...above, this.exportPath].some((folder) => isWithin(folder, real));
+    const isLoop = [dirname(full), this.exportPath].some((folder) => isWithin(folder, real));
     return { real, reason: isLoop ? 'loop' : null };
   }
 
-  /** Copy a link, follow it, or leave it out. */
-  private async addLink(full: string, path: string, above: readonly string[]): Promise<void> {
+  /** Only a link to something that the snapshot holds gets into it; what others lead to is named. */
+  private async addLink(full: string, path: string): Promise<void> {
     const target = await readlink(full);
-    const { real, reason } = await this.judge(full, above);
+    const { real, reason } = await this.judge(full);
     if (real === null || reason !== null) {
       this.plan.notExported.push({ path, target, reason: reason ?? 'broken' });
       return;
     }
     const place = this.placeInSnapshot(real);
-    if (place !== null) {
-      this.plan.entries.set(path, { link: posix.relative(posix.dirname(path), place) });
-      return;
-    }
     const found = await stat(real);
-    if (!found.isDirectory() && !found.isFile()) {
-      // A socket or a pipe
-      this.plan.notExported.push({ path, target, reason: 'local' });
+    const isSpecial = !(found.isDirectory() || found.isFile());
+    if (place === null || isSpecial) {
+      this.plan.notExported.push({ path, target, reason: isSpecial ? 'special' : 'notShared' });
       return;
     }
-    this.plan.copiedLinks.push({ path, target });
-    if (found.isDirectory()) await this.addFolder(real, path, above);
-    else this.plan.entries.set(path, { source: real });
+    this.plan.entries.set(path, { link: posix.relative(posix.dirname(path), place) });
   }
 
-  private async addEntry(
-    entry: Dirent,
-    dir: string,
-    parent: string,
-    above: readonly string[]
-  ): Promise<void> {
+  private async addEntry(entry: Dirent, dir: string, parent: string): Promise<void> {
     const path = `${parent}/${entry.name}`;
     const full = join(dir, entry.name);
     if (isLocal(path)) return;
+    if (isSecretName(entry.name)) {
+      this.plan.notExported.push({ path, reason: 'secret' });
+      return;
+    }
     if (!entry.isSymbolicLink() && this.isLocalPlace(full)) {
       this.plan.notExported.push({ path, reason: 'claimed' });
       return;
     }
-    if (entry.isSymbolicLink()) await this.addLink(full, path, above);
-    else if (entry.isDirectory()) await this.addFolder(full, path, above);
+    if (entry.isSymbolicLink()) await this.addLink(full, path);
+    else if (entry.isDirectory()) await this.addFolder(full, path);
     else if (entry.isFile()) this.plan.entries.set(path, { source: full });
   }
 
-  private async addFolder(dir: string, path: string, above: readonly string[]): Promise<void> {
-    this.plan.folders.push(path);
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      await this.addEntry(entry, dir, path, [...above, dir]);
+  private async addFolder(dir: string, path: string): Promise<void> {
+    this.plan.folders.set(path, (await stat(dir)).mode & 0o777);
+    for (const entry of await readSortedDirectory(dir)) {
+      await this.addEntry(entry, dir, path);
     }
   }
 }
@@ -263,9 +331,8 @@ export async function inspectSnapshotRest(
   plan: ExportPlan,
   exportPath: string
 ): Promise<SnapshotRest> {
-  const planned = new Set([...plan.entries.keys(), ...plan.folders]);
+  const planned = new Set([...plan.entries.keys(), ...plan.folders.keys()]);
   // A file system that ignores case keeps the old spelling of a name
-  const fold = (path: string): string => path.normalize().toLowerCase();
   const folded = new Map([...planned].map((path) => [fold(path), path]));
   const isPlanned = async (path: string): Promise<boolean> => {
     if (planned.has(path)) return true;
@@ -283,7 +350,7 @@ export async function inspectSnapshotRest(
     const link = isLink ? await readlink(full) : null;
     if (link !== null && (await leavesFolder(exportPath, full, link))) {
       rest.leaving.push({ path, target: link });
-    } else if (path !== 'CLAUDE.md') rest.files.push(path);
+    } else rest.files.push(path);
   };
   const look = async (path: string): Promise<void> => {
     const full = join(exportPath, path);
@@ -294,5 +361,8 @@ export async function inspectSnapshotRest(
     for (const name of names) await look(`${path}/${name}`);
   };
   for (const name of [...EXPORTED_FOLDERS, 'CLAUDE.md']) await look(name);
+  // The list is cut off when it is long: what must not be shared comes first
+  const isPrivate = (path: string): boolean => isLocal(path) || isSecret(path);
+  rest.files = [...rest.files.filter(isPrivate), ...rest.files.filter((path) => !isPrivate(path))];
   return rest;
 }

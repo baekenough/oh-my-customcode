@@ -457,10 +457,10 @@ describe('no other code writes files into a project unseen', () => {
     },
     'core/replace-guard.ts': {
       calls: {
-        chmod: 3,
+        chmod: 4,
         copyDirectory: 1,
         copyFile: 1,
-        mkdir: 4,
+        mkdir: 3,
         rmdir: 1,
         swapFile: 1,
         symlink: 1,
@@ -480,8 +480,8 @@ describe('no other code writes files into a project unseen', () => {
     },
     'core/snapshot.ts': { calls: { copyDirectory: 1 }, why: 'copies with the guard as an option' },
     'core/sync.ts': {
-      calls: { mkdir: 1 },
-      why: 'makes the folder that the user named for the export, after it was checked',
+      calls: { chmod: 1, mkdir: 2 },
+      why: 'makes the folder that the user named for the export, and those above it, after it was checked; closes a .gitignore it made there',
     },
     'core/updater.ts': {
       calls: { copyDirectory: 1, copyFile: 2, link: 1, moveFile: 2, rm: 1, rmdir: 1, unlink: 3 },

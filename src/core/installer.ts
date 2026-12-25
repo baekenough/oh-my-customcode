@@ -17,6 +17,7 @@ import {
   stringifyJson,
 } from '../utils/fs.js';
 import { debug, error, info, success, warn } from '../utils/logger.js';
+import { parseJson } from '../utils/parse.js';
 import { ensureAgentTeamsEnv } from './agent-teams-env.js';
 import {
   backupEntryName,
@@ -37,7 +38,9 @@ import {
   cleanupPreservation,
   extractCriticalFiles,
   type PreservationResult,
+  readModes,
   restoreCriticalFiles,
+  restoreLinks,
 } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
 import { migrateHookCommands, NEW_STATUSLINE_COMMAND } from './hook-command-migration.js';
@@ -55,7 +58,12 @@ import {
   type Lockfile,
   readLockfile,
 } from './lockfile.js';
-import { makeProjectFolder, outsideFolderReason, writeSettingsFile } from './project-path.js';
+import {
+  makeProjectFolder,
+  outsideFolderReason,
+  stricterMode,
+  writeSettingsFile,
+} from './project-path.js';
 import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
 import {
   countSkillDirectories,
@@ -195,7 +203,8 @@ async function ensureTargetDirectory(targetDir: string): Promise<void> {
 async function handleBackup(
   targetDir: string,
   shouldBackup: boolean,
-  backup: RunBackup,
+  guard: ReplaceGuard,
+  formerModes: Map<string, number>,
   result: InstallResult
 ): Promise<PreservationResult | null> {
   if (!shouldBackup) return null;
@@ -218,12 +227,16 @@ async function handleBackup(
     }
   }
 
-  const backupPaths = await backupExistingInstallation(targetDir, backup);
+  const modes = await readModes(targetDir, [layout.rootDir, 'guides', layout.entryFile]);
+  for (const [path, mode] of modes) formerModes.set(path, mode);
+
+  const backupPaths = await backupExistingInstallation(targetDir, guard.backup);
   result.backedUpPaths.push(...backupPaths);
   if (backupPaths.length > 0) {
     info('install.backup', { path: backupPaths[0] });
   }
 
+  if (preservation) await restoreLinks(rootDir, preservation, guard);
   return preservation;
 }
 
@@ -408,6 +421,15 @@ async function installTestsConfig(
   debug('install.tests_config_installed', {});
 }
 
+/** The mode for a new settings file where the user had one that moved into the backup. */
+function formerSettingsMode(
+  formerModes: ReadonlyMap<string, number>,
+  path: string
+): number | undefined {
+  const former = formerModes.get(path);
+  return former === undefined ? undefined : stricterMode(former, 0o644);
+}
+
 const settingsLocalName = (): string => `${getProviderLayout().rootDir}/settings.local.json`;
 
 /** Default refreshInterval (seconds) backfilled into an existing statusLine. */
@@ -472,7 +494,11 @@ async function mergeStatusLineIntoExisting(
 /**
  * Create or merge settings.local.json with statusLine configuration
  */
-async function installSettingsLocal(targetDir: string, result: InstallResult): Promise<void> {
+async function installSettingsLocal(
+  targetDir: string,
+  formerModes: ReadonlyMap<string, number>,
+  result: InstallResult
+): Promise<void> {
   const layout = getProviderLayout();
   const settingsPath = join(targetDir, layout.rootDir, 'settings.local.json');
 
@@ -493,14 +519,18 @@ async function installSettingsLocal(targetDir: string, result: InstallResult): P
         await readTextFile(settingsPath)
       );
       await mergeStatusLineIntoExisting(settingsPath, existing, format, statusLineConfig);
-    } catch {
-      const warning = 'Failed to parse existing settings.local.json, skipping statusLine config';
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const warning = `Failed to parse existing settings.local.json, skipping statusLine config: ${reason}`;
       markNotWritten(result, settingsLocalName(), warning);
     }
     return;
   }
 
-  await writeSettingsFile(settingsPath, JSON.stringify(statusLineConfig, null, 2));
+  // As private as the one that is restored into it afterwards, also when that fails
+  await writeSettingsFile(settingsPath, JSON.stringify(statusLineConfig, null, 2), {
+    mode: formerSettingsMode(formerModes, settingsLocalName()),
+  });
   debug('install.settings_local_created', {});
 }
 
@@ -569,6 +599,7 @@ async function installHooksSettings(
 async function installAgentTeamsEnv(
   targetDir: string,
   options: InstallOptions,
+  formerModes: ReadonlyMap<string, number>,
   result: InstallResult
 ): Promise<void> {
   if (!options.agentTeams) {
@@ -577,7 +608,9 @@ async function installAgentTeamsEnv(
 
   const layout = getProviderLayout();
   const settingsPath = join(targetDir, layout.rootDir, 'settings.json');
-  const outcome = await ensureAgentTeamsEnv(settingsPath);
+  // Made anew when the old one could not be restored
+  const mode = formerSettingsMode(formerModes, `${layout.rootDir}/settings.json`);
+  const outcome = await ensureAgentTeamsEnv(settingsPath, mode);
 
   // Surfaced through result.warnings only: init prints them, and logger.ts has no message
   // entry for this step (an unknown logger key would print as a raw key).
@@ -615,7 +648,7 @@ export async function migrateRestoredHookCommands(
     // byte-order mark and trailing newline on write so the file keeps its original conventions.
     const hasBom = raw.startsWith(BOM);
     const trailingNewline = raw.endsWith('\n') ? '\n' : '';
-    const current = JSON.parse(hasBom ? raw.slice(BOM.length) : raw) as Record<string, unknown>;
+    const current = parseJson(hasBom ? raw.slice(BOM.length) : raw) as Record<string, unknown>;
     const { settings, rewritten } = migrateHookCommands(current);
     if (rewritten > 0) {
       const body = `${JSON.stringify(settings, null, 2)}${trailingNewline}`;
@@ -776,7 +809,8 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
   const { backupDirPrefix, rootDir, entryFile } = getProviderLayout();
   // The moved folders and the files replaced one by one share one backup folder
   const backup = new RunBackup(targetDir, backupDirPrefix);
-  const guard = new ReplaceGuard(targetDir, backup, { writesToo: isShippedPath });
+  const formerModes = new Map<string, number>();
+  const guard = new ReplaceGuard(targetDir, backup, { writesToo: isShippedPath, formerModes });
 
   try {
     info('install.start', { targetDir });
@@ -786,7 +820,13 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
     await assertConfigWritable(targetDir);
     await ensureTargetDirectory(targetDir);
     const previousLockfile = await readLockfile(targetDir);
-    const preservation = await handleBackup(targetDir, !!options.backup, backup, result);
+    const preservation = await handleBackup(
+      targetDir,
+      !!options.backup,
+      guard,
+      formerModes,
+      result
+    );
     try {
       // Left in place by the backup: the settings writers below would follow the link
       const outside = await outsideFolderReason(targetDir, join(targetDir, rootDir));
@@ -801,7 +841,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
       await install(`${rootDir}/schemas`, () => installSchemas(targetDir, options, guard));
       await install('tests/tsconfig.json', () => installTestsConfig(targetDir, options, guard));
       await install(`${rootDir}/settings.local.json`, () =>
-        installSettingsLocal(targetDir, result)
+        installSettingsLocal(targetDir, formerModes, result)
       );
       await installHooksSettings(targetDir, options, result);
       await install(entryFile, () =>
@@ -815,7 +855,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
     }
 
     // Must stay after the restore block above (see installAgentTeamsEnv)
-    await installAgentTeamsEnv(targetDir, options, result);
+    await installAgentTeamsEnv(targetDir, options, formerModes, result);
 
     await updateInstallConfig(config, options, result);
 
@@ -911,7 +951,7 @@ async function installSkillsWithScopeFilter(
   destPath: string,
   guard: ReplaceGuard
 ): Promise<void> {
-  const entries = await readdir(srcPath);
+  const entries = (await readdir(srcPath)).sort();
 
   for (const entry of entries) {
     const entrySrcPath = join(srcPath, entry);
@@ -946,7 +986,7 @@ async function installAgentsWithDomainFilter(
   options: InstallOptions,
   guard: ReplaceGuard
 ): Promise<void> {
-  const entries = await readdir(srcPath);
+  const entries = (await readdir(srcPath)).sort();
 
   for (const entry of entries) {
     const entrySrcPath = join(srcPath, entry);

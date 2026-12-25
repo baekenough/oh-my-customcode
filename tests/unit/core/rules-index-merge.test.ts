@@ -210,7 +210,7 @@ describe('carryProjectRuleEntries', () => {
         lossy: true,
         keep: null,
         warnings: [
-          'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written (serialize boom).',
+          'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written.',
         ],
       });
     } finally {
@@ -239,7 +239,7 @@ describe('carryProjectRuleEntries', () => {
         lossy: true,
         keep: null,
         warnings: [
-          'Could not write the project rule entries into .claude/rules/index.yaml (boom 3); wrote the template version.',
+          'Could not write the project rule entries into .claude/rules/index.yaml; wrote the template version.',
         ],
       });
     } finally {
@@ -268,7 +268,7 @@ describe('carryProjectRuleEntries', () => {
 
     expect(result.carried).toEqual(['MUST-other.md']);
     expect(result.warnings).toEqual([
-      'Dropped the .claude/rules/index.yaml entry for MUST-custom.md: its aliases cannot be resolved (Excessive alias count indicates a resource exhaustion attack).',
+      'Dropped the .claude/rules/index.yaml entry for MUST-custom.md: its aliases cannot be resolved.',
     ]);
   });
 
@@ -281,7 +281,7 @@ describe('carryProjectRuleEntries', () => {
     expect(result.carried).toEqual(['MUST-other.md']);
     expect(entriesOf(result.content ?? '').map((e) => e.id)).toEqual(['R000', 'R001', 'R025']);
     expect(result.warnings).toEqual([
-      'Dropped the .claude/rules/index.yaml entry for MUST-custom.md: it cannot be written (Tag not resolved for Date value).',
+      'Dropped the .claude/rules/index.yaml entry for MUST-custom.md: it cannot be written.',
     ]);
   });
 
@@ -477,7 +477,7 @@ describe('carryProjectRuleEntries', () => {
     expect(result.content).toBeNull();
     expect(result.warnings).toEqual([]);
     expect(result.keep?.source).toBe('existing');
-    expect(result.keep?.reason).toStartWith('it cannot be parsed as YAML (');
+    expect(result.keep?.reason).toStartWith('it is not valid YAML (');
   });
 
   it('keeps the existing index when its rules is not a list or its top level is not a map', () => {

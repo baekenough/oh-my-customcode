@@ -143,11 +143,13 @@ function runScript(
     if (child.pid !== undefined) spawned.push({ pid: child.pid, stateDir });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => {
-      stdout += c.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      stdout += c;
     });
-    child.stderr.on('data', (c: Buffer) => {
-      stderr += c.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (c: string) => {
+      stderr += c;
     });
     child.on('close', (code) => done({ stdout, stderr, exitCode: code ?? -1 }));
     child.stdin.write(stdinJson);
@@ -310,8 +312,9 @@ describe('session-reflection.sh — file existence', () => {
     const r = await new Promise<{ exitCode: number; stderr: string }>((res) => {
       const c = spawn('bash', ['-n', SCRIPT]);
       let stderr = '';
-      c.stderr.on('data', (d: Buffer) => {
-        stderr += d.toString();
+      c.stderr.setEncoding('utf8');
+      c.stderr.on('data', (d: string) => {
+        stderr += d;
       });
       c.on('close', (code) => res({ exitCode: code ?? -1, stderr }));
     });
@@ -357,8 +360,9 @@ describe('session-reflection.sh — file existence', () => {
         cwd: tmpdir(),
       });
       let stdout = '';
-      child.stdout.on('data', (c: Buffer) => {
-        stdout += c.toString();
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (c: string) => {
+        stdout += c;
       });
       child.on('close', () => done({ pid: child.pid, stdout }));
       child.stdin.end();

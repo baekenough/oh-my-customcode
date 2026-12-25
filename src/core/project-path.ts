@@ -199,8 +199,19 @@ export async function swapFile(
 export interface ProjectWriteOptions {
   /** Only find out whether it can be written: every check, no write */
   preview?: boolean;
-  /** Permission bits of a new file */
+  /** Permission bits of the user's file that the content comes from; an existing one may be stricter */
   mode?: number;
+}
+
+/**
+ * Permission bits for a file that takes the place of one with the bits `old`: nobody gets access
+ * that had none. The owner can write it, and a script is executable for those who can read it.
+ */
+export function stricterMode(old: number, next: number): number {
+  const [was, wanted] = [old & 0o777, next & 0o777];
+  if (was === wanted) return was;
+  const bits = (was & wanted) | 0o600;
+  return bits | (wanted & 0o111 & (bits >> 2));
 }
 
 /**
@@ -208,7 +219,7 @@ export interface ProjectWriteOptions {
  * config, settings, `.gitignore`. The caller has read the old one; when it cannot be read, nothing
  * is written. Anything else is written by `ReplaceGuard`. A link that leads to a file outside the
  * project gives way to a regular file, which is named; that outside file is not touched. Returns
- * whether the content changed.
+ * whether the file changed.
  */
 export async function writeProjectFile(
   targetDir: string,
@@ -222,16 +233,17 @@ export async function writeProjectFile(
     if (replacedLink !== null || codeOf(err) === 'ENOENT') return null;
     throw err;
   });
-  if (replacedLink === null && old?.equals(bytes)) return false;
+  // The content may come from a private file: the copy is not readable for more people
+  const found = await stat(file).catch(() => null);
+  let bits = mode;
+  if (found !== null) {
+    bits = mode === undefined ? found.mode & 0o777 : stricterMode(found.mode, mode);
+    if (replacedLink !== null) bits |= 0o600;
+    else if (old?.equals(bytes) && bits === (found.mode & 0o777)) return false;
+  }
   await assertReplaceable(file);
   if (preview) return true;
   await mkdir(dirname(file), { recursive: true });
-  // The content may come from a private file: the copy is not readable for more people
-  const found = await stat(file).catch(() => null);
-  const bits =
-    found === null
-      ? mode && mode & 0o777
-      : (found.mode & 0o777) | (replacedLink === null ? 0 : 0o600);
   await swapFile(file, async (temporary) => {
     await writeFile(temporary, bytes, { flag: 'wx', mode: bits });
     if (bits !== undefined) await chmod(temporary, bits);

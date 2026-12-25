@@ -50,11 +50,13 @@ function runBashCommand(command: string, stdinInput: string): Promise<ExecResult
     const child = spawn('bash', ['-c', command], { cwd: tmpdir() });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => {
-      stdout += d.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      stdout += d;
     });
-    child.stderr.on('data', (d) => {
-      stderr += d.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d: string) => {
+      stderr += d;
     });
     child.on('close', (code) => {
       resolvePromise({ stdout, stderr, exitCode: code ?? -1 });

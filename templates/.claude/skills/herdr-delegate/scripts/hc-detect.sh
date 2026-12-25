@@ -199,7 +199,6 @@ ADDR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]*")
 def text(v):
     if v is None or v == "":
         return "-"
-    v = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", str(v))
     return re.sub(r"\s+", "_", shown(v)) or "-"
 
 def status_of(d):

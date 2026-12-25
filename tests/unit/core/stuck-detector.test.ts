@@ -74,11 +74,13 @@ function runStuckDetector(
 
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
     });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
     });
     child.on('error', reject);
     child.on('close', (code: number | null) => {
@@ -365,8 +367,9 @@ describe('stuck-detector.sh', () => {
       const result = await new Promise<ScriptResult>((res) => {
         const child = spawn('bash', ['-n', STUCK_DETECTOR_SCRIPT], { env: hookEnvironment() });
         let stderr = '';
-        child.stderr.on('data', (d: Buffer) => {
-          stderr += d.toString();
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (d: string) => {
+          stderr += d;
         });
         child.on('close', (code: number | null) =>
           res({ stdout: '', stderr, exitCode: code ?? -1 })
@@ -2363,11 +2366,13 @@ describe('stuck-detector.sh', () => {
         });
         let stdout = '';
         let stderr = '';
-        child.stdout.on('data', (c: Buffer) => {
-          stdout += c.toString();
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (c: string) => {
+          stdout += c;
         });
-        child.stderr.on('data', (c: Buffer) => {
-          stderr += c.toString();
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (c: string) => {
+          stderr += c;
         });
         child.on('close', (code: number | null) => {
           resolve_({ stdout, stderr, exitCode: code ?? -1 });

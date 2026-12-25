@@ -45,8 +45,9 @@
 # an agy session that persisted grants.
 #
 # Exit codes: 0 ok (or nothing missing with --check), 1 missing (--check),
-#             2 error, refused path or opt-in missing, 3 skipped because agy runs.
-# Env: AGY_SETTINGS (settings path, must stay under $HOME/.gemini/), AGY_LOG
+#             2 error, refused path or opt-in missing, 3 skipped because agy
+#             runs, 8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off; every mode).
+# Env: OMCUSTOM_HERDR_ORCHESTRATION, AGY_SETTINGS (settings path, must stay under $HOME/.gemini/), AGY_LOG
 #      (agy cli.log), OMCUSTOM_HERDR_AGY_AUTOALLOW, HERDR_DELEGATE_AGY_PROCESS
 #      (process name for pgrep -x, default agy).
 set -u
@@ -57,6 +58,11 @@ case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=./ ;; e
 HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 # shellcheck source=hc-lib.sh
 . "$HERE/hc-lib.sh" || exit 2
+
+if hd_disabled; then
+  echo "agy-allow: herdr orchestration is disabled (OMCUSTOM_HERDR_ORCHESTRATION=off); nothing read or written" >&2
+  exit "$HD_EXIT_DISABLED"
+fi
 
 DEFAULT_TOOLS=(update_steps manage_task ask_question)
 SETTINGS="$(hd_agy_settings_path)"

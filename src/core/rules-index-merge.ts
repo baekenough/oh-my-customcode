@@ -27,12 +27,12 @@ import {
   isNode,
   isScalar,
   isSeq,
-  parseDocument,
   visit,
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
 import { info } from '../utils/logger.js';
+import { parseYamlDocument } from '../utils/parse-yaml.js';
 import { isTrustedLockfile, type Lockfile, provesShipped } from './lockfile.js';
 import { assertFolderWritable } from './project-path.js';
 import type { SavedCopy } from './replace-guard.js';
@@ -321,10 +321,11 @@ function serializeWithEntries(
     try {
       templateDoc.toString(SERIALIZE);
       carried.push(file);
-    } catch (err) {
+    } catch {
+      // The errors of the library quote the entry
       templateRules.items.pop();
       warnings.push(
-        `Dropped the .claude/rules/index.yaml entry for ${file}: it cannot be written (${errorText(err)}).`
+        `Dropped the .claude/rules/index.yaml entry for ${file}: it cannot be written.`
       );
     }
   }
@@ -367,9 +368,9 @@ function appendProjectEntries(
     let copy: ReturnType<typeof copyEntry>;
     try {
       copy = copyEntry(templateDoc, entry, existingDoc, templateCommentLines);
-    } catch (err) {
+    } catch {
       warnings.push(
-        `Dropped the .claude/rules/index.yaml entry for ${decision.file}: its aliases cannot be resolved (${errorText(err)}).`
+        `Dropped the .claude/rules/index.yaml entry for ${decision.file}: its aliases cannot be resolved.`
       );
       continue;
     }
@@ -387,8 +388,15 @@ function appendProjectEntries(
 }
 
 /** The rules sequence of a usable template document, or null */
+function parseTemplate(content: string): Document.Parsed | null {
+  try {
+    return parseYamlDocument(content);
+  } catch {
+    return null;
+  }
+}
+
 function templateRulesOf(templateDoc: Document): YAMLSeq | null {
-  if (templateDoc.errors.length > 0) return null;
   const rules = templateDoc.get('rules', true);
   return isSeq(rules) ? rules : null;
 }
@@ -419,14 +427,15 @@ function existingRulesOf(existingDoc: Document): YAMLSeq | 'none' | RuleIndexKee
  * Comments and formatting of the template are kept byte for byte.
  */
 export function carryProjectRuleEntries(input: RuleIndexCarryInput): RuleIndexCarryResult {
-  const existingDoc = parseDocument(input.existingContent);
-  if (existingDoc.errors.length > 0) {
-    const detail = existingDoc.errors[0]?.message ?? 'parse error';
-    return keepResult('existing', `it cannot be parsed as YAML (${detail})`);
+  let existingDoc: Document.Parsed;
+  try {
+    existingDoc = parseYamlDocument(input.existingContent);
+  } catch (err) {
+    return keepResult('existing', errorText(err));
   }
-  const templateDoc = parseDocument(input.templateContent);
-  const templateRules = templateRulesOf(templateDoc);
-  if (templateRules === null) {
+  const templateDoc = parseTemplate(input.templateContent);
+  const templateRules = templateDoc && templateRulesOf(templateDoc);
+  if (templateDoc === null || templateRules === null) {
     return keepResult('template', 'the template index has no readable rules list');
   }
   const existingRules = existingRulesOf(existingDoc);
@@ -452,10 +461,10 @@ export function carryProjectRuleEntries(input: RuleIndexCarryInput): RuleIndexCa
       orphans,
     });
     return carryResult(merged.content, merged.carried, orphans, warnings);
-  } catch (err) {
+  } catch {
     return carryResult(null, [], orphans, [
       ...warnings,
-      `Could not write the project rule entries into .claude/rules/index.yaml (${errorText(err)}); wrote the template version.`,
+      `Could not write the project rule entries into .claude/rules/index.yaml; wrote the template version.`,
     ]);
   }
 }
@@ -475,7 +484,8 @@ function droppedOutsideEntries(
   const existingRoot = existingDoc.contents;
   const extraKeys = isMap(existingRoot)
     ? existingRoot.items
-        .map((pair) => (isScalar(pair.key) ? String(pair.key.value) : String(pair.key)))
+        // Not the text of a list or a map: a file that is written wrongly can have anything there
+        .map((pair) => (isScalar(pair.key) ? String(pair.key.value) : '(not a name)'))
         .filter((key) => !templateDoc.has(key))
     : [];
   if (extraKeys.length > 0) {
@@ -569,7 +579,7 @@ function notRegularReason(what: string): string {
 /** `*.md` names in `dir` that are (or link to) regular files */
 async function listRuleFiles(dir: string): Promise<Set<string>> {
   const names = new Set<string>();
-  for (const name of await nodeFs.readdir(dir)) {
+  for (const name of (await nodeFs.readdir(dir)).sort()) {
     if (!name.endsWith('.md')) continue;
     try {
       if ((await nodeFs.stat(join(dir, name))).isFile()) names.add(name);
@@ -802,7 +812,8 @@ async function replaceViaRename(
   try {
     await fs.writeFile(temporary, plan.content, { flag: 'wx', mode: plan.mode });
     created = true;
-    await fs.chmod(temporary, plan.mode);
+    // A new file gets what the umask of the user leaves; a replaced one keeps its mode
+    if (plan.original !== null) await fs.chmod(temporary, plan.mode);
     await fs.rename(temporary, plan.indexPath);
     return null;
   } catch (err) {

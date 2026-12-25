@@ -392,16 +392,18 @@
       "description": ".claude/ 설정 드리프트 확인 또는 스냅샷 내보내기",
       "forceOption": "--export와 함께: 비어 있지 않고 이전에 내보낸 스냅샷도 아닌 폴더에도 씁니다. 교체하는 파일은 먼저 저장합니다",
       "exportFailed": "내보내기에 실패했습니다: {{error}}",
-      "copiedLinks": "링크 {{count}}개는 링크 대신 내용을 스냅샷에 넣었습니다:",
       "leavingLinks": "스냅샷 폴더 밖을 가리키는 링크 {{count}}개. 내보내기가 만든 것이 아니므로 그대로 두었습니다:",
       "notPortable": "스냅샷을 완성하지 못했습니다. {{path}}은(는) 다른 곳에서 동작하지 않습니다. 위에 나온 링크를 삭제하거나 파일로 바꾼 뒤 다시 내보내십시오.",
-      "notInProject": "스냅샷 폴더에 이 프로젝트에 없는 파일이 {{count}}개 더 있습니다. 그대로 두었으며 'omcustom init --from-snapshot'은 이 파일도 설치합니다. 필요 없는 파일은 직접 삭제하십시오:",
+      "notInProject": "스냅샷 폴더에 이번 내보내기가 쓰지 않은 파일이 {{count}}개 더 있습니다. 그대로 두었으며 'omcustom init --from-snapshot'은 이 파일도 설치합니다. 필요 없는 파일은 직접 삭제하십시오:",
       "notExported": "스냅샷에 넣지 않은 항목 {{count}}개:",
       "notExportedReason": {
         "outside": "프로젝트 밖을 가리킵니다. 공유하려면 파일을 프로젝트 안에 두십시오",
         "broken": "끊어진 링크입니다",
         "local": "내보내지 않는 로컬 파일을 가리킵니다",
-        "loop": "링크 자신이나 스냅샷이 들어 있는 폴더를 가리킵니다",
+        "secret": "이름이나 중간 경로의 이름이 비공개 파일(.env, .git, 키)이므로 내보내지 않습니다",
+        "special": "파일도 폴더도 아닌 것을 가리킵니다",
+        "loop": "링크 자신이나 내보내는 폴더, 스냅샷이 들어 있는 폴더를 가리킵니다",
+        "notShared": "내보내지 않는 위치를 가리킵니다. 공유하려면 파일을 .claude/나 guides/ 안에 두십시오",
         "claimed": "agent-memory나 outputs 같은 링크가 가리키므로 로컬 내용으로 처리합니다"
       },
       "refused": {

@@ -317,20 +317,24 @@ describe('a folder name with a format character (Unicode Cf)', () => {
     });
   }
 
-  test('the table of hc-detect.sh: blanks other than the space are code points too', async () => {
+  test('the table of hc-detect.sh: control characters and blanks other than the space are code points', async () => {
     const lab = newLab();
     for (const [blank, seen] of [
       [' ', 'a_b'],
       ['\u00a0', 'a\\u00a0b'],
       ['\u3000', 'a\\u3000b'],
       ['\u2028', 'a\\u2028b'],
+      ['\t', 'a\\u0009b'],
+      ['\n', 'a\\u000ab'],
+      ['\u0085', 'a\\u0085b'],
     ] as const) {
       const cwd = place(lab, `a${blank}b`);
       answers(lab, 'get', get(cwd, { status: { app: 'antigravity', state: 'idle' } }));
       writeFileSync(join(lab.dir, 'ls.json'), '{"terminals":[{"address":"t9","state":"live"}]}');
-      const args = [join(SCRIPTS, 'hc-detect.sh'), '--cwd', cwd];
+      // A control character is refused in --cwd, but another terminal may work there.
+      const args = [join(SCRIPTS, 'hc-detect.sh'), '--all'];
       const r = await spawn(lab, args, lab.repo, {});
-      expect(r.stdout).toContain(`t9\tantigravity\tidle\tyes\t${lab.dir}/${seen}\n`);
+      expect(r.stdout).toContain(`t9\tantigravity\tidle\tno\t${lab.dir}/${seen}\n`);
     }
   });
 });

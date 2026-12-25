@@ -19,8 +19,9 @@ function run(prompt: string, env: Record<string, string> = {}): Promise<[string,
   return new Promise((done) => {
     const child = spawn('bash', [SCRIPT], { cwd: tmpdir(), env: { ...process.env, ...env } });
     let stdout = '';
-    child.stdout.on('data', (c: Buffer) => {
-      stdout += c.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      stdout += c;
     });
     child.on('close', (code) => done([stdout, code ?? -1]));
     child.stdin.write(JSON.stringify({ prompt, hook_event_name: 'UserPromptSubmit' }));

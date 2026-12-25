@@ -7,6 +7,8 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { getProviderLayout } from '../core/layout.js';
 import { i18n } from '../i18n/index.js';
+import { readSortedDirectory } from '../utils/fs.js';
+import { parseJson } from '../utils/parse.js';
 import { type CheckResult, type CheckStatus, printCheck } from './doctor.js';
 
 /**
@@ -57,7 +59,7 @@ async function findAllFiles(dir: string): Promise<string[]> {
   const results: string[] = [];
 
   try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readSortedDirectory(dir);
 
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
@@ -184,7 +186,7 @@ export async function checkHookScripts(
 
   try {
     const content = await fs.readFile(hooksFile, 'utf-8');
-    const hooks = JSON.parse(content);
+    const hooks = parseJson(content);
 
     const commands = extractCommands(hooks);
     const { findings, worstSeverity } = scanCommands(commands);

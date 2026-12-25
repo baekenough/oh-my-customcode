@@ -11,7 +11,6 @@ import { type Dirent, constants as fsConstants } from 'node:fs';
 import {
   copyFile,
   link,
-  readdir,
   readFile,
   readlink,
   rm,
@@ -21,7 +20,7 @@ import {
 } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { createTempDir, fileExists } from '../utils/fs.js';
+import { createTempDir, fileExists, readSortedDirectory } from '../utils/fs.js';
 import { debug, info, warn } from '../utils/logger.js';
 import { gitChildEnvLocationOnly } from './git-env.js';
 import { writeProjectFile } from './project-path.js';
@@ -152,7 +151,7 @@ async function renameOneInstructionFile(
 async function renameNestedInto(base: string, dir: string, out: NestedRenameResult): Promise<void> {
   let entries: Dirent[];
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    entries = await readSortedDirectory(dir);
   } catch {
     return;
   }
@@ -339,7 +338,7 @@ async function classifyPrefixes(
 }
 
 async function listBackupFolders(targetDir: string): Promise<string[]> {
-  const entries = await readdir(targetDir, { withFileTypes: true });
+  const entries = await readSortedDirectory(targetDir);
   return entries
     .filter((entry) => entry.isDirectory() && BACKUP_PREFIXES.some((p) => entry.name.startsWith(p)))
     .map((entry) => entry.name);

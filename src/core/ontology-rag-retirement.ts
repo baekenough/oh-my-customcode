@@ -10,6 +10,7 @@
 
 import { chmod, lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseJson } from '../utils/parse.js';
 import { assertReplaceable, swapFile } from './project-path.js';
 
 /** The project-relative MCP configuration file Claude Code reads. */
@@ -90,7 +91,7 @@ export type McpConfigPlan =
 export function planMcpConfigRewrite(text: string): McpConfigPlan {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = parseJson(text);
   } catch (err) {
     return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
   }
