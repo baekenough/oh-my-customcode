@@ -61,6 +61,8 @@ Prints exactly one line:
   answer <option> tool <name>   the caller checks <name> against its allowlist
   answer trust <path>           only with --trust: the folder that gets trusted
   reject <reason>               anything else; the caller must not press keys
+The word is the answer, not the exit code: `reject` exits 0 as well. A caller
+acts only on a line that starts with `answer`; no line (a crash) is a refusal.
 
 Two layouts are accepted, each checked on its own (fails closed on anything
 else). Which one applies is decided by where the only `tool:<name>` line
@@ -171,11 +173,13 @@ rows between two blank rows):
     one space (a narrow terminal wraps them) and runs of blanks count as one;
   - the folder is what stands in the path's own place, and nowhere else: one
     row equal to it, or several rows that give it when each row break is read
-    as nothing or as one space. Not a blank more or less is accepted;
+    as nothing or as one space. Not a blank more or less is accepted. The
+    joined text is compared after Unicode normalisation (NFD) as a whole;
   - the row of the option that trusts itself starts with the cursor; every
     other row is a fixed sentence without one, or the folder;
   - agy may add one status line right below: blanks, then at least two fields
-    joined by " · ", each starting with a letter or digit, and no "?".
+    joined by " · ", each starting with a letter or a decimal digit, and no
+    "?".
 Where a wrapped row ends in a space cannot be seen; the caller compares the
 folder the program works in by device and inode as well (hd_same_cwd). codex
 names a second folder when it will trust that one instead of ROOT: it must be
@@ -772,20 +776,30 @@ def after(rows, sentence):
     return next((rows[n:] for n in range(1, len(rows) + 1) if says(rows[:n], sentence)), None)
 
 
+def without_last_marks(text):
+    """The text up to its last base character: marks that follow may still change their order."""
+    end = len(text)
+    while end and unicodedata.combining(text[end - 1]):
+        end -= 1
+    return text[:end]
+
+
 def shows_folder(rows, folder, indent=""):
     """True if the rows are exactly `folder`: each starts with `indent`, and a
     row break stands for nothing or for one space of it. Compared decomposed
-    (macOS keeps names so, a terminal may compose them): unlike NFC, that gives
-    the same text before and after the rows are joined."""
+    (macOS keeps names so, a terminal may compose them), always the joined text
+    as a whole: marks of one letter may stand on both sides of a row break, and
+    normalising puts them in order."""
     folder = unicodedata.normalize("NFD", folder)
-    ends = {0}
+    texts = {""}  # what the rows so far may read as
     for n, row in enumerate(rows):
         if not row.startswith(indent):
             return False
-        part = unicodedata.normalize("NFD", row[len(indent):])
-        starts = ends | {end + 1 for end in ends if n and folder.startswith(" ", end)}
-        ends = {start + len(part) for start in starts if folder.startswith(part, start)}
-    return bool(rows) and len(folder) in ends
+        breaks = ("", " ") if n else ("",)
+        part = row[len(indent):]
+        joined = {unicodedata.normalize("NFD", text + gap + part) for text in texts for gap in breaks}
+        texts = {text for text in joined if folder.startswith(without_last_marks(text))}
+    return folder in texts
 
 
 def options_say(rows, trusts, other):
@@ -797,7 +811,9 @@ def options_say(rows, trusts, other):
 def is_status(row):
     """True for the line agy shows below: the mode, the model and its effort."""
     fields = row.lstrip(" ").split(" · ")
-    return len(fields) > 1 and "?" not in row and all(f[:1].isalnum() for f in fields)
+    # Not isalnum(): that is also true for a fraction or a Roman numeral sign.
+    starts = [f[:1] for f in fields]
+    return len(fields) > 1 and "?" not in row and all(c.isalpha() or c.isdecimal() for c in starts)
 
 
 def agy_trust_reason(rows, cwd):

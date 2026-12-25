@@ -39,8 +39,25 @@
 #
 # Each iteration is one `hc wait --timeout S <t>` (killed after S + slack
 # seconds) followed by `hc get --json <t>`, which is the ground truth.
-# Before it declares an end state it waits HERDR_DELEGATE_CONFIRM_SECONDS
-# (default 3) and checks once more (guards a momentary flicker).
+# Before it declares an end state other than a missing or finished terminal it
+# waits HERDR_DELEGATE_CONFIRM_SECONDS (default 3) and checks once more (guards
+# a momentary flicker).
+#
+# What one answer says is decided by hc-lib.sh hd_state:
+#   terminal     foreground      status             exit
+#   missing      -               -                  4 terminal not found
+#   finished     any             any                4 terminal finished
+#   live         a shell         none               4 agent exited to the shell
+#   live         no shell        none, blocked      5 startup dialog, record
+#                                startup record       named
+#   live         no shell        none, otherwise    asked again once a second;
+#                                                     none for the whole of
+#                                                     HERDR_DELEGATE_REPORT_SECONDS
+#                                                     (default 15): 9, not
+#                                                     reported, no exit claimed
+#   live         any             blocked, error     5
+#   live         any             idle, done         0, or 6 (--since-turn)
+#   live         any             working            watched on, 3 at the end
 #
 # --since-turn N: the turn the send went in. idle/done only counts as finished
 # once turn > N (hc increments the turn when a working turn ends). If the
@@ -48,19 +65,21 @@
 # (default 120), the task did not start (exit 6).
 #
 # Exit codes (issue #2065 proposal): 0 stopped (idle/done) after the turn
-# advanced past --since-turn; 5 needs a person (blocked, not auto-answerable)
-# or error; 6 not working but no turn advanced after the send; 3 max time;
-# 4 terminal missing/finished or the agent exited to the shell; 7 hc itself
-# failing (repeated wait/get errors or a hung wait); 2 usage error.
-# Plus 8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off). Exit 0 means stopped,
-# not succeeded.
+# advanced past --since-turn; 5 needs a person (blocked, not auto-answerable,
+# or a startup dialog, whose record is named) or error; 6 not working but no
+# turn advanced after the send; 3 max time; 4 terminal missing/finished or the
+# agent exited to the shell; 7 hc itself failing (repeated wait/get errors or a
+# hung wait); 2 usage error.
+# Plus 9: live, but no agent status for HERDR_DELEGATE_REPORT_SECONDS (as in
+# hc-launch.sh: not an exit; do not resend, do not kill it yet), and 8 disabled
+# (OMCUSTOM_HERDR_ORCHESTRATION=off). Exit 0 means stopped, not succeeded.
 #
 # Env: HC (hc binary; tests point it at a stub), OMCUSTOM_HERDR_ORCHESTRATION,
 # OMCUSTOM_HERDR_AGY_AUTOALLOW. Test seams (non-negative integers):
 # HERDR_DELEGATE_POLL_SECONDS (5), HERDR_DELEGATE_CONFIRM_SECONDS (3),
 # HERDR_DELEGATE_RETRY_SECONDS (1), HERDR_DELEGATE_START_GRACE_SECONDS (120),
-# HERDR_DELEGATE_WAIT_SLACK_SECONDS (10), HERDR_DELEGATE_MAX_SECONDS
-# (overrides --max-minutes when set).
+# HERDR_DELEGATE_WAIT_SLACK_SECONDS (10), HERDR_DELEGATE_REPORT_SECONDS (15),
+# HERDR_DELEGATE_MAX_SECONDS (overrides --max-minutes when set).
 set -u
 
 # shellcheck source-path=SCRIPTDIR
@@ -89,15 +108,13 @@ fi
 # one path is that path's line; the next path is still scanned. Returns
 # non-zero only when the scan itself failed (the list is then incomplete).
 scan_results() {
-  python3 -I -c '
+  python3 -I -c "$HD_PY_SHOWN"'
 import errno, os, stat, sys, time
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-def show(p):
-    return "".join(c if c.isprintable() else "?" for c in p)
 def ename(e):
     return errno.errorcode.get(e.errno, str(e.errno))
 def scan(p):
-    s = show(p)
+    s = shown(p)
     if not p.startswith("/"):
         return f"ERROR  not an absolute path  {s}"
     parts = p[1:].split("/")
@@ -146,7 +163,7 @@ for p in sys.argv[1:]:
     try:
         line = scan(p)
     except OSError as e:
-        line = f"ERROR  {ename(e)}  {show(p)}"
+        line = f"ERROR  {ename(e)}  {shown(p)}"
     print(line, flush=True)
 ' "$@"
 }
@@ -221,12 +238,13 @@ CONFIRM="$(hd_seam "${HERDR_DELEGATE_CONFIRM_SECONDS:-}" 3)"
 RETRY="$(hd_seam "${HERDR_DELEGATE_RETRY_SECONDS:-}" 1)"
 START_GRACE="$(hd_seam "${HERDR_DELEGATE_START_GRACE_SECONDS:-}" 120)"
 WAIT_SLACK="$(hd_seam "${HERDR_DELEGATE_WAIT_SLACK_SECONDS:-}" 10)"
+REPORT_MAX="$(hd_seam "${HERDR_DELEGATE_REPORT_SECONDS:-}" 15)"
 MAX_SECONDS="$(hd_seam "${HERDR_DELEGATE_MAX_SECONDS:-}" $((MAX_MINUTES * 60)))"
 
 START=$(date +%s)
 DEADLINE=$((START + MAX_SECONDS))
 
-STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"
+STATUS="-"; TURN="0"; LIVE="-"; EXITCODE="-"; APP="-"; FG="-"
 PROBE_RC=0
 RC=0
 REASON=""
@@ -235,16 +253,24 @@ AUTO_LOG=()
 AGY_NOTE=""
 LAST_SIG="-"
 
-# read_probe: hd_probe with up to 2 retries for transient failures.
-# Not found (hc get exit 3) is not retried. Sets PROBE_RC.
+# read_probe: one hc get --json, with up to 2 retries for transient failures.
+# Not found (hc get exit 3) is not retried. Sets PROBE_RC, the status fields,
+# HD_STATE and HD_STATE_WHY (hd_state).
 read_probe() {
-  local out try
+  local json out try
   for try in 1 2 3; do
-    out="$(hd_probe "$TERMINAL")"
+    json="$("$HC_BIN" get --json "$TERMINAL" 2>/dev/null)"
     PROBE_RC=$?
+    if [ "$PROBE_RC" -eq 0 ]; then
+      out="$(hd_probe_json "$json")"
+      PROBE_RC=$?
+    elif [ "$PROBE_RC" -ne 3 ]; then
+      PROBE_RC=2
+    fi
     if [ "$PROBE_RC" -eq 0 ] && [ -n "$out" ]; then
-      # shellcheck disable=SC2034  # the last two fields are not used here
-      read -r STATUS TURN LIVE EXITCODE APP P_SELF P_NODAEMON <<<"$out"
+      # shellcheck disable=SC2034  # P_SELF and P_NODAEMON are not used here
+      read -r STATUS TURN LIVE EXITCODE APP P_SELF P_NODAEMON FG <<<"$out"
+      hd_state "$json" "$LIVE" "$STATUS" "$FG"
       return 0
     fi
     [ "$PROBE_RC" -eq 0 ] && PROBE_RC=2
@@ -284,30 +310,31 @@ print(rc, int((time.monotonic() - t0) * 1000))
   read -r WAIT_RC WAIT_MS <<<"$out"
 }
 
-# classify: gone | working | needs-person | pending | stopped | no-agent
+# classify: sets CLASS from HD_STATE: gone | shell | unreported | working |
+# needs-person | pending | stopped
 classify() {
-  if [ "$LIVE" != "live" ]; then echo gone; return; fi
-  case "$STATUS" in
-    working) echo working ;;
-    blocked|error) echo needs-person ;;
+  case "$HD_STATE" in
+    blocked|error|startup) CLASS=needs-person ;;
     idle|done)
-      if [ "$HAS_SINCE" -eq 1 ] && [ "$TURN" -le "$SINCE_TURN" ]; then
-        echo pending
-      else
-        echo stopped
-      fi ;;
-    *) echo no-agent ;;
+      CLASS=stopped
+      if [ "$HAS_SINCE" -eq 1 ] && [ "$TURN" -le "$SINCE_TURN" ]; then CLASS=pending; fi ;;
+    *) CLASS="$HD_STATE" ;;
   esac
 }
 
 finish_for() {
   case "$1" in
-    gone) RC=$HD_EXIT_GONE; REASON="terminal finished (exit_code $EXITCODE)" ;;
-    no-agent) RC=$HD_EXIT_GONE; REASON="agent exited to the shell (status cleared; foreground: $APP)" ;;
+    gone) RC=$HD_EXIT_GONE; REASON="$HD_STATE_WHY (exit_code $EXITCODE)" ;;
+    shell) RC=$HD_EXIT_GONE; REASON="$HD_STATE_WHY" ;;
+    unreported)
+      RC=$HD_EXIT_UNCONFIRMED
+      REASON="not reported for $REPORT_MAX s: $HD_STATE_WHY. The agent may be working: read the screen and ask hc get again; do not resend, and leave it running" ;;
     needs-person)
       RC=$HD_EXIT_NEEDS_PERSON
       if [ "$STATUS" = error ]; then
         REASON="error: read why before sending anything"
+      elif [ "$HD_STATE" = startup ]; then
+        REASON="$HD_STATE_WHY"
       else
         REASON="blocked: a person is needed (permission or question); read the screen and ask the user${AGY_NOTE:+ [$AGY_NOTE]}"
       fi ;;
@@ -342,28 +369,37 @@ try_agy_answer() {
 
 WAIT_ERR=0
 WAIT_FAST=0
+UNREPORTED_START=""
 if ! read_probe; then
   probe_failed
 else
   while :; do
-    CLASS="$(classify)"
+    classify
+    [ "$CLASS" = unreported ] || UNREPORTED_START=""
     case "$CLASS" in
-      gone|no-agent)
+      gone)
         finish_for "$CLASS"; break ;;
-      needs-person|stopped)
+      unreported)
+        UNREPORTED_START="${UNREPORTED_START:-$SECONDS}"
+        if [ $((SECONDS - UNREPORTED_START)) -ge "$REPORT_MAX" ]; then finish_for "$CLASS"; break; fi ;;
+      shell|needs-person|stopped)
         if [ "$CLASS" = needs-person ] && try_agy_answer; then
           continue
         fi
         sleep "$CONFIRM"
         if ! read_probe; then probe_failed; break; fi
-        CLASS2="$(classify)"
-        if [ "$CLASS2" = "$CLASS" ] || [ "$CLASS2" = gone ] || [ "$CLASS2" = no-agent ]; then
-          finish_for "$CLASS2"; break
-        fi
+        SEEN="$CLASS"
+        classify
+        if [ "$CLASS" = "$SEEN" ]; then finish_for "$CLASS"; break; fi
         continue ;;
     esac
     NOW=$(date +%s)
     if [ "$NOW" -ge "$DEADLINE" ]; then RC=$HD_EXIT_MAXTIME; REASON="max time reached"; break; fi
+    if [ "$CLASS" = unreported ]; then
+      sleep 1
+      if ! read_probe; then probe_failed; break; fi
+      continue
+    fi
     if [ "$CLASS" = pending ]; then
       if [ $((NOW - START)) -ge "$START_GRACE" ]; then
         RC=$HD_EXIT_NOT_STARTED

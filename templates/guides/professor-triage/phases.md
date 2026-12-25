@@ -64,7 +64,7 @@ Produce per-issue analysis:
 ### Parallelization (R009/R018)
 
 - 1-3 issues → single Explore agent per issue (parallel per R009)
-- 4-10 issues → parallel Explore agents, max 4 concurrent (R009)
+- 4-10 issues → parallel Explore agents, 4 concurrent by default (R009 hard cap 5)
 - 10+ issues or 3+ Explore agents needed → Agent Teams per R018
 
 **Delegation**: All codebase search delegated to Explore agent(s) with `model: haiku`. Orchestrator collects and synthesizes results.

@@ -27,6 +27,12 @@ User Input: "Go 코드 리뷰해줘"
 └─────────────────────────────┘
 ```
 
+### Pipeline resume and state (before scoring)
+
+Explicit pipeline resume and state requests are decided before the general scoring: data-engineering pipelines (Airflow, dbt, Spark, Kafka, "data pipeline", 데이터 파이프라인) are excluded first and go to the data-engineering agents, not to `skill-pipeline`; then a request to resume a `/pipeline` workflow that it names ("auto-dev" or "auto dev") or calls a pipeline invokes `skill-pipeline` with `resume [name]`, and a question about its state invokes it with `status [name]` (arguments and behaviour: the `pipeline` skill).
+
+A bare "resume" or "재개" with no pipeline context: ask what to resume.
+
 ### 2. Pattern Matching
 
 Match extracted tokens against agent triggers:
@@ -43,7 +49,7 @@ for keyword in user_keywords:
 # Action match
 for action in user_actions:
   if action in agent.actions:
-    match_score += agent.action_weight (default: 40)
+    match_score += agent.action_weight (default: 20)
 
 # File pattern match
 for pattern in user_file_refs:
@@ -60,6 +66,10 @@ if agent == recent_agent:
 ```
 confidence = min(100, match_score)
 ```
+
+**Language/framework precedence**: when a language agent and a framework or service agent both match (Go and Go backend, Python and FastAPI/Django, TypeScript and NestJS/Express, Java and Spring Boot), the framework or service agent wins only if the request matches a keyword or file pattern that the language agent does not list (or otherwise asks for a service of that kind); otherwise the language agent wins.
+
+**Go service clues**: "HTTP server", "gRPC", "microservice", "gin", "echo" and "fiber" count as `be-go-backend-expert` keywords (`go_context_keywords`) only when the request names Go (go, golang, 고, 고랭) or gives Go files (`*.go`, `go.mod`) and a server or service is being built; decide that before the two Go agents are compared. So "Go gRPC server" goes to `be-go-backend-expert`; a Go CLI that is only a gRPC client, and a plain `*.go` file, go to `lang-golang-expert`; if the server or client role is unclear, ask; and "grpc server" without Go selects neither Go agent.
 
 ### 4. Decision
 
@@ -111,10 +121,10 @@ patterns:
 
 ```
 [Intent Detected]
-├── Input: "Go 코드 리뷰해줘"
+├── Input: "Go 코드 리뷰해줘: main.go"
 ├── Agent: lang-golang-expert
-├── Confidence: 95%
-└── Reason: "Go" keyword + "리뷰" action
+├── Confidence: 90%
+└── Reason: "Go" keyword (40) + main.go file (30) + "리뷰" action (20)
 
 ┌─ Agent: lang-golang-expert (sw-engineer)
 └─ Task: Code review
@@ -124,15 +134,15 @@ patterns:
 
 ```
 [Intent Detected]
-├── Input: "백엔드 API 확인해줘"
-├── Detected: be-go-backend-expert (?)
-├── Confidence: 78%
+├── Input: "fastapi app.py 봐줘"
+├── Detected: be-fastapi-expert (?)
+├── Confidence: 70%
 └── Alternatives available
 
 Select agent:
-  1. be-go-backend-expert (78%)
-  2. be-fastapi-expert (72%)
-  3. be-springboot-expert (68%)
+  1. be-fastapi-expert (70%)
+  2. lang-python-expert (30%)
+  3. de-spark-expert (30%)
 
 Choice [1-3, or agent name]:
 ```
@@ -227,7 +237,8 @@ How can I help? Please be more specific:
 [Intent Ambiguous]
 ├── Input: "코드 리뷰"
 ├── Top matches:
-│   └── All experts: ~50% each
+│   ├── skill-code-review, dev-lead: 60% each (keyword + "리뷰" action)
+│   └── Language experts: 20% each ("리뷰" action only)
 └── Need file context or language hint
 
 Specify the language or provide a file path.

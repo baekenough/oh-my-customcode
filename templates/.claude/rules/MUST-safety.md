@@ -171,14 +171,16 @@ Cross-ref: 위 Ask-before-scan, R010 STOP Protocol.
 
 ### Standing User-Deny + Classifier Block → Immediate user-runs Switch (#1335 ④)
 
-사용자의 상시 "X 건드리지 마" 제약이 있는데 safety classifier가 X에 대한 동작을 1회라도 차단하면, 즉시 `!` user-runs 패턴으로 전환해 사용자가 직접 실행할 정확한 명령을 제시하고 차단된 편집을 재시도하지 않습니다. 사용자가 승인한 비가역 삭제가 1회 차단된 경우(상시 거부 없음)도 `!` 경로를 따릅니다(#1947).
+사용자의 상시 "X 건드리지 마" 제약이 있는데 safety classifier가 X에 대한 동작을 1회라도 차단하면, 즉시 `!` user-runs 패턴으로 전환해 사용자가 직접 실행할 정확한 명령을 제시하고 대기하며, 차단된 편집을 다른 메커니즘으로도 재시도하지 않습니다. 사용자가 승인한 비가역 삭제가 1회 차단된 경우(상시 거부 없음)도 `!` 경로를 따릅니다(#1947). 이때도 다른 경로로 재시도하지 않고 정확한 대상과 가역 대안을 함께 제시합니다.
 
+<!-- DETAIL: Standing User-Deny + Classifier Block, visible wording until v2.0.47
 | Anti-pattern | Required |
 |--------------|----------|
 | 거부 목록 경로에 대한 차단된 편집을 다른 메커니즘으로 재시도 | 첫 차단에서 중단, `!`로 실행할 명령을 제시하고 대기 |
 | 승인된 비가역 삭제가 1회 차단됐는데 다른 경로로 재시도 | 첫 차단에서 중단, 정확한 대상 + `!` 명령 + 가역 대안 제시 후 대기(#1947) |
 
 Cross-reference: R010 STOP Protocol(2-trip), R015 Retry Discipline, R002 permission tiers.
+-->
 
 <!-- DETAIL: Standing User-Deny + Classifier Block → Immediate user-runs Switch (#1335 ④) original wording
 ### Standing User-Deny + Classifier Block → Immediate user-runs Switch (#1335 ④)

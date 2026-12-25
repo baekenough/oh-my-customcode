@@ -156,8 +156,11 @@ if read -r -t "$INPUT_TIMEOUT" answer </dev/tty 2>/dev/null; then
               [yY]|[yY][eE][sS])
                 echo "  Updating project harness..." >&2
                 if command -v omcustom >/dev/null 2>&1; then
-                  omcustom update --force >&2 2>&1 || echo "  ⚠ Harness update failed (non-blocking)" >&2
-                  echo "  ✓ Project harness updated" >&2
+                  if omcustom update --force >&2 2>&1; then
+                    echo "  ✓ Project harness updated" >&2
+                  else
+                    echo "  ⚠ Harness update failed or was only partly done (non-blocking); see the messages above" >&2
+                  fi
                 else
                   echo "  ⚠ omcustom command not found after install" >&2
                 fi

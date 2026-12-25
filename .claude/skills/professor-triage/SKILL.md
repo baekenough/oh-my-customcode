@@ -63,7 +63,7 @@ When lightweight mode is used, the triage output (Phase 4E artifact and/or Phase
 ## Parallelization (R009/R018)
 
 - 1-3 issues: single Explore agent per issue, parallel per R009
-- 4-10 issues: parallel Explore agents, max 4 concurrent
+- 4-10 issues: parallel Explore agents, 4 concurrent by default (R009 hard cap 5)
 - 10+ issues: Agent Teams per R018
 - Phase 4A + 4B: parallel; Phase 4C: after both; Phase 4D + 4E: parallel; Phase 4F: gate
 

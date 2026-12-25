@@ -3,7 +3,7 @@
  * (#2127). The full table of command x state x version, run against real installs.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
@@ -93,10 +93,27 @@ async function fingerprint(): Promise<Record<string, string>> {
   return found;
 }
 
+/** An up-to-date project and a snapshot, made by the first test that needs them; tests copy them. */
+let prepared: string;
+beforeAll(async () => {
+  prepared = await realpath(await mkdtemp(join(tmpdir(), 'omcustom-policy-prepared-')));
+});
+afterAll(() => rm(prepared, { recursive: true, force: true }));
+
+async function preparedOnce(name: string, make: (dir: string) => Promise<void>): Promise<string> {
+  const dir = join(prepared, name);
+  if (!existsSync(dir)) await make(dir);
+  return dir;
+}
+
 /** An up-to-date, registered project. */
 async function installed(): Promise<void> {
-  await install({ targetDir: project, language: 'en' });
-  await update({ targetDir: project });
+  const source = await preparedOnce('project', async (dir) => {
+    await install({ targetDir: dir, language: 'en' });
+    await update({ targetDir: dir });
+  });
+  await rm(project, { recursive: true });
+  await cp(source, project, { recursive: true });
   await registerProject(project, latest);
 }
 
@@ -120,14 +137,15 @@ async function userFolder(): Promise<void> {
 }
 
 async function snapshotOfAnInstall(): Promise<string> {
-  const source = join(home, 'source');
-  await install({ targetDir: source, language: 'en' });
-  const snapshot = join(home, 'snapshot');
-  await mkdir(snapshot);
-  for (const name of ['.claude', 'guides', 'CLAUDE.md']) {
-    await cp(join(source, name), join(snapshot, name), { recursive: true });
-  }
-  return snapshot;
+  const source = await preparedOnce('source', async (dir) => {
+    await install({ targetDir: dir, language: 'en' });
+  });
+  return preparedOnce('snapshot', async (snapshot) => {
+    await mkdir(snapshot);
+    for (const name of ['.claude', 'guides', 'CLAUDE.md']) {
+      await cp(join(source, name), join(snapshot, name), { recursive: true });
+    }
+  });
 }
 
 beforeEach(async () => {
@@ -414,8 +432,9 @@ describe('a config whose version string is unusable', () => {
 describe('a lockfile without a usable version, with every file intact', () => {
   it.each([
     {
-      input: 'the two version keys removed',
+      input: 'the three version keys removed',
       change: (lockfile: Record<string, unknown>): void => {
+        delete lockfile.version;
         delete lockfile.generatorVersion;
         delete lockfile.templateVersion;
       },

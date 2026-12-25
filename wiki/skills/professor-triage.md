@@ -1,7 +1,7 @@
 ---
 title: Professor Triage
 type: skill
-updated: 2026-10-05
+updated: 2026-12-25
 sources:
   - .claude/skills/professor-triage/SKILL.md
 related:
@@ -52,7 +52,7 @@ Independent of the `auto-dev` compression tier selected, Phase 1-4 may be replac
 ## Parallelization
 
 - 1-3 issues: single Explore agent per issue in parallel
-- 4-10 issues: max 4 concurrent Explore agents
+- 4-10 issues: 4 concurrent Explore agents by default ([[r009]] hard cap 5)
 - 10+ issues: Agent Teams per [[r018]]
 
 ## Phase 5 Action Policy

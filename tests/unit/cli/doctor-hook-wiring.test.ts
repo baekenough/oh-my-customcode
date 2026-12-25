@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CheckResult, doctorCommand } from '../../../src/cli/doctor.js';
@@ -146,18 +146,29 @@ describe('doctor hook registration check (#2117)', () => {
     expect(await readFile(localPath, 'utf-8')).toBe('{ bad');
   });
 
-  it('says why --fix could not write', async () => {
+  it('--fix follows a settings file that is a link to another file of the project', async () => {
     const target = join(project, 'elsewhere.json');
-    await writeFile(target, '{}');
+    await writeFile(target, '{"mine": 1}');
     await rm(localPath);
     await symlink(target, localPath);
+
+    expect((await runDoctor(true)).hooks.fixed).toBe(true);
+    expect((await lstat(localPath)).isSymbolicLink()).toBe(true);
+    const settings = JSON.parse(await readFile(target, 'utf-8'));
+    expect(settings.mine).toBe(1);
+    expect(settings.hooks).toBeDefined();
+  });
+
+  it.skipIf(process.getuid?.() === 0)('says why --fix could not write', async () => {
+    await writeFile(localPath, '{}');
+    await chmod(localPath, 0o444);
 
     const { hooks, success } = await runDoctor(true);
 
     expect(success).toBe(false);
     expect(hooks.fixed).toBeUndefined();
-    expect(output.join('\n')).toContain('is a symlink or not a regular file');
-    expect(await readFile(target, 'utf-8')).toBe('{}');
+    expect(output.join('\n')).toContain('EACCES');
+    expect(await readFile(localPath, 'utf-8')).toBe('{}');
   });
 
   it('--fix still creates a missing hooks directory', async () => {

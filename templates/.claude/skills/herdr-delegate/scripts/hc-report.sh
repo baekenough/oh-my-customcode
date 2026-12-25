@@ -61,10 +61,7 @@ TOKEN="$2"
 RESULT="$3"
 SUMMARY="$4"
 
-case "$TOKEN" in
-  *[!0-9a-f]*) echo "hc-report: invalid token" >&2; usage ;;
-esac
-[ "${#TOKEN}" -eq 32 ] || { echo "hc-report: invalid token" >&2; usage; }
+hd_only 0-9a-f "$TOKEN" && [ "${#TOKEN}" -eq 32 ] || { echo "hc-report: invalid token" >&2; usage; }
 hd_require_python || { echo "hc-report: python3 not found: $HD_PYTHON_WHY" >&2; exit "$HD_EXIT_USAGE"; }
 
 if ! WHY="$(python3 -I -c '

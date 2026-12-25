@@ -12,7 +12,9 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { resolveTemplatePath } from '../utils/fs.js';
+import { parseJson } from '../utils/parse.js';
 import { isCanonicalRelativeFilePath, resolveLockfileComponent } from './lockfile.js';
 
 /** File name under `templates/`. */
@@ -120,5 +122,5 @@ export async function loadRetiredTemplatePaths(
     }
     throw err;
   }
-  return parseRetiredTemplatePaths(JSON.parse(raw)).paths;
+  return parseRetiredTemplatePaths(parseJson(raw, basename(filePath))).paths;
 }

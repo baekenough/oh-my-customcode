@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, sep } from 'node:path';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
 import { type HomeSources, resolveHomeDir } from '../utils/home.js';
+import { parseJson } from '../utils/parse.js';
 
 const DEFAULT_PACKAGE_NAME = 'oh-my-customcode';
 const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -318,7 +319,7 @@ export function readSelfUpdateCache(cachePath: string): SelfUpdateCache | null {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(cachePath, 'utf-8'));
+    parsed = parseJson(readFileSync(cachePath, 'utf-8'));
   } catch {
     return null;
   }
@@ -440,7 +441,7 @@ export function fetchLatestVersionFromNpm(
 
     let version: string;
     if (output.startsWith('"')) {
-      version = JSON.parse(output) as string;
+      version = parseJson(output) as string;
     } else {
       version = output;
     }
@@ -487,7 +488,7 @@ function readOwnPackageVersion(
   readText: (path: string) => string
 ): { version: string | null } | undefined {
   try {
-    const parsed: unknown = JSON.parse(readText(join(dir, 'package.json')));
+    const parsed: unknown = parseJson(readText(join(dir, 'package.json')));
     if (isJsonRecord(parsed) && parsed.name === packageName) {
       return { version: readNonEmptyString(parsed.version) };
     }

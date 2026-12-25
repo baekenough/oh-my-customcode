@@ -2,8 +2,9 @@
  * File system utilities
  */
 
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseJson } from './parse.js';
 
 /**
  * Result of path validation
@@ -60,20 +61,26 @@ export function validatePreserveFilePath(
 
 /** Makes the writes of a copy into a project (src/core/replace-guard.ts). */
 export interface CopyGuard {
-  /** Whether the copy may create this directory and write in it */
-  enterDirectory(dir: string): Promise<boolean>;
+  /**
+   * Make this directory, open for nobody who may not enter one with the bits `mode`; false when
+   * nothing may be written in it, which the guard remembers
+   */
+  enterDirectory(dir: string, mode?: number): Promise<boolean>;
   /** Copy one file or symlink, or refuse it and remember why */
   copyEntry(source: string, dest: string, options: CopyEntryOptions): Promise<void>;
 }
 
 /** The options of a copy that matter for one entry. */
-export type CopyEntryOptions = Pick<CopyOptions, 'preserveTimestamps' | 'absoluteLinks'>;
+export type CopyEntryOptions = Pick<
+  CopyOptions,
+  'preserveTimestamps' | 'absoluteLinks' | 'relativeWithin'
+>;
 
 /**
  * Options for copying directories
  */
 export interface CopyOptions {
-  /** Whether to overwrite existing files */
+  /** Whether to overwrite existing files; a `guard` does unless this is `false` */
   overwrite?: boolean;
   /** File patterns to exclude (glob patterns) */
   exclude?: string[];
@@ -93,6 +100,11 @@ export interface CopyOptions {
   guard?: CopyGuard;
   /** With `guard`: a relative symlink still leads to the same place as in the source */
   absoluteLinks?: boolean;
+  /**
+   * With `absoluteLinks`: files and folders that are copied too. A relative link to one of them, or
+   * into it, stays as it is, so that the copy does not depend on its source.
+   */
+  relativeWithin?: readonly string[];
 }
 
 /**
@@ -118,11 +130,20 @@ async function isTaken(path: string): Promise<boolean> {
 }
 
 /**
- * Ensure a directory exists, creating it if necessary
+ * Ensure a directory exists, creating it if necessary, then with the permission bits `mode`
  */
-export async function ensureDirectory(path: string): Promise<void> {
+export async function ensureDirectory(path: string, mode?: number): Promise<void> {
   const fs = await import('node:fs/promises');
-  await fs.mkdir(path, { recursive: true });
+  await fs.mkdir(path, { recursive: true, mode });
+}
+
+const byName = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
+/** The entries of `dir` by name: the file system gives them in any order, on Linux not sorted. */
+export async function readSortedDirectory(dir: string): Promise<import('node:fs').Dirent[]> {
+  const fs = await import('node:fs/promises');
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  return entries.sort((a, b) => byName(a.name, b.name));
 }
 
 /**
@@ -261,12 +282,15 @@ async function copyTree(
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
 
-  if (options.guard && !(await options.guard.enterDirectory(dest))) {
-    return;
+  // A copy of a private folder is private; the files in it are often readable for everybody
+  const mode = ((await fs.stat(src)).mode & 0o777) | 0o700;
+  if (options.guard) {
+    if (!(await options.guard.enterDirectory(dest, mode))) return;
+  } else {
+    await ensureDirectory(dest, mode);
   }
-  await ensureDirectory(dest);
 
-  const entries = await fs.readdir(src, { withFileTypes: true });
+  const entries = await readSortedDirectory(src);
 
   for (const entry of entries) {
     if (shouldSkipEntry(entry.name, options)) {
@@ -299,6 +323,7 @@ async function copyTreeEntry(
   fs: typeof import('node:fs/promises')
 ): Promise<void> {
   if (options.guard) {
+    if (options.overwrite === false && (await isTaken(destPath))) return;
     await options.guard.copyEntry(srcPath, destPath, options);
   } else if (entry.isSymbolicLink()) {
     await handleSymlink(srcPath, destPath, options, destRoot, fs);
@@ -313,12 +338,12 @@ async function copyTreeEntry(
 export async function readJsonFile<T>(path: string): Promise<T> {
   const fs = await import('node:fs/promises');
   const content = await fs.readFile(path, 'utf-8');
-  return parseJsonWithoutBom(content) as T;
+  return parseJsonWithoutBom(content, basename(path)) as T;
 }
 
 /** `JSON.parse` rejects a leading UTF-8 BOM, which some editors write. */
-export function parseJsonWithoutBom(content: string): unknown {
-  return JSON.parse(content.replace(/^\uFEFF/, ''));
+export function parseJsonWithoutBom(content: string, file?: string): unknown {
+  return parseJson(content.replace(/^\uFEFF/, ''), file);
 }
 
 /**
@@ -344,13 +369,13 @@ const UTF8_BOM = '\uFEFF';
 
 /**
  * Parse JSON text, tolerating one leading UTF-8 BOM, and report the text conventions.
- * Pure: no filesystem access. Throws (SyntaxError) on invalid JSON.
+ * Pure: no filesystem access. Throws a `ParseError` on invalid JSON.
  */
-export function parseJsonText<T>(raw: string): { data: T; format: JsonTextFormat } {
+export function parseJsonText<T>(raw: string, file?: string): { data: T; format: JsonTextFormat } {
   const bom = raw.startsWith(UTF8_BOM);
   const text = bom ? raw.slice(UTF8_BOM.length) : raw;
   return {
-    data: JSON.parse(text) as T,
+    data: parseJson(text, file) as T,
     format: { bom, trailingNewline: text.endsWith('\n') },
   };
 }
@@ -424,11 +449,10 @@ export async function listFiles(
   dir: string,
   options: { recursive?: boolean; pattern?: string } = {}
 ): Promise<string[]> {
-  const fs = await import('node:fs/promises');
   const path = await import('node:path');
   const files: string[] = [];
 
-  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const entries = await readSortedDirectory(dir);
 
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);

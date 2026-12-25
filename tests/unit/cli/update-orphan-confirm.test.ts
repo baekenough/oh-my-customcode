@@ -138,7 +138,8 @@ describe('askLine', () => {
   const streams = () => {
     const output = new PassThrough();
     const written: string[] = [];
-    output.on('data', (chunk: Buffer) => written.push(chunk.toString()));
+    output.setEncoding('utf8');
+    output.on('data', (chunk: string) => written.push(chunk));
     return { input: new PassThrough(), output, written: () => written.join('') };
   };
 

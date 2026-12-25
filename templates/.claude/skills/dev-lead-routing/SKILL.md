@@ -72,6 +72,8 @@ This directive is preserved inline because Agent-tool prompt synthesis can drop 
 | spring, springboot | be-springboot-expert |
 | nestjs | be-nestjs-expert |
 | express | be-express-expert |
+| go backend, go api | be-go-backend-expert |
+| http server, grpc, microservice, gin, echo, fiber (only when Go is named or Go files are given and a server or service is being built) | be-go-backend-expert |
 | npm | tool-npm-expert |
 | optimize, bundle | tool-optimizer |
 | bun | tool-bun-expert |
@@ -87,6 +89,8 @@ This directive is preserved inline because Agent-tool prompt synthesis can drop 
 | stack diagram, logo diagram | general-purpose (skill: stack-diagram-integration); if that skill is not installed in this project: general-purpose (skill: archify-integration) when that one is installed, otherwise arch-documenter (Mermaid/PlantUML) |
 | spec, specification, tdd, requirements | arch-speckit-agent |
 | slack, slack-cli, slack app, slack deploy, slack trigger, slack datastore | slack-cli-expert |
+
+Go precedence: HTTP server, gRPC, microservice, gin, echo and fiber are clues only when the request names Go (go, golang, 고, 고랭) or gives Go files (`*.go`, `go.mod`); without Go they select neither Go agent. With Go established, the deciding question is whether a server or service is being built, and it is answered before the two Go agents are compared: building one (HTTP/gRPC server, microservice, backend API) goes to be-go-backend-expert; other Go code, including a CLI that is only a gRPC client and review or optimization of plain `*.go` files, goes to lang-golang-expert; if the role is unclear, ask.
 
 Diagram precedence: the most specific row wins — stack/logo diagram over `diagram`, and `diagram` over `architecture` (so "architecture diagram" takes the `diagram` row); Mermaid/PlantUML requests, and requests that name no format but target a repository Markdown document that renders Mermaid, stay with arch-documenter. "Installed" means `.claude/skills/<skill>/SKILL.md` exists in this project (both wrappers are `scope: package`, which init/update do not install).
 
@@ -140,11 +144,11 @@ If the selected agent has `soul: true` in frontmatter, read and prepend `.claude
 
 ## Routing Rules
 
-Multi-language: detect all languages, route to parallel experts (max 4). Single-language: route to matching expert. Cross-layer (frontend + backend): multiple experts in parallel.
+Multi-language: detect all languages, route to parallel experts (default 4, R009 hard cap 5). Single-language: route to matching expert. Cross-layer (frontend + backend): multiple experts in parallel.
 
 ## herdr Delegation (herdr-delegate)
 
-At session start and at every delegation point (before spawning an expert agent, or while waiting on one), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`.
+At session start and before every spawn or dispatch (an expert agent or a herdr child), run `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`. Do not run it before or during a wait, where only the result files are checked (`herdr-delegate` skill, "Roles: before you spawn").
 
 | Exit | Action |
 |------|--------|

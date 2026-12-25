@@ -447,7 +447,12 @@ describe('the built-in protected list (MUST rules) in update()', () => {
   it('prints a few names and then a count, and the backup folder, also for --all', async () => {
     await initI18n('en');
     const rules = Array.from({ length: 7 }, (_, i) => `.claude/rules/MUST-${i}.md`);
-    const result = { ...(await run({ dryRun: true })), retiredBackupDir: '/p/backup/retired' };
+    const result = {
+      ...(await run({ dryRun: true })),
+      // As a real run: a dry run words it as a plan
+      dryRun: false,
+      retiredBackupDir: '/p/backup/retired',
+    };
 
     const kept: UpdateResult = { ...result, protectedFiles: { keptEdited: rules, backedUp: [] } };
     const backedUp: UpdateResult = {

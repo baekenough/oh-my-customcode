@@ -2,12 +2,13 @@
  * No command replaces a user's text without keeping it (#2128). The table states, for every class
  * of path a command can write, where a user's text is afterwards; the property test edits random
  * files and runs random commands. Both also require that no step failed: a step that writes nothing
- * loses nothing either.
+ * loses nothing either. The property test also gives files and folders random modes: nobody may read a
+ * text afterwards, in its file or in a backup, who could not read it before.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
 import {
   type Command,
@@ -16,9 +17,11 @@ import {
   createLossLab,
   type FolderState,
   filesBelow,
+  isAsPrivate,
   LOCKFILE,
   type LossLab,
   put,
+  readersOf,
   sha256,
 } from '../../helpers/loss-lab.js';
 
@@ -72,7 +75,6 @@ const CLASSES: Record<string, PathClass> = {
   'hook script': shipped('.claude/hooks/scripts/stuck-detector.sh'),
   context: shipped('.claude/contexts/dev.md'),
   statusline: shipped('.claude/statusline.sh'),
-  'install-hooks.sh': { ...shipped('.claude/install-hooks.sh'), snapshot: 'kept' },
   schema: shipped('.claude/schemas/tool-inputs.json'),
   'tests/tsconfig.json': {
     path: 'tests/tsconfig.json',
@@ -116,6 +118,12 @@ const CLASSES: Record<string, PathClass> = {
     snapshot: 'kept',
     update: ['saved', 'saved'],
   },
+  'install-hooks.sh': {
+    path: '.claude/install-hooks.sh',
+    init: 'saved',
+    snapshot: 'kept',
+    update: ['saved', 'saved'],
+  },
   'retired file': own('guides/java21/index.yaml'),
   // Deleted without a backup on purpose (README, "Legacy RTK retirement")
   'RTK leftover': {
@@ -132,7 +140,7 @@ const COVERED = [
     (name) => `.claude/${name}/`
   ),
   ...['output-styles', 'config', 'profiles'].map((name) => `.claude/${name}/`),
-  ...['statusline.sh', 'install-hooks.sh', 'uninstall-hooks.sh'].map((name) => `.claude/${name}`),
+  '.claude/statusline.sh',
   '.claude/settings.json',
   'guides/',
   'tests/tsconfig.json',
@@ -169,13 +177,12 @@ async function plant(project: string, path: string, text: string): Promise<strin
   return content;
 }
 
-async function fateOf(
-  project: string,
+function fateOf(
+  contents: ReadonlyMap<string, string>,
   path: string,
   text: string,
   planted: string
-): Promise<{ fate: Fate; backups: string[] }> {
-  const contents = await contentsBelow(project);
+): { fate: Fate; backups: string[] } {
   const holding = [...contents].filter(([, content]) => content.includes(text)).map(([p]) => p);
   const live = contents.get(path);
   let fate: Fate = holding.length > 0 ? 'saved' : 'lost';
@@ -201,8 +208,9 @@ async function runTable(
   expect(outcome.failure).toBeNull();
   const actual: Record<string, Fate> = {};
   const wanted: Record<string, Fate> = {};
+  const contents = await contentsBelow(project);
   for (const [name, row] of Object.entries(CLASSES)) {
-    const found = await fateOf(project, row.path, `TEXT(${name})`, planted.get(name) ?? '');
+    const found = fateOf(contents, row.path, `TEXT(${name})`, planted.get(name) ?? '');
     actual[name] = found.fate;
     wanted[name] = expected(row);
     // Nothing in a backup may load as an instruction file
@@ -386,6 +394,39 @@ describe('random edits and random commands', () => {
     ['doctor --fix', l.doctorFix],
   ];
 
+  /** Give some of the files and their folders another mode; who can read each text then. */
+  async function randomModes(
+    project: string,
+    texts: readonly [string, string][],
+    random: () => number
+  ): Promise<Map<string, string>> {
+    const oneOf = (modes: readonly number[]): number =>
+      modes[Math.floor(random() * modes.length)] ?? 0o600;
+    for (const [path] of texts) {
+      const full = join(project, path);
+      if (random() < 0.4) await chmod(full, oneOf([0o600, 0o640, 0o604, 0o664]));
+      if (random() < 0.1) await chmod(dirname(full), oneOf([0o700, 0o750]));
+    }
+    const readers = new Map<string, string>();
+    for (const [path, text] of texts) readers.set(text, await readersOf(project, path));
+    return readers;
+  }
+
+  /** The files with a text that somebody can read now who could not before. */
+  async function openedFiles(
+    project: string,
+    contents: ReadonlyMap<string, string>,
+    readers: ReadonlyMap<string, string>
+  ): Promise<string[]> {
+    const opened: string[] = [];
+    for (const [path, content] of contents) {
+      for (const [text] of content.matchAll(/TEXT\(\d+\.\d+\)/g)) {
+        if (!(await isAsPrivate(project, path, readers.get(text) ?? 'go'))) opened.push(path);
+      }
+    }
+    return opened;
+  }
+
   /** Edit files of one folder and run commands in it; how many edited files were replaced. */
   async function check(n: number, random: () => number, files: readonly string[]): Promise<number> {
     const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
@@ -406,13 +447,17 @@ describe('random edits and random commands', () => {
       await misrecord(project, recorded);
     }
 
+    const readers = await randomModes(project, texts, random);
+
     const sequence = Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
       pick(commandsOf(lab))
     );
     const names = sequence.map(([name]) => name).join(', then ');
     const label = `seed ${SEED}, folder ${n} (${state}): ${names}`;
     for (const [name, command] of sequence) {
-      const { failure } = await command(project);
+      // A shell can set any of them
+      const umask = process.umask(pick([0o022, 0o002, 0o077]));
+      const { failure } = await command(project).finally(() => process.umask(umask));
       if (failure !== null) throw new Error(`${label}: ${name} failed: ${failure}`);
     }
 
@@ -420,6 +465,8 @@ describe('random edits and random commands', () => {
     const all = [...contents.values()].join('\n');
     const lost = texts.filter(([, text]) => !all.includes(text)).map(([path]) => path);
     expect({ label, lost }).toEqual({ label, lost: [] });
+    const opened = await openedFiles(project, contents, readers);
+    expect({ label, opened }).toEqual({ label, opened: [] });
     return texts.filter(([path, text]) => !contents.get(path)?.includes(text)).length;
   }
 

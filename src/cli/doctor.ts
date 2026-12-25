@@ -6,7 +6,6 @@
 import { constants, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
 import { ConfigUnreadableError, loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
@@ -18,18 +17,22 @@ import {
 } from '../core/hook-registration.js';
 import { getProviderLayout } from '../core/layout.js';
 import { computeFileHash, RETIRED_RTK_PATHS, readLockfile } from '../core/lockfile.js';
-import { outsideFolderReason } from '../core/project-path.js';
+import { makeProjectFolder, removeProjectLink } from '../core/project-path.js';
 import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
 import { checkSelfUpdate } from '../core/self-update.js';
 import {
   type DeletionCustomizations,
   deletionPreservedReason,
+  isSourceProject,
   loadDeletionCustomizations,
   templatePathExists,
   UNREADABLE_MANIFEST,
   validateOwnedTarget,
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
+import { readSortedDirectory } from '../utils/fs.js';
+import { parseJson } from '../utils/parse.js';
+import { parseYaml } from '../utils/parse-yaml.js';
 
 /**
  * Options for the doctor command
@@ -118,7 +121,7 @@ async function findFiles(dir: string, pattern: RegExp): Promise<string[]> {
   const results: string[] = [];
 
   try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readSortedDirectory(dir);
 
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
@@ -143,7 +146,7 @@ async function findFiles(dir: string, pattern: RegExp): Promise<string[]> {
 async function collectSymlinksFromRefsDir(refsDir: string): Promise<string[]> {
   const symlinks: string[] = [];
   try {
-    const entries = await fs.readdir(refsDir, { withFileTypes: true });
+    const entries = await readSortedDirectory(refsDir);
     for (const entry of entries) {
       const entryPath = path.join(refsDir, entry.name);
       try {
@@ -168,7 +171,7 @@ async function findRefsSymlinks(dir: string): Promise<string[]> {
   const results: string[] = [];
 
   try {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readSortedDirectory(dir);
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -631,6 +634,16 @@ export async function checkContexts(
   const contextsDir = path.join(targetDir, rootDir, 'contexts');
   const exists = await isDirectory(contextsDir);
 
+  if (!exists && (await isSourceProject(targetDir).catch(() => false))) {
+    // Not tracked there: `omcustom init` makes the folder in a project, templates/ holds the source
+    return {
+      name: 'Contexts',
+      status: 'warn',
+      message: i18n.t('cli.doctor.checks.contexts.sourceProject', { path: `${rootDir}/contexts` }),
+      fixable: false,
+    };
+  }
+
   if (!exists) {
     return {
       name: 'Contexts',
@@ -772,15 +785,16 @@ async function couldBeForbidden(
  * @param brokenSymlinks - List of broken symlink paths
  * @returns Number of fixed symlinks
  */
-async function fixBrokenSymlinks(_targetDir: string, brokenSymlinks: string[]): Promise<number> {
+async function fixBrokenSymlinks(targetDir: string, brokenSymlinks: string[]): Promise<number> {
   let fixed = 0;
 
   for (const symlink of brokenSymlinks) {
     try {
-      await fs.unlink(symlink);
+      // Refuses one whose folder is really outside the project: it stays, and stays a failure
+      await removeProjectLink(targetDir, symlink);
       fixed++;
     } catch {
-      // Ignore errors
+      // The check runs again and names what is left
     }
   }
 
@@ -796,8 +810,7 @@ async function fixBrokenSymlinks(_targetDir: string, brokenSymlinks: string[]): 
 async function createMissingDirectory(targetDir: string, name: string): Promise<boolean> {
   const dirPath = path.join(targetDir, name);
   try {
-    if ((await outsideFolderReason(targetDir, dirPath)) !== null) return false;
-    await fs.mkdir(dirPath, { recursive: true });
+    await makeProjectFolder(targetDir, dirPath);
     return true;
   } catch {
     return false;
@@ -826,7 +839,7 @@ async function fixSingleIssue(
       if (!check.details || check.details.length === 0) return false;
       const fullPaths = check.details.map((d) => path.join(targetDir, d));
       const fixedCount = await fixBrokenSymlinks(targetDir, fullPaths);
-      return fixedCount > 0;
+      return fixedCount === fullPaths.length;
     },
     Codex: async () => Promise.resolve(installCodex()),
   };
@@ -874,7 +887,10 @@ export async function fixIssues(
     fixedChecks.push(
       fixed
         ? { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) }
-        : check
+        : // Some of the links may be gone: name the ones that are left
+          check.name === 'Symlinks'
+          ? await checkSymlinks(targetDir, rootDir)
+          : check
     );
   }
 
@@ -917,7 +933,7 @@ function readCurrentVersion(): string {
   try {
     const __filename = fileURLToPath(import.meta.url);
     const packageJsonPath = path.resolve(path.dirname(__filename), '../../package.json');
-    const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8')) as { version: string };
+    const packageJson = parseJson(readFileSync(packageJsonPath, 'utf-8')) as { version: string };
     return packageJson.version;
   } catch {
     return '0.0.0';

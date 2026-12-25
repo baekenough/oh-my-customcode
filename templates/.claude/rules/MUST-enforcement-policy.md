@@ -1,3 +1,12 @@
+---
+paths:
+  - ".claude/hooks/**"
+  - "templates/.claude/hooks/**"
+  - ".claude/settings.json"
+  - ".claude/settings.local.json"
+  - "templates/.claude/settings.json"
+---
+
 # [MUST] Enforcement Policy
 
 > **Priority**: MUST | **ID**: R021

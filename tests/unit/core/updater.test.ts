@@ -15,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, join as pathJoin } from 'node:path';
+import { basename, join, join as pathJoin } from 'node:path';
 import packageJson from '../../../package.json';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
@@ -26,7 +26,6 @@ import {
   extractFrontmatterName,
   getAgentVersions,
   preserveCustomizations,
-  saveCustomizationManifest,
   type UpdateComponent,
   update,
 } from '../../../src/core/updater.js';
@@ -235,7 +234,8 @@ describe('updater', () => {
         const result = await update({ targetDir: tempDir, components: ['rules'], dryRun: true });
         expect(result.success).toBe(true);
         expect(result.newVersion).toBe(MANIFEST_VERSION);
-        expect(manifestReads).toBe(1);
+        // Once for the version, once for the lockfile, which a dry run works out as well
+        expect(manifestReads).toBe(2);
         expect(await snapshotProject()).toEqual(before);
       }
     });
@@ -986,45 +986,6 @@ describe('updater', () => {
     });
   });
 
-  describe('saveCustomizationManifest', () => {
-    it('should write manifest JSON to correct path', async () => {
-      const manifest = {
-        modifiedFiles: ['file1.txt', 'file2.txt'],
-        preserveFiles: ['custom.txt'],
-        customComponents: ['my-agent'],
-        lastUpdated: '2025-01-01T00:00:00Z',
-      };
-
-      await saveCustomizationManifest(tempDir, manifest);
-
-      const savedContent = await readFile(join(tempDir, '.omcustom-customizations.json'), 'utf-8');
-      const saved = JSON.parse(savedContent);
-
-      expect(saved.modifiedFiles).toEqual(['file1.txt', 'file2.txt']);
-      expect(saved.preserveFiles).toEqual(['custom.txt']);
-      expect(saved.customComponents).toEqual(['my-agent']);
-      expect(saved.lastUpdated).toBe('2025-01-01T00:00:00Z');
-    });
-
-    it('should handle empty manifest', async () => {
-      const manifest = {
-        modifiedFiles: [],
-        preserveFiles: [],
-        customComponents: [],
-        lastUpdated: '2025-01-01T00:00:00Z',
-      };
-
-      await saveCustomizationManifest(tempDir, manifest);
-
-      const savedContent = await readFile(join(tempDir, '.omcustom-customizations.json'), 'utf-8');
-      const saved = JSON.parse(savedContent);
-
-      expect(saved.modifiedFiles).toEqual([]);
-      expect(saved.preserveFiles).toEqual([]);
-      expect(saved.customComponents).toEqual([]);
-    });
-  });
-
   describe('getAgentVersions', () => {
     it('should return versions from config', async () => {
       await createConfig('1.0.0');
@@ -1217,7 +1178,7 @@ describe('updater', () => {
       expect(result.syncedRootFiles).not.toContain('schemas/tool-inputs.json');
       expect(result.preservedFiles).toContain(schemaRel);
       // Unlisted root files are still synced
-      expect(result.syncedRootFiles).toContain('install-hooks.sh');
+      expect(result.syncedRootFiles).toContain('statusline.sh');
     });
 
     it('should overwrite a customized schema when it is not listed in preserveFiles (#1770)', async () => {
@@ -1255,7 +1216,7 @@ describe('updater', () => {
         '#!/bin/sh\necho custom\n'
       );
       expect(result.syncedRootFiles).not.toContain('statusline.sh');
-      expect(result.syncedRootFiles).toContain('install-hooks.sh');
+      expect(result.syncedRootFiles).toContain('schemas/tool-inputs.json');
     });
 
     it('should overwrite preserved root files when forceOverwriteAll is set (#1770)', async () => {
@@ -1273,21 +1234,26 @@ describe('updater', () => {
       expect(await readFile(join(tempDir, schemaRel), 'utf-8')).not.toBe('{"user":"custom"}');
     });
 
-    it('should keep syncing the three original root files alongside schemas (#1770)', async () => {
+    it('writes the root files that init installs, and moves the scripts that changed ~/.claude away', async () => {
       await createConfig('0.1.0');
 
       const layout = getProviderLayout();
-      await mkdir(join(tempDir, layout.rootDir), { recursive: true });
+      const old = ['install-hooks.sh', 'uninstall-hooks.sh'].map(
+        (name) => `${layout.rootDir}/${name}`
+      );
+      for (const path of old) await createDirStructure({ [path]: 'EDITED BY THE USER\n' });
 
       const result = await update({ targetDir: tempDir });
 
-      expect(result.syncedRootFiles).toEqual(
-        expect.arrayContaining(['statusline.sh', 'install-hooks.sh', 'uninstall-hooks.sh'])
-      );
+      expect(result.syncedRootFiles).toEqual(['statusline.sh', 'schemas/tool-inputs.json']);
       const fs = await import('node:fs/promises');
-      for (const name of ['statusline.sh', 'install-hooks.sh', 'uninstall-hooks.sh']) {
-        const stats = await fs.stat(join(tempDir, layout.rootDir, name));
-        expect(stats.mode & 0o100).toBeTruthy();
+      const stats = await fs.stat(join(tempDir, layout.rootDir, 'statusline.sh'));
+      expect(stats.mode & 0o100).toBeTruthy();
+      expect(result.removedDeprecatedFiles).toEqual(old);
+      for (const path of old) {
+        expect(await fs.readdir(join(tempDir, layout.rootDir))).not.toContain(basename(path));
+        const saved = join(result.retiredBackupDir ?? '', path.replace('.claude', 'claude'));
+        expect(await readFile(saved, 'utf-8')).toBe('EDITED BY THE USER\n');
       }
       // Non-.sh schema file is not forced executable
       const schemaStats = await fs.stat(
@@ -1753,12 +1719,13 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
   });
 
   it('deletes files covered by customization-manifest preservation and ancestor custom components', async () => {
-    await saveCustomizationManifest(project, {
+    const manifest = {
       modifiedFiles: [wrapper],
       preserveFiles: ['./.claude/skills/rtk-exec/scripts/'],
       customComponents: [`./${skill}`, '.claude/skills/rtk-exec'],
       lastUpdated: new Date().toISOString(),
-    });
+    };
+    await writeFile(join(project, '.omcustom-customizations.json'), JSON.stringify(manifest));
     const result = await update({ targetDir: project });
     expect(result.success).toBe(true);
     await expectAllGone();

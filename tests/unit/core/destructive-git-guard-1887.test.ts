@@ -80,11 +80,13 @@ function runGuard(command: string, ignoreSigpipe = false): Promise<GuardResult> 
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
     });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
     });
     child.on('close', (code) => {
       let context = '';
@@ -697,11 +699,13 @@ describe('7. hostile environment: ulimit -f 0 keeps the guard fail-open and sile
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
       });
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk;
       });
       child.on('close', (code) => {
         resolvePromise({ stdout, stderr, exitCode: code ?? -1 });

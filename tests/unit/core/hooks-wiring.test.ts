@@ -661,13 +661,15 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
       const r = runIsolated(SESSION_ENV_CHECK, plainCwd, missingDir, home());
       expect(r.exitCode).toBe(0);
       expect(r.stderr).toContain('current: v1.0.0');
-      expect(r.stderr).not.toContain('No such file');
+      // No error of the shell; the drift check quotes git on this folder.
+      expect(r.stderr).not.toMatch(/: line \d+: /);
     });
 
     it('guard: CLAUDE_PROJECT_DIR points at a mode-000 dir -> exit 0 under set -e', () => {
       const r = runIsolated(SESSION_ENV_CHECK, plainCwd, lockedDir, home());
       expect(r.exitCode).toBe(0);
-      expect(r.stderr).not.toContain('Permission denied');
+      // No error of the shell; the drift check quotes git on this folder.
+      expect(r.stderr).not.toMatch(/: line \d+: /);
     });
   });
 

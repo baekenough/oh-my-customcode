@@ -68,7 +68,7 @@ function note(): string {
 }
 
 /** Runs the hook; `value` is OMCUSTOM_CLAUDEMD_REINJECT, `undefined` leaves it unset. */
-function run(value?: string, extra: Record<string, string> = {}): Outcome {
+function run(value?: string, extra: Record<string, string> = {}, source = 'compact'): Outcome {
   const env: Record<string, string> = {};
   for (const [key, inherited] of Object.entries(process.env)) {
     if (inherited === undefined || /^(OMCUSTOM_|HC_|GIT_|CLAUDE_)/.test(key)) continue;
@@ -84,7 +84,7 @@ function run(value?: string, extra: Record<string, string> = {}): Outcome {
       ...(value === undefined ? {} : { OMCUSTOM_CLAUDEMD_REINJECT: value }),
       ...extra,
     },
-    stdin: new TextEncoder().encode('{"hook_event_name":"SessionStart","source":"compact"}'),
+    stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: 'SessionStart', source })),
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -154,6 +154,34 @@ describe('claude-md-reinject.sh — CLAUDE.md is opt-in (#2133)', () => {
     expect(run(value)).toEqual(emits(BODY, BODY_LOG));
     writeState();
     expect(run(value)).toEqual(emits(`${BODY}\n\n${note()}`, BODY_LOG));
+  });
+});
+
+// One argument of a program may hold 128 KiB on Linux, all of them together 1 MiB on macOS.
+describe('claude-md-reinject.sh — long texts', () => {
+  it.each([undefined, '1', 'on'])('a source of 1.2 million characters is cut (%p)', (value) => {
+    writeClaudeMd();
+    writeState();
+    const cut = (text: string) => text.replace('source: compact', `source: ${'s'.repeat(64)}`);
+    expect(run(value, {}, 's'.repeat(1_200_000))).toEqual(
+      value === undefined
+        ? emits(note(), cut(NOTE_LOG))
+        : emits(cut(`${BODY}\n\n${note()}`), cut(BODY_LOG))
+    );
+  });
+
+  // Lines longer than 64 KiB of three-byte characters: a reader that cuts there breaks some.
+  it.each([
+    ['one argument on Linux', 50_000],
+    ['all arguments', 500_000],
+  ])('a CLAUDE.md beyond the limit of %s arrives whole, with the note', (_label, length) => {
+    const text = `a${'가'.repeat(length)}\nend`;
+    writeFileSync(join(project, 'CLAUDE.md'), `${text}\n`);
+    writeState();
+    const header = BODY_LOG.trimEnd();
+    expect(run('1', { OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES: '9000000' })).toEqual(
+      emits(`${header}\n\n${text}\n\n${note()}`, BODY_LOG)
+    );
   });
 });
 

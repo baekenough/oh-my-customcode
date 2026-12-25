@@ -34,7 +34,7 @@ The wiki lives at `wiki/` in the project root (git-tracked). Create on first run
 ```
 wiki/
 ├── index.yaml                 # Structured content catalog — YAML for machine-parseable page index
-├── log.duckdb                 # Append-only operation log — DuckDB for SQL-queryable analytics
+├── log.jsonl                  # Append-only operation log — one JSON object per line
 ├── architecture/              # Architecture & design pages
 ├── agents/                    # Agent documentation pages
 ├── skills/                    # Skill documentation pages
@@ -67,7 +67,7 @@ On first run, generate all pages.
 
 **Step 3 — Generate wiki pages (parallel, per R009)**
 
-Split work by category across parallel subagents (max 4 concurrent per R009):
+All `wiki/` writes go through the `wiki-curator` agent (R010, R022): this skill decides what to write, and `wiki-curator` writes the pages, `index.yaml` and the log. Split work by category across parallel `wiki-curator` agents (R009: default 4, hard cap 5), and tell each of them that it works in parallel: it writes only the pages of its own category and skips its default `index.yaml` and `log.jsonl` updates.
 
 | Batch | Categories |
 |-------|------------|
@@ -75,23 +75,19 @@ Split work by category across parallel subagents (max 4 concurrent per R009):
 | Batch 2 | rules/, guides/ |
 | Batch 3 | architecture/, workflows/, concepts/ |
 
-Each subagent:
+Each `wiki-curator`:
 1. Reads its assigned source files
 2. Creates or updates wiki pages following the Wiki Page Format below
 3. Writes pages to the correct subdirectory
+4. Leaves `index.yaml`, `log.jsonl` and other categories' pages unchanged
 
 **Step 4 — Update index.yaml**
 
-After all page batches complete, regenerate `index.yaml` with current page list.
+After all category agents have finished, one `wiki-curator` regenerates `index.yaml` with the current page list.
 
-**Step 5 — Insert into log.duckdb**
+**Step 5 — Append to log.jsonl**
 
-```
-## [YYYY-MM-DD HH:MM] full_update | Full wiki update
-- Pages created: N
-- Pages updated: M
-- Sources scanned: K
-```
+That same `wiki-curator` appends one line (see [log.jsonl Format](#logjsonl-format)) with `operation: "full_update"`, `target: "all"`, the page counts, and `details.sources_scanned`.
 
 **Step 6 — Display summary**
 
@@ -117,19 +113,11 @@ Ingest one or more specific files or a directory. Useful after adding a new agen
 
 A single source file typically affects 5–15 wiki pages (primary + all pages that reference it).
 
-**Step 3** — Update affected wiki pages: rewrite cross-reference sections in related pages, update the primary page with new content.
+**Step 3** — Delegate to `wiki-curator` to update affected wiki pages: rewrite cross-reference sections in related pages, update the primary page with new content.
 
 **Step 4** — Update `index.yaml` if new pages were created.
 
-**Step 5** — Insert into `log.duckdb`:
-
-```
-## [YYYY-MM-DD HH:MM] ingest | <path>
-- Source: <path>
-- Pages created: N
-- Pages updated: M
-- Cross-references updated: K
-```
+**Step 5** — Append to `log.jsonl` (via `wiki-curator`): `operation: "ingest"`, `target: "<path>"`, `pages_created`, `pages_updated`, and `details`.
 
 ---
 
@@ -145,15 +133,9 @@ Answer a natural language question using wiki content as the knowledge base.
 
 **Step 4** — If the synthesized answer itself is a valuable insight not captured in any existing page, offer: `"This synthesis could be saved as a new wiki page. Save it? [Y/n]"`
 
-If yes, delegate to the subagent to create the page in `wiki/concepts/`.
+If yes, delegate to `wiki-curator` to create the page in `wiki/concepts/`.
 
-**Step 5** — Insert into `log.duckdb`:
-
-```
-## [YYYY-MM-DD HH:MM] query | <question>
-- Pages consulted: N
-- New concept page created: yes/no
-```
+**Step 5** — Append to `log.jsonl` (via `wiki-curator`): `operation: "query"`, `target: "<question>"`, `pages_created`, `pages_updated`, and `details` (`pages_consulted`, `coverage`, `new_concept_page`). The query log line is a `wiki/` write like any other, with no exception. For the exact `jq` command, see the `wiki-rag` skill, "Step 6: Log Query".
 
 ---
 
@@ -161,7 +143,7 @@ If yes, delegate to the subagent to create the page in `wiki/concepts/`.
 
 **Step 1 — Collect inventory**
 
-- All wiki pages: glob `wiki/**/*.md` (exclude index.yaml, log.duckdb)
+- All wiki pages: glob `wiki/**/*.md` (index.yaml and log.jsonl are not pages)
 - All links within wiki pages: extract `[[...]]` wikilinks and `[text](path)` markdown links
 - All source files: scan `.claude/agents/`, `.claude/skills/`, `.claude/rules/`, `guides/`
 
@@ -190,13 +172,9 @@ If yes, delegate to the subagent to create the page in `wiki/concepts/`.
 
 For each category: suggest the command to fix (e.g., `/omcustom:wiki ingest .claude/agents/new-agent.md`).
 
-**Step 5 — Insert into log.duckdb**
+**Step 5 — Append to log.jsonl**
 
-```
-## [YYYY-MM-DD HH:MM] lint | Health check
-- Orphans: N | Broken refs: M | Stale: K | Missing: J | Contradictions: L
-- Status: HEALTHY / NEEDS ATTENTION
-```
+`wiki-curator` appends one line with `operation: "lint"`, `target`, `pages_created`, `pages_updated`, and `details` (`orphans`, `broken_refs`, `stale`, `missing`, `contradictions`, `status`: `HEALTHY` or `NEEDS ATTENTION`).
 
 ---
 
@@ -313,53 +291,40 @@ Advantages over markdown index:
 
 ---
 
-## log.duckdb Format
+## log.jsonl Format
 
-The wiki log uses DuckDB — a single-file analytical database for SQL-queryable operation history.
+The wiki log is `wiki/log.jsonl`: append-only, one JSON object per line. The table below is for new rows. Older rows may differ (for example, `target` may hold a description of the work); leave them as they are.
 
-### Schema
-
-```sql
-CREATE TABLE IF NOT EXISTS wiki_log (
-  id INTEGER PRIMARY KEY,
-  timestamp TIMESTAMP DEFAULT current_timestamp,
-  operation VARCHAR NOT NULL,     -- 'full_update' | 'ingest' | 'query' | 'lint'
-  target VARCHAR,                 -- file path or question text
-  pages_created INTEGER DEFAULT 0,
-  pages_updated INTEGER DEFAULT 0,
-  pages_consulted INTEGER DEFAULT 0,
-  coverage VARCHAR,               -- 'full' | 'partial' | 'miss' (for queries)
-  details JSON                    -- flexible metadata
-);
-```
+| Field | Type | Meaning |
+|-------|------|---------|
+| `timestamp` | string | ISO-8601 UTC |
+| `operation` | string | `full_update`, `ingest`, `query`, `lint`, or `content_drift_resync` |
+| `target` | string | `all`, a file path, or the question text |
+| `pages_created` | integer | Pages created (0 if none) |
+| `pages_updated` | integer | Pages updated (0 if none) |
+| `pages_deleted` | integer | Optional; only when pages were removed |
+| `details` | object | Operation-specific values |
 
 ### Writing entries
 
-```bash
-duckdb wiki/log.duckdb "INSERT INTO wiki_log (operation, target, pages_created, pages_updated, details) VALUES ('full_update', 'all', 231, 0, '{\"sources_scanned\": 203}');"
+`wiki-curator` adds one line at the end of the file and never rewrites existing lines:
+
+```json
+{"timestamp":"2026-04-12T10:00:00Z","operation":"full_update","target":"all","pages_created":231,"pages_updated":0,"details":{"sources_scanned":203}}
 ```
 
 ### Querying
 
 ```bash
 # Recent operations
-duckdb wiki/log.duckdb "SELECT timestamp, operation, target, pages_created FROM wiki_log ORDER BY timestamp DESC LIMIT 10;"
+tail -n 10 wiki/log.jsonl | jq -c '{timestamp, operation, target, pages_created}'
 
-# Query coverage stats
-duckdb wiki/log.duckdb "SELECT coverage, COUNT(*) FROM wiki_log WHERE operation='query' GROUP BY coverage;"
+# Operations by type
+jq -s 'group_by(.operation) | map({operation: .[0].operation, count: length})' wiki/log.jsonl
 
 # Operations per day
-duckdb wiki/log.duckdb "SELECT DATE_TRUNC('day', timestamp) as day, COUNT(*) FROM wiki_log GROUP BY day ORDER BY day;"
+jq -r '.timestamp[0:10]' wiki/log.jsonl | sort | uniq -c
 ```
-
-### Fallback
-
-If `duckdb` CLI is not installed, fall back to appending JSON lines to `wiki/log.jsonl`:
-```json
-{"timestamp":"2026-04-12T10:00:00","operation":"full_update","target":"all","pages_created":231,"pages_updated":0,"details":{"sources_scanned":203}}
-```
-
-Install DuckDB: `brew install duckdb` (macOS) or `pip install duckdb`
 
 ---
 
@@ -368,27 +333,29 @@ Install DuckDB: `brew install duckdb` (macOS) or `pip install duckdb`
 | Rule | Requirement |
 |------|-------------|
 | R000 | Wiki page content in English; user communication in Korean |
-| R009 | Parallel agents for independent category batches (max 4 concurrent) |
-| R010 | Orchestrator delegates ALL wiki file writes to subagents |
+| R009 | Parallel agents for independent category batches (default 4 concurrent, hard cap 5) |
+| R010 | Orchestrator delegates ALL wiki file writes to `wiki-curator` |
 | R006 | Only SKILL.md is created by this skill; wiki pages are runtime artifacts |
 | Git tracking | `wiki/` directory is git-tracked (not in .gitignore) |
 | Incremental | On re-runs, skip pages whose sources haven't changed |
 | First run | Create `wiki/` directory structure before writing any pages |
-| log.duckdb | Always insert; never delete or rewrite existing log entries |
+| log.jsonl | Always append; never delete or rewrite existing log entries |
 
 ### Parallel Execution Pattern (Full Update)
 
 ```
 Orchestrator
-├── [1] subagent: agents/ category (reads .claude/agents/*.md, writes wiki/agents/*.md)
-├── [2] subagent: skills/ category (reads .claude/skills/*/SKILL.md, writes wiki/skills/*.md)
-├── [3] subagent: rules/ category (reads .claude/rules/*.md, writes wiki/rules/*.md)
-└── [4] subagent: guides/ category (reads guides/*/, writes wiki/guides/*.md)
+├── [1] wiki-curator: agents/ category (reads .claude/agents/*.md, writes wiki/agents/*.md)
+├── [2] wiki-curator: skills/ category (reads .claude/skills/*/SKILL.md, writes wiki/skills/*.md)
+├── [3] wiki-curator: rules/ category (reads .claude/rules/*.md, writes wiki/rules/*.md)
+└── [4] wiki-curator: guides/ category (reads guides/*/, writes wiki/guides/*.md)
   [wait for batch 1 to complete]
-├── [5] subagent: architecture/ + workflows/ + concepts/ (synthesizes from all sources)
-  [wait]
-└── [6] subagent: index.yaml + log.duckdb update
+├── [5] wiki-curator: architecture/ + workflows/ + concepts/ (synthesizes from all sources)
+  [wait for all category agents]
+└── [6] one wiki-curator: index.yaml + log.jsonl update
 ```
+
+Agents [1]-[5] write only their own pages; only [6] writes `index.yaml` and `log.jsonl`.
 
 ---
 
@@ -411,14 +378,14 @@ A wiki page is NOT a file summary — it is a synthesized knowledge article. Goo
 - Over time, the wiki becomes the fastest way to understand the codebase for new contributors and LLMs alike
 - Run `lint` regularly (after major structural changes) to keep the wiki healthy
 - When a query answer synthesizes something genuinely new, file it as a `concepts/` page — it compounds value
-- The `log.duckdb` provides an SQL-queryable audit trail of how the wiki evolved
+- `log.jsonl` is the audit trail of how the wiki evolved
 
 ## Integration
 
 | Rule / Skill | Integration |
 |--------------|-------------|
-| R009 | Parallel agents for category batches; max 4 concurrent |
-| R010 | All wiki writes delegated to subagents; orchestrator reads only |
+| R009 | Parallel agents for category batches; default 4 concurrent, hard cap 5 |
+| R010 | All wiki writes delegated to `wiki-curator`; orchestrator reads only |
 | R000 | Wiki content in English; responses to user in Korean |
 | R013 | Ecomode auto-activates when 4+ parallel agents writing pages |
 | R015 | Display operation plan with page counts before execution |

@@ -177,7 +177,7 @@ nodes: [
 
 | Rule | Integration |
 |------|-------------|
-| R009 | Max 4 parallel nodes; independent nodes MUST parallelize |
+| R009 | 4 parallel nodes by default, hard cap 5; independent nodes MUST parallelize |
 | R010 | DAG scheduler runs only in orchestrator |
 | R015 | Display DAG plan before execution |
 | R018 | 3+ parallel nodes → check Agent Teams eligibility |

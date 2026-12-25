@@ -31,6 +31,7 @@ describe('update command', () => {
   let originalCwd: string;
   let originalExit: typeof process.exit;
   let exitCode: number | undefined;
+  let originalExitCode: typeof process.exitCode;
 
   // Console spies
   let consoleLogSpy: ReturnType<typeof spyOn>;
@@ -70,6 +71,7 @@ describe('update command', () => {
     // Spy on process.exit
     originalExit = process.exit;
     exitCode = undefined;
+    originalExitCode = process.exitCode;
     process.exit = ((code?: number) => {
       exitCode = code ?? 0;
       // Don't actually exit
@@ -102,6 +104,7 @@ describe('update command', () => {
 
     // Restore process.exit
     process.exit = originalExit;
+    process.exitCode = originalExitCode ?? 0;
 
     // Restore console methods
     consoleLogSpy.mockRestore();
@@ -1407,7 +1410,8 @@ describe('update command', () => {
       function setupInteractive(
         statusOfCwd: 'latest' | 'outdated',
         selected: string[],
-        updateImpl?: (opts: { targetDir: string }) => Promise<unknown>
+        updateImpl?: (opts: { targetDir: string }) => Promise<unknown>,
+        isRegistered = true
       ) {
         Object.defineProperty(process.stdout, 'isTTY', {
           value: true,
@@ -1454,7 +1458,7 @@ describe('update command', () => {
               installedAt: null,
               updatedAt: null,
               status: statusOfCwd,
-              detectionMethod: 'lockfile',
+              detectionMethod: isRegistered ? 'registry' : 'lockfile',
             },
           ],
         }));
@@ -1474,13 +1478,16 @@ describe('update command', () => {
         expect(targets(mockUpdate)).toEqual(['/tmp/project-a', tempDir]);
       });
 
-      it('updates the current directory even when nothing is selected', async () => {
-        const mockUpdate = setupInteractive('latest', []);
+      it.each([
+        ['nothing is selected', [], true, []],
+        ['nobody registered it', ['/tmp/project-a'], false, ['/tmp/project-a']],
+      ])('negative: leaves it alone when %s', async (_state, selected, isRegistered, expected) => {
+        const mockUpdate = setupInteractive('latest', selected, undefined, isRegistered);
 
         const { updateCommand } = await import('../../../src/cli/update.js');
         await updateCommand({});
 
-        expect(targets(mockUpdate)).toEqual([tempDir]);
+        expect(targets(mockUpdate)).toEqual(expected);
       });
 
       it('negative: leaves an outdated current directory alone unless it is selected', async () => {
@@ -1492,7 +1499,7 @@ describe('update command', () => {
         expect(targets(mockUpdate)).toEqual(['/tmp/project-a']);
       });
 
-      it('negative: does not touch the current directory when it is not a registered project', async () => {
+      it('negative: does not touch the current directory when it is not in the list', async () => {
         const mockUpdate = setupInteractive('latest', ['/tmp/project-a']);
         mock.module('../../../src/cli/projects.js', () => ({
           findProjects: async () => [
@@ -1524,13 +1531,15 @@ describe('update command', () => {
       });
 
       it('reports a failing current-directory update without aborting', async () => {
-        setupInteractive('latest', [], async () => {
-          throw new Error('Disk full');
+        const mockUpdate = setupInteractive('latest', ['/tmp/project-a'], async (opts) => {
+          if (opts.targetDir === tempDir) throw new Error('Disk full');
+          return { success: true, updatedComponents: [], skippedComponents: [], warnings: [] };
         });
 
         const { updateCommand } = await import('../../../src/cli/update.js');
         await updateCommand({});
 
+        expect(targets(mockUpdate)).toEqual(['/tmp/project-a', tempDir]);
         expect(consoleErrorSpy).toHaveBeenCalled();
         expect(exitCode).toBeUndefined();
       });
@@ -1853,7 +1862,9 @@ describe('update command', () => {
 
       await updateCommand({});
 
-      expect(exitCode).toBe(1);
+      // The exit code is set, so that the output is complete before the process ends
+      expect(exitCode).toBeUndefined();
+      expect(process.exitCode).toBe(1);
       expect(consoleErrorSpy).toHaveBeenCalled();
     });
 
@@ -1879,7 +1890,9 @@ describe('update command', () => {
 
       await updateCommand({});
 
-      expect(exitCode).toBe(1);
+      // The exit code is set, so that the output is complete before the process ends
+      expect(exitCode).toBeUndefined();
+      expect(process.exitCode).toBe(1);
       expect(consoleErrorSpy).toHaveBeenCalled();
     });
 
@@ -1905,7 +1918,9 @@ describe('update command', () => {
 
       await updateCommand({});
 
-      expect(exitCode).toBe(1);
+      // The exit code is set, so that the output is complete before the process ends
+      expect(exitCode).toBeUndefined();
+      expect(process.exitCode).toBe(1);
       expect(consoleErrorSpy).toHaveBeenCalled();
     });
   });

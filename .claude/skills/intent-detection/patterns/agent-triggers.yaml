@@ -25,6 +25,9 @@ action_verbs:
   explain:
     korean: [설명, 알려줘, 뭐야]
     english: [explain, what, how, why]
+  resume:
+    korean: [재개]
+    english: [resume]
 
 # Agent definitions
 agents:
@@ -138,7 +141,11 @@ agents:
   be-go-backend-expert:
     keywords:
       korean: [고 백엔드, "go 백엔드", "go api"]
-      english: ["go backend", "go api", gin, echo, fiber]
+      english: ["go backend", "go api"]
+    # Counted only when the request names Go (go, golang, 고, 고랭) or gives a Go file (*.go, go.mod)
+    # and a server or service is being built; apply before comparing with lang-golang-expert
+    # (see intent-detection SKILL.md).
+    go_context_keywords: ["http server", "http 서버", grpc, microservice, 마이크로서비스, gin, echo, fiber]
     file_patterns: ["*.go", "go.mod"]
     supported_actions: [review, create, fix, refactor]
     base_confidence: 35
@@ -402,13 +409,8 @@ agents:
     supported_actions: [save, recall, remember]
     base_confidence: 40
 
-  tracker-checkpoint:
-    keywords:
-      korean: [체크포인트, 진행 상태, 파이프라인 상태, 추적]
-      english: ["pipeline state", checkpoint, "track progress", "state tracking", resume]
-    file_patterns: []
-    supported_actions: [track, checkpoint, resume]
-    base_confidence: 70
+  # tracker-checkpoint has no user triggers: it is pipeline-internal (dag-orchestration
+  # and pipeline-guards delegate to it); resume and state requests go to the pipeline skill.
 
   wiki-curator:
     keywords:
@@ -506,15 +508,6 @@ agents:
       english: ["claude code docs", "official docs", bible, "code.claude.com", "native verification"]
     file_patterns: []
     supported_actions: [fetch, verify, check]
-    base_confidence: 40
-
-  # Master
-  planner:
-    keywords:
-      korean: [계획, 설계, 전략, 아키텍처]
-      english: [plan, architect, strategy, design]
-    file_patterns: []
-    supported_actions: [plan, design, architect]
     base_confidence: 40
 
   # Orchestrators
@@ -634,12 +627,12 @@ agents:
   # Pipeline and automation skills
   skill-pipeline:
     keywords:
-      korean: [파이프라인, 자동 개발, 자동화]
-      english: [pipeline, "auto dev", automation]
+      korean: [파이프라인, 자동 개발, 자동화, 파이프라인 재개, 중단된 파이프라인]
+      english: [pipeline, "auto dev", automation, "pipeline resume", "resume pipeline", "halted pipeline"]
     file_patterns: ["workflows/*.yaml"]
-    supported_actions: [run, execute, automate]
+    supported_actions: [run, execute, automate, resume]
     base_confidence: 85
-    routing_rule: "Invoke pipeline skill"
+    routing_rule: "Invoke pipeline skill. Explicit resume and state requests are decided before scoring (intent-detection SKILL.md): resume [name] or status [name]. A bare resume with no pipeline context: ask what to resume"
 
   skill-evaluator-optimizer:
     keywords:

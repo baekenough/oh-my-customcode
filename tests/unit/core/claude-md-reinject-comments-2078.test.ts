@@ -58,8 +58,9 @@ async function inject(content: string, extra: Record<string, string> = {}): Prom
       },
     });
     let out = '';
-    child.stdout.on('data', (c: Buffer) => {
-      out += c.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      out += c;
     });
     child.on('close', (code) => (code === 0 ? done(out) : fail(new Error(`exit ${code}`))));
     child.stdin.write(JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact' }));
@@ -135,6 +136,11 @@ const KEPT_AS_WRITTEN: readonly Case[] = [
   ],
   ['unclosed quoted fence, then a real fence', `> ${F}\n\n${F}\n> ${F}\n<!-- KEEP -->\n${F}`, null],
   ['unclosed fence', `${F}\n<!-- KEEP -->`, null],
+  [
+    'tildes inside a <pre> of a list item, then a fence with a comment',
+    '- item\n  <pre>\n   ~~~\n  x\n  </pre>\n  ~~~\n  <!--\n  VISIBLE RULE\n  -->\n  ~~~',
+    null,
+  ],
 ];
 
 const OTHER_REVIEW_INPUTS: readonly Case[] = [
@@ -280,6 +286,29 @@ describe('claude-md-reinject.sh — block comments only (#2078)', () => {
   it('keeps the size guard on the raw file size', async () => {
     const content = `ok\n<!-- ${'x'.repeat(300)} -->\n`;
     expect(await inject(content, { OMCUSTOM_CLAUDEMD_REINJECT_MAX_BYTES: '100' })).toBe('');
+  });
+
+  // `inject` itself: a pipe may be cut anywhere, also inside a character.
+  it('reads output that arrives cut inside a character', async () => {
+    const body = '가나다';
+    const before = JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: HEADER },
+    }).slice(0, -'"}}'.length);
+    const bin = join(workDir, 'bin');
+    await mkdir(bin);
+    const stub = `#!/bin/sh
+[ "$1" = -cn ] || exec '${Bun.which('jq')}' "$@"
+'${Bun.which('jq')}' "$@" > '${workDir}/whole'
+head -c ${Buffer.byteLength(before) + 1} '${workDir}/whole'
+sleep 0.3
+tail -c +${Buffer.byteLength(before) + 2} '${workDir}/whole'
+`;
+    await writeFile(join(bin, 'jq'), stub, { mode: 0o755 });
+    const extra = { PATH: `${bin}:${process.env.PATH ?? ''}` };
+    expect(await inject(`${body}\n`, extra)).toBe(body);
+    expect((await readFile(join(workDir, 'whole'))).subarray(Buffer.byteLength(before))[0]).toBe(
+      Buffer.from(body)[0] as number
+    );
   });
 
   it('injects the raw file when the stripper fails (fail-open)', async () => {

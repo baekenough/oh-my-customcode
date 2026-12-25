@@ -20,12 +20,7 @@ import {
 import { fileExists, resolveTemplatePath } from '../../src/utils/fs.js';
 
 const COMPONENTS = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'] as const;
-const ROOT_FILES = [
-  'statusline.sh',
-  'install-hooks.sh',
-  'uninstall-hooks.sh',
-  'schemas/tool-inputs.json',
-];
+const ROOT_FILES = ['statusline.sh', 'schemas/tool-inputs.json'];
 
 /**
  * Write the entry doc as an update would now. It states the number of skill directories, so call

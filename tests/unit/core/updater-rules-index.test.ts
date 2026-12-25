@@ -26,14 +26,16 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { Document, parse as parseYaml } from 'yaml';
 import { checkLockfileDrift } from '../../../src/cli/doctor.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
+import * as hookRegistration from '../../../src/core/hook-registration.js';
 import { LOCKFILE_VERSION } from '../../../src/core/lockfile.js';
 import * as ontologyRetirement from '../../../src/core/ontology-rag-retirement.js';
 import { _setRegistryDirForTesting } from '../../../src/core/registry.js';
+import { ReplaceGuard, RunBackup } from '../../../src/core/replace-guard.js';
 import * as retiredPaths from '../../../src/core/retired-template-paths.js';
 import { loadRetiredTemplatePaths } from '../../../src/core/retired-template-paths.js';
 import {
@@ -172,7 +174,11 @@ async function namesIn(dir: string, part: string): Promise<string[]> {
   return (await readdir(dir)).filter((name) => name.includes(part));
 }
 
-const backups = (): Promise<string[]> => namesIn(rulesDir, '.backup-');
+/** The saved copies of the index, wherever they are in the project */
+const backups = async (): Promise<string[]> =>
+  (await readdir(tempDir, { recursive: true })).filter((path) =>
+    /(^\.omcustom-backup-|\.backup-).*index\.yaml|index\.yaml.*\.backup-/.test(path)
+  );
 const temporaries = (): Promise<string[]> => namesIn(rulesDir, '.omcustom-');
 const indexWarnings = (warnings: readonly string[]): string[] =>
   warnings.filter((w) => w.includes('index.yaml'));
@@ -183,7 +189,10 @@ async function readNamedBackup(warnings: readonly string[], reason: string): Pro
   const warning = warnings.find((w) => w.startsWith(prefix)) ?? '';
   expect(warning).toContain(` ${reason} To restore it, copy it back with cp`);
   const backupPath = warning.slice(prefix.length, warning.indexOf(' because '));
-  expect(backupPath.startsWith(`${indexPath}.backup-`)).toBe(true);
+  // In the one backup folder of the run, not beside the live index (O-02)
+  expect(relative(tempDir, backupPath)).toMatch(
+    /^\.omcustom-backup-[^/]+\/retired\/claude\/rules\/index\.yaml$/
+  );
   return readFile(backupPath);
 }
 
@@ -258,7 +267,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     await expectUntouched('rules:\n  - id: [\n');
     const warnings = indexWarnings(result.warnings);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toStartWith(`Kept ${LABEL} unchanged: it cannot be parsed as YAML (`);
+    expect(warnings[0]).toStartWith(`Kept ${LABEL} unchanged: it is not valid YAML (`);
     expect(warnings[0]).toEndWith(
       'Fix the file, or delete it from your own terminal and run the update again to get the template version.'
     );
@@ -286,7 +295,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     expect(result.success).toBe(true);
     expect(await readFile(indexPath, 'utf-8')).toBe(templateIndex);
     expect(result.warnings).toContain(
-      'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written (serialize boom).'
+      'Dropped the .claude/rules/index.yaml entry for MUST-learning-tutor.md: it cannot be written.'
     );
     expect((await readNamedBackup(result.warnings, LOSSY_REASON)).toString()).toBe(existing);
   });
@@ -472,7 +481,7 @@ describe('rules index.yaml across update() (#1992)', () => {
   });
 
   for (const forceOverwriteAll of [false, true]) {
-    it(`keeps the index unchanged when the needed backup cannot be written (real 0555 dir, force ${forceOverwriteAll})`, async () => {
+    it(`keeps the index and removes the copy when the index cannot be replaced (real 0555 dir, force ${forceOverwriteAll})`, async () => {
       await createConfig();
       await seedShippedRuleFiles();
       const before = await writeExistingIndex();
@@ -485,8 +494,9 @@ describe('rules index.yaml across update() (#1992)', () => {
       await expectUntouched(before);
       const warnings = indexWarnings(result.warnings);
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toStartWith(`Kept ${LABEL} unchanged: the backup ${indexPath}.backup-`);
-      expect(warnings[0]).toContain('and the index is not replaced without one.');
+      expect(warnings[0]).toStartWith(
+        `Kept ${LABEL} unchanged: the new index could not be written (EACCES`
+      );
       expect(await backups()).toEqual([]);
     });
   }
@@ -939,13 +949,19 @@ describe('rules index.yaml across update() (#1992)', () => {
     it('F4: a throw in the full-update post-processing leaves the index byte-identical', async () => {
       await createConfig();
       const before = await writeExistingIndex();
-      // The entry document is read as a file: a directory there throws EISDIR in updateEntryDoc
-      await mkdir(join(tempDir, 'CLAUDE.md'));
+      const registerSpy = spyOn(hookRegistration, 'registerMissingHooks').mockRejectedValue(
+        new Error('register boom')
+      );
 
-      const result = await update({ targetDir: tempDir });
+      let result: Awaited<ReturnType<typeof update>>;
+      try {
+        result = await update({ targetDir: tempDir });
+      } finally {
+        registerSpy.mockRestore();
+      }
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain('EISDIR');
+      expect(result.error).toBe('register boom');
       expect(result.updatedComponents).toContain('rules');
       await expectUntouched(before);
       expect(await backups()).toEqual([]);
@@ -1101,8 +1117,9 @@ describe('planRulesIndexUpdate', () => {
 describe('commitRulesIndexPlan (injected filesystem failures)', () => {
   const ORIGINAL = Buffer.from('rules:\n  - id: R000\n    path: ./MUST-a.md\n');
   const NEW = Buffer.from('rules:\n  - id: R000\n    path: ./MUST-a.md\n  - id: R024\n');
-  const NOW = new Date('2026-01-02T03:04:05.678Z');
-  const BACKUP_SUFFIX = '.backup-2026-01-02T03-04-05-678Z';
+  /** Where the run's backup folder keeps the index */
+  let copyPath: string;
+  let guard: ReplaceGuard;
 
   const realFs: RulesIndexCommitFs = {
     lstat: (path) => nodeFs.lstat(path),
@@ -1139,12 +1156,18 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     overrides: Partial<RulesIndexCommitFs> = {}
   ): Promise<{ outcome: string; warnings: string[] }> {
     const warnings: string[] = [];
-    return commitRulesIndexPlan(plan, warnings, { ...realFs, ...overrides }, () => NOW).then(
-      (outcome) => ({ outcome, warnings })
-    );
+    return commitRulesIndexPlan(
+      plan,
+      warnings,
+      (path, original, mode) => guard.saveFor(path, original, mode),
+      { fs: { ...realFs, ...overrides } }
+    ).then((outcome) => ({ outcome, warnings }));
   }
 
   beforeEach(async () => {
+    const backup = new RunBackup(tempDir, '.omcustom-backup-', 'retired');
+    guard = new ReplaceGuard(tempDir, backup);
+    copyPath = join(backup.dir, 'claude/rules/index.yaml');
     await writeFile(indexPath, ORIGINAL);
   });
 
@@ -1153,10 +1176,12 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
 
     expect(outcome).toBe('replaced');
     expect((await readFile(indexPath)).equals(NEW)).toBe(true);
-    expect((await readFile(`${indexPath}${BACKUP_SUFFIX}`)).equals(ORIGINAL)).toBe(true);
+    expect((await readFile(copyPath)).equals(ORIGINAL)).toBe(true);
+    // Named with every other file that the run replaced
+    expect(guard.replaced?.files).toEqual([{ path: LABEL, backup: 'claude/rules/index.yaml' }]);
     expect(warnings).toEqual([
       'merge warning',
-      `The previous ${LABEL} was saved to ${indexPath}${BACKUP_SUFFIX} because it was edited. To restore it, copy it back with cp from your own terminal (not mv); delete the backup from your own terminal when you no longer need it.`,
+      `The previous ${LABEL} was saved to ${copyPath} because it was edited. To restore it, copy it back with cp from your own terminal (not mv); delete the backup from your own terminal when you no longer need it.`,
     ]);
     expect(await temporaries()).toEqual([]);
   });
@@ -1244,31 +1269,71 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     await expectUntouched(ORIGINAL);
   });
 
-  it('keeps the index and removes a partly written backup when the backup fails (G6)', async () => {
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' }), {
-      writeFile: async (path, data, options) => {
-        if (!path.includes('.backup-')) return realFs.writeFile(path, data, options);
-        await realFs.writeFile(path, data.subarray(0, 3), options);
-        throw errno('ENOSPC');
-      },
+  it('keeps the index and leaves no copy when the copy cannot be written (G6)', async () => {
+    const write = nodeFs.writeFile;
+    const disk = spyOn(nodeFs, 'writeFile').mockImplementation(async (path, data, options) => {
+      await write(path, (data as Buffer).subarray(0, 3), options);
+      throw errno('ENOSPC');
     });
+    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' })).finally(() =>
+      disk.mockRestore()
+    );
 
     expect(outcome).toBe('kept');
     expect(warnings).toEqual([
-      `Kept ${LABEL} unchanged: the backup ${indexPath}${BACKUP_SUFFIX} could not be written (ENOSPC fake), and the index is not replaced without one. Free disk space or fix the permissions and run the update again.`,
+      `Kept ${LABEL} unchanged: it may hold your edits and could not be backed up (ENOSPC fake). It is not replaced without a backup. Free disk space or fix the permissions and run the update again.`,
     ]);
     expect(await backups()).toEqual([]);
+    expect(await namesIn(tempDir, '.omcustom-backup-')).toEqual([]);
     await expectUntouched(ORIGINAL);
   });
 
-  it('does not remove a file that already existed at the backup path', async () => {
-    await writeFile(`${indexPath}${BACKUP_SUFFIX}`, 'someone else');
-
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' }));
+  it('keeps the index when the copy does not read back as the original (O-02)', async () => {
+    const read = nodeFs.readFile;
+    const disk = spyOn(nodeFs, 'readFile').mockImplementation((async (path: string) => {
+      const bytes = await read(path);
+      return path === copyPath ? bytes.subarray(1) : bytes;
+    }) as never);
+    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' })).finally(() =>
+      disk.mockRestore()
+    );
 
     expect(outcome).toBe('kept');
-    expect(warnings[0]).toContain('could not be written (EEXIST');
-    expect(await readFile(`${indexPath}${BACKUP_SUFFIX}`, 'utf-8')).toBe('someone else');
+    expect(warnings[0]).toContain('(the backup copy does not match the original)');
+    expect(await backups()).toEqual([]);
+    expect(guard.replaced).toBeUndefined();
+    await expectUntouched(ORIGINAL);
+  });
+
+  it('leaves a file alone that is already at the place of the copy', async () => {
+    await mkdir(join(copyPath, '..'), { recursive: true });
+    await writeFile(copyPath, 'someone else');
+    const taken = join(copyPath, '../../../..');
+
+    const { outcome } = await commit(replacePlan({ backupReason: 'x' }));
+
+    expect(outcome).toBe('replaced');
+    expect(await readFile(copyPath, 'utf-8')).toBe('someone else');
+    // The run took a folder of its own
+    expect(guard.backup.root).toBe(`${taken}-1`);
+    expect(
+      (await readFile(join(guard.backup.dir, 'claude/rules/index.yaml'))).equals(ORIGINAL)
+    ).toBe(true);
+  });
+
+  it('a preview names the index and writes nothing', async () => {
+    const preview = new ReplaceGuard(tempDir, guard.backup, { preview: true });
+    const warnings: string[] = [];
+    const outcome = await commitRulesIndexPlan(
+      replacePlan({ backupReason: 'x' }),
+      warnings,
+      (path, original, mode) => preview.saveFor(path, original, mode),
+      { preview: true }
+    );
+
+    expect(outcome).toBe('replaced');
+    expect(preview.replaced?.files.map(({ path }) => path)).toEqual([LABEL]);
+    expect(await backups()).toEqual([]);
     await expectUntouched(ORIGINAL);
   });
 
@@ -1328,20 +1393,21 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     expect((await readFile(indexPath)).equals(ORIGINAL)).toBe(true);
   });
 
-  it('names the backup copy in the keep warning when the rename fails after the backup', async () => {
+  it('removes the copy again when the rename fails after the backup', async () => {
     const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' }), {
       rename: () => Promise.reject(errno('EIO')),
     });
 
     expect(outcome).toBe('kept');
     expect(warnings).toEqual([
-      `Kept ${LABEL} unchanged: the new index could not be written (EIO fake). A copy of it is at ${indexPath}${BACKUP_SUFFIX}; delete that copy from your own terminal if you do not need it.`,
+      `Kept ${LABEL} unchanged: the new index could not be written (EIO fake).`,
     ]);
-    expect((await readFile(`${indexPath}${BACKUP_SUFFIX}`)).equals(ORIGINAL)).toBe(true);
+    expect(await backups()).toEqual([]);
+    expect(guard.replaced).toBeUndefined();
     await expectUntouched(ORIGINAL);
   });
 
-  it('creates a missing index through the temporary file with the planned mode', async () => {
+  it('creates a missing index through the temporary file with the planned mode and the umask', async () => {
     await rm(indexPath);
 
     const { outcome, warnings } = await commit(
@@ -1351,6 +1417,7 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     expect(outcome).toBe('replaced');
     expect(warnings).toEqual([]);
     expect((await readFile(indexPath)).equals(NEW)).toBe(true);
-    expect((await stat(indexPath)).mode & 0o777).toBe(0o666);
+    // A new file: what the umask of the user leaves of it
+    expect((await stat(indexPath)).mode & 0o777).toBe(0o666 & ~process.umask());
   });
 });

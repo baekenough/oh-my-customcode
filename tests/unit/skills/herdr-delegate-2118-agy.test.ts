@@ -1,10 +1,11 @@
 import { describe, expect } from 'bun:test';
-import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   agy,
   agyGet,
   answers,
+  cursorOnNo,
   get,
   homeAgy,
   type Lab,
@@ -13,6 +14,7 @@ import {
   launch,
   newLab,
   newRepo,
+  PYTHON3,
   pinnedAgy,
   SCRIPTS,
   settings,
@@ -145,6 +147,35 @@ describe('the scripts that answer tool dialogs', () => {
     const w = await spawn(lab, [join(SCRIPTS, 'hc-watch.sh'), ...args], lab.repo, env);
     expect(w.code).toBe(5);
     expect(labFile(lab, 'keys.txt')).toBe('');
+  });
+
+  test('agy-dialog.py answers with a word: `reject` exits 0, and no caller presses on it', async () => {
+    const lab = newLab();
+    answers(lab, 'screen', cursorOnNo(trustScreen(lab.wt)));
+    const dialog = (...args: string[]) =>
+      Bun.spawnSync([PYTHON3, '-I', '-B', join(SCRIPTS, 'agy-dialog.py'), ...args], {
+        stdin: Buffer.from(cursorOnNo(trustScreen(lab.wt))),
+        env: { PATH: '/usr/bin:/bin', HOME: lab.dir },
+      });
+    for (const args of [['--trust', 'agy', '--cwd', lab.wt], ['--cwd', lab.wt], ['--bad']]) {
+      const said = dialog(...args);
+      expect(said.stdout.toString()).toMatch(/^reject [^\n]+\n$/);
+      expect(said.exitCode).toBe(0);
+    }
+    const r = await launch(lab, { env: { HERDR_DELEGATE_IDLE_SECONDS: '0' } });
+    expect(r.code).toBe(9);
+    const env = { AGY_BIN: pinnedAgy, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' };
+    const args = [join(SCRIPTS, 'agy-answer.sh'), 't9', '--cwd', lab.wt];
+    expect((await spawn(lab, args, lab.repo, env)).code).toBe(5);
+    expect(labFile(lab, 'keys.txt')).toBe('');
+    // These two are all the callers that ask for a verdict.
+    const callers = ['agy-allow', 'agy-answer', 'hc-detect', 'hc-dispatch', 'hc-launch']
+      .concat(['hc-lib', 'hc-report', 'hc-watch'])
+      .flatMap((name) => {
+        const code = readFileSync(join(SCRIPTS, `${name}.sh`), 'utf8').replace(/^ *#.*$/gm, '');
+        return [...code.matchAll(/agy-dialog\.py"(?! --signature)/g)].map(() => name);
+      });
+    expect(callers).toEqual(['agy-answer', 'hc-launch']);
   });
 
   test('agy-answer.sh: an agy on PATH that links into the project is skipped, like hc (F-4)', async () => {

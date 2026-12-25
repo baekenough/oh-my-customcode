@@ -481,15 +481,14 @@ describe('a repair is reported by whether it was written', () => {
       await installed();
       await breakIt();
       await lock(...blocked);
-      const exitCode = process.exitCode;
 
       await batch();
 
       expect(output()).toContain(done(0, 0, 1));
       expect(output()).not.toContain(i18n.t('cli.update.allProjectRepaired'));
       expect(output()).not.toContain('✓ updated');
-      // As for a failed component: reported, without an exit code of its own
-      expect(process.exitCode).toBe(exitCode);
+      // As for a failed component
+      expect(process.exitCode).toBe(1);
 
       lines = [];
       const result = await run();

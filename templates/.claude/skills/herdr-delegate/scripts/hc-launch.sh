@@ -413,7 +413,7 @@ esac
 TPL_BODY=""
 case "$KIND:$PROGRAM" in
   template:codex|template:agy|template:antigravity)
-    if ! TPL_BODY="$(python3 -I -c '
+    if ! TPL_BODY="$(python3 -I -c "$HD_PY_SHOWN"'
 import os, re, stat, sys
 folder, name, cap = sys.argv[1], sys.argv[2], 64 * 1024
 found = []
@@ -432,8 +432,7 @@ for entry in entries:
     except OSError as e:
         if entry[:-3] == name:
             sys.exit(1)
-        shown = "".join(c if c.isprintable() else "?" for c in entry)
-        print(f"hc-launch: WARNING: skipped the template file {shown}: {e.strerror}", file=sys.stderr)
+        print(f"hc-launch: WARNING: skipped the template file {shown(entry)}: {e.strerror}", file=sys.stderr)
         continue
     m = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)", raw.decode("utf-8", "replace").replace("\r\n", "\n"), re.S)
     if len(raw) > cap or not m:
@@ -523,6 +522,8 @@ if [ -n "$TRUST_PROGRAM" ] && hd_trust_on; then
     TRUST_NOTE="the folder codex would trust could not be determined"
   elif hd_broad "$CWD" || hd_broad "$TRUST_ROOT"; then
     TRUST_NOTE="$TRUST_ROOT is /, \$HOME or an ancestor of \$HOME"
+  elif ! hd_printable "$CWD$TRUST_ROOT"; then
+    TRUST_NOTE="the folder name holds a character that is not printable"
   else
     TRUST_AUTO=1
     TRUST_NOTE=""
@@ -550,7 +551,7 @@ fi
 # strings holding <task> as one exact element, 0 when it is such a list
 # without it, - when it cannot be read.
 first_message() {
-  python3 -I -c '
+  python3 -I -c "$HD_PY_ANSWER"'
 import json, re, sys
 task = sys.argv[1]
 try:
@@ -560,18 +561,13 @@ except Exception:
     sys.exit(0)
 if not isinstance(d, dict):
     print("- - unparsable -"); sys.exit(0)
-t = d.get("terminal") if isinstance(d.get("terminal"), dict) else {}
-addr = str(d.get("address") or t.get("address") or "-")
-fg = d.get("foreground") if isinstance(d.get("foreground"), dict) else t.get("foreground")
-argv = fg.get("argv") if isinstance(fg, dict) else None
-if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
-    av = "1" if task in argv else "0"
-else:
-    av = "-"
+addr = str(field(d, bool, "address") or "-")
+argv = field(d, lambda v: isinstance(v, list) and v and all(isinstance(a, str) for a in v), "foreground", "argv")
+av = "-" if argv is None else ("1" if task in argv else "0")
 if not re.fullmatch(r"[A-Za-z0-9_./:-]+", addr):
     addr = "-"
-fm = d.get("first_message") or t.get("first_message")
-if not isinstance(fm, dict):
+fm = field(d, lambda v: isinstance(v, dict) and v, "first_message")
+if fm is None:
     print(addr, "-", "no_first_message_field", av); sys.exit(0)
 sent = fm.get("sent")
 reason = re.sub(r"\s+", "_", str(fm.get("reason") or "-"))
@@ -583,7 +579,8 @@ print(addr, "1" if sent is True else ("0" if sent is False else "-"), reason, av
 # launch started (#2118): ONE `enter`, at most once per launch; returns 0 only
 # then. Two looks, each checking every condition, the second one on a new
 # screen and a new hc get right before the key:
-#   trust_same       pid unchanged since the first answer of hc that has one,
+#   trust_same       the terminal's pid and the foreground pid, each unchanged
+#                    since the first answer of hc that has that one;
 #                    argv[0] and script since the dialog was first seen;
 #                    part of hc_get, so no answer of hc goes unseen
 #   trust_state_ok   hd_trust_state: live, the program's own report of that
@@ -594,6 +591,7 @@ print(addr, "1" if sent is True else ("0" if sent is False else "-"), reason, av
 #                    broad folder; a genuine, running program
 # and trust_root still gives the folder that the screen names. A refusal keeps its reason in TRUST_NOTE and is tried again at the next hc
 # get (the dialog may still be drawing); a changed process or folder ends it.
+TRUST_TERMINAL_PID=""
 TRUST_PID=""
 TRUST_STARTED=""
 TRUST_SCRIPT=""
@@ -601,13 +599,21 @@ TRUST_VERDICT=""
 TRUST_PRESSED=0
 # trust_same <hc json>: pins and compares the process; sets TRUST_VERDICT.
 trust_same() {
-  local pid started shown
-  read -r pid started shown TRUST_VERDICT <<<"$(hd_trust_state "$TRUST_PROGRAM" "$1")"
-  [ "$pid" != - ] || return 0
-  TRUST_PID="${TRUST_PID:-$pid}"
-  # An npm install is node first and becomes codex: argv counts from the dialog on.
-  [ "$shown" != 1 ] || [ "$started" = - ] || TRUST_STARTED="${TRUST_STARTED:-$started}"
-  [ "$pid" != "$TRUST_PID" ] || [ "$started" != "${TRUST_STARTED:-$started}" ] || return 0
+  local terminal pid started shown changed=0
+  read -r terminal pid started shown TRUST_VERDICT <<<"$(hd_trust_state "$TRUST_PROGRAM" "$1")"
+  # Two kinds of pid, each compared with its own first value only: hc run may
+  # name one of them, a later hc get both. One that is not given is no change.
+  if [ "$terminal" != - ]; then
+    TRUST_TERMINAL_PID="${TRUST_TERMINAL_PID:-$terminal}"
+    [ "$terminal" = "$TRUST_TERMINAL_PID" ] || changed=1
+  fi
+  if [ "$pid" != - ]; then
+    TRUST_PID="${TRUST_PID:-$pid}"
+    # An npm install is node first and becomes codex: argv counts from the dialog on.
+    [ "$shown" != 1 ] || [ "$started" = - ] || TRUST_STARTED="${TRUST_STARTED:-$started}"
+    [ "$pid" = "$TRUST_PID" ] && [ "$started" = "${TRUST_STARTED:-$started}" ] || changed=1
+  fi
+  [ "$changed" -eq 1 ] || return 0
   TRUST_AUTO=0
   TRUST_NOTE="the foreground process changed after the launch"
   return 1
@@ -660,7 +666,7 @@ trust_step() {
 trust_shown() {
   local shown
   [ -n "$TRUST_PROGRAM" ] || return 1
-  read -r _ _ shown _ <<<"$(hd_trust_state "$TRUST_PROGRAM" "$GET_JSON")"
+  read -r _ _ _ shown _ <<<"$(hd_trust_state "$TRUST_PROGRAM" "$GET_JSON")"
   [ "$shown" = 1 ]
 }
 
@@ -709,7 +715,7 @@ ALIVE_SEEN_AGENT=0
 ALIVE_SHELL=0
 STARTUP_BLOCK=""
 alive_check() {
-  local out rc st turn live ec app
+  local out rc st turn live ec app fg
   ALIVE_WHY=""; ALIVE_ST="-"; ALIVE_NOTFOUND=0; STARTUP_BLOCK=""
   [ "${1:-}" = last ] || hc_get
   rc="$GET_RC"
@@ -718,19 +724,25 @@ alive_check() {
   fi
   if [ "$rc" -eq 3 ]; then ALIVE_NOTFOUND=1; ALIVE_WHY="terminal $ADDR no longer exists (hc get: not found)"; return 4; fi
   if [ "$rc" -ne 0 ]; then ALIVE_WHY="hc get --json $ADDR could not be read"; return 2; fi
-  read -r st turn live ec app _ <<<"$out"
+  read -r st turn live ec app _ _ fg <<<"$out"
   ALIVE_ST="$st"
-  if [ "$live" != live ]; then
+  if [ "$live" = finished ]; then
     ALIVE_WHY="terminal $ADDR has exited (state $live, exit_code $ec)"
     return 4
+  elif [ "$live" != live ]; then
+    # As hc-lib.sh hd_state: no evidence of an exit.
+    ALIVE_WHY="hc reports the terminal state '$live' of $ADDR, neither live nor finished"
+    ALIVE_SHELL=0
+    return 3
   fi
   [ "$st" = error ] && { ALIVE_WHY="terminal $ADDR reports status error"; return 5; }
   local shell=0
-  case "$app" in
-    sh|bash|zsh|fish|dash|ksh|tcsh|csh|login) shell=1 ;;
-  esac
+  # As hc-lib.sh hd_state: without an agent status the foreground program itself
+  # decides, whatever agent hc still names.
+  case "$st" in idle|working|blocked|done) fg="$app" ;; esac
+  if hd_is_shell_app "$fg"; then shell=1; fi
   # What a caller reports for a shell in the foreground: the agent is gone.
-  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $ADDR (status $st, foreground $app)"
+  ALIVE_STRICT_WHY="the agent is no longer the foreground program of $ADDR (status $st, foreground $fg)"
   if [ "$shell" -eq 1 ] && [ "$ALIVE_SEEN_AGENT" -eq 1 ]; then
     ALIVE_WHY="$ALIVE_STRICT_WHY"
     return 4
@@ -742,7 +754,7 @@ alive_check() {
         return 0
       fi ;;
   esac
-  ALIVE_WHY="terminal $ADDR is live but has not reported its agent yet (status $st, foreground $app)"
+  ALIVE_WHY="terminal $ADDR is live but has not reported its agent yet (status $st, foreground $fg)"
   STARTUP_BLOCK="$(hd_startup_block "$GET_JSON")"
   [ -z "$STARTUP_BLOCK" ] || ALIVE_WHY="terminal $ADDR is blocked by a startup dialog: $STARTUP_BLOCK"
   ALIVE_SHELL="$shell"

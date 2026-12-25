@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { syncHooksSettings } from '../../../src/core/hooks-settings-sync.js';
@@ -105,6 +105,26 @@ describe('syncHooksSettings — drift detection and repair', () => {
     expect(result.files.find((f) => f.file === ROOT_SETTINGS)?.status).toBe('updated');
     expect(result.drifted).toEqual([]);
     expect(await readText(ROOT_SETTINGS)).toBe(originalText);
+  });
+
+  it('writes nothing through a link that leads out of the root (O-05)', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'omcustom-hookssync-outside-'));
+    try {
+      const original = await readJson(ROOT_SETTINGS);
+      const shared = `${JSON.stringify({ ...original, hooks: {} }, null, 2)}\n`;
+      await writeFile(join(outside, 'settings.json'), shared);
+      await rm(join(root, ROOT_SETTINGS));
+      await symlink(join(outside, 'settings.json'), join(root, ROOT_SETTINGS));
+
+      const result = await syncHooksSettings({ rootDir: root });
+
+      expect(result.files[0]).toEqual({ file: ROOT_SETTINGS, status: 'updated' });
+      expect(await readFile(join(outside, 'settings.json'), 'utf-8')).toBe(shared);
+      expect((await lstat(join(root, ROOT_SETTINGS))).isFile()).toBe(true);
+      expect((await readJson(ROOT_SETTINGS)).hooks).toEqual(original.hooks);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it('preserves every non-hook key and key order when regenerating', async () => {

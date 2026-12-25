@@ -107,7 +107,8 @@ export const CODEX_END = [
 
 // hc stub: get.<n>.json and screen.<n>.txt are the n-th answers (the last one
 // repeats); once a key was pressed, get.after.json answers instead. @TASK@ in an answer
-// stands for the last argument of `run`, the task line, as in a real terminal.
+// stands for the last argument of `run`, the task line, as in a real terminal. An answer
+// `exit N` makes that call of hc fail with N; ls.json, when there, is what `hc ls` answers.
 export const STUB = `#!/bin/sh
 L="$STUB_LAB"
 printf '%s\\n' "$*" >> "$L/calls.log"
@@ -118,6 +119,7 @@ nth() {
 }
 show() {
   text=$(/bin/cat "$1"; echo .); text=\${text%.}
+  case "$text" in 'exit '[0-9]*) exit "\${text#exit }" ;; esac
   case "$text" in *@TASK@*) text="\${text%%@TASK@*}$(/bin/cat "$L/task.json")\${text#*@TASK@}" ;; esac
   printf '%s' "$text"
 }
@@ -134,7 +136,7 @@ case "$1" in
     if [ -f "$L/on-read.$c.sh" ]; then /bin/sh "$L/on-read.$c.sh"; fi ;;
   keys) printf '%s\\n' "$*" >> "$L/keys.txt" ;;
   send) printf '%s\\n' "$*" >> "$L/sent.txt"; echo '{"turn":0,"status":"idle"}' ;;
-  ls) echo '{"terminals":[]}' ;;
+  ls) if [ -f "$L/ls.json" ]; then /bin/cat "$L/ls.json"; else echo '{"terminals":[]}'; fi ;;
 esac
 exit 0
 `;

@@ -2,8 +2,7 @@
  * Configuration management module
  */
 
-import { constants as fsConstants } from 'node:fs';
-import { access, lstat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { i18n } from '../i18n/index.js';
 import {
@@ -15,7 +14,7 @@ import {
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
 import { findConfigProblem } from './config-validation.js';
-import { leadsOutside, writeProjectFile } from './project-path.js';
+import { assertReplaceable, placeToWrite, writeProjectFile } from './project-path.js';
 
 /**
  * Main configuration for oh-my-customcode
@@ -281,13 +280,10 @@ export async function loadConfig(targetDir: string): Promise<OmccConfig> {
 export async function assertConfigWritable(targetDir: string): Promise<void> {
   const configPath = getConfigPath(targetDir);
   try {
-    // A link that leads outside is replaced, so its target need not be writable
-    const isWritten =
-      (await fileExists(configPath)) && !(await leadsOutside(targetDir, configPath));
-    await access(isWritten ? configPath : targetDir, fsConstants.W_OK);
-  } catch (err) {
     // A project directory that does not exist yet is created by the run itself
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if (!(await fileExists(targetDir))) return;
+    await assertReplaceable((await placeToWrite(targetDir, configPath)).file);
+  } catch (err) {
     throw new ConfigNotWritableError(configPath, errorText(err));
   }
 }

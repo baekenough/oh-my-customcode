@@ -33,7 +33,11 @@ Recommended: {action1}, {action2}
 
 ## Recovery
 
-재시도 가능 오류는 backoff(1s, 2s, 4s)로 최대 3회 재시도 후 보고합니다. 복구 불가 오류는 상태를 저장하고 가능하면 롤백한 뒤 상세 보고하고 사용자를 기다립니다. 무인 루프·서브에이전트가 중간 종료되면 "재시도 부재"로 오진하기 전에 플랫폼 자동 이어감 경계를 확인하고, 서브에이전트 절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다.
+재시도 가능 오류는 backoff(1s, 2s, 4s)로 최대 3회 재시도 후 보고합니다. 복구 불가 오류는 상태를 저장하고 가능하면 롤백한 뒤 상세 보고하고 사용자를 기다립니다. 무인 루프·서브에이전트가 중간 종료되면 "재시도 부재"로 오진하기 전에 플랫폼 자동 이어감 경계를 확인합니다.
+
+<!-- DETAIL: Recovery, visible wording until v2.0.47
+플랫폼 자동 이어감 경계를 확인하고, 서브에이전트 절단은 R020 「maxTurns 절단 실증」에 따라 ground-truth로 판정합니다.
+-->
 
 <!-- DETAIL: ## Recovery original wording
 ## Recovery

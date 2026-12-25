@@ -224,7 +224,11 @@ Agent Teams partial spawn → R018 (MUST-agent-teams.md) "Spawn Completeness Che
 
 ## Execution Rules
 
-최대 5 동시(기본 4, hard cap 5); 오케스트레이터는 싱글턴; 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다. herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다.
+최대 5 동시(기본 4, hard cap 5); 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다. herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다.
+
+<!-- DETAIL: Execution Rules, visible wording until v2.0.47
+오케스트레이터는 싱글턴;
+-->
 
 <!-- DETAIL: Execution Rules table (lines 188-193) original wording
 | Rule | Detail |
@@ -362,7 +366,11 @@ Single agent spawns do NOT use the `[N]` prefix.
 
 ## Narrative Announcement Format (Before Spawn)
 
+병렬 dispatch 산문 announce는 아래 리터럴 형식입니다(R008).
+
+<!-- DETAIL: Narrative Announcement Format intro, visible wording until v2.0.47
 병렬 dispatch 산문 announce는 줄 시작이 대괄호 숫자인 리터럴 형식이며 리스트 마커·백틱은 금지입니다(R008).
+-->
 
 <!-- DETAIL: Narrative intro (line 300) original wording
 병렬 dispatch 산문 announce는 줄 시작에 대괄호 숫자가 오는 리터럴 형식을 쓴다 — 리스트 마커·백틱 금지(R008 판정 정규식 요구). 상세는 Read 도구로 열람.
@@ -386,7 +394,9 @@ Single agent spawns do NOT use the `[N]` prefix.
 | 화살표 없이 콜론만으로 연결 | 에이전트타입:모델 다음에 화살표 필수 |
 -->
 
+<!-- DETAIL: Narrative Announcement Format, last line, visible wording until v2.0.47
 형식을 바꾸면 `r007-r008-drift-advisor.sh` 정규식도 같은 커밋에서 갱신합니다(R016).
+-->
 
 <!-- DETAIL: Narrative closing (line 318) original wording
 형식을 바꿀 때는 advisor 정규식(`r007-r008-drift-advisor.sh`)을 같은 커밋에서 갱신한다(R016 Rule Wiring Check). 상세는 Read 도구로 열람.

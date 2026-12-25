@@ -11,7 +11,7 @@ Agent header (R007), tool prefix (R008), parallel execution (R009), and delegati
 
 ## Global Rules (MUST comply) and Rule Loading
 
-Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) gives their strength. Always loaded (15 in total): R000–R005, R007–R011, R013, R015, R020, R021. The 8 below are conditional, with a `paths:` frontmatter (counting only the rules oh-my-customcode ships, not those a project adds). Conditional rules are not loaded at session start; they are loaded only into the context of the agent that Reads or Writes a file matching their glob (measured on CC 2.1.325). After compaction they may not be loaded again, so Read the rule file again when you need it.
+Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) gives their strength. Always loaded (14 in total): R000–R005, R007–R011, R013, R015, R020. The 9 below are conditional, with a `paths:` frontmatter (counting only the rules oh-my-customcode ships, not those a project adds). Conditional rules are not loaded at session start; they are loaded only into the context of the agent that Reads or Writes a file matching their glob (measured on CC 2.1.325). After compaction they may not be loaded again, so Read the rule file again when you need it.
 
 | ID | Core Norm (1 line) | Load Condition |
 |----|--------------------|----------------|
@@ -21,6 +21,7 @@ Rules live in `.claude/rules/`, and the file-name prefix (MUST, SHOULD, MAY) giv
 | R017 | Every push, whatever paths it changes, happens only after a full `mgr-sauron:watch` PASS run on the clean committed HEAD being pushed. After changing agents, skills, guides, or rules it must also pass before commit. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
 | R018 | If `TeamCreate` is in the tool list, Read `MUST-agent-teams.md`. Active only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` holds as well, and then mandatory for qualifying tasks. Otherwise follow R009/R010. | Only when reading that file itself |
 | R019 | When routing confidence is below 90%, look up `wiki/index.yaml` (advisory). Whether a Skill invocation loads it has not been measured, so Read it if needed. | The 4 routing skills, intent-detection, wiki/index.yaml |
+| R021 | Rules are enforced by advisories by default, and a hook warning does not stop execution. After editing `hooks.json`, regenerate the settings with `bun run sync:hooks`. Promoting a hook to a hard block needs a measured violation rate, user approval, and a rollback plan. | `.claude/hooks/**` and `.claude/settings.json` (each also under `templates/`), `.claude/settings.local.json` |
 | R022 | When agents, skills, rules, or guides change, update the wiki pages and re-seed the manifest. | wiki, agents, skills, rules, guides |
 | R023 | Escalate verification from deterministic Tier 1 upward in cost order. | hooks, scripts, tests, .github, skills, src |
 

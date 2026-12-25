@@ -99,7 +99,9 @@ hd_walk() {
 # HD_WHY and 1. `ls -ldn` is the only spelling BSD and GNU share.
 hd_owned() {
   local IFS=' ' what="$2" out
-  out="$(LC_ALL=C /bin/ls -ldn "$1" 2>/dev/null)" || { HD_WHY="could not be inspected"; return 1; }
+  # In braces: bash 5 warns once more when it goes back to a locale of the user
+  # that is not installed.
+  out="$({ LC_ALL=C /bin/ls -ldn "$1"; } 2>/dev/null)" || { HD_WHY="could not be inspected"; return 1; }
   # shellcheck disable=SC2086  # split into the mode, link count and uid fields
   set -- $out
   case "${3:-}" in
@@ -324,6 +326,70 @@ hd_protect_args() {
 hd_protect_args ${@+"$@"}
 # -----------------------------------------------------------------------------
 
+# hd_has_control <text>: true when the text holds a control character: C0, DEL
+# or, as UTF-8, C1 (U+0080-U+009F). Byte by byte in the C locale: what
+# [[:cntrl:]] matches depends on the locale of the caller. Runs in a subshell.
+hd_has_control() (
+  LC_ALL=C
+  case "$1" in
+    *[$'\001'-$'\037'$'\177']*|*$'\302'[$'\200'-$'\237']*) exit 0 ;;
+  esac
+  exit 1
+)
+
+# hd_only <set> <text>: true when the text is not empty and every byte of it is
+# in <set>, written as between brackets (A-Za-z0-9_-). In the C locale: in
+# another one a range follows the sorting order (measured with bash 3.2 and
+# en_US.UTF-8: A-Z takes in accented letters, 0-9 a Roman numeral sign, and
+# a-f the letters A to E). Every range check of these scripts goes through
+# here. Runs in a subshell.
+hd_only() (
+  LC_ALL=C
+  # shellcheck disable=SC2254  # the set is a pattern on purpose
+  case "$2" in
+    ''|*[!$1]*) exit 1 ;;
+  esac
+  exit 0
+)
+
+# HD_PY_SHOWN: python source put before the code that prints a path. shown()
+# is the one rule for text that is shown: a character that str.isprintable()
+# refuses (agy-dialog.py checks folder names with it) is printed as its code
+# point, for example U+202E, which turns the reading order, as \u202e. That form
+# is for reading only and cannot be turned back (a name may hold a real
+# backslash); the real path stands in the quoted command (hd_quote_cmd).
+HD_PY_SHOWN='
+def shown(text):
+    return "".join(c if c.isprintable() else ("\\u%04x" if ord(c) < 0x10000 else "\\U%08x") % ord(c) for c in str(text))
+'
+
+# echo <text>...: every message of these scripts, each line through shown().
+# Shadows the builtin by design, like python3 above, so that no message shows a
+# path raw. Arguments, and the commands printed for copying (hd_quote_cmd),
+# keep the real characters. Takes no options.
+echo() {
+  if [ -z "$*" ] || hd_only $' -~\n' "$*"; then
+    printf '%s\n' "$*"
+  elif [ -n "$HD_PYTHON" ]; then
+    printf '%s\n' "$*" | python3 -I -c "$HD_PY_SHOWN"'
+import sys
+text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+sys.stdout.buffer.write("\n".join(map(shown, text.split("\n"))).encode("utf-8"))
+'
+  else
+    printf '%s\n' "$*" | LC_ALL=C tr -c ' -~\n' '?'
+  fi
+}
+
+# hd_printable <text>: the check agy-dialog.py makes on a folder name before it
+# answers a folder-trust dialog.
+hd_printable() {
+  python3 -I -c '
+import sys
+sys.exit(not sys.argv[1].isprintable())
+' "$1"
+}
+
 # hd_cwd <dir>: sets HD_CWD to the physical path of a delegation folder, or
 # returns 1 with HD_CWD_WHY when that would name another folder ($(...) drops
 # trailing line breaks) or holds a control character. A path that is no
@@ -331,16 +397,18 @@ hd_protect_args ${@+"$@"}
 hd_cwd() {
   HD_CWD=""
   HD_CWD_WHY="holds a control character"
-  case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+  ! hd_has_control "$1" || return 1
   [ -d "$1" ] || return 0
   HD_CWD="$(CDPATH='' cd -P -- "$1" >/dev/null 2>&1 && pwd -P)"
-  case "$HD_CWD" in *[[:cntrl:]]*) return 1 ;; esac
+  ! hd_has_control "$HD_CWD" || return 1
   HD_CWD_WHY="does not lead to one folder by its physical path"
   [ -n "$HD_CWD" ] && [ "$HD_CWD" -ef "$1" ]
 }
 
+# hd_lower <text>: A-Z to a-z, nothing else (a UTF-8 locale also turns the
+# Turkish dotted I and the Kelvin sign into ASCII letters).
 hd_lower() {
-  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+  printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'
 }
 
 # hd_disabled: true when OMCUSTOM_HERDR_ORCHESTRATION turns the skill off
@@ -423,19 +491,13 @@ hd_require_python() {
 # hd_valid_terminal <t>: an hc address or name (t7, t1b, machine/t7, my-name).
 # Must not start with '-' so it can never be read as an option.
 hd_valid_terminal() {
-  case "$1" in
-    ''|-*) return 1 ;;
-    *[!A-Za-z0-9_./:-]*) return 1 ;;
-  esac
-  return 0
+  case "$1" in -*) return 1 ;; esac
+  hd_only 'A-Za-z0-9_./:-' "$1"
 }
 
 # hd_uint <value>: non-negative decimal integer with at most 9 digits.
 hd_uint() {
-  case "$1" in
-    ''|*[!0-9]*) return 1 ;;
-  esac
-  [ "${#1}" -le 9 ]
+  hd_only 0-9 "$1" && [ "${#1}" -le 9 ]
 }
 
 # hd_seam <value> <default>: prints <value> (a test-seam env value) if it is a
@@ -515,9 +577,7 @@ hd_report_script() {
   d="$(cd "$HERE" 2>/dev/null && pwd -P)" || return 1
   p="$d/hc-report.sh"
   [ -f "$p" ] && [ -x "$p" ] || return 1
-  case "$p" in
-    *[!A-Za-z0-9_./-]*) return 1 ;;
-  esac
+  hd_only 'A-Za-z0-9_./-' "$p" || return 1
   printf '%s' "$p"
 }
 
@@ -599,24 +659,22 @@ hd_valid_name() {
 }
 
 # hd_sanitize: stdin -> stdout without ANSI escape sequences or other control
-# characters (tab and newline are kept). Screen text is untrusted data.
+# characters (tab and newline are kept), and with format characters and line
+# separators (Unicode Cf, Zl, Zp) as code points. Screen text is untrusted data.
 hd_sanitize() {
-  python3 -I -c '
-import re, sys
+  python3 -I -c "$HD_PY_SHOWN"'
+import re, sys, unicodedata
 data = sys.stdin.buffer.read().decode("utf-8", "replace")
 data = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?", "", data)
 data = re.sub(r"[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]", "", data)
-sys.stdout.write(data)
+sys.stdout.write("".join(shown(c) if unicodedata.category(c) in ("Cf", "Zl", "Zp") else c for c in data))
 '
 }
 
 # hd_model_id_ok <value>: a model id: 1-80 of [A-Za-z0-9._:/-], not starting with '-'.
 hd_model_id_ok() {
-  case "$1" in
-    ''|-*) return 1 ;;
-    *[!A-Za-z0-9._:/-]*) return 1 ;;
-  esac
-  [ "${#1}" -le 80 ]
+  case "$1" in -*) return 1 ;; esac
+  hd_only 'A-Za-z0-9._:/-' "$1" && [ "${#1}" -le 80 ]
 }
 
 # hd_argv_denied <word>...: the single decision for a Mode A launch argv
@@ -667,23 +725,20 @@ hd_argv_denied() {
   return 1
 }
 
-# hd_probe <terminal>: one `hc get --json <t>`. Prints
-#   "<status> <turn> <live> <exit_code> <app> <self> <nodaemon>"
-# <self> is 1 when the terminal's address equals HC_TERMINAL_ID; <nodaemon>
-# is 1 when the foreground argv contains --no-daemon.
-# Returns 0 ok, 3 not found (hc get exit 3), 2 other failure.
-hd_probe() {
-  local out rc
-  out="$("$HC_BIN" get --json "$1" 2>/dev/null)"
-  rc=$?
-  [ "$rc" -eq 3 ] && return 3
-  [ "$rc" -eq 0 ] || return 2
-  hd_probe_json "$out"
+# hd_is_shell_app <app>: true when the foreground program is a shell.
+hd_is_shell_app() {
+  case "$1" in
+    sh|bash|zsh|fish|dash|ksh|tcsh|csh|login) return 0 ;;
+  esac
+  return 1
 }
 
-# hd_probe_json <json>: the parser of hd_probe for an `hc get --json` output
-# already read (hc-launch.sh reuses its post-grace hc get). Same output;
-# returns 0 ok, 2 unparsable.
+# hd_probe_json <json>: reads one `hc get --json <t>` answer. Prints
+#   "<status> <turn> <live> <exit_code> <app> <self> <nodaemon> <foreground>"
+# <self> is 1 when the terminal's address equals HC_TERMINAL_ID; <nodaemon>
+# is 1 when the foreground argv contains --no-daemon; <foreground> is the name
+# of the foreground program itself, whatever agent hc names (<app>).
+# Returns 0 ok, 2 unparsable.
 hd_probe_json() {
   printf '%s' "$1" | python3 -I -c '
 import json, os, re, sys
@@ -710,7 +765,8 @@ me = os.environ.get("HC_TERMINAL_ID") or ""
 self_flag = "1" if me and str(d.get("address") or "") == me else "0"
 argv = fg.get("argv") if isinstance(fg.get("argv"), list) else []
 nd = "1" if "--no-daemon" in argv else "0"
-print(f(state), turn, f(d.get("state")), f(d.get("exit_code")), f(app), self_flag, nd)
+name = os.path.basename(str(fg.get("name") or (argv or [""])[0])).lstrip("-")
+print(f(state), turn, f(d.get("state")), f(d.get("exit_code")), f(app), self_flag, nd, f(name))
 ' || return 2
 }
 
@@ -781,12 +837,12 @@ hd_brief_result_files() {
     python3 -I -c '
 import re, sys, unicodedata
 strict = True
-'"$HD_BRIEF_RESULTS_PY" "$1"
+'"$HD_PY_SHOWN$HD_BRIEF_RESULTS_PY" "$1"
   else
     python3 -I -c '
 import re, sys, unicodedata
 strict = False
-'"$HD_BRIEF_RESULTS_PY" "$1" 2>/dev/null
+'"$HD_PY_SHOWN$HD_BRIEF_RESULTS_PY" "$1" 2>/dev/null
   fi
 }
 # shellcheck disable=SC2016  # backticks are part of the python regex
@@ -825,14 +881,14 @@ for n, line in enumerate(text.split("\n"), 1):
             bad.append(line)  # raw: judged before it is sanitized for printing
     elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
         fence = None
-def shown(line):
-    return "".join(c if c.isprintable() else "?" for c in line.strip())[:200]
+def shown_line(line):
+    return shown(line.strip())[:200]
 refused = [b for b in bad if not out or not clearly_prose(b)]
 if refused:
-    print("malformed Result file declaration (want: Result file: `/absolute/path`; anything else is accepted only as a plain sentence next to a valid line, so reword a sentence that names a file or holds a slash): " + shown(refused[0]), file=sys.stderr)
+    print("malformed Result file declaration (want: Result file: `/absolute/path`; anything else is accepted only as a plain sentence next to a valid line, so reword a sentence that names a file or holds a slash): " + shown_line(refused[0]), file=sys.stderr)
     sys.exit(1)
 for b in bad:
-    print("WARNING ignored a line that starts with Result file: but names no path (prose?): " + shown(b), file=sys.stderr)
+    print("WARNING ignored a line that starts with Result file: but names no path (prose?): " + shown_line(b), file=sys.stderr)
 for p in out:
     print(p)
 '
@@ -891,14 +947,13 @@ hd_noreport_results_check() {
   shift
   if [ "${1:-}" = --allow-existing ]; then allow=1; shift; fi
   [ $# -gt 0 ] || { echo "$label: no result file" >&2; return 1; }
-  python3 -I -c '
+  python3 -I -c "$HD_PY_SHOWN"'
 import os, stat, sys
 label, allow = sys.argv[1], sys.argv[2] == "1"
 seen = set()
 for p in sys.argv[3:]:
-    shown = "".join(c if c.isprintable() else "?" for c in p)
     def bad(why):
-        print(f"{label}: result file {shown}: {why}", file=sys.stderr)
+        print(f"{label}: result file {shown(p)}: {why}", file=sys.stderr)
         sys.exit(1)
     if not p.startswith("/"):
         bad("not an absolute path")
@@ -932,7 +987,7 @@ for p in sys.argv[3:]:
     if stat.S_ISLNK(st.st_mode):
         bad("is a symlink (dangling or not); refused even with --allow-existing-result")
     if not allow:
-        bad(f"already exists: {shown} - an earlier result would read as this one; bump the name suffix of the brief and its result file (for example -02), or pass --allow-existing-result (hc-launch.sh only) if overwriting is intended")
+        bad(f"already exists: {shown(p)} - an earlier result would read as this one; bump the name suffix of the brief and its result file (for example -02), or pass --allow-existing-result (hc-launch.sh only) if overwriting is intended")
     if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
         bad("exists and is not a regular file of this user with one link; refused even with --allow-existing-result")
 ' "$label" "$allow" "$@"
@@ -1010,7 +1065,7 @@ hd_collect_rules() {
 # Compared by device and inode, so a symlinked spelling is the same directory.
 # Anything missing, empty, relative or unreadable is not `same`.
 hd_same_cwd() {
-  printf '%s' "$1" | python3 -I -c '
+  printf '%s' "$1" | python3 -I -c "$HD_PY_SHOWN"'
 import json, os, stat, sys
 def verdict(want):
     try:
@@ -1037,7 +1092,7 @@ def verdict(want):
     if ids[0] != ids[1]:
         return f"the terminal works in {cwd}, not in the delegation cwd {want}"
     return "same"
-print("".join(c if c.isprintable() else "?" for c in verdict(sys.argv[1])))
+print(shown(verdict(sys.argv[1])))
 ' "$2" 2>/dev/null || printf 'the working directory of the terminal could not be checked'
 }
 
@@ -1115,10 +1170,27 @@ print(verdict(*sys.argv[1:]))
 ' "$path" "$1" 2>/dev/null || printf 'unknown the agy settings file could not be checked'
 }
 
-# hd_trust_state agy|codex <hc-get-json>: prints "<pid> <started> <dialog>
-# <verdict>" for the folder-trust approval (#2118): the foreground pid; its
-# first two argv words (argv[0] and, for an interpreter, the script) as one
-# JSON word without blanks, to compare unchanged (`-` when unusable); 1 when the live terminal reports that
+# HD_PY_ANSWER: python source put before the code that reads an answer of hc
+# (hc run or hc get). A field may stand at the top level or below `terminal`:
+# field() is the one place that knows it.
+# shellcheck disable=SC2034  # used by hc-launch.sh as well
+HD_PY_ANSWER='
+def field(answer, test, *path):
+    """The first value at the path, at the top level or below terminal, that passes the test, else None."""
+    for value in (answer, answer.get("terminal")):
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if test(value):
+            return value
+    return None
+'
+
+# hd_trust_state agy|codex <hc-get-json>: prints "<terminal pid> <pid>
+# <started> <dialog> <verdict>" for the folder-trust approval (#2118): the
+# top-level pid (the process hc started) and the foreground pid (each `-` when
+# not given); the foreground program's first two argv words (argv[0] and, for
+# an interpreter, the script) as one JSON word without blanks, to compare
+# unchanged (`-` when unusable); 1 when the live terminal reports that
 # program's folder-trust dialog, else 0; and `trust` when it also is at turn 0
 # with the process hc launched in the foreground, started under the program's
 # name (`trust <script>` when that is the script of an interpreter), else one
@@ -1126,8 +1198,10 @@ print(verdict(*sys.argv[1:]))
 #   agy 1.6.4      .status blocked, kind permission, msg "Trust this folder?"
 #   codex 0.180.0  .status null and .records["startup/trust"] blocked, kind
 #                  permission, with no other blocked record beside it
+# The pids and argv words to compare are read wherever the answer has them
+# (HD_PY_ANSWER); the verdict accepts top-level fields only, as recorded.
 hd_trust_state() {
-  printf '%s' "$2" | python3 -I -c '
+  printf '%s' "$2" | python3 -I -c "$HD_PY_ANSWER"'
 import json, sys
 program = sys.argv[1]
 def positive(v):
@@ -1161,17 +1235,20 @@ def verdict(d, fg, argv):
     if named[1:] == [True] and argv[1].startswith("/") and argv[1].isprintable():
         return "trust " + argv[1]
     return "the foreground program was not started as %s" % program
+def words(v):
+    return isinstance(v, list) and bool(v) and all(isinstance(a, str) for a in v[:2])
 try:
     d = json.load(sys.stdin)
+    pids = [field(d, positive, *path) or "-" for path in (("pid",), ("foreground", "pid"))]
+    argv = field(d, words, "foreground", "argv")
+    started = json.dumps(argv[:2], separators=(",", ":")).replace(" ", "\\u0020") if argv else "-"
     fg = d.get("foreground")
     fg = fg if isinstance(fg, dict) else {}
     argv = fg.get("argv")
-    argv = argv[:2] if isinstance(argv, list) and all(isinstance(a, str) for a in argv[:2]) else []
-    started = json.dumps(argv, separators=(",", ":")).replace(" ", "\\u0020") if argv else "-"
-    print(fg["pid"] if positive(fg.get("pid")) else "-", started, int(dialog(d)), verdict(d, fg, argv))
+    print(*pids, started, int(dialog(d)), verdict(d, fg, argv[:2] if words(argv) else []))
 except Exception:
-    print("- - 0 the answer of hc get could not be read")
-' "$1" 2>/dev/null || printf '%s' "- - 0 the terminal state could not be checked"
+    print("- - - 0 the answer of hc get could not be read")
+' "$1" 2>/dev/null || printf '%s' "- - - 0 the terminal state could not be checked"
 }
 
 # hd_startup_block <hc-get-json>: prints the blocked startup records of a
@@ -1189,6 +1266,44 @@ for key, rec in (records if isinstance(records, dict) else {}).items():
         found.append("%s (%s, %s)" % (clean(key), clean(rec.get("app") or "-"), clean(rec.get("kind") or "-")))
 print(", ".join(found[:5]))
 ' 2>/dev/null
+}
+
+# hd_state <hc-get-json> <live> <status> <foreground>: THE rule for what one
+# answer of hc get says about a terminal, for hc-watch.sh and hc-dispatch.sh
+# (the last three from hd_probe_json). Sets HD_STATE and, for the first four,
+# HD_STATE_WHY:
+#   gone        the terminal is finished
+#   shell       live, no agent status, a shell in the foreground: the agent
+#               exited. The only live terminal that is called so
+#   startup     live, no agent status, a blocked startup record (named)
+#   unreported  live, no agent status, anything else in the foreground, or
+#               nothing (measured: up to 2.5 s after a start); also a terminal
+#               state other than live and finished. No evidence of an exit
+#   working, blocked, error, idle, done   the agent status of a live terminal
+hd_state() {
+  local block
+  HD_STATE_WHY=""
+  case "$2" in
+    live) ;;
+    finished) HD_STATE=gone; HD_STATE_WHY="terminal finished"; return ;;
+    *) HD_STATE=unreported; HD_STATE_WHY="hc reports the terminal state '$2', neither live nor finished"; return ;;
+  esac
+  case "$3" in
+    working|blocked|error|idle|done) HD_STATE="$3"; return ;;
+  esac
+  if hd_is_shell_app "$4"; then
+    HD_STATE=shell
+    HD_STATE_WHY="agent exited to the shell (no agent status; foreground: $4)"
+    return
+  fi
+  block="$(hd_startup_block "$1")"
+  if [ -n "$block" ]; then
+    HD_STATE=startup
+    HD_STATE_WHY="blocked by a startup dialog: $block; ask the user to answer it in that terminal, and do not press a key there yourself: the preselected option of codex's update dialog runs a remote install script"
+    return
+  fi
+  HD_STATE=unreported
+  HD_STATE_WHY="the terminal is live, but no agent status is reported (status: $3, foreground: $4); that is no evidence of an exit"
 }
 
 # hd_codex_python <cwd>: sets HD_CODEX_PY to the absolute path of the
@@ -1348,8 +1463,7 @@ if isinstance(cwd, str) and cwd.startswith("/") and cwd.isprintable():
 # trusted, untrusted), anything else as `unrecognized(<n> chars)` (a project
 # config is child-writable, so a value could otherwise spoof the summary or a
 # warning); network_access and trust print as on/off and yes/no. All printed
-# text is also sanitized: control, format and line/paragraph separator
-# characters (Unicode Cc, Cf, Zl, Zp) are replaced by `?`. Needs a TOML
+# text also goes through shown() (HD_PY_SHOWN). Needs a TOML
 # parser: python >= 3.11 (tomllib) or the tomli module. The interpreter is
 # picked by hd_codex_check (hd_codex_python; nothing is installed or
 # downloaded); when none has a parser, python3 prints one warning and the
@@ -1371,15 +1485,13 @@ if isinstance(cwd, str) and cwd.startswith("/") and cwd.isprintable():
 # component, a symlink loop or a component that cannot be inspected. Read-only
 # subfolders inside a writable folder are not evaluated.
 hd_codex_precheck() {
-  python3 -I -c '
-import os, signal, stat, sys, time, unicodedata
+  python3 -I -c "$HD_PY_SHOWN"'
+import os, signal, stat, sys, time
 label, cwd = sys.argv[1], os.path.realpath(sys.argv[2])
 full = sys.argv[3:4] != ["results"]
 results = sys.argv[4:]
-def clean(s):
-    return "".join("?" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in str(s))
 def warn(m):
-    print(label + ": WARNING codex: " + clean(m), file=sys.stderr)
+    print(label + ": WARNING codex: " + shown(m), file=sys.stderr)
 ROOTS_MAX, ROOT_CHARS = 100, 4096
 def parts(p):
     return [x for x in p.split("/") if x]
@@ -1430,7 +1542,7 @@ def locate(sandbox, box):
     other = "a temp directory" if temps or box is None else "a configured writable root"
     for p in results:
         real = physical(p)
-        shown = p if real in (None, p) else "%s (physical path %s)" % (p, real)
+        named = p if real in (None, p) else "%s (physical path %s)" % (p, real)
         put = "put the result file under %s or %s" % (what, other)
         common = os.path.commonpath([cwd, os.path.dirname(real)]) if real else None
         if common is None:
@@ -1443,7 +1555,7 @@ def locate(sandbox, box):
             fix = "open the terminal in a common parent of the work and result folders (%s), or %s" % (common, put)
         stop = "writing it needs an approval: a prompt stops the child until a person answers, and with approval_policy never the write fails"
         if sandbox == "read-only":
-            warn("sandbox_mode is read-only, so no path is writable, the result file %s included; %s. No location avoids this: the user chooses sandbox_mode (workspace-write); %s." % (shown, stop, end))
+            warn("sandbox_mode is read-only, so no path is writable, the result file %s included; %s. No location avoids this: the user chooses sandbox_mode (workspace-write); %s." % (named, stop, end))
             continue
         why = None
         if real is None:
@@ -1455,10 +1567,10 @@ def locate(sandbox, box):
         elif box is None:
             why = "the codex config was not read and it is not inside %s %s" % (what, cwd)
         if why:
-            warn("cannot decide whether the result file %s is writable: %s. If it is not, %s. Remedy: %s; %s." % (shown, why, stop, fix, end))
+            warn("cannot decide whether the result file %s is writable: %s. If it is not, %s. Remedy: %s; %s." % (named, why, stop, fix, end))
         else:
             skipped = ", %d writable_roots entries not evaluated" % unused if unused else ""
-            warn("result file %s is outside what a workspace-write sandbox can write (%s %s%s, %d configured writable_roots%s): %s. Remedy: %s; %s." % (shown, what, cwd, ", the temp directories" if temps else "", used, skipped, stop, fix, end))
+            warn("result file %s is outside what a workspace-write sandbox can write (%s %s%s, %d configured writable_roots%s): %s. Remedy: %s; %s." % (named, what, cwd, ", the temp directories" if temps else "", used, skipped, stop, fix, end))
 def check_results(sandbox, box):
     if not results or sandbox == "danger-full-access":
         return
@@ -1476,6 +1588,11 @@ except Exception:
         import tomli as tomllib
     except Exception:
         tomllib = None
+# Said before any config is read, as it does not depend on one. The checkout root
+# is part of cwd; the main checkout of a linked worktree is not.
+unprintable = not (cwd + (os.environ.get("HD_CODEX_MAIN") or "")).isprintable()
+if full and unprintable:
+    warn("a person must answer the folder-trust dialog if codex shows it for %s: the folder name holds a character that is not printable" % cwd)
 if tomllib is None:
     warn("the codex pre-check needs python >= 3.11 (tomllib); this python3 is %d.%d, so the trust, network and approval settings were not checked" % sys.version_info[:2])
     unread()
@@ -1610,13 +1727,16 @@ if not trusted:
     key = "[projects." + q + (main or root or cwd) + q + "] trust_level = " + q + "trusted" + q
     person = ("it is set to untrusted" if level == "untrusted" else
               "OMCUSTOM_HERDR_TRUST is off" if os.environ.get("OMCUSTOM_HERDR_TRUST", "").lower() in ("0", "off", "false", "no") else None)
+    answered = ("is left to a person (see above)" if unprintable else
+                "a person must answer (%s)" % person if person else
+                "hc-launch.sh answers automatically (not for / and the home folder)")
     text_ = "%s is not trusted in %s (trust_level: %s): codex shows its folder-trust dialog, which %s; until then it ignores %s. The entry is %s." % (
         cwd, gpath, "none" if level is None else show("trust_level", level),
-        "a person must answer (%s)" % person if person else "hc-launch.sh answers automatically (not for / and the home folder)", proj, key)
+        answered, proj, key)
     if person:
         warn(text_)
     else:
-        print(label + ": codex: " + clean(text_))
+        print(label + ": codex: " + shown(text_))
 if isinstance(g.get("profile"), str):
     warn(gpath + " selects a profile; profiles are not evaluated by this check")
 if eff_mode == "read-only":
@@ -1630,7 +1750,7 @@ if policy != "never" and reviewer != "auto_review":
 summary = "trusted=%s sandbox_mode=%s network_access=%s approval_policy=%s approvals_reviewer=%s" % (
     "yes" if trusted else "no", show("sandbox_mode", eff_mode), "on" if eff_net is True else "off",
     show("approval_policy", policy), show("approvals_reviewer", reviewer))
-print(label + ": codex pre-check (read-only): " + clean(summary))
+print(label + ": codex pre-check (read-only): " + shown(summary))
 check_results(eff_mode, box)
 ' "$1" "$2" "$HD_CODEX_MODE" ${@+"${@:3}"} || echo "$1: WARNING codex: the trust, network and approval pre-check failed to run" >&2
   return 0

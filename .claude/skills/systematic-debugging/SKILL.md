@@ -1,6 +1,7 @@
 ---
 name: systematic-debugging
 description: Use when encountering any bug, test failure, or unexpected behavior. Enforces reproduce-first, root-cause-first, failing-test-first debugging.
+scope: core
 version: 1.0.0
 user-invocable: false
 ---

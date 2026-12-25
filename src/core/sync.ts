@@ -7,21 +7,30 @@
  */
 
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { join, sep } from 'node:path';
-import { copyDirectory, getPackageRoot, parseJsonWithoutBom, readJsonFile } from '../utils/fs.js';
+import { chmod, lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, join, sep } from 'node:path';
+import { getPackageRoot, parseJsonWithoutBom, readJsonFile } from '../utils/fs.js';
 import { ensureBackupGitignore } from './backup-layout.js';
 import { getConfigPath } from './config.js';
+import {
+  EXPORTED_FOLDERS,
+  type ExportedLink,
+  type ExportPlan,
+  inspectSnapshotRest,
+  isInPlan,
+  planExport,
+} from './export-plan.js';
 import {
   diffLockfiles,
   generateLockfile,
   LOCKFILE_NAME,
   type Lockfile,
+  type LockfileGenerationOptions,
   listTemplateFiles,
   preserveGeneratedAt,
   readLockfile,
 } from './lockfile.js';
-import { realPlace } from './project-path.js';
+import { realPlace, stricterMode } from './project-path.js';
 import { type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
 
 export interface SyncCheckResult {
@@ -60,6 +69,12 @@ export interface SyncExportResult {
   error?: string;
   /** What was replaced in the target, also when the export failed */
   replacedFiles?: ReplacedFiles;
+  /** What is not in the snapshot, with the reason */
+  notExported?: ExportPlan['notExported'];
+  /** Files below the exported folders of the target that the project does not have; left alone */
+  notInProject?: string[];
+  /** Links of the target that lead out of it, which the export does not write: it is not done */
+  leavingLinks?: ExportedLink[];
 }
 
 /**
@@ -105,16 +120,11 @@ async function loadVersions(): Promise<{ generatorVersion: string; templateVersi
  */
 async function generateCurrentLockfile(
   targetDir: string,
-  templateRoot?: string
+  options: LockfileGenerationOptions = {}
 ): Promise<Lockfile | null> {
   try {
     const { generatorVersion, templateVersion } = await loadVersions();
-    return await generateLockfile(
-      targetDir,
-      generatorVersion,
-      templateVersion,
-      templateRoot === undefined ? {} : { templateRoot }
-    );
+    return await generateLockfile(targetDir, generatorVersion, templateVersion, options);
   } catch {
     return null;
   }
@@ -146,7 +156,8 @@ function restrictToTemplateOwned(lockfile: Lockfile, templateFiles: ReadonlySet<
  * Without `reference`, the installed lockfile records only template-owned files (#1935), so both
  * the lockfile and the current snapshot are restricted to paths that have a template counterpart.
  * Custom files and leftovers (including entries an older, unfiltered lockfile still lists) are
- * therefore neither "added" nor "removed". With `reference` the snapshot is compared unfiltered.
+ * therefore neither "added" nor "removed". With `reference` the snapshot is compared unfiltered,
+ * except that files which an export leaves out are not "added".
  * A template directory without any component file (missing or empty) is an error, not an empty
  * in-sync comparison: the result is not in sync and `error` says why.
  */
@@ -189,7 +200,7 @@ export async function syncCheck(
     }
   }
 
-  const current = await generateCurrentLockfile(targetDir, templateRoot);
+  const current = await generateCurrentLockfile(targetDir, { templateRoot });
   if (!current) {
     return {
       ...empty,
@@ -201,6 +212,11 @@ export async function syncCheck(
   const base =
     templateFiles === null ? reference : restrictToTemplateOwned(reference, templateFiles);
   const diff = diffLockfiles(base, current);
+  if (options?.reference !== undefined && diff.added.length > 0) {
+    // What an export leaves out is missing in every snapshot: that is no difference
+    const plan = await planExport(targetDir, await realPlace(options.reference)).catch(() => null);
+    if (plan !== null) diff.added = diff.added.filter((path) => isInPlan(plan, path));
+  }
 
   return {
     inSync: diff.added.length === 0 && diff.removed.length === 0 && diff.modified.length === 0,
@@ -214,50 +230,10 @@ export async function syncCheck(
   };
 }
 
-/** Runtime-local names that stay out of a snapshot, at every depth of `.claude/`. */
-const NOT_EXPORTED = ['agent-memory', 'agent-memory-local', 'outputs', '*settings.local*'];
-
-/**
- * Count all regular files under a directory using async readdir.
- * Returns 0 on any error.
- */
-async function countFiles(dir: string): Promise<number> {
-  const { readdir, stat } = await import('node:fs/promises');
-
-  async function walk(current: string): Promise<number> {
-    let total = 0;
-    let entries: string[];
-
-    try {
-      entries = await readdir(current);
-    } catch {
-      return 0;
-    }
-
-    for (const entry of entries) {
-      const full = join(current, entry);
-      try {
-        const s = await stat(full);
-        if (s.isDirectory()) {
-          total += await walk(full);
-        } else if (s.isFile()) {
-          total += 1;
-        }
-      } catch {
-        // Ignore files that disappear between readdir and stat
-      }
-    }
-
-    return total;
-  }
-
-  return walk(dir);
-}
-
 /** Whether `target` is the project, or in a folder that the export reads. */
 async function overlapsSource(projectDir: string, target: string): Promise<boolean> {
   if (target === (await realpath(projectDir))) return true;
-  for (const name of ['.claude', 'guides']) {
+  for (const name of EXPORTED_FOLDERS) {
     const source = await realpath(join(projectDir, name)).catch(() => null);
     if (source !== null && (target === source || target.startsWith(source + sep))) return true;
   }
@@ -301,14 +277,42 @@ async function inspectExportTarget(projectDir: string, path: string): Promise<Ex
   return kind === 'export' ? { refused: null, isExport: true } : { refused: kind };
 }
 
-/** Write the snapshot's own lockfile: when nothing else changed, it does not change either. */
+/** Write what the plan holds; a refusal is remembered by the guard. */
+async function writePlan(plan: ExportPlan, exportPath: string, guard: ReplaceGuard): Promise<void> {
+  const refused: string[] = [];
+  const isBelowRefused = (path: string): boolean =>
+    refused.some((folder) => path.startsWith(`${folder}/`));
+  for (const [folder, mode] of plan.folders) {
+    if (isBelowRefused(folder)) continue;
+    if (!(await guard.enterDirectory(join(exportPath, folder), mode))) refused.push(folder);
+  }
+  for (const [path, entry] of plan.entries) {
+    if (isBelowRefused(path)) continue;
+    const dest = join(exportPath, path);
+    if ('link' in entry) await guard.makeLink(dest, entry.link);
+    else await guard.copyEntry(entry.source, dest);
+  }
+}
+
+/** The mode of a file for those who may enter the project folder. */
+async function fileModeIn(projectDir: string): Promise<number> {
+  return ((await stat(projectDir)).mode & 0o644) | 0o600;
+}
+
+/**
+ * Write the snapshot's own lockfile, which names only what is in the snapshot: also a size or a hash
+ * says something about a file. When nothing else changed, it does not change either.
+ */
 async function writeSnapshotLockfile(
   projectDir: string,
+  plan: ExportPlan,
   exportPath: string,
   isExport: boolean,
   guard: ReplaceGuard
 ): Promise<void> {
-  const generated = await generateCurrentLockfile(projectDir);
+  const generated = await generateCurrentLockfile(projectDir, {
+    isIncluded: (path) => isInPlan(plan, path),
+  });
   if (!generated) return;
   const previous = isExport ? await readLockfile(exportPath) : null;
   const { files, ...header } = preserveGeneratedAt(generated, previous);
@@ -316,7 +320,17 @@ async function writeSnapshotLockfile(
   // The lockfile of an earlier export is ours; any other one is saved like every file
   await guard.writeText(join(exportPath, LOCKFILE_NAME), JSON.stringify(lockfile, null, 2), {
     merged: isExport,
+    mode: await fileModeIn(projectDir),
   });
+}
+
+/** Keep the backups of the export out of git; a `.gitignore` made for it is private like the rest. */
+async function ignoreBackups(projectDir: string, exportPath: string): Promise<void> {
+  const ignoreFile = join(exportPath, '.gitignore');
+  const isNew = !existsSync(ignoreFile);
+  if (!(await ensureBackupGitignore(exportPath)) || !isNew) return;
+  const { mode } = await stat(ignoreFile);
+  await chmod(ignoreFile, stricterMode(mode, await fileModeIn(projectDir)));
 }
 
 /**
@@ -325,7 +339,8 @@ async function writeSnapshotLockfile(
  * The snapshot includes a freshly generated lockfile so recipients can run
  * drift checks against it after installation.
  *
- * Excludes: agent-memory, outputs, and settings.local files.
+ * Excludes: agent-memory, outputs, settings.local files, and names of secrets. No link in the snapshot leads out of it
+ * (see {@link planExport}); the links that are left out are in `notExported`.
  *
  * A folder that is neither empty nor an earlier export is refused before any write, unless `force`
  * is set; the project's own source folders always are. What is replaced in the target is saved in
@@ -349,41 +364,40 @@ export async function exportSnapshot(
 
   // A forced link stands for the folder it leads to
   const exportPath = await realPlace(outputPath);
+  const isExport = target.refused === null && target.isExport;
   const guard = new ReplaceGuard(exportPath, new RunBackup(exportPath, '.omcustom-backup-'), {
-    writesToo: async (path) =>
-      /^(\.claude\/|guides\/|CLAUDE\.md$)/.test(path) && existsSync(join(targetDir, path)),
+    replaceLinks: true,
   });
   const result: SyncExportResult = { success: true, exportPath: outputPath, fileCount: 0 };
   try {
-    await mkdir(exportPath, { recursive: true });
-    await guard.all(async () => {
-      for (const name of ['.claude', 'guides']) {
-        const source = join(targetDir, name);
-        if (!existsSync(source)) continue;
-        const exclude = name === '.claude' ? NOT_EXPORTED : [];
-        await copyDirectory(source, join(exportPath, name), {
-          exclude,
-          absoluteLinks: true,
-          guard,
-        });
-      }
-    });
-    await writeSnapshotLockfile(
-      targetDir,
-      exportPath,
-      target.refused === null && target.isExport,
-      guard
-    );
-    const written = await Promise.all(
-      ['.claude', 'guides'].map((name) => countFiles(join(exportPath, name)))
-    );
+    const plan = await planExport(targetDir, exportPath);
+    result.notExported = plan.notExported;
+    if (!plan.folders.has('.claude')) {
+      throw new Error('.claude is a link that cannot be exported. Nothing was written');
+    }
+    if (plan.emptied.length > 0) {
+      throw new Error(
+        `not one file of ${plan.emptied.join(' and ')} would be in the snapshot, because all of them are local (agent-memory, outputs, local settings, or where a link of such a name leads) or have the name of a secret (.env, .git, keys). Nothing was written`
+      );
+    }
+    // As private as the project folder. One that is there already belongs to the user and stays as
+    // it is: what is written into it is private by itself
+    const { mode } = await stat(targetDir);
+    await mkdir(dirname(exportPath), { recursive: true });
+    await mkdir(exportPath, { recursive: true, mode: (mode & 0o777) | 0o700 });
+    await guard.all(() => writePlan(plan, exportPath, guard));
+    await writeSnapshotLockfile(targetDir, plan, exportPath, isExport, guard);
     const lockfiles = existsSync(join(exportPath, LOCKFILE_NAME)) ? 1 : 0;
-    result.fileCount = written.reduce((sum, count) => sum + count, lockfiles);
+    result.fileCount = plan.entries.size + lockfiles;
+    const { files, leaving } = await inspectSnapshotRest(plan, exportPath);
+    result.notInProject = files;
+    result.leavingLinks = leaving;
+    if (leaving.length > 0) result.success = false;
   } catch (err) {
     result.success = false;
     result.error = err instanceof Error ? err.message : String(err);
   }
   result.replacedFiles = guard.replaced;
-  if (guard.replaced?.files.length) await ensureBackupGitignore(exportPath);
+  if (guard.replaced?.files.length) await ignoreBackups(targetDir, exportPath);
   return result;
 }

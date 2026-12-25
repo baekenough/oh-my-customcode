@@ -8,10 +8,19 @@
 
 import { execFile } from 'node:child_process';
 import { type Dirent, constants as fsConstants } from 'node:fs';
-import { copyFile, link, readdir, readFile, readlink, symlink, unlink } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { fileExists } from '../utils/fs.js';
+import { createTempDir, fileExists, readSortedDirectory } from '../utils/fs.js';
 import { debug, info, warn } from '../utils/logger.js';
 import { gitChildEnvLocationOnly } from './git-env.js';
 import { writeProjectFile } from './project-path.js';
@@ -142,7 +151,7 @@ async function renameOneInstructionFile(
 async function renameNestedInto(base: string, dir: string, out: NestedRenameResult): Promise<void> {
   let entries: Dirent[];
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    entries = await readSortedDirectory(dir);
   } catch {
     return;
   }
@@ -245,12 +254,13 @@ type IgnoreStatus = 'ignored' | 'negated' | 'none' | 'unknown';
  */
 async function ignoreStatus(
   cwd: string,
-  name: string
+  name: string,
+  config: readonly string[] = []
 ): Promise<{ status: IgnoreStatus; source?: string }> {
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['check-ignore', '-v', '--no-index', '--', name],
+      [...config, 'check-ignore', '-v', '--no-index', '--', name],
       {
         cwd,
         env: gitChildEnvLocationOnly(),
@@ -260,6 +270,28 @@ async function ignoreStatus(
     return negation ? { status: 'negated', source: negation[1] } : { status: 'ignored' };
   } catch (err) {
     return { status: (err as { code?: unknown }).code === 1 ? 'none' : 'unknown' };
+  }
+}
+
+/**
+ * {@link ignoreStatus} for a folder that does not exist yet. The slash says that it will be one, but
+ * git names a `!` pattern only for a folder that is there. So ask once more with an ignore pattern of
+ * the lowest rank, in the place of the global excludes: only a `!` pattern can win against it.
+ */
+async function ignoreStatusOfUpcoming(
+  cwd: string,
+  name: string
+): Promise<{ status: IgnoreStatus; source?: string }> {
+  const found = await ignoreStatus(cwd, `${name}/`);
+  if (found.status !== 'none') return found;
+  const scratch = await createTempDir('omcustom-ignore-');
+  try {
+    const file = join(scratch, 'excludes');
+    await writeFile(file, `${name}/\n`);
+    const { status } = await ignoreStatus(cwd, `${name}/`, ['-c', `core.excludesFile=${file}`]);
+    return { status: status === 'none' ? 'negated' : 'none' };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 
@@ -277,9 +309,9 @@ function textNegates(gitignore: string, prefix: string): boolean {
  * override a deliberate choice.
  */
 async function classifyPrefixes(
-  targetDir: string,
   backupNames: readonly string[],
-  gitignore: string
+  gitignore: string,
+  ask: (name: string) => ReturnType<typeof ignoreStatus>
 ): Promise<{ missing: string[]; negated: string[]; negationSources: string[] }> {
   const lines = new Set(gitignore.split(/\r?\n/).map((line) => line.trim()));
   const missing: string[] = [];
@@ -289,7 +321,7 @@ async function classifyPrefixes(
     const pattern = `${prefix}*/`;
     const statuses: IgnoreStatus[] = [];
     for (const name of backupNames.filter((n) => n.startsWith(prefix))) {
-      const found = await ignoreStatus(targetDir, name);
+      const found = await ask(name);
       statuses.push(found.status);
       if (found.source) negationSources.add(found.source);
     }
@@ -305,24 +337,57 @@ async function classifyPrefixes(
   return { missing, negated, negationSources: [...negationSources] };
 }
 
+async function listBackupFolders(targetDir: string): Promise<string[]> {
+  const entries = await readSortedDirectory(targetDir);
+  return entries
+    .filter((entry) => entry.isDirectory() && BACKUP_PREFIXES.some((p) => entry.name.startsWith(p)))
+    .map((entry) => entry.name);
+}
+
+/** `gitignore` with `patterns` at its end, in its own line endings. */
+function withPatterns(gitignore: string, patterns: readonly string[]): string {
+  const eol = gitignore.includes('\r\n') ? '\r\n' : '\n';
+  const base = gitignore === '' || gitignore.endsWith('\n') ? gitignore : `${gitignore}${eol}`;
+  const separator = base === '' ? '' : eol;
+  return `${base}${separator}# oh-my-customcode backups${eol}${patterns.join(eol)}${eol}`;
+}
+
+/**
+ * An appended pattern would override the user's deliberate un-ignore. Name the file git reports
+ * (e.g. .git/info/exclude), or the .gitignore when git could not say.
+ */
+function reportNegated(target: string, negated: string[], sources: string[]): void {
+  if (negated.length === 0) return;
+  info('backup.gitignore_negated', {
+    path: sources.join(', ') || target,
+    target,
+    patterns: negated.join(', '),
+  });
+}
+
+export interface BackupGitignoreOptions {
+  dryRun?: boolean;
+  /** Dry run: the name of the backup folder that the real run would make */
+  upcoming?: string;
+  /** Told why the file could not be changed; without it, that is logged */
+  onFailure?: (reason: string) => void;
+}
+
 /**
  * Make sure the project `.gitignore` ignores the backup directories this tool leaves in the
  * project root. Idempotent, does nothing outside a git work tree, creates `.gitignore` only when
- * it is absent, never writes in a dry run and never throws. A prefix whose backup directories git
- * reports as un-ignored by a `!` pattern is left alone (decided per prefix). Returns whether it
- * changed the file.
+ * it is absent, never writes in a dry run and never throws; a failure is a warning. A prefix whose
+ * backup directories git reports as un-ignored by a `!` pattern is left alone (decided per prefix).
+ * Returns whether it changed the file, or in a dry run, whether it would.
  */
 export async function ensureBackupGitignore(
   targetDir: string,
-  options: { dryRun?: boolean } = {}
+  options: BackupGitignoreOptions = {}
 ): Promise<boolean> {
+  const { dryRun = false, upcoming } = options;
   try {
-    const entries = await readdir(targetDir, { withFileTypes: true });
-    const backupNames = entries
-      .filter(
-        (entry) => entry.isDirectory() && BACKUP_PREFIXES.some((p) => entry.name.startsWith(p))
-      )
-      .map((entry) => entry.name);
+    const backupNames = await listBackupFolders(targetDir);
+    if (upcoming !== undefined) backupNames.push(upcoming);
     if (backupNames.length === 0) return false;
     if (!(await git(targetDir, ['rev-parse', '--is-inside-work-tree']))) return false;
 
@@ -331,37 +396,22 @@ export async function ensureBackupGitignore(
       ? await readFile(gitignorePath, 'utf-8')
       : '';
     const { missing, negated, negationSources } = await classifyPrefixes(
-      targetDir,
       backupNames,
-      existing
+      existing,
+      (name) => (name === upcoming ? ignoreStatusOfUpcoming : ignoreStatus)(targetDir, name)
     );
-    if (negated.length > 0) {
-      // An appended pattern would override the user's deliberate un-ignore. Name the file git
-      // reports (e.g. .git/info/exclude), or the .gitignore when git could not say.
-      info('backup.gitignore_negated', {
-        path: negationSources.length > 0 ? negationSources.join(', ') : gitignorePath,
-        target: gitignorePath,
-        patterns: negated.join(', '),
-      });
-    }
+    if (!dryRun) reportNegated(gitignorePath, negated, negationSources);
     if (missing.length === 0) return false;
-    if (options.dryRun) {
-      debug('backup.gitignore_dry_run', { patterns: missing.join(', ') });
-      return false;
-    }
-
-    const eol = existing.includes('\r\n') ? '\r\n' : '\n';
-    const base = existing === '' || existing.endsWith('\n') ? existing : `${existing}${eol}`;
-    const separator = base === '' ? '' : eol;
-    await writeProjectFile(
-      targetDir,
-      gitignorePath,
-      `${base}${separator}# oh-my-customcode backups${eol}${missing.join(eol)}${eol}`
-    );
-    info('backup.gitignore_updated', { path: gitignorePath, patterns: missing.join(', ') });
+    await writeProjectFile(targetDir, gitignorePath, withPatterns(existing, missing), {
+      preview: dryRun,
+    });
+    if (dryRun) debug('backup.gitignore_dry_run', { patterns: missing.join(', ') });
+    else info('backup.gitignore_updated', { path: gitignorePath, patterns: missing.join(', ') });
     return true;
   } catch (err) {
-    debug('backup.gitignore_failed', { error: err instanceof Error ? err.message : String(err) });
+    const error = err instanceof Error ? err.message : String(err);
+    if (options.onFailure) options.onFailure(error);
+    else warn('backup.gitignore_failed', { error });
     return false;
   }
 }

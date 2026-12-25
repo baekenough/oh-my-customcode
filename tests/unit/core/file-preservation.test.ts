@@ -10,6 +10,7 @@ import {
   mergeJsonFile,
   restoreCriticalFiles,
 } from '../../../src/core/file-preservation.js';
+import { ReplaceGuard } from '../../../src/core/replace-guard.js';
 import * as fsUtils from '../../../src/utils/fs.js';
 import { fileExists, readJsonFile } from '../../../src/utils/fs.js';
 
@@ -270,8 +271,10 @@ describe('file-preservation', () => {
         failures: [],
       };
 
-      // Make copyFile throw during restoration
-      const copyFileSpy = spyOn(fsUtils, 'copyFile').mockRejectedValue(new Error('Write failed'));
+      // Make the write throw during restoration
+      const copyFileSpy = spyOn(ReplaceGuard.prototype, 'copyFile').mockRejectedValue(
+        new Error('Write failed')
+      );
 
       const result = await restoreCriticalFiles(rootDir, preservation);
 

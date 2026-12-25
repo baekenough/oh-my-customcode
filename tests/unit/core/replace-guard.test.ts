@@ -405,42 +405,147 @@ describe('the backup folder', () => {
 });
 
 describe('no other code writes files into a project unseen', () => {
-  /** Every source file that writes, moves or removes files itself, and why it may. */
-  const ALLOWED: Record<string, string> = {
-    'cli/doctor.ts': 'removes broken links, which --fix is documented to do; makes folders',
-    'cli/serve.ts': 'the PID file of the web server, not in a project',
-    'core/backup-layout.ts': 'renames files inside a backup',
-    'core/config.ts': 'a public function that deletes the config',
-    'core/file-preservation.ts': 'init: copies settings and memory out, and back into what it made',
-    'core/hook-registration.ts': 'adds hooks to settings.local.json and keeps the rest',
-    'core/hooks-settings-sync.ts': 'the build of this repository',
-    'core/installer.ts': 'moves folders into the backup; a public copy function',
-    'core/ontology-rag-retirement.ts': '.mcp.json: saved first, then one rename',
-    'core/project-path.ts': 'merged files and records of ours, never through a link that leads out',
-    'core/registry.ts': 'the registry in the home folder',
-    'core/replace-guard.ts': 'the guard itself',
-    'core/rules-index-merge.ts': 'the rules index: merged, saved when in doubt, then one rename',
-    'core/self-update.ts': 'its cache in the home folder',
-    'core/updater.ts':
-      'moves retired files into the backup; deletes RTK files as documented; merges settings; copies --backup; a public write function',
-    'utils/fs.ts': 'the helpers the others call',
+  /**
+   * Every direct write, move and delete in src, by file and function, and why it does not go
+   * through the guard or `writeProjectFile`. A new one fails this test: use those two, or say here
+   * why it cannot reach a file of the user.
+   */
+  const DIRECT: Record<string, { calls: Record<string, number>; why: string }> = {
+    'cli/serve.ts': {
+      calls: { link: 2, rename: 2, unlink: 1, writeFile: 4 },
+      why: 'the PID file of the web server, in the home folder',
+    },
+    'core/backup-layout.ts': {
+      calls: {
+        copyFile: 1,
+        createTempDir: 1,
+        link: 1,
+        rm: 1,
+        symlink: 1,
+        unlink: 3,
+        writeFile: 1,
+      },
+      why: 'renames instruction files inside a backup folder, never over another file; asks git with a pattern file in a temporary folder',
+    },
+    'core/config.ts': {
+      calls: { ensureDirectory: 1, unlink: 1 },
+      why: 'makes the project folder itself; deleteConfig, a public function that no command calls',
+    },
+    'core/file-preservation.ts': {
+      calls: { copyDirectory: 1, copyFile: 1, ensureDirectory: 1, rm: 1 },
+      why: 'init copies settings and memory out to a temporary folder, and removes that folder',
+    },
+    'core/hooks-settings-sync.ts': {
+      calls: { mkdtemp: 1, rm: 1, writeTextFile: 1 },
+      why: 'a scratch copy in the temporary folder',
+    },
+    'core/installer.ts': {
+      calls: { copyDirectory: 3, createTempDir: 1, ensureDirectory: 1, rename: 1 },
+      why: 'copies with the guard as an option; makes the project folder; moves folders into the backup',
+    },
+    'core/ontology-rag-retirement.ts': {
+      calls: { chmod: 1, swapFile: 1, writeFile: 1 },
+      why: '.mcp.json: a regular file in the project folder itself, saved first, one rename',
+    },
+    'core/project-path.ts': {
+      calls: { chmod: 1, mkdir: 2, rename: 1, swapFile: 2, unlink: 2, writeFile: 1 },
+      why: 'the writer for merged files, and the boundary checks',
+    },
+    'core/registry.ts': {
+      calls: { mkdir: 1, swapFile: 1, writeFile: 1 },
+      why: 'the registry in the home folder',
+    },
+    'core/replace-guard.ts': {
+      calls: {
+        chmod: 4,
+        copyDirectory: 1,
+        copyFile: 1,
+        mkdir: 3,
+        rmdir: 1,
+        swapFile: 1,
+        symlink: 1,
+        unlink: 1,
+        utimes: 1,
+        writeFile: 2,
+      },
+      why: 'the guard and its backup folder',
+    },
+    'core/rules-index-merge.ts': {
+      calls: { chmod: 3, rename: 3, unlink: 3, writeFile: 3 },
+      why: 'the rules index: read again, saved through the guard when in doubt, one rename',
+    },
+    'core/self-update.ts': {
+      calls: { mkdirSync: 1, writeFileSync: 1 },
+      why: 'its cache in the home folder',
+    },
+    'core/snapshot.ts': { calls: { copyDirectory: 1 }, why: 'copies with the guard as an option' },
+    'core/sync.ts': {
+      calls: { chmod: 1, mkdir: 2 },
+      why: 'makes the folder that the user named for the export, and those above it, after it was checked; closes a .gitignore it made there',
+    },
+    'core/updater.ts': {
+      calls: { copyDirectory: 1, copyFile: 2, link: 1, moveFile: 2, rm: 1, rmdir: 1, unlink: 3 },
+      why: 'copies for --backup; moves retired files into the backup and removes emptied folders; deletes RTK files, inside the project only',
+    },
+    'utils/fs.ts': {
+      calls: {
+        copyDirectory: 1,
+        copyFile: 4,
+        createTempDir: 1,
+        ensureDirectory: 5,
+        mkdir: 1,
+        mkdtemp: 1,
+        move: 1,
+        remove: 1,
+        rename: 1,
+        rm: 1,
+        symlink: 1,
+        unlink: 3,
+        utimes: 1,
+        writeFile: 2,
+        writeJsonFile: 1,
+        writeTextFile: 1,
+      },
+      why: 'the helpers themselves: each use of one is counted where it is called',
+    },
   };
   const WRITES =
-    /\b(writeFile|writeTextFile|writeJsonFile|appendFile|copyFile|cp|rename|rm|unlink|rmdir|symlink|link|copyDirectory|createWriteStream|writeFileSync|appendFileSync|copyFileSync|cpSync|renameSync|rmSync|unlinkSync|symlinkSync|linkSync|Bun\.write)\(/;
+    /\b(appendFile|chmod|chown|copyDirectory|copyFile|cp|createTempDir|createWriteStream|ensureDirectory|link|mkdir|mkdtemp|move|moveFile|open|remove|rename|rm|rmdir|swapFile|symlink|truncate|unlink|utimes|writeFile|writeJsonFile|writeTextFile|(?:appendFile|chmod|copyFile|cp|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile)Sync|Bun\.write)\(/g;
 
-  it('names every source file that does', async () => {
+  const directWrites = (source: string): Record<string, number> => {
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '')
+      // Calls of the guard itself
+      .replace(/\bguard\??\.\w+\(/g, '');
+    const calls: Record<string, number> = {};
+    for (const [, name = ''] of code.matchAll(WRITES)) calls[name] = (calls[name] ?? 0) + 1;
+    return calls;
+  };
+
+  it('names every one of them', async () => {
     const root = join(import.meta.dir, '../../../src');
-    const found: string[] = [];
+    const found: Record<string, Record<string, number>> = {};
     for (const path of await filesBelow(root)) {
       if (!path.endsWith('.ts')) continue;
-      const code = (await readFile(join(root, path), 'utf-8'))
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/^\s*\/\/.*$/gm, '')
-        // Calls that go through the guard
-        .replace(/\bguard\.\w+\(/g, '')
-        .replace(/copyDirectory\([^;]*\bguard\b[^;]*;/g, '');
-      if (WRITES.test(code)) found.push(path);
+      const calls = directWrites(await readFile(join(root, path), 'utf-8'));
+      if (Object.keys(calls).length > 0) found[path] = calls;
     }
-    expect(found.sort()).toEqual(Object.keys(ALLOWED).sort());
+    expect(found).toEqual(
+      Object.fromEntries(Object.entries(DIRECT).map(([path, { calls }]) => [path, calls]))
+    );
+  });
+
+  it('sees a new write, however it is called', () => {
+    for (const line of [
+      'await writeFile(path, text);',
+      'await fs.writeFile(path, text);',
+      'fs.rmSync(dir);',
+      'await Bun.write(path, text);',
+      'void rename(a, b);',
+    ]) {
+      expect(Object.keys(directWrites(line))).toHaveLength(1);
+    }
+    expect(directWrites('await guard.copyFile(a, b);\n// rm(x)\n/* unlink(y) */')).toEqual({});
   });
 });

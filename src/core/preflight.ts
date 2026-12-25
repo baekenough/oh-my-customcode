@@ -5,6 +5,7 @@
 
 import { execSync } from 'node:child_process';
 import { isCiEnvironment } from '../utils/ci.js';
+import { parseJson } from '../utils/parse.js';
 
 /**
  * CLI tool information
@@ -135,7 +136,7 @@ function getToolInfoFromBrew(toolName: string): CliTool {
       timeout: 3000,
     });
 
-    const info = JSON.parse(infoOutput) as BrewInfo;
+    const info = parseJson(infoOutput, 'the output of brew info') as BrewInfo;
 
     // Check casks first (claude-code is typically installed as a cask)
     if (info.casks && info.casks.length > 0) {
@@ -252,7 +253,7 @@ function checkOutdated(tools: CliTool[]): void {
       timeout: 3000,
     });
 
-    const outdated = JSON.parse(outdatedOutput) as BrewOutdated;
+    const outdated = parseJson(outdatedOutput, 'the output of brew outdated') as BrewOutdated;
 
     // Update tools with outdated information
     const outdatedCasks = outdated.casks || [];

@@ -10,9 +10,14 @@
 
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
-import { exportSnapshot, type SyncCheckResult, syncCheck } from '../core/sync.js';
+import {
+  exportSnapshot,
+  type SyncCheckResult,
+  type SyncExportResult,
+  syncCheck,
+} from '../core/sync.js';
 import { i18n } from '../i18n/index.js';
-import { printReplacedFiles } from './replaced-files.js';
+import { printReplacedFiles, printSome } from './replaced-files.js';
 
 interface SyncOptions {
   check?: boolean;
@@ -22,12 +27,34 @@ interface SyncOptions {
 }
 
 /**
+ * Say what is not in the snapshot, and which files and links of the target are not from the project.
+ */
+function printSnapshotNotes(result: SyncExportResult): void {
+  const { notExported = [], notInProject = [], leavingLinks = [] } = result;
+  printSome(
+    i18n.t('cli.sync.notExported', { count: String(notExported.length) }),
+    notExported.map(
+      ({ path, target, reason }) =>
+        `${target === undefined ? path : `${path} -> ${target}`} (${i18n.t(`cli.sync.notExportedReason.${reason}`)})`
+    ),
+    Number.POSITIVE_INFINITY
+  );
+  printSome(
+    i18n.t('cli.sync.leavingLinks', { count: String(leavingLinks.length) }),
+    leavingLinks.map(({ path, target }) => `${path} -> ${target}`),
+    Number.POSITIVE_INFINITY
+  );
+  printSome(i18n.t('cli.sync.notInProject', { count: String(notInProject.length) }), notInProject);
+}
+
+/**
  * Run snapshot export mode and print results.
  * Exits with code 1 on failure.
  */
 async function runExport(targetDir: string, outputPath: string, force: boolean): Promise<void> {
   const result = await exportSnapshot(targetDir, resolve(outputPath), { force });
   printReplacedFiles(result.replacedFiles);
+  printSnapshotNotes(result);
 
   if (result.refused) {
     console.error(`\n${i18n.t(`cli.sync.refused.${result.refused}`, { path: result.exportPath })}`);
@@ -35,6 +62,10 @@ async function runExport(targetDir: string, outputPath: string, force: boolean):
   }
   if (result.error) {
     console.error(`\n${i18n.t('cli.sync.exportFailed', { error: result.error })}`);
+    process.exit(1);
+  }
+  if (result.leavingLinks?.length) {
+    console.error(`\n${i18n.t('cli.sync.notPortable', { path: result.exportPath })}`);
     process.exit(1);
   }
   if (!result.success) {

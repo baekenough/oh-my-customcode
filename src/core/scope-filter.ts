@@ -4,6 +4,7 @@
 
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readSortedDirectory } from '../utils/fs.js';
 
 /**
  * Valid scope values for skill filtering.
@@ -22,7 +23,7 @@ export async function listSkippedPackageSkills(
   destSkillsDir: string
 ): Promise<string[]> {
   const skipped: string[] = [];
-  for (const entry of await readdir(srcSkillsDir, { withFileTypes: true })) {
+  for (const entry of await readSortedDirectory(srcSkillsDir)) {
     if (!entry.isDirectory()) continue;
     let content: string;
     try {

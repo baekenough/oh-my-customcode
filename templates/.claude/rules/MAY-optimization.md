@@ -297,7 +297,11 @@ Readability > Optimization. No optimization without measurement.
 
 ## Context Optimization via HTML Comments (v2.1.72+)
 
-자동 주입되는 .md(CLAUDE.md, rules/*.md)에서는 줄 맨 앞에서 여는 HTML 주석만 모델에서 숨겨지고 Read로 보입니다. 줄 중간이나 코드 펜스 안에서 연 주석, 닫는 표시 뒤에서 열려 다음 줄로 이어지는 주석은 모델에 전달됩니다. 빈 줄 다음 줄의 맨 앞에서 열고, 닫는 표시 뒤에는 같은 줄에서 끝나는 주석도 쓰지 않습니다(validate-docs 오류).
+자동 주입되는 .md(CLAUDE.md, rules/*.md)에서는 줄 맨 앞에서 여는 HTML 주석만 모델에서 숨겨지고 Read로 보입니다. 코드 펜스 밖, 빈 줄 다음 줄의 맨 앞에서 열고, 닫는 표시 뒤에는 같은 줄에 아무것도(주석 포함) 쓰지 않습니다(validate-docs 오류).
+
+<!-- DETAIL: HTML comments, visible wording until v2.0.47
+줄 중간이나 코드 펜스 안에서 연 주석, 닫는 표시 뒤에서 열려 다음 줄로 이어지는 주석은 모델에 전달됩니다. 빈 줄 다음 줄의 맨 앞에서 열고, 닫는 표시 뒤에는 같은 줄에서 끝나는 주석도 쓰지 않습니다(validate-docs 오류).
+-->
 
 <!-- DETAIL: HTML comments, visible wording until v2.0.44 (wrong: it said that every comment is hidden; corrected in v2.0.45, #2078)
 자동 주입되는 .md(CLAUDE.md, rules/*.md)의 HTML 주석은 모델에서 숨겨지고 Read로만 보입니다.

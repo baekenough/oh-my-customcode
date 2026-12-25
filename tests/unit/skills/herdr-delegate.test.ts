@@ -1196,7 +1196,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
     test('exit 4: unknown terminal, finished terminal, agent exited to the shell', () => {
       const lab = newLab();
       term(lab, 'tfin', [{ state: 'finished' }]);
-      term(lab, 'tsh', [{ status: null }]);
+      term(lab, 'tsh', [{ status: null, app: 'zsh' }]);
       const gone = run(lab, 'hc-watch.sh', ['tnone']);
       expect(gone.code).toBe(4);
       expect(gone.stdout).toContain('terminal not found');

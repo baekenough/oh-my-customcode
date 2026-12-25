@@ -4,7 +4,7 @@ description: Invoke and resume YAML-defined pipelines by name — /pipeline auto
 scope: harness
 user-invocable: true
 effort: high
-argument-hint: "<pipeline-name> | resume | (no args to list available)"
+argument-hint: "<pipeline-name> | status [name] | resume [name] | (no args to list available)"
 source:
   type: external
   origin: github
@@ -19,10 +19,13 @@ source:
 ```
 /pipeline auto-dev          # Run the auto-dev pipeline
 /pipeline                   # List available pipelines
-/pipeline resume            # Resume a halted pipeline
+/pipeline resume [name]     # Resume a halted pipeline
+/pipeline status [name]     # Show pipeline state (read-only)
 ```
 
 ## Behavior
+
+`status` and `resume` are reserved words: check the first argument for them before looking up a pipeline name. No workflow may be named `status` or `resume`.
 
 ### List Mode (no arguments or --list flag)
 
@@ -63,20 +66,34 @@ Execute these steps to display available pipelines:
    - **Skill steps** (`skill: name`): Invoke via Skill tool — `Skill(skill: "{name}")`
    - **Prompt steps** (`prompt: text`): Execute the described action using appropriate agents/tools
    - **Foreach steps** (`foreach: collection`): Iterate over collection from previous step output
-   - **Parallel steps** (`parallel: [step1, step2]`): Execute contained steps concurrently using Agent tool. Each parallel step runs as an independent Agent. Max 4 concurrent per R009. Steps within a parallel block MUST be independent (no shared state, no sequential dependencies). Dependencies between parallel and non-parallel steps use `depends_on:` field.
+   - **Parallel steps** (`parallel: [step1, step2]`): Execute contained steps concurrently using Agent tool. Each parallel step runs as an independent Agent. Max 4 concurrent (R009 default; its hard cap is 5). Steps within a parallel block MUST be independent (no shared state, no sequential dependencies). Dependencies between parallel and non-parallel steps use `depends_on:` field.
    - **Agent mode**: Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
 5. Report completion or failure
 
-### Resume Mode (/pipeline resume)
+### Resume Mode (/pipeline resume [name])
 
 1. Scan `<state dir>/.claude-pipeline-*-{PPID}.json` for state files (`<state dir>` is the absolute path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`; if the helper fails, report it and stop)
-2. If none found: "No halted pipelines found."
-3. If found: display pipeline name, failed step, error message
-4. Options:
+2. Keep only the files whose status is `halted` and, when a name is given, whose pipeline name matches it
+3. If none is left: report that no halted pipeline (of that name) was found, and stop
+4. If no name was given and several are left: ask which one
+5. Display pipeline name, failed step, error message
+6. Options:
    - **Retry** — Re-execute the failed step
    - **Skip** — Mark failed step as skipped, continue to next
    - **Abort** — Delete state file, cancel pipeline
-5. On resume: execute from the failed step
+7. On resume: execute from the failed step
+
+Never offer retry, skip, or abort for a pipeline other than the one asked for.
+
+### Status Mode (/pipeline status [name])
+
+Reads only: it changes no pipeline state and no checkpoint, although the helper may create the default state folder.
+
+1. Find the state files as in Resume Mode step 1, limited to the given name if there is one
+2. Report each file's pipeline name, status, current step and, if halted, the failed step and error
+3. Do not execute, retry, skip, or delete anything
+
+If no file is found, report that no state file was found. This skill saves state on failure, so a missing file does not show that no pipeline is running.
 
 ## State Tracking
 

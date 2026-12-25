@@ -13,7 +13,7 @@ oh-my-customcode로 구동됩니다.
 
 ## 전역 규칙 (필수 준수)와 규칙 로딩
 
-규칙은 `.claude/rules/`에 있고 파일명 접두사(MUST·SHOULD·MAY)가 강도입니다. 상시 로드는 15개(R000–R005, R007–R011, R013, R015, R020, R021)이고, 아래 8개는 `paths:` frontmatter가 있는 조건부 규칙입니다(oh-my-customcode 배포분 기준이며 프로젝트가 추가한 규칙은 세지 않습니다). 조건부 규칙은 세션 시작 시 로드되지 않고, glob과 일치하는 파일을 Read·Write할 때 그 에이전트 컨텍스트에만 로드됩니다(CC 2.1.325 실측). 압축 뒤에는 다시 로드되지 않을 수 있으므로, 필요하면 해당 규칙 파일을 다시 Read합니다.
+규칙은 `.claude/rules/`에 있고 파일명 접두사(MUST·SHOULD·MAY)가 강도입니다. 상시 로드는 14개(R000–R005, R007–R011, R013, R015, R020)이고, 아래 9개는 `paths:` frontmatter가 있는 조건부 규칙입니다(oh-my-customcode 배포분 기준이며 프로젝트가 추가한 규칙은 세지 않습니다). 조건부 규칙은 세션 시작 시 로드되지 않고, glob과 일치하는 파일을 Read·Write할 때 그 에이전트 컨텍스트에만 로드됩니다(CC 2.1.325 실측). 압축 뒤에는 다시 로드되지 않을 수 있으므로, 필요하면 해당 규칙 파일을 다시 Read합니다.
 
 | ID | 핵심 규범 (1줄) | 로드 조건 |
 |----|----------------|-----------|
@@ -23,6 +23,7 @@ oh-my-customcode로 구동됩니다.
 | R017 | 모든 push는 변경 경로와 무관하게, push할 깨끗한 커밋 HEAD에서 실행한 전체 `mgr-sauron:watch` PASS 뒤에만 합니다. agents·skills·guides·rules 변경은 커밋 전에도 통과가 필수입니다. | agents, skills, rules, hooks, guides, wiki, templates, CLAUDE.md |
 | R018 | `TeamCreate`가 도구 목록에 있으면 `MUST-agent-teams.md`를 Read합니다. `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`까지 충족할 때만 활성이며, 그때 적격 작업에 필수입니다. 아니면 R009/R010을 따릅니다. | 그 파일 자신을 읽을 때만 |
 | R019 | 라우팅 확신도가 90% 미만일 때 `wiki/index.yaml`을 조회합니다(advisory). Skill 호출이 로드하는지는 미실측이라 필요하면 Read합니다. | 라우팅 스킬 4종, intent-detection, wiki/index.yaml |
+| R021 | 규칙 강제는 advisory가 기본이며 훅 경고는 실행을 막지 않습니다. `hooks.json`을 고치면 `bun run sync:hooks`로 settings를 재생성합니다. 차단 훅 승격에는 위반율 실측·사용자 승인·롤백 계획이 필요합니다. | `.claude/hooks/**`와 `.claude/settings.json`(각각 `templates/` 사본 포함), `.claude/settings.local.json` |
 | R022 | 에이전트·스킬·룰·가이드 변경 시 wiki 페이지 갱신과 매니페스트 재시딩을 합니다. | wiki, agents, skills, rules, guides |
 | R023 | 검증은 결정론적 Tier 1부터 비용 순서로 올립니다. | hooks, scripts, tests, .github, skills, src |
 

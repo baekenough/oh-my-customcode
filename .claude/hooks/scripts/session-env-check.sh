@@ -5,16 +5,33 @@ set -euo pipefail
 # Trigger: SessionStart
 # Purpose: Check availability of codex CLI and the Agent Teams env-var INTENT (#1588),
 #          report via stderr
-# Protocol: stdin JSON -> stdout pass-through, exit 0 always
+# Protocol: stdin JSON -> stdout pass-through (byte for byte), exit 0 always
 
-input=$(cat)
+# stdin waits on fd 3 and is copied to stdout at the end: a shell variable would drop NUL bytes and
+# trailing newlines. Everything in between reads /dev/null.
+{ exec 3<&0; } 2>/dev/null || exec 3</dev/null
+exec </dev/null
+
+# grep takes no options (colours, say) from the environment: neither the variable nor a function.
+unset -v GREP_OPTIONS
+unset -f grep
+
+# The question of the drift check, asked before any `cd` because GIT_DIR may be relative: git's
+# directory, the commit of HEAD and the top level (none in a bare repository), one per line. Asked a
+# second time only for git's own words when something is missing.
+start_dir=${CLAUDE_PROJECT_DIR:-$PWD}
+ask_git() { git -C "$start_dir" rev-parse --absolute-git-dir 'HEAD^{commit}' --show-toplevel; }
+git_answer=$(ask_git 2>/dev/null; echo .) # the dot keeps the line breaks that $(...) strips
+git_answer=${git_answer%.}
+git_answer=${git_answer%$'\n'}
+git_reason=$(ask_git 2>&1 >/dev/null | head -1) || true
 
 # Anchor cwd to the project root (#1770): hooks may be launched from a subdirectory.
 # Fallback is the git toplevel (or pwd), NOT the script location: tests run these scripts
 # from a tmp cwd with inherited env. (schema-validator.sh/skill-count-reminder.sh instead
 # use a script-location fallback.) The guarded cd must not abort under set -e (e.g. mode-000 dir).
 ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-{ [ -d "$ROOT" ] && cd "$ROOT"; } 2>/dev/null || true
+{ [ -d "$ROOT" ] && cd -P -- "$ROOT"; } 2>/dev/null || true
 
 echo "" >&2
 echo "--- [Session Environment Check] ---" >&2
@@ -71,11 +88,16 @@ if command -v claude >/dev/null 2>&1; then
   CLAUDE_VERSION=$(claude --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
 fi
 
+# version_at_least VERSION MINIMUM -> rc 0 when VERSION is MINIMUM or newer.
+version_at_least() {
+  [ "$(printf '%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]
+}
+
 # Version compatibility check
 MIN_COMPAT_VERSION="2.1.63"
 COMPAT_STATUS="unknown"
 if [ "$CLAUDE_VERSION" != "unknown" ]; then
-  if printf '%s\n' "$MIN_COMPAT_VERSION" "$CLAUDE_VERSION" | sort -V | head -1 | grep -q "^${MIN_COMPAT_VERSION}$"; then
+  if version_at_least "$CLAUDE_VERSION" "$MIN_COMPAT_VERSION"; then
     COMPAT_STATUS="compatible"
   else
     COMPAT_STATUS="outdated"
@@ -84,7 +106,7 @@ fi
 
 # v2.1.88+ features notice
 if [ "$CLAUDE_VERSION" != "unknown" ]; then
-  if printf '%s\n' "2.1.88" "$CLAUDE_VERSION" | sort -V | head -1 | grep -q "^2\.1\.88$"; then
+  if version_at_least "$CLAUDE_VERSION" 2.1.88; then
     if [ -z "${CLAUDE_CODE_NO_FLICKER:-}" ]; then
       echo "  [v2.1.88] Tip: CLAUDE_CODE_NO_FLICKER=1 for flicker-free rendering" >&2
     fi
@@ -97,86 +119,12 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
   CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
 fi
 
-# Drift Detection: compare git HEAD between sessions
-DRIFT_STATUS="not-git"
-# When HOME is unset, empty or not an absolute path, skip the session-state write entirely
-# (no mkdir, no state file; drift stays "not-git") instead of aborting under set -eu or
-# writing to "/.claude/..." (#1775; same rule as the self-update cache below).
+# When HOME is unset, empty or not an absolute path, nothing is kept under it (no mkdir, no file)
+# instead of writing to "/.claude/..." (#1775; same rule as the self-update cache below).
 HOME_ABSOLUTE=false
 case "${HOME:-}" in
   /*) HOME_ABSOLUTE=true ;;
 esac
-if [ "$HOME_ABSOLUTE" = true ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  SESSION_STATE_DIR="$HOME/.claude/session-state"
-  # Drift state is best-effort and never ends the hook. One rule decides what may be claimed
-  # (#2130, #2134):
-  #   clean, drifted  a hash, and at the state path this user's own regular file (not a link, one
-  #                   name) that reads without error and holds exactly one commit id
-  #   first-session   a hash, a folder this user can search and write, and no such name in it
-  #   not-compared    everything else in a repository that has a commit
-  # A repository without any commit keeps "not-git". A linked ~/.claude or session-state folder is
-  # followed; a linked state file is not.
-  mkdir -p "$SESSION_STATE_DIR" 2>/dev/null || true
-
-  # The hash is the first 8 hex characters of the md5 of `pwd` plus a newline: `md5` on macOS,
-  # `md5sum` where there is no `md5`. The 32-hex digest is picked out of the output first and cut
-  # afterwards. Without a hash no state file is used, so projects never share a nameless one.
-  PROJECT_HASH=$(echo "$(pwd)" | md5 2>/dev/null) ||
-    PROJECT_HASH=$(echo "$(pwd)" | md5sum 2>/dev/null) || PROJECT_HASH=""
-  PROJECT_HASH=$(printf '%s\n' "$PROJECT_HASH" | grep -oE '[a-f0-9]{32}' | cut -c1-8) || PROJECT_HASH=""
-  [[ $PROJECT_HASH =~ ^[a-f0-9]{8}$ ]] || PROJECT_HASH=""
-  STATE_FILE="${SESSION_STATE_DIR}/${PROJECT_HASH}.last-head"
-
-  CURRENT_HEAD=$(git log -1 --format="%H" 2>/dev/null || echo "")
-
-  if [ -n "$CURRENT_HEAD" ]; then
-    DRIFT_STATUS="not-compared"
-  elif [ -n "$(git for-each-ref --count=1 --format='%(refname)' 2>/dev/null)" ]; then
-    # There are commits, but HEAD cannot be read.
-    DRIFT_STATUS="not-compared"
-  fi
-
-  if [ -n "$CURRENT_HEAD" ] && [ -n "$PROJECT_HASH" ]; then
-    # `find` does not follow a link, so -type f refuses one.
-    if [ -n "$(command find "$STATE_FILE" -prune -type f -user "$(command id -u 2>/dev/null)" -links 1 2>/dev/null)" ]; then
-      if LAST_HEAD=$(cat "$STATE_FILE" 2>/dev/null) && [[ $LAST_HEAD =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-        if [ "$LAST_HEAD" = "$CURRENT_HEAD" ]; then
-          DRIFT_STATUS="clean"
-        else
-          DRIFT_STATUS="drifted"
-          NEW_COMMITS=$(git rev-list --count "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null || echo "?")
-          # git diff fails when LAST_HEAD no longer exists, and takes SIGPIPE when head closes a
-          # long list; neither may end the hook.
-          CHANGED_FILES=$({ git diff --name-only "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null || true; } | head -10)
-        fi
-      fi
-    elif [ -d "$SESSION_STATE_DIR" ] && [ -w "$SESSION_STATE_DIR" ] && [ -x "$SESSION_STATE_DIR" ] &&
-      # A failed lookup is not absence (`! -e` is true then too): the folder's listing, read
-      # without an error, must lack the name.
-      state_names=$(command ls -A "$SESSION_STATE_DIR" 2>/dev/null) &&
-      [[ $'\n'$state_names$'\n' != *$'\n'"${PROJECT_HASH}.last-head"$'\n'* ]]; then
-      DRIFT_STATUS="first-session"
-    fi
-
-    # Save the current HEAD: a temporary file renamed over the state path, so nothing already there
-    # is opened or written through (GNU `mv -T`, else BSD `mv -h`: a link is replaced, not
-    # followed). A directory there is left alone. The temporary name ends in a random suffix, so it
-    # is never read as a state file.
-    head_saved=false
-    if { [ -L "$STATE_FILE" ] || [ ! -d "$STATE_FILE" ]; } &&
-      state_tmp=$(command mktemp "${STATE_FILE}.XXXXXX" 2>/dev/null); then
-      if { printf '%s\n' "$CURRENT_HEAD" >"$state_tmp"; } 2>/dev/null &&
-        { command mv -fT "$state_tmp" "$STATE_FILE" 2>/dev/null ||
-          command mv -fh "$state_tmp" "$STATE_FILE" 2>/dev/null; }; then
-        head_saved=true
-      else
-        command rm -f "$state_tmp" 2>/dev/null || true
-      fi
-    fi
-    [ "$head_saved" = true ] ||
-      echo "[Session] Could not save the current HEAD to ${STATE_FILE}; the next session will not compare against this one" >&2
-  fi
-fi
 
 # --- CI Status Check ---
 # Check last CI run status if gh CLI is available.
@@ -446,6 +394,72 @@ state_count_lines() {
 }
 # END omcustom-state-dir
 
+# Drift Detection (#2130, #2134): compares HEAD of the repository that git opened with the one
+# recorded at the last session, and says no more than git's answer and the record show:
+#   same, changed  the record is a file that state_ok accepts, reads without error and holds exactly
+#                  one commit id
+#   no-record      the listing of the folder, read without error, lacks the name
+#   not-compared   everything else, with the reason
+# The record is named by the hash of git's directory, so no repository writes the record of another.
+# state_write replaces it by rename and never follows a link; mktemp makes it 0600 on purpose (no
+# other user needs it), and leaves a few bytes behind when the hook is killed in between (accepted).
+DRIFT_STATUS="not-compared"
+shown() { printf '%s' "${1//[[:cntrl:]]/?}"; }
+nl=$'\n'
+commit_id='[[:xdigit:]]{40}|[[:xdigit:]]{64}'
+answer_form="^([^$nl]+)$nl($commit_id)($nl(.*))?\$"
+commit_line="$nl($commit_id)($nl|\$)"
+if [ -z "$git_answer" ]; then
+  DRIFT_TEXT="git opened no repository from $(shown "$start_dir"): $(shown "$git_reason")"
+elif ! [[ $git_answer =~ $commit_line ]]; then
+  # git repeats what it cannot resolve.
+  DRIFT_TEXT="HEAD of $(shown "${git_answer%"$nl"HEAD^*}") not compared: $(shown "$git_reason")"
+elif ! [[ $git_answer =~ $answer_form ]]; then
+  DRIFT_TEXT="HEAD of $(shown "$start_dir") not compared: the repository path contains a line break"
+else
+  REPO_DIR=${BASH_REMATCH[1]}
+  CURRENT_HEAD=${BASH_REMATCH[2]}
+  DRIFT_TEXT="HEAD of $(shown "${BASH_REMATCH[4]:-$REPO_DIR}")"
+  # One name per directory: a GIT_DIR or .git file may spell it in another letter case, which only
+  # /bin/pwd puts right (`pwd -P` of bash 3.2 repeats the spelling).
+  real_dir=$(cd -P -- "$REPO_DIR" 2>/dev/null && /bin/pwd -P && echo .) && REPO_DIR=${real_dir%"$nl".}
+  # `md5` on macOS, `md5sum` where there is no `md5`.
+  digest=$(printf 'git-dir %s\n' "$REPO_DIR" | md5 2>/dev/null) ||
+    digest=$(printf 'git-dir %s\n' "$REPO_DIR" | md5sum 2>/dev/null) || digest=""
+  if [ "$HOME_ABSOLUTE" != true ]; then
+    DRIFT_TEXT+=" not compared: HOME is not an absolute path"
+  elif ! [[ $digest =~ [[:xdigit:]]{32} ]]; then
+    DRIFT_TEXT+=" not compared: neither md5 nor md5sum gave a name for its record"
+  else
+    RECORD="$HOME/.claude/session-state/${BASH_REMATCH[0]}.last-head"
+    mkdir -p "${RECORD%/*}" 2>/dev/null || true
+    # A NUL byte becomes `?`, so it is not silently dropped; an upper-case id is the same commit.
+    if state_ok "$RECORD" && LAST_HEAD=$(cat "$RECORD" 2>/dev/null | LC_ALL=C tr 'A-F\000' 'a-f?' 2>/dev/null) &&
+      [[ $LAST_HEAD =~ ^($commit_id)$ ]]; then
+      if [ "$LAST_HEAD" = "$CURRENT_HEAD" ]; then
+        DRIFT_STATUS="same"
+        DRIFT_TEXT+=" is the same as at the last recorded session"
+      else
+        DRIFT_STATUS="changed"
+        DRIFT_TEXT+=" changed since the last recorded session"
+        # Fails when the recorded commit no longer exists.
+        new_commits=$(git --git-dir="$REPO_DIR" --work-tree="$REPO_DIR" rev-list --count "${LAST_HEAD}..${CURRENT_HEAD}" 2>/dev/null) &&
+          DRIFT_TEXT+=" (new commits: ${new_commits})"
+      fi
+    # `find` matches whole names, whatever characters or colour settings are around; `-iname`,
+    # because a file system that ignores letter case shows the name as it was created.
+    elif listed=$(LC_ALL=C command find "${RECORD%/*}/" -maxdepth 1 -iname "${RECORD##*/}" 2>/dev/null) && [ -z "$listed" ]; then
+      DRIFT_STATUS="no-record"
+      DRIFT_TEXT="No recorded HEAD for ${DRIFT_TEXT#HEAD of }"
+    else
+      DRIFT_TEXT+=" not compared: the record ${RECORD} could not be read or verified"
+    fi
+    state_write "$RECORD" "$CURRENT_HEAD"
+    [ "$(state_read "$RECORD")" = "$CURRENT_HEAD" ] ||
+      echo "[Session] Could not save the current HEAD to ${RECORD}; the next session will not compare against this one" >&2
+  fi
+fi
+
 # Write status to file for other hooks to reference. state_write replaces it through its own
 # mktemp sibling and rename(2), never through a node planted at the predictable name (#2021);
 # it adds the final newline, so the bytes match the former heredoc.
@@ -488,30 +502,7 @@ echo "" >&2
 
 # Drift Detection report
 echo "  [Drift Detection]" >&2
-case "$DRIFT_STATUS" in
-  drifted)
-    echo "  ⚠ Repository changed since last session" >&2
-    echo "  New commits: ${NEW_COMMITS}" >&2
-    if [ -n "${CHANGED_FILES:-}" ]; then
-      echo "  Changed files:" >&2
-      echo "$CHANGED_FILES" | while IFS= read -r file; do
-        echo "    - ${file}" >&2
-      done
-    fi
-    ;;
-  clean)
-    echo "  ✓ No changes since last session" >&2
-    ;;
-  not-compared)
-    echo "  ⚠ Could not read the last session's HEAD; changes since then are unknown" >&2
-    ;;
-  first-session)
-    echo "  First session for this project" >&2
-    ;;
-  not-git)
-    echo "  Skipped (not a git repository)" >&2
-    ;;
-esac
+echo "  ${DRIFT_TEXT}" >&2
 echo "" >&2
 echo "  [Lockfile Drift]" >&2
 echo "  Note: file-level lockfile drift (template hash changes) is checked via 'omcustom doctor'" >&2
@@ -558,10 +549,12 @@ Fix for this directory (it is yours, only its mode is wrong): chmod 700 $(printf
   printf '%s\n' "$state_notice" >&2
   if jq -cn --arg ctx "$state_notice" \
     '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}' 2>/dev/null; then
+    # Read stdin to its end all the same, so that the writer never meets a closed pipe.
+    cat <&3 >/dev/null 2>&1 || true
     exit 0
   fi
 fi
 
 # Pass through
-printf '%s\n' "$input"
+cat <&3 || true
 exit 0

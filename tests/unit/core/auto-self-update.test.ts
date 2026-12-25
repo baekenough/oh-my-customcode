@@ -696,8 +696,9 @@ process.exit(exitCodeForChild(child));
       detached: target === 'group',
     });
     let ready = '';
-    parent.stdout?.on('data', (chunk) => {
-      ready += String(chunk);
+    parent.stdout?.setEncoding('utf8');
+    parent.stdout?.on('data', (chunk: string) => {
+      ready += chunk;
     });
     const result = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       parent.on('exit', (code, signal) => resolve({ code, signal }))

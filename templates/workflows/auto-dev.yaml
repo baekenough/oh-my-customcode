@@ -725,7 +725,7 @@ steps:
       읽기 전용 대조는 저비용 문구 리뷰어에게 위임하고 그 결과까지 completion으로 확인하십시오.
 
       Rules:
-      - Parallel execution per R009 (max 4 concurrent, respect dependencies)
+      - Parallel execution per R009 (default 4 concurrent, hard cap 5; respect dependencies)
       - 문구 작성·정정 위임은 새 주석/JSDoc/i18n/위키의 주장 문장마다 코드 앵커 또는 실측
         출력과 대응한 표를 완료 보고에 넣으십시오. 인용은 기존 quote-verify로 원문별 hit를
         확인하고 의역은 인용으로 표시하지 마십시오. implement dispatcher는 각 정정 writer의

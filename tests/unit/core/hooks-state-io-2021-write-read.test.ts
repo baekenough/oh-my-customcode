@@ -483,7 +483,7 @@ const WRITERS: WriterPoint[] = [
       expect(lines[2]).toBe('agent_teams=disabled');
       expect(lines[8]).toBe('');
     },
-    output: (r) => expect(r.stdout).toBe('{}\n'),
+    output: (r) => expect(r.stdout).toBe('{}'),
   },
   {
     id: 'W9 session-autofix findings',

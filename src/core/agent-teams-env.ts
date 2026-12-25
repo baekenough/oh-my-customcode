@@ -6,14 +6,7 @@
  * init records the flag there. This is separate from `.omcustomrc.json` `teamMode`.
  */
 
-import { dirname } from 'node:path';
-import {
-  ensureDirectory,
-  fileExists,
-  parseJsonText,
-  readTextFile,
-  stringifyJson,
-} from '../utils/fs.js';
+import { fileExists, parseJsonText, readTextFile, stringifyJson } from '../utils/fs.js';
 import { writeSettingsFile } from './project-path.js';
 
 /** Environment variable that enables Claude Code Agent Teams. */
@@ -57,23 +50,27 @@ function skipped(settingsPath: string, reason: string): AgentTeamsEnvResult {
 /**
  * Ensure `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` exists in the given settings.json.
  *
- * - Missing file: created as `{ "env": { KEY: "1" } }` (pretty JSON, trailing newline).
+ * - Missing file: created as `{ "env": { KEY: "1" } }` (pretty JSON, trailing newline), with the
+ *   permission bits `mode`.
  * - Existing object JSON: every other key and env entry is preserved, and the file's BOM /
  *   trailing-newline / CRLF line-ending conventions are kept. An existing KEY with ANY value (e.g. "0") is
  *   respected: the file is not rewritten.
  * - Invalid JSON, non-object JSON, a non-object `env`, or any read/write failure: the file is
  *   left as it was and a warning is returned. This function never throws.
  */
-export async function ensureAgentTeamsEnv(settingsPath: string): Promise<AgentTeamsEnvResult> {
+export async function ensureAgentTeamsEnv(
+  settingsPath: string,
+  mode?: number
+): Promise<AgentTeamsEnvResult> {
   try {
     if (!(await fileExists(settingsPath))) {
-      await ensureDirectory(dirname(settingsPath));
       await writeSettingsFile(
         settingsPath,
         stringifyJson(
           { env: { [AGENT_TEAMS_ENV_KEY]: AGENT_TEAMS_ENV_VALUE } },
           { bom: false, trailingNewline: true }
-        )
+        ),
+        { mode }
       );
       return { status: 'created' };
     }

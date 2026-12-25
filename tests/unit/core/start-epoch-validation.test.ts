@@ -61,11 +61,13 @@ function run(script: string, stdin: string): Promise<ScriptResult> {
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => {
-      stdout += c.toString();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      stdout += c;
     });
-    child.stderr.on('data', (c: Buffer) => {
-      stderr += c.toString();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (c: string) => {
+      stderr += c;
     });
     child.on('close', (code: number | null) => {
       resolve_({ stdout, stderr, exitCode: code ?? -1 });

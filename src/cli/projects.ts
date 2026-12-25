@@ -6,16 +6,21 @@
 
 import { basename, join, resolve } from 'node:path';
 import packageJson from '../../package.json';
-import { writeProjectFile } from '../core/project-path.js';
 import { readRegistry } from '../core/registry.js';
-import { fileExists, parseJsonWithoutBom, readJsonFile, resolveTemplatePath } from '../utils/fs.js';
+import {
+  fileExists,
+  parseJsonWithoutBom,
+  readJsonFile,
+  readSortedDirectory,
+  resolveTemplatePath,
+} from '../utils/fs.js';
 import { isPathWithin, isUnderHome, resolveHomeDir, shortenHome } from '../utils/home.js';
 
 /**
  * Lock file schema for .omcustom.lock.json
  * Note: This file may contain additional fields from the template installer
  * (lockfileVersion, templateVersion, files, etc.) — only the fields below are
- * read/written by the projects command.
+ * read by the projects command.
  */
 export interface OmcustomLockFile {
   version?: string;
@@ -71,6 +76,8 @@ export interface ProjectsOptions {
   migrate?: boolean;
   /** Remove registry entries whose paths no longer exist */
   clean?: boolean;
+  /** Registered paths to treat as not registered (`update --all --dry-run`) */
+  unregistered?: readonly string[];
 }
 
 /**
@@ -173,10 +180,13 @@ function sortProjects(projects: ProjectInfo[]): ProjectInfo[] {
 export async function findProjects(options: ProjectsOptions = {}): Promise<ProjectInfo[]> {
   const currentVersion = await getTemplateVersion();
   const registry = await readRegistry();
+  const entries = Object.entries(registry.projects).filter(
+    ([path]) => !options.unregistered?.includes(path)
+  );
 
   // If registry is empty, fall back to lock-file scan of provided paths (or cwd/parent)
   // so the command still works before migration is run.
-  if (Object.keys(registry.projects).length === 0) {
+  if (entries.length === 0) {
     const fallbackResults = await _findProjectsFromLockfiles(options, currentVersion);
     if (fallbackResults.length === 0 && !normalizeSearchPaths(options.paths)) {
       // Print migration hint to stderr so it doesn't pollute json output
@@ -191,7 +201,7 @@ export async function findProjects(options: ProjectsOptions = {}): Promise<Proje
   const home = resolveHomeDir();
   const searchPaths = normalizeSearchPaths(options.paths);
 
-  for (const [projectPath, entry] of Object.entries(registry.projects)) {
+  for (const [projectPath, entry] of entries) {
     if (!matchesSearchPaths(projectPath, searchPaths)) continue;
     if (!isUnderHome(projectPath, home)) continue;
 
@@ -230,7 +240,7 @@ async function _scanDirForLockfiles(
 
   let entries: import('node:fs').Dirent[];
   try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
+    entries = await readSortedDirectory(dir);
   } catch {
     return;
   }
@@ -307,30 +317,6 @@ async function _findProjectsFromLockfiles(
   );
 
   return sortProjects(results);
-}
-
-/**
- * Write or update the lock file for a project.
- * If the file already exists (e.g., from the template installer), we merge
- * version tracking fields without overwriting the existing content.
- */
-export async function writeLockFile(
-  projectDir: string,
-  version: string,
-  existing?: OmcustomLockFile | null
-): Promise<void> {
-  const lockFilePath = join(projectDir, '.omcustom.lock.json');
-  const now = new Date().toISOString();
-
-  // Merge version fields into existing content (preserves template hashes etc.)
-  const merged: OmcustomLockFile = {
-    ...(existing || {}),
-    version,
-    installedAt: (existing?.installedAt as string | undefined) || now,
-    updatedAt: now,
-  };
-
-  await writeProjectFile(projectDir, lockFilePath, JSON.stringify(merged, null, 2));
 }
 
 /**

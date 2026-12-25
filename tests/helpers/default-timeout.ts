@@ -1,12 +1,11 @@
 // Raise bun's per-test default timeout (5 s) to 30 s for the whole suite.
 // Why: subprocess-heavy tests under `bun test --parallel` measured 3.7-5.2 s vs the 5 s default.
-// bun 1.4.2 ignores a bunfig `[test] timeout` key, so a preload is how repo config sets the default.
-// Measured limit: in serial `bun test` this default applies only to the first test file;
-// explicit per-test timeouts (e.g. SLOW_TEST_MS) still override it in both modes.
-// CLI `--timeout` does reach --parallel workers (probed on macOS: 2026-12-22 with bun 1.4.2 and
-// 1.4.5, 2026-12-24 with 1.4.2). The preload stays because it also covers a bare
-// `bun test --parallel` with no flag. The bunfig key was re-probed on 2026-12-22 and is still
-// ignored by 1.4.2 and 1.4.5; serial mode still covered only the first file.
+// Which setting reaches which test files (measured 2026-12-25 with three files and a 1 s limit; bun
+// 1.4.2 on macOS and bun 1.4.5 on Linux gave the same result):
+//   bunfig `[test] timeout`  none, serial or --parallel; so a preload is how repo config sets it
+//   this preload             serial: only the first file; --parallel: every file
+//   CLI `--timeout`          every file, serial or --parallel, except where this preload applies
+// An explicit per-test timeout (e.g. SLOW_TEST_MS) overrides all of them.
 import { beforeAll, setDefaultTimeout } from 'bun:test';
 
 setDefaultTimeout(30_000);

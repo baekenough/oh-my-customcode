@@ -70,7 +70,7 @@ Map each approved item to the appropriate subagent by `targetType`:
 | routing | mgr-creator | Update routing patterns (R010 Protected Paths) |
 | model-escalation | general-purpose | Update model field in agent frontmatter |
 
-Spawn agents in parallel (max 4 per R009). Each agent receives:
+Spawn agents in parallel (R009: default 4, hard cap 5). Each agent receives:
 - Action description and evidence data
 - Target file path
 - Specific modification instructions

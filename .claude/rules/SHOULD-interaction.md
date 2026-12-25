@@ -51,7 +51,11 @@
 | Risky | `[Warning] This action has {risk}. Continue? Yes: {action} / No: Cancel` |
 | Interrupt (ambiguous) | 취소로 단정하지 않고 `[Confirm] 인터럽트 의도 확인: 직전 "{request}" 취소인가요, 아니면 추가/교정 입력 중이신가요?` 직전 요청이 파괴적이면 Risky가 우선합니다(R020 "Interrupt ≠ Prior-Request Cancellation" 소유). |
 
-> **Precedence**: **Risky > Interrupt > Ambiguous > Clear** — 파괴적 작업 중 인터럽트는 즉시 중단합니다(R001 / R020 Safety Carve-Out). 명확한 새 지시는 즉시 처리합니다. 명시적 "끝까지 진행" 지시는 비파괴·가역 의존 단계만 Clear로 연달아 실행·보고하게 할 뿐 새 승인 범위를 만들지 않습니다. Risky 단계는 이 지시로 묶지 않고 Risky 행대로 [Warning]·승인을 받으며(R015 같은 category·target 승인 지속은 그대로), R001 「Destructive Git Commands」(호출마다 승인)·「Credential & Privileged-Scope Guardrails」·Prohibited Actions와 R010 「Out-of-Scope Privileged Chaining」은 이 지시의 적용 대상이 아닙니다.
+> **Precedence**: **Risky > Interrupt > Ambiguous > Clear** — 파괴적 작업 중 인터럽트는 즉시 중단합니다(R001 / R020 Safety Carve-Out). 명시적 "끝까지 진행" 지시는 비파괴·가역 의존 단계만 Clear로 연달아 실행·보고하게 할 뿐 새 승인 범위를 만들지 않습니다. Risky 단계는 이 지시로 묶지 않고 Risky 행대로 [Warning]·승인을 받으며(R015 같은 category·target 승인 지속은 그대로), R001 「Destructive Git Commands」(호출마다 승인)·「Credential & Privileged-Scope Guardrails」·Prohibited Actions와 R010 「Out-of-Scope Privileged Chaining」은 이 지시의 적용 대상이 아닙니다.
+
+<!-- DETAIL: Request Handling, visible wording until v2.0.47
+Precedence: 명확한 새 지시는 즉시 처리합니다.
+-->
 
 <!-- DETAIL: Request Handling original wording
 ## Request Handling
@@ -82,7 +86,11 @@
 
 ## Output Styles
 
-`concise`(effort low·배치: 핵심 결과만), `balanced`(effort medium: 요약 + 핵심 세부), `explanatory`(effort high·복잡/학습: 전체 추론·트레이드오프)를 씁니다. CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저장소에서는 선택하지 않습니다.
+`concise`(effort low·배치: 핵심 결과만), `balanced`(effort medium: 요약 + 핵심 세부), `explanatory`(effort high·복잡/학습: 전체 추론·트레이드오프)를 씁니다. CC 내장 "Concise" 스타일은 이 저장소에서 선택하지 않습니다.
+
+<!-- DETAIL: Output Styles, visible wording until v2.0.47
+CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저장소에서는 선택하지 않습니다.
+-->
 
 <!-- DETAIL: Output Styles, visible wording until v2.0.44
 | Style | Trigger | Behavior |
@@ -152,7 +160,11 @@ CC 내장 "Concise" 스타일은 프로젝트 `concise`와 별개이며 이 저�
 
 ## Unverifiable External Product UI
 
-실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다. 외부 API 필드명도 같은 원칙으로 벤더 명세를 인용하고, 그 이름을 질문받으면 옹호하기 전에 명세를 확인합니다. "Click X, fill the Subdomain field…"가 아니라 "Open <measured URL>. Navigate the console yourself. Values to enter: …"로 씁니다.
+실측 출처 없이 외부 제품 UI의 단계·필드명·레이아웃을 사실로 서술하지 않습니다. 측정한 값(URL, 읽은 설정)만 제공하고 UI 탐색은 사용자에게 맡깁니다. 외부 API 필드명도 같은 원칙으로 벤더 명세를 인용하고, 그 이름을 질문받으면 옹호하기 전에 명세를 확인합니다.
+
+<!-- DETAIL: Unverifiable External Product UI, visible wording until v2.0.47
+"Click X, fill the Subdomain field…"가 아니라 "Open <measured URL>. Navigate the console yourself. Values to enter: …"로 씁니다.
+-->
 
 <!-- DETAIL: Unverifiable External Product UI, visible origin line and table until v2.0.44
 > Origin: #1266 ② (High)

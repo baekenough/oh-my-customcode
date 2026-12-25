@@ -235,17 +235,21 @@ export async function updateCommand(
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(i18n.t('cli.update.summaryFailed', { error: errorMessage }));
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    // Every ending of a dry run goes through here
+    if (options.dryRun) console.log(i18n.t('cli.update.dryRunNothingWritten'));
   }
 }
 
 /**
- * Update a single project directory
+ * Update a single project directory. Any failure, also of one component or repair, sets a non-zero
+ * exit code; the process goes on, so that the report and the other selected projects are complete.
  */
 async function updateSingleProject(
   targetDir: string,
   options: UpdateCommandOptions
-): Promise<boolean> {
+): Promise<void> {
   // Build components list from flags
   const components = buildComponentsList(options);
 
@@ -274,13 +278,10 @@ async function updateSingleProject(
   // Print results
   printUpdateResults(result);
 
-  if (!result.success) {
-    process.exit(1);
-  }
-  return true;
+  if (!result.success || describeFailures(result) !== null) process.exitCode = 1;
 }
 
-type ProjectUpdateOutcome = 'updated' | 'unchanged' | 'failed' | 'skipped';
+type ProjectUpdateOutcome = 'updated' | 'unchanged' | 'failed' | 'skipped' | 'wouldFail';
 
 /**
  * Say what a successful run did (or, on a dry run, would do) to a project: a version change only
@@ -293,8 +294,10 @@ function printProjectChange(
 ): void {
   const from = result.previousVersion || project.version || 'unknown';
   const to = result.newVersion || currentVersion;
-  const components = result.updatedComponents.join(', ');
+  const components = updatedComponentsOf(result).join(', ');
   if (result.dryRun) {
+    // With nothing left to write, only the failures are said
+    if (result.wouldFail?.length && !changesAnything(result)) return;
     console.log(i18n.t('cli.update.allProjectWouldUpdate', { components: components || '-' }));
     return;
   }
@@ -305,6 +308,12 @@ function printProjectChange(
       ? i18n.t('cli.update.allProjectUpdatedComponents', { components })
       : i18n.t('cli.update.allProjectRepaired')
   );
+}
+
+/** The components that were written, or on a dry run would be, without the failing ones. */
+function updatedComponentsOf(result: UpdateResult): UpdateComponent[] {
+  const failed = [...(result.failedComponents ?? []), ...(result.wouldFailComponents ?? [])];
+  return result.updatedComponents.filter((component) => !failed.includes(component));
 }
 
 /** The components and repairs that failed in a run, or null when none did. */
@@ -352,8 +361,8 @@ export function reportProjectUpdateResult(
     console.log(i18n.t('cli.update.allProjectUpToDate'));
     outcome = 'unchanged';
   } else if (result.success && failure === null) {
+    outcome = result.wouldFail?.length ? 'wouldFail' : 'updated';
     printProjectChange(project, result, currentVersion);
-    outcome = 'updated';
   } else {
     // A run with failed components or repairs is reported below
     if (!result.success) {
@@ -362,17 +371,22 @@ export function reportProjectUpdateResult(
     }
     outcome = 'failed';
   }
+  printRootFiles(result);
+  printRetiredFiles(result);
   printOrphanRetirement(result, true);
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
-  printReplacedFiles(result.replacedFiles);
+  printReplacedFiles(result.replacedFiles, result.dryRun);
+  printRuleIndexAdvice(result);
+  printWouldFail(result);
   printHookRegistration(result);
   if (failure !== null) {
     console.log(i18n.t('cli.update.allProjectFailed', { error: failure }));
     outcome = 'failed';
   }
   // `--all` prints no other warnings, and unregistered hooks do not run
-  if (result.hookRegistration?.problem) console.warn(result.hookRegistration.problem);
+  if (result.hookRegistration?.problem && !result.dryRun)
+    console.warn(result.hookRegistration.problem);
   return outcome;
 }
 
@@ -383,15 +397,21 @@ export function reportProjectUpdateResult(
  */
 async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
   const { findProjects } = await import('./projects.js');
-  const { cleanRegistry } = await import('../core/registry.js');
+  const { cleanRegistry, findStaleProjects } = await import('../core/registry.js');
   const currentVersion = packageJson.version as string;
 
   // Remove stale registry entries whose paths no longer exist on disk.
   // This prevents update --all from trying to recreate deleted project folders.
-  await cleanRegistry();
+  // A dry run writes nothing, also not the registry: it looks at what would be left.
+  const stale = options.dryRun ? await findStaleProjects() : [];
+  if (!options.dryRun) await cleanRegistry();
 
   console.log(i18n.t('cli.update.allScanning'));
-  const found = await findProjects();
+  printPathGroup(
+    i18n.t('cli.update.allRegistryWouldClean', { count: String(stale.length) }),
+    stale
+  );
+  const found = await findProjects({ unregistered: stale });
 
   if (found.length === 0) {
     console.log(i18n.t('cli.update.allNoneFound'));
@@ -408,7 +428,7 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
 
   console.log(i18n.t('cli.update.allProjectsFound', { count: String(projects.length) }));
 
-  const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0 };
+  const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, wouldFail: 0 };
 
   for (const [index, project] of projects.entries()) {
     const current = String(index + 1);
@@ -432,7 +452,6 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
       };
 
       const result = await update(updateOptions);
-      if (result.configError) process.exitCode = 1;
       counts[reportProjectUpdateResult(project, result, currentVersion)]++;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -441,11 +460,13 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
     }
   }
 
+  if (counts.failed > 0) process.exitCode = 1;
   console.log(
     i18n.t(options.dryRun ? 'cli.update.allDryRunDone' : 'cli.update.allDone', {
       updated: String(counts.updated),
       unchanged: String(counts.unchanged),
-      failed: String(counts.failed),
+      // What the preview could not look at, and what the real run could not write
+      failed: String(counts.failed + counts.wouldFail),
     })
   );
 }
@@ -454,7 +475,8 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
  * Interactive checkbox UI for selecting projects to update.
  * Returns true if interactive mode was triggered (project list found),
  * false if there are no discovered projects and we should fall back to
- * single-project update.
+ * single-project update. Only registered projects are preselected: a folder that was merely found
+ * (empty registry) can be a copy, so the user has to pick it.
  */
 async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise<boolean> {
   const { findProjects } = await import('./projects.js');
@@ -472,10 +494,12 @@ async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise
   const choices = projects.map((p) => {
     const versionLabel = p.version ?? 'unknown';
     const isLatest = p.status === 'latest';
+    const isRegistered = p.detectionMethod === 'registry';
+    const note = isRegistered ? '' : ` [${i18n.t('cli.update.interactiveUnregistered')}]`;
     return {
-      name: `${p.name.padEnd(25)} ${versionLabel.padEnd(10)} → ${currentVersion}  (${p.path})`,
+      name: `${p.name.padEnd(25)} ${versionLabel.padEnd(10)} → ${currentVersion}  (${p.path})${note}`,
       value: p.path,
-      checked: p.status === 'outdated',
+      checked: isRegistered && p.status === 'outdated',
       disabled: isLatest ? (i18n.t('cli.update.projectLatestSuffix') as string) : false,
     };
   });
@@ -487,17 +511,19 @@ async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise
 
   if (selected.length === 0) {
     console.log(i18n.t('cli.update.interactiveNoneSelected'));
-  } else {
-    console.log(i18n.t('cli.update.interactiveUpdating'));
-    for (const projectPath of selected) {
-      await updateSingleProject(projectPath, options).catch(reportProjectFailure);
-    }
+    return true;
+  }
+  console.log(i18n.t('cli.update.interactiveUpdating'));
+  for (const projectPath of selected) {
+    await updateSingleProject(projectPath, options).catch(reportProjectFailure);
   }
 
   // The checkbox disables projects already at the CLI version, so the current directory would
-  // never reach the orphan retirement that runs inside update() (#1939). Run it for that one.
+  // never reach the orphan retirement that runs inside update() (#1939). Run it for that one, but
+  // not for a folder that nobody registered.
   const cwd = process.cwd();
-  if (projects.some((p) => p.status === 'latest' && isSamePath(p.path, cwd))) {
+  const isRegistered = (p: (typeof projects)[number]): boolean => p.detectionMethod === 'registry';
+  if (projects.some((p) => p.status === 'latest' && isRegistered(p) && isSamePath(p.path, cwd))) {
     await updateSingleProject(cwd, options).catch(reportProjectFailure);
   }
 
@@ -505,6 +531,7 @@ async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise
 }
 
 function reportProjectFailure(error: unknown): void {
+  process.exitCode = 1;
   const errorMessage = error instanceof Error ? error.message : String(error);
   console.error(i18n.t('cli.update.allProjectFailed', { error: errorMessage }));
 }
@@ -552,6 +579,48 @@ function buildComponentsList(options: UpdateCommandOptions): UpdateComponent[] |
 
 /** Where retired leftovers go, as a pattern: dry runs and results without `backupDir`. */
 const RETIRED_BACKUP_PATTERN = '.omcustom-backup-<timestamp>/retired';
+
+/** Whether a dry run found anything that the real run would write. */
+function changesAnything(result: UpdateResult): boolean {
+  return (
+    updatedComponentsOf(result).length > 0 ||
+    [
+      result.rewrittenRootFiles,
+      result.removedDeprecatedFiles,
+      result.orphanRetirement?.wouldRemove,
+      result.rtkRetirement?.wouldRemove,
+      result.mergedFiles,
+    ].some((paths) => (paths?.length ?? 0) > 0)
+  );
+}
+
+/** Print the merged settings, the deprecated files that are moved and the deleted RTK files. */
+function printRetiredFiles(result: UpdateResult): void {
+  const merged = result.mergedFiles ?? [];
+  printPathGroup(
+    i18n.t(result.dryRun ? 'cli.update.mergedWouldWrite' : 'cli.update.mergedWritten', {
+      count: String(merged.length),
+    }),
+    merged
+  );
+  const rtk = result.rtkRetirement;
+  const others = new Set([...(result.orphanRetirement?.removed ?? []), ...(rtk?.removed ?? [])]);
+  const deprecated = (result.removedDeprecatedFiles ?? []).filter((path) => !others.has(path));
+  printPathGroup(
+    i18n.t(result.dryRun ? 'cli.update.deprecatedWouldMove' : 'cli.update.deprecatedMoved', {
+      count: String(deprecated.length),
+      path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
+    }),
+    deprecated
+  );
+  const deleted = (result.dryRun ? rtk?.wouldRemove : rtk?.removed) ?? [];
+  printPathGroup(
+    i18n.t(result.dryRun ? 'cli.update.rtkWouldDelete' : 'cli.update.rtkDeleted', {
+      count: String(deleted.length),
+    }),
+    deleted
+  );
+}
 
 /** Print `paths` below a header, or nothing when there are none. */
 function printPathGroup(header: string, paths: readonly string[]): void {
@@ -655,9 +724,9 @@ function printOntologyRagRetirement(result: UpdateResult): void {
   if (retirement.venvHasOntologyRag) console.log(i18n.t('cli.update.ontologyRagVenvNotice'));
 }
 
-/** Print `paths` below a header like {@link printPathGroup}, but at most five, then a count. */
-function printFewPaths(header: string, paths: readonly string[]): void {
-  const shown = 5;
+/** Print `paths` like {@link printPathGroup}, but at most five, then a count; a dry run names all. */
+function printFewPaths(header: string, paths: readonly string[], dryRun = false): void {
+  const shown = dryRun ? paths.length : 5;
   printPathGroup(header, paths.slice(0, shown));
   if (paths.length > shown) {
     console.log(`  ${i18n.t('cli.update.andMore', { count: String(paths.length - shown) })}`);
@@ -671,17 +740,34 @@ function printFewPaths(header: string, paths: readonly string[]): void {
 function printProtectedFiles(result: UpdateResult): void {
   const { keptEdited = [], backedUp = [] } = result.protectedFiles ?? {};
   printFewPaths(
-    i18n.t('cli.update.protectedBackedUp', {
+    i18n.t(result.dryRun ? 'cli.update.protectedWouldBackUp' : 'cli.update.protectedBackedUp', {
       count: String(backedUp.length),
       path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
     }),
-    backedUp
+    backedUp,
+    result.dryRun
   );
   printFewPaths(
     i18n.t('cli.update.protectedKept', { count: String(keptEdited.length) }),
-    keptEdited
+    keptEdited,
+    result.dryRun
   );
   if (keptEdited.length > 0) console.log(i18n.t('cli.update.protectedKeptHint'));
+}
+
+/** Advise on a CLAUDE.md that this run left without the index rows its new rules rely on. */
+function printRuleIndexAdvice({ outdatedRuleIndex }: UpdateResult): void {
+  if (!outdatedRuleIndex) return;
+  const { rules, preserved, template } = outdatedRuleIndex;
+  const key = preserved ? 'cli.update.ruleIndexPreserved' : 'cli.update.ruleIndexNotSelected';
+  console.log(i18n.t(key, { rules: rules.join(', '), template }));
+}
+
+/** Print what a dry run found that the real run could not write. */
+function printWouldFail(result: UpdateResult): void {
+  for (const reason of result.wouldFail ?? []) {
+    console.warn(i18n.t('cli.update.wouldFail', { reason }));
+  }
 }
 
 /** Print how many missing hooks update registered, or would register on a dry run (#2117). */
@@ -714,11 +800,15 @@ function failureReason(result: UpdateResult, component: UpdateComponent): string
  */
 function printComponents(result: UpdateResult): ComponentCounts {
   const failed = result.failedComponents ?? [];
-  const updated = result.updatedComponents.filter((component) => !failed.includes(component));
-  const skipped = result.skippedComponents.filter((component) => !failed.includes(component));
+  const wouldFail = result.wouldFailComponents ?? [];
+  const updated = updatedComponentsOf(result);
+  const skipped = result.skippedComponents.filter(
+    (component) => !failed.includes(component) && !wouldFail.includes(component)
+  );
 
   for (const component of updated) {
-    console.log(i18n.t('cli.update.componentUpdated', { component }));
+    const key = result.dryRun ? 'cli.update.componentWouldUpdate' : 'cli.update.componentUpdated';
+    console.log(i18n.t(key, { component }));
   }
   for (const component of skipped) {
     console.log(i18n.t('cli.update.componentSkipped', { component }));
@@ -746,6 +836,7 @@ function printPreservedCount(result: UpdateResult): void {
   if (preserved > 0) {
     console.log(i18n.t('cli.update.preservedFiles', { count: String(preserved) }));
   }
+  for (const path of result.wouldPreserveFiles ?? []) console.log(`  - ${path}`);
 }
 
 /** Print the closing line: the counts, with the failures when there are any, or the error. */
@@ -753,12 +844,18 @@ function printSummary(result: UpdateResult, counts: ComponentCounts): void {
   if (result.success) {
     const repairs = result.failedRepairs ?? [];
     for (const repair of repairs) console.log(i18n.t('cli.update.repairFailed', { repair }));
-    const failed = counts.failed + repairs.length;
+    // On a dry run every failure is in `wouldFail`, those of components too
+    const failed = counts.failed + repairs.length + (result.wouldFail?.length ?? 0);
     const values = { updated: String(counts.updated), skipped: String(counts.skipped) };
     console.log(
       failed > 0
-        ? i18n.t('cli.update.summaryWithFailures', { ...values, failed: String(failed) })
-        : i18n.t('cli.update.summary', values)
+        ? i18n.t(
+            result.dryRun
+              ? 'cli.update.summaryDryRunWithFailures'
+              : 'cli.update.summaryWithFailures',
+            { ...values, failed: String(failed) }
+          )
+        : i18n.t(result.dryRun ? 'cli.update.summaryDryRun' : 'cli.update.summary', values)
     );
   } else if (result.error) {
     console.error(i18n.t('cli.update.summaryFailed', { error: result.error }));
@@ -783,10 +880,13 @@ export function printUpdateResults(result: UpdateResult): void {
     }
   }
 
+  printRetiredFiles(result);
   printOrphanRetirement(result);
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
-  printReplacedFiles(result.replacedFiles);
+  printReplacedFiles(result.replacedFiles, result.dryRun);
+  printRuleIndexAdvice(result);
+  printWouldFail(result);
   printHookRegistration(result);
 
   // Show backup path

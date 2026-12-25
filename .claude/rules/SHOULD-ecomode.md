@@ -216,7 +216,11 @@ task-type threshold와 곱연산 — 예: research 40% × 전문가 30% = 실질
 
 ## Token Guardian Coexistence
 
+cc-token-saver(시간 기반)와 함께 쓸 수 있습니다.
+
+<!-- DETAIL: Token Guardian Coexistence, visible wording until v2.0.47
 cc-token-saver Token Guardian(시간 기반)과 함께 실행될 수 있습니다.
+-->
 
 <!-- DETAIL: Token Guardian Coexistence (cc-token-saver)
 

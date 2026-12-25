@@ -1,7 +1,7 @@
 ---
 title: Dev Lead Routing
 type: skill
-updated: 2026-12-14
+updated: 2026-12-25
 sources:
   - .claude/skills/dev-lead-routing/SKILL.md
 related:
@@ -26,13 +26,17 @@ Routing skill for software development tasks. Detects the appropriate language o
 
 Step 1 evaluates Agent Teams eligibility ([[R018]]), Step 2 selects the expert agent. Teams is available only when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` is present in the tool list — the env var alone is not sufficient, and `SendMessage` presence is not evidence of Teams. When that Detection resolves to **No**, Step 1 is skipped entirely and routing proceeds via the Agent tool under [[R009]]/[[R010]]; the skill loses no capability, since expert selection never depended on Teams. Teams is preferred for multi-language feature work, full-stack implementation, and cross-layer (FE + BE + DB) debugging; the Agent tool for single-language tasks and simple file search/validation.
 
+## Go Routing
+
+"go backend" and "go api" go to [[be-go-backend-expert]]. HTTP server, gRPC, microservice, gin, echo and fiber are clues only when the request names Go or gives Go files (`*.go`, `go.mod`); without Go they select neither Go agent. With Go established, building a server or service goes to [[be-go-backend-expert]] and other Go code (including a CLI that is only a gRPC client) to [[lang-golang-expert]]; an unclear role is asked about. Multi-language work runs experts in parallel (default 4, [[r009]] hard cap 5).
+
 ## Diagram Routing
 
 The table now splits diagram requests (v2.0.32, #1989, #1990): `architecture`, `adr`, `openapi`, `swagger`, `mermaid`, `plantuml` go to [[arch-documenter]]; `diagram` goes to `general-purpose` with [[skills/archify-integration]]; `stack diagram` and `logo diagram` go to `general-purpose` with [[skills/stack-diagram-integration]]. The most specific row wins (stack/logo over diagram, diagram over architecture, so "architecture diagram" takes the diagram row), and Mermaid/PlantUML requests, or requests with no named format that target a repository Markdown document rendering Mermaid, stay with arch-documenter. Both wrappers are `scope: package`, which `init`/`update` do not install, so a row applies only when `.claude/skills/<skill>/SKILL.md` exists in the project; otherwise the request falls back to arch-documenter (Mermaid/PlantUML), and for stack diagrams to archify first when that one is installed.
 
 ## herdr Delegation
 
-New section (2026-12-14, #2065): at session start and at every delegation point the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: Claude experts implement, Codex re-verifies in a real environment, agy reviews independently. Implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: the expert agents still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
+New section (2026-12-14, #2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: Claude experts implement, Codex re-verifies in a real environment, agy reviews independently. Implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: the expert agents still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
 
 ## Key Details
 

@@ -238,7 +238,7 @@ Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is require
 |-----------|-------------|
 | dag-orchestration | Generates DAG specs consumed by dag-orchestration |
 | Routing skills | Uses dev-lead/de-lead/qa-lead routing for agent mapping |
-| R009 | Maximizes parallelization within max-4 limit |
+| R009 | Maximizes parallelization within the limits (default 4, hard cap 5) |
 | R010 | Decomposition happens in orchestrator only |
 | R015 | Plan displayed before execution for user approval |
 | R018 | 3+ agents in plan → check Agent Teams eligibility |
