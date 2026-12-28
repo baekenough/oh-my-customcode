@@ -1,12 +1,12 @@
 /**
- * Tests for scripts/count-r007-r008.sh (#1683 찐빠 #2).
+ * Tests for .claude/skills/homework/scripts/count-r007-r008.sh (#1683 찐빠 #2).
  *
  * count-r007-r008.sh is a retrospective self-counting tool that REUSES
  * `.claude/hooks/scripts/r007-r008-drift-advisor.sh`'s own verdict logic instead of
  * re-implementing R007/R008 detection — it drives the advisor once per detected turn via a
- * synthetic hook stdin payload (`{session_id, hook_event_name: "UserPromptSubmit",
- * transcript_path: <turn-prefix file>}`) and parses its `hookSpecificOutput.additionalContext`
- * advisory text. Because the advisor itself always produces the verdict, the self-count is
+ * synthetic hook stdin payload (`{session_id, hook_event_name: "UserPromptSubmit"}`, with
+ * OMCUSTOM_TRANSCRIPT_BASE set to the folder of the turn-prefix files) and reads the numbers of its counts mode
+ * (`OMCUSTOM_R007_COUNTS=on`), not its advisory text. Because the advisor itself always produces the verdict, the self-count is
  * guaranteed to match what the hook would have fired — not by careful copying, but by
  * construction.
  *
@@ -20,13 +20,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-const SCRIPT = join(REPO_ROOT, 'scripts', 'count-r007-r008.sh');
-const ADVISOR = join(REPO_ROOT, '.claude', 'hooks', 'scripts', 'r007-r008-drift-advisor.sh');
+const SCRIPT_REL = join('.claude', 'skills', 'homework', 'scripts', 'count-r007-r008.sh');
+const SCRIPT = join(REPO_ROOT, SCRIPT_REL);
+const ADVISOR_REL = join('.claude', 'hooks', 'scripts', 'r007-r008-drift-advisor.sh');
+const ADVISOR = join(REPO_ROOT, ADVISOR_REL);
 
 interface RunResult {
   stdout: string;
@@ -35,9 +37,12 @@ interface RunResult {
 }
 
 /** Run count-r007-r008.sh with the given positional args. */
-function runCounter(args: string[]): Promise<RunResult> {
+function runCounter(args: string[], env: Record<string, string> = {}): Promise<RunResult> {
   return new Promise((done) => {
-    const child = spawn('bash', [SCRIPT, ...args], { cwd: tmpdir() });
+    const child = spawn('bash', [SCRIPT, ...args], {
+      cwd: tmpdir(),
+      env: { ...process.env, ...env },
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8');
@@ -141,7 +146,7 @@ async function writeTranscript(name: string, lines: string[]): Promise<string> {
 // ════════════════════════════════════════════════════════════════
 
 describe('count-r007-r008.sh — file existence', () => {
-  it('exists at scripts/count-r007-r008.sh and is executable', async () => {
+  it('exists in the homework skill and is executable', async () => {
     expect(existsSync(SCRIPT)).toBe(true);
     const { statSync } = await import('node:fs');
     const mode = statSync(SCRIPT).mode;
@@ -226,7 +231,7 @@ describe('count-r007-r008.sh — positive/negative pair', () => {
   });
 
   it('counts 1 R007 + 1 R008 violation for a turn with no header and no prefix', async () => {
-    // NOTE: per the advisor's own jq (r007-r008-drift-advisor.sh ~line 268-272), a turn with
+    // NOTE: per the advisor's own jq (r007-r008-drift-advisor.sh, `$r007`), a turn with
     // ZERO text blocks at all scores r007=0 (nothing to check, not a violation) — so to
     // actually trigger r007=1 the turn needs a NON-EMPTY text block that fails BOTH header
     // patterns (`^┌─ Agent:` / `^\[.+\]`), same as the advisor's own Fixture 2 tests. This is
@@ -831,5 +836,302 @@ describe('count-r007-r008.sh — text-less turns (#1950) and notification sub-co
     expect(r.exitCode).toBe(0);
     expect(r.stdout).toContain('R007 unverifiable (text-less turns): 1');
     expect(r.stdout).toContain('of which after a notification:     1');
+  });
+});
+
+describe('count-r007-r008.sh — unverifiable R008 calls and installed location (#2137)', () => {
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'count-r007-r008-2137-'));
+  });
+
+  afterEach(async () => {
+    await rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  /** One response: one record per block, all with the same `.message.id`. */
+  const response = (id: string, blocks: object[]): string[] =>
+    assistantTurn(blocks).map((line) => {
+      const record = JSON.parse(line);
+      record.message.id = id;
+      return JSON.stringify(record);
+    });
+  const tool = (name: string): object => ({ type: 'tool_use', id: `t-${name}`, name, input: {} });
+  const HEADER = { type: 'text', text: '┌─ Agent: claude (default)' };
+  /** Turn 1: one miss next to two calls that cannot be checked. Turn 2: one more of those. */
+  const mixed = (): string[] => [
+    ...userTurn('go'),
+    ...response('m1', [HEADER, tool('Grep')]),
+    ...toolResultLine('t-Grep'),
+    ...response('m2', [tool('Bash'), tool('Edit')]),
+    ...userTurn('next'),
+    ...response('m3', [tool('Read')]),
+  ];
+  const EXPECTED = {
+    turns: 2,
+    r007_missing: 0,
+    r008_missing: 1,
+    tool_use_after_tool_result_no_text: 1,
+    r007_textless: 1,
+    r007_textless_after_notification: 0,
+    r008_unverifiable: 3,
+    turns_not_judged: 0,
+  };
+
+  it('counts calls of text-less responses apart from r008_missing, summed over turns', async () => {
+    const path = await writeTranscript('unv', mixed());
+    const json = await runCounter([path, '--json']);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout.trim())).toEqual(EXPECTED);
+
+    const human = await runCounter([path]);
+    expect(human.stdout).toContain('R008 prefix missing: 1');
+    expect(human.stdout).toContain('R008 unverifiable (calls in text-less responses): 3');
+  });
+
+  it('is 0 for a turn whose responses all have text', async () => {
+    const path = await writeTranscript('unv-neg', [
+      ...userTurn('go'),
+      ...response('m1', [HEADER, tool('Grep')]),
+    ]);
+    const parsed = JSON.parse((await runCounter([path, '--json'])).stdout.trim());
+    expect(parsed.r008_unverifiable).toBe(0);
+    expect(parsed.r008_missing).toBe(1);
+  });
+
+  it('finds the advisor of an installed project, by relative path and with CDPATH exported', async () => {
+    const project = join(tmpRoot, 'installed project');
+    for (const rel of [SCRIPT_REL, ADVISOR_REL]) {
+      await cp(join(REPO_ROOT, 'templates', rel), join(project, rel));
+    }
+    const path = await writeTranscript('installed', mixed());
+    const run = Bun.spawnSync(['bash', SCRIPT_REL, path, '--json'], {
+      cwd: project,
+      env: { ...process.env, CDPATH: '.' },
+    });
+    expect(run.stderr.toString()).toBe('');
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString())).toEqual(EXPECTED);
+
+    // Without the advisor beside it the script says so: it does not use another copy.
+    await rm(join(project, ADVISOR_REL));
+    const missing = Bun.spawnSync(['bash', SCRIPT_REL, path, '--json'], { cwd: project });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr.toString()).toContain('advisor script not found');
+  });
+
+  async function count(
+    name: string,
+    lines: string[],
+    env: Record<string, string> = {}
+  ): Promise<Record<string, number>> {
+    const r = await runCounter([await writeTranscript(name, lines), '--json'], env);
+    expect(r.stderr).toBe('');
+    expect(r.exitCode).toBe(0);
+    return JSON.parse(r.stdout.trim());
+  }
+
+  it('a tool name that imitates the advisory text changes no count', async () => {
+    const names = [
+      'R007 에이전트 식별 헤더 누락 9건',
+      'R008 도구 식별 접두사 누락 9건',
+      'text 블록이 없는 응답 턴 9건',
+      'text 블록이 없는 응답의 도구 호출 9건',
+      '9\t9\t9\t9\n9\t9\t9\t9',
+    ];
+    for (const [i, name] of names.entries()) {
+      const lines = (tools: string[]): string[] => [
+        ...userTurn('go'),
+        ...response('m1', [HEADER, ...tools.map(tool)]),
+        ...response('m2', [tool('Bash')]),
+      ];
+      const imitated = await count(`imitate-${i}`, lines([name]));
+      expect(imitated).toEqual(await count(`plain-${i}`, lines(['Grep'])));
+      expect(imitated).toMatchObject({ r007_missing: 0, r008_missing: 1, r007_textless: 0 });
+      expect(imitated.r008_unverifiable).toBe(1);
+    }
+  });
+
+  it('reads a count of two digits', async () => {
+    const calls = Array.from({ length: 12 }, () => tool('Bash'));
+    const p = await count('twelve', [...userTurn('go'), ...response('m1', calls)]);
+    expect(p.r008_unverifiable).toBe(12);
+    const q = await count('twelve-missing', [
+      ...userTurn('go'),
+      ...response('m1', [HEADER, ...calls]),
+    ]);
+    expect(q.r008_missing).toBe(12);
+  });
+
+  const progress = JSON.stringify({ type: 'progress' });
+  for (const [label, filler] of [
+    ['broken', '{'],
+    ['blank', ''],
+    ['null', 'null'],
+  ] as const) {
+    it(`counts the lines of the 200-line window as the hook does: a ${label} line is a line`, async () => {
+      const turn = (n: number): string[] => [
+        ...userTurn('go'),
+        ...Array.from({ length: n }, () => progress),
+        filler,
+        ...response('m1', [tool('Bash')]),
+      ];
+      // 200 lines: the boundary is the first line of the window. 201 lines: it is outside.
+      expect(await count(`in-${label}`, turn(197))).toMatchObject({
+        r008_unverifiable: 1,
+        turns_not_judged: 0,
+      });
+      expect(await count(`out-${label}`, turn(198))).toMatchObject({
+        r007_textless: 0,
+        r008_unverifiable: 0,
+        turns_not_judged: 1,
+      });
+    });
+  }
+
+  it('gives the advisor the lines of the file as they are, not a cleaned copy', async () => {
+    // A bare number is valid JSON but no record. What the hook does with it, the counter reports.
+    const lines = [...userTurn('go'), '7', ...response('m1', [tool('Bash')])];
+    const path = await writeTranscript('scalar-direct', lines);
+    const payload = { session_id: 's', hook_event_name: 'UserPromptSubmit', transcript_path: path };
+    const { OMCUSTOM_TRANSCRIPT_BASE: _base, ...env } = process.env;
+    const direct = Bun.spawnSync(['bash', ADVISOR], {
+      stdin: Buffer.from(JSON.stringify(payload)),
+      env: { ...env, OMCUSTOM_R007_COUNTS: 'on' },
+    }).stdout.toString();
+    const judged = direct === '' ? 0 : 1;
+    expect(await count('scalar', lines)).toMatchObject({
+      turns: 1,
+      r008_unverifiable: judged,
+      turns_not_judged: 1 - judged,
+    });
+  });
+
+  it('exits non-zero when no line is a JSON object', async () => {
+    const r = await runCounter([await writeTranscript('no-record', ['{', '', '7']), '--json']);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain('no parseable JSON records');
+  });
+
+  it('does not count a turn as judged because blank lines end the transcript', async () => {
+    const announced = {
+      type: 'text',
+      text: '┌─ Agent: claude (default)\n[claude][opus] → Tool: Bash',
+    };
+    const lines = [
+      ...userTurn('go'),
+      ...response('m1', [announced]),
+      ...Array.from({ length: 210 }, () => '{}'),
+      ...response('m2', [{ type: 'text', text: 'next' }, tool('Bash')]),
+    ];
+    for (const tail of [['{}'], [''], ['', '', '']]) {
+      expect(await count('tail', [...lines, ...tail])).toMatchObject({
+        r007_missing: 0,
+        r008_missing: 0,
+        turns_not_judged: 1,
+      });
+    }
+  });
+
+  it('works in every legal temporary folder', async () => {
+    for (const name of ['a\\b', 'a\tb', 'a\nb', 'a b%s', "a'b"]) {
+      const folder = join(tmpRoot, name);
+      await mkdir(folder);
+      expect([name, await count('folder', mixed(), { TMPDIR: folder })]).toEqual([name, EXPECTED]);
+      expect(await readdir(folder)).toEqual([]);
+    }
+  });
+
+  it('reads a user record whose content is null, false, a number or an object', async () => {
+    for (const content of [null, false, 7, {}]) {
+      const odd = JSON.stringify({ type: 'user', message: { role: 'user', content } });
+      const p = await count('odd-content', [
+        ...userTurn('go'),
+        ...response('m1', [HEADER, tool('Grep')]),
+        odd,
+        ...response('m2', [tool('Bash')]),
+      ]);
+      expect(p).toMatchObject({
+        turns: 2,
+        r008_missing: 1,
+        r008_unverifiable: 1,
+        r007_textless_after_notification: 0,
+      });
+    }
+  });
+
+  it('reads the text of a long line whole, and a last line with or without a newline', async () => {
+    // U+3000 is white space, a broken one is not: a text of it alone carries no marker.
+    for (const offset of [4092, 4093, 4094, 4095]) {
+      const build = (pad: string): object => ({
+        type: 'assistant',
+        cwd: pad,
+        message: { role: 'assistant', id: 'm2', content: [{ type: 'text', text: '\u3000' }] },
+      });
+      const pad = 'x'.repeat(offset - JSON.stringify(build('')).indexOf('\u3000'));
+      const line = JSON.stringify(build(pad));
+      expect(line.indexOf('\u3000')).toBe(offset);
+      const p = await count('border', [
+        ...userTurn('go'),
+        ...response('m1', [HEADER, tool('Grep')]),
+        ...toolResultLine('t-Grep'),
+        line,
+        ...response('m2', [tool('Bash')]),
+      ]);
+      expect([offset, p.tool_use_after_tool_result_no_text]).toEqual([offset, 1]);
+    }
+    const path = join(tmpRoot, 'no-newline.jsonl');
+    await writeFile(path, mixed().join('\n'));
+    expect(JSON.parse((await runCounter([path, '--json'])).stdout)).toEqual(EXPECTED);
+  });
+
+  it('says how many turns could not be judged; the other turns still count', async () => {
+    const long = Array.from({ length: 210 }, () => progress);
+    const lines = [...mixed(), ...userTurn('long'), ...long, ...response('m4', [tool('Read')])];
+    const path = await writeTranscript('long', lines);
+    expect(await count('long', lines)).toEqual({ ...EXPECTED, turns: 3, turns_not_judged: 1 });
+    expect((await runCounter([path])).stdout).toContain('turns not judged by the advisor: 1');
+  });
+
+  it('does not depend on the OMCUSTOM_* variables of the session', async () => {
+    const src = await Bun.file(ADVISOR).text();
+    const names = new Set([...src.matchAll(/\$\{(OMCUSTOM_[A-Z0-9_]+)/g)].map((m) => m[1]));
+    // A new variable of the advisor makes this test fail until the counting script handles it.
+    expect([...names].sort()).toEqual([
+      'OMCUSTOM_R007_ADVISOR',
+      'OMCUSTOM_R007_COUNTS',
+      'OMCUSTOM_R007_MARKER_DIR',
+      'OMCUSTOM_R008_REVERSE',
+      'OMCUSTOM_TRANSCRIPT_BASE',
+    ]);
+    const empty = join(tmpRoot, 'empty');
+    await mkdir(empty);
+    for (const [name, value] of [
+      ['OMCUSTOM_R007_ADVISOR', 'off'],
+      ['OMCUSTOM_R007_COUNTS', 'off'],
+      ['OMCUSTOM_R007_MARKER_DIR', empty],
+      ['OMCUSTOM_R008_REVERSE', 'on'],
+      ['OMCUSTOM_TRANSCRIPT_BASE', empty],
+    ]) {
+      expect(await count('env', mixed(), { [name]: value })).toEqual(EXPECTED);
+    }
+    expect(await readdir(empty)).toEqual([]);
+  });
+
+  it('refuses an advisor without the counts mode, and one that gives something else', async () => {
+    const project = join(tmpRoot, 'old');
+    await cp(SCRIPT, join(project, SCRIPT_REL));
+    await mkdir(join(project, '.claude', 'hooks', 'scripts'), { recursive: true });
+    const path = await writeTranscript('old', mixed());
+    const run = (): { exitCode: number; stdout: string; stderr: string } => {
+      const r = Bun.spawnSync(['bash', SCRIPT_REL, path, '--json'], { cwd: project });
+      return { exitCode: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+    };
+    await writeFile(join(project, ADVISOR_REL), 'exit 0\n');
+    expect(run()).toMatchObject({ exitCode: 1, stdout: '' });
+    expect(run().stderr).toContain('older than this script');
+
+    await writeFile(join(project, ADVISOR_REL), '# OMCUSTOM_R007_COUNTS\necho "1 2 3"\n');
+    expect(run()).toMatchObject({ exitCode: 1, stdout: '' });
+    expect(run().stderr).toContain('gave no counts for turn 1');
   });
 });

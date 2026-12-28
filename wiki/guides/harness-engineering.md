@@ -1,7 +1,7 @@
 ---
 title: Harness Engineering Guide
 type: guide
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - guides/harness-engineering/README.md
 related:
@@ -72,3 +72,4 @@ R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시
 - `guides/harness-engineering/README.md` — 하네스 엔지니어링 통합 가이드
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the README renamed its R005 row to "Efficiency" and cites R013 「Behaviors」 and the R006 Artifact Channel Protocol for the context handoff pattern.
 - Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.
+- Sync check 2026-12-28: the guide README changed one table row (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.

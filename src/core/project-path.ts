@@ -201,6 +201,8 @@ export interface ProjectWriteOptions {
   preview?: boolean;
   /** Permission bits of the user's file that the content comes from; an existing one may be stricter */
   mode?: number;
+  /** Permission bits to make a new file with, less what the umask takes; `mode` goes first */
+  createMode?: number;
 }
 
 /**
@@ -225,7 +227,7 @@ export async function writeProjectFile(
   targetDir: string,
   path: string,
   content: string | Buffer,
-  { preview = false, mode }: ProjectWriteOptions = {}
+  { preview = false, mode, createMode }: ProjectWriteOptions = {}
 ): Promise<boolean> {
   const { file, replacedLink } = await placeToWrite(targetDir, path);
   const bytes = Buffer.from(content);
@@ -245,7 +247,7 @@ export async function writeProjectFile(
   if (preview) return true;
   await mkdir(dirname(file), { recursive: true });
   await swapFile(file, async (temporary) => {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: bits });
+    await writeFile(temporary, bytes, { flag: 'wx', mode: bits ?? createMode });
     if (bits !== undefined) await chmod(temporary, bits);
   });
   if (replacedLink !== null) {

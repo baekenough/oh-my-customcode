@@ -1,7 +1,7 @@
 ---
 title: QA Lead Routing
 type: skill
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - .claude/skills/qa-lead-routing/SKILL.md
 related:
@@ -20,7 +20,7 @@ Routes QA-related tasks to the appropriate QA agent: `qa-planner` for test strat
 
 ## herdr Delegation
 
-New section (2026-12-14, #2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: qa-planner, qa-writer and qa-engineer plan, write and fix; Codex repro/re-verifies a defect or fix; agy reviews plans, test cases and fixes. Implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: the QA agents still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
+Added 2026-12-14 (#2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles (the `herdr-delegate` Roles table decides): qa-planner, qa-writer and qa-engineer plan, write and fix, with Codex owning part of writing or fixes that can be split by file (say why when you do not split); Codex repro/re-verifies a defect, an implementation or a fix, or, for the parts Codex wrote, agy (else a Claude subagent); agy reviews plans, test cases and fixes. Checks go by part: the implementer and the verifier of a part come from different model families whenever one is usable, no lane judges a part it wrote, and the last resort when no other lane is usable is a fresh Claude subagent. [[r010]] and [[r009]] are unchanged: the orchestrator writes no file, the QA agents own every file that is not Codex's share, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
 
 ## Key Details
 
@@ -38,3 +38,4 @@ New section (2026-12-14, #2065): at session start and before every spawn or disp
 
 - `.claude/skills/qa-lead-routing/SKILL.md` — skill definition
 - Content-drift resync 2026-12-14 (#2065): added the herdr Delegation section (idle-agent check via `herdr-delegate`, QA default roles, R010/R009 unchanged).
+- Content-drift resync 2026-12-28 (#2139): default roles let Codex own part of file-splittable work and check by part; the orchestrator writes no file.

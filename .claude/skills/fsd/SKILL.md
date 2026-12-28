@@ -184,7 +184,7 @@ Each iteration operates under full project rules — no relaxation because FSD i
 |------|---------|
 | R001 (safety) | Destructive ops still require explicit approval. Credential guardrails always active. PR merges that risk data loss require explicit approval. |
 | R009 (parallel) | Independent subtasks within each pipeline iteration run in parallel. |
-| R010 (orchestration) | All file modifications delegated to specialist subagents. mgr-gitnerd for git ops including PR merges. |
+| R010 (orchestration) | All file modifications delegated to specialist agents. mgr-gitnerd for git ops including PR merges. |
 | R015 (intent persistence) | If user explicitly defers a specific PR this session, honor that deferral — do not retry it. |
 | R017 (sync verification) | mgr-sauron passes required before structural commits and right before every push (#1993). |
 | R020 (completion verification) | Each release verified via `npm view`, `gh release view`, closed issues before `[Done]`. PR merges verified via `gh pr view` ground-truth before declaring iteration complete. |

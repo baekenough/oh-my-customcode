@@ -46,8 +46,8 @@
 #
 # Lane reminder (#2097): whenever the detector answers "active", the hook also reminds, even with
 # no candidate, to re-run hc-detect.sh at this delegation point, to pick the lane from the skill's
-# Roles table (project overrides in CLAUDE.md or .claude/rules/* win), and that only git, R017
-# verification and memory work stay in-session. It is appended to the idle advisory when both are
+# Roles table (project overrides in CLAUDE.md or .claude/rules/* win) and that git, R017 and memory
+# work stay in-session, the rest per the table. It is appended to the idle advisory when both are
 # due. Rate limit: at most once per 300 seconds per session; state is one line "<epoch>" in
 # ${OMC_STATE_DIR}/.claude-herdr-lane-${PPID}, handled under the same lock and with the same
 # fail-open cases as the idle throttle (a stamp in the future counts as none).
@@ -479,12 +479,12 @@ fi
 [ "$show_idle" = 1 ] || [ "$show_lane" = 1 ] || exit 0
 
 lane="[herdr-idle-advisor] herdr-delegate is active (#2097): re-run hc-detect.sh at this delegation point before spawning an in-process Agent.
-Lane: the herdr-delegate Roles table, but project overrides in CLAUDE.md or .claude/rules/* win (read them first); review / re-review -> agy; real-environment repro / re-verification / research -> Codex.${agy_hint}
+Lane: the herdr-delegate Roles table, but project overrides in CLAUDE.md or .claude/rules/* win (read them first); review / re-review -> agy; real-environment repro / re-verification / research -> Codex; implementation that can be split by file -> Codex owns part of it, within the table's limits, else say why; no lane judges a part it wrote; last resort when no other lane is usable: a fresh Claude subagent.${agy_hint}
 Stays in-session: git operations, R017 verification (mgr-sauron), memory work; other delegated work goes to an hc child when the roles assign it.
 Advisory only; at most once per 5 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
 
 ctx="[herdr-idle-advisor] Idle herdr agents in this project directory (#2065): ${shown}.
-Before this Agent spawn, check which part of the work fits them and delegate it with the herdr-delegate skill (hc-detect.sh, then hc-dispatch.sh or hc-launch.sh; a subagent writes the brief). Roles: Codex = real-environment repro / re-verification after a fix; agy (Antigravity) = independent review / re-review. Keep the implementer and the verifier or reviewer in different model families: work a Claude subagent implements is verified by Codex or reviewed by agy, not by another Claude agent. Advisory only; shown again when this set changes or after 10 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
+Before this Agent spawn, check which part of the work fits them and delegate it with the herdr-delegate skill (hc-detect.sh, then hc-dispatch.sh or hc-launch.sh; a subagent writes the brief). Roles: Codex = real-environment repro / re-verification of an implementation or a fix, and part of an implementation that can be split by file (else say why; limits: the herdr-delegate Roles table); agy (Antigravity) = independent review / re-review. Keep the implementer and the verifier or reviewer of each part in different model families: Claude-written parts go to Codex or agy, Codex-written parts to agy, else a Claude subagent; no lane judges a part it wrote; last resort when no other lane is usable: a fresh Claude subagent. Advisory only; shown again when this set changes or after 10 minutes. Off: OMCUSTOM_HERDR_ORCHESTRATION=off."
 
 if [ "$show_idle" = 0 ]; then
   ctx=$lane

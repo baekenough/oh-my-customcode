@@ -52,11 +52,13 @@ Attempt deterministic transcript extraction. Preferred sources (in order):
 
 1. **advisor 판정 재사용 계수 스크립트 (1순위, #1683 #2)** — 트랜스크립트 경로를 알 수 있으면 먼저 실행합니다:
    ```bash
-   bash scripts/count-r007-r008.sh "$TRANSCRIPT" --json
+   bash .claude/skills/homework/scripts/count-r007-r008.sh "$TRANSCRIPT" --json
    ```
    이 스크립트는 `.claude/hooks/scripts/r007-r008-drift-advisor.sh`를 턴 단위로 호출해 R007 헤더 누락·R008 접두사 누락 건수를 **훅과 동일한 판정식**으로 셉니다. 자체 정규식으로 재구현하지 않습니다 — v1.1.64 세션에서 자가 계수가 3회 연속 방법 오류(레코드 분리 미인지, 병합 키 불일치, 중첩 중복 계상)로 실패한 것이 기원이며, R020 「자가 계수는 advisor 판정식을 재현한다」가 규범입니다. 스크립트가 없거나 실패하면 아래 소스로 내려가되, 회고에 "advisor 재사용 계수 미수행"을 명시합니다.
 
-   `--json` 출력에는 `tool_use_after_tool_result_no_text` 키도 있습니다(`scripts/count-r007-r008.sh`의 별도 인접 계수: tool_result 블록을 포함한 user 레코드가 연 assistant 구간에서 첫 text/tool_use 블록이 tool_use인 구간의 수. 이 판정에서 text 블록은 `.text`가 공백이 아닌 문자를 하나 이상 포함한 문자열일 때만 text로 셉니다 — 스크립트 조건은 `(.text? // "") | type == "string" and test("\\S")`이며, 빈 문자열은 text 없음으로 세며, 공백뿐인 문자열·`.text` 부재까지 넓힌 부분은 [해석]입니다). 회고에는 이 값을 `turns`, `r007_missing`, `r008_missing`과 함께 측정값 그대로 기록합니다. 이 값은 별도 지표이며 기존 `r007_missing`/`r008_missing`에 합산하지 않습니다. CC 2.1.251+의 text 블록 미기록이 섞여 있을 수 있으므로 원인은 기록하지 않습니다. 출력에 이 키가 없으면 "미측정"으로 적습니다.
+   `--json` 출력에는 `tool_use_after_tool_result_no_text` 키도 있습니다(`.claude/skills/homework/scripts/count-r007-r008.sh`의 별도 인접 계수: tool_result 블록을 포함한 user 레코드가 연 assistant 구간에서 첫 text/tool_use 블록이 tool_use인 구간의 수. 이 판정에서 text 블록은 `.text`가 공백이 아닌 문자를 하나 이상 포함한 문자열일 때만 text로 셉니다 — 스크립트 조건은 `(.text? // "") | type == "string" and test("\\S")`이며, 빈 문자열은 text 없음으로 세며, 공백뿐인 문자열·`.text` 부재까지 넓힌 부분은 [해석]입니다). 회고에는 이 값을 `turns`, `r007_missing`, `r008_missing`과 함께 측정값 그대로 기록합니다. 이 값은 별도 지표이며 기존 `r007_missing`/`r008_missing`에 합산하지 않습니다. CC 2.1.251+의 text 블록 미기록이 섞여 있을 수 있으므로 원인은 기록하지 않습니다. 출력에 이 키가 없으면 "미측정"으로 적습니다.
+
+   `r008_unverifiable`은 text 블록이 없는 응답에서 나와 R008 접두사를 확인할 수 없는 도구 호출 수입니다(턴에 적힌 접두사 수가 모든 호출을 덮으면 0으로 셉니다). `r007_textless`는 R007 헤더를 확인할 수 없는 턴 수입니다. 두 값은 위반이 아니므로 `r008_missing`·`r007_missing`에 합산하지 않고, 회고에 따로 적습니다. 훅은 트랜스크립트의 마지막 200줄만 읽습니다. 이 200줄이 다 찼는데 사용자 경계가 하나도 없으면 그 턴을 판정하지 않으므로, 다른 값은 실제보다 적을 수 있습니다. `turns_not_judged`는 이런 턴의 수이며, 다른 이유로 훅이 숫자를 내지 않은 턴도 함께 셉니다.
 
 2. **Grep for rule-violation markers** in the current conversation context:
    - Safety classifier trip signals: `[Safety]`, `[R001]`, `[Warning]`, classifier denial messages
@@ -145,7 +147,7 @@ Assemble a feedback issue in Korean using the #1266 format:
 
 ### 개요
 총 {N}건의 찐빠가 발견되었습니다 (Critical: {c}, High: {h}, Medium: {m}, Low: {l}).
-계수 (2a 소스 1 수행 시): turns {t}, r007_missing {a}, r008_missing {b}, tool_use_after_tool_result_no_text {x}
+계수 (2a 소스 1 수행 시): turns {t}, r007_missing {a}, r008_missing {b}, tool_use_after_tool_result_no_text {x}, 확인 불가: r007_textless {y}, r008_unverifiable {z}, turns_not_judged {n}
 
 ### 찐빠 목록
 
@@ -221,7 +223,7 @@ When `homework` is imported into a project OTHER than oh-my-customcode, its auto
 | R011 (SHOULD-memory-integration) | This skill is the dedicated entry point for the model-drafted retrospective in 「Session-End Self-Check (MANDATORY)」 item 2. Runs before sys-memory-keeper MEMORY.md update. |
 | R020 (MUST-completion-verification) | Analysis MUST read transcript evidence before characterizing a mistake. Do NOT characterize before reading (Read-Before-Characterize). Parallel Read + Permanent-Change Dispatch anti-pattern applies here too. |
 | R016 (MUST-continuous-improvement) | Genuine defects/process gaps → feedback issue. The /homework output feeds R016's continuous improvement loop. |
-| R010 (MUST-orchestrator-coordination) | Any file writes in this workflow must be delegated to subagents. This skill orchestrates, never directly writes except to `.claude/outputs/`. |
+| R010 (MUST-orchestrator-coordination) | Any file writes in this workflow must be delegated to agents. This skill orchestrates and delegates every write, the artifact under `.claude/outputs/` included. |
 | R001 (MUST-safety) | Analysis must not dump credential values, secrets, or PII. Reference sensitive items by name only. |
 
 ## Related Skills

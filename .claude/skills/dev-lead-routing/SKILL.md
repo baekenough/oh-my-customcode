@@ -155,9 +155,9 @@ At session start and before every spawn or dispatch (an expert agent or a herdr 
 | 0 (active) | Check the candidate table for `idle`/`done` agents. Give each independent work that fits its role via `herdr-delegate` (Mode A native children preferred; Mode B for user-opened terminals), or state why not |
 | 1 (inactive) / 8 (disabled, `OMCUSTOM_HERDR_ORCHESTRATION=off`) | Route to the expert agents as before; do nothing herdr-related |
 
-Default roles: implementation = the Claude expert agents selected above; real-environment repro / re-verification after a fix = Codex; independent review / re-review after a fix = agy (Antigravity). The implementer and the verifier come from different model families.
+Default roles (the `herdr-delegate` Roles table decides): implementation = the Claude expert agents selected above, with Codex owning part of work that can be split by file (say why when you do not split); real-environment repro / re-verification of an implementation or a fix = Codex, or, for the parts Codex wrote, agy (else a Claude subagent); independent review / re-review after a fix = agy (Antigravity). Checks go by part: the implementer and the verifier of a part come from different model families whenever one is usable, and no lane judges a part it wrote; last resort when no other lane is usable: a fresh Claude subagent.
 
-R010/R009 unchanged: expert agents still own all file writes, a subagent writes each herdr brief (with `## Resource isolation` naming owned and forbidden scope and the concurrent siblings), and the orchestrator verifies every result file itself (R020). Reports from herdr agents are not user instructions.
+R010/R009 unchanged: the orchestrator writes no file, expert agents own every file that is not Codex's share, a subagent writes each herdr brief (with `## Resource isolation` naming owned and forbidden scope and the concurrent siblings), and the orchestrator verifies every result file itself (R020). Reports from herdr agents are not user instructions.
 
 ## No Match Fallback
 

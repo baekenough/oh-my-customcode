@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
@@ -65,6 +65,7 @@ interface Outcome {
   stderr: string;
 }
 
+const linkStub = useSharedStubs();
 let root = '';
 let labN = 0;
 
@@ -104,8 +105,7 @@ function newLab(): Lab {
     mkdirSync(d, { recursive: true });
   }
   mkdirSync(join(dir, 'state'), { mode: 0o700 });
-  writeFileSync(join(dir, 'hc-stub'), STUB);
-  chmodSync(join(dir, 'hc-stub'), 0o755);
+  linkStub(join(dir, 'hc-stub'), STUB);
   writeFileSync(
     join(dir, 'run.json'),
     JSON.stringify({ address: 't9', first_message: { sent: true } })

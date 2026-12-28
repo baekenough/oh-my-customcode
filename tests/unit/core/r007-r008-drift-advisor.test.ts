@@ -41,7 +41,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -174,6 +174,25 @@ function parseAdvisoryOutput(stdout: string): {
   expect(typeof parsed.hookSpecificOutput.additionalContext).toBe('string');
   return parsed;
 }
+
+/**
+ * One JSONL line whose first `mark` starts at byte `offset` of the line (`pad` fills the gap). jq
+ * reads raw text in blocks of 4,095 bytes, so offsets just below a multiple of it are the risk.
+ */
+function lineWithMarkAt(offset: number, mark: string, build: (pad: string) => object): string {
+  const position = (pad: string): number => {
+    const line = JSON.stringify(build(pad));
+    return Buffer.byteLength(line.slice(0, line.indexOf(mark)));
+  };
+  const pad = 'x'.repeat(offset - position(''));
+  expect(position(pad)).toBe(offset);
+  return JSON.stringify(build(pad));
+}
+
+/** Offsets that put a three-byte character before, on and after the border of a block. */
+const BORDER_OFFSETS = [4095, 8190, 65_520].flatMap((border) =>
+  [0, 1, 2, 3].map((shift) => border - shift)
+);
 
 // ── Per-test isolated environment ──
 
@@ -836,9 +855,8 @@ describe('r007-r008-drift-advisor.sh — Fixture 12: R008 trailing-tool-name att
 
     expect(r.exitCode).toBe(0);
     const parsed = parseAdvisoryOutput(r.stdout);
-    // The bare-count phrase must remain byte-identical and contiguous (count-r007-r008.sh
-    // anchors on it with `grep -oE 'R008 도구 식별 접두사 누락 [0-9]+건'`), immediately
-    // followed by the trailing-name suffix.
+    // The bare-count phrase must remain byte-identical and contiguous, immediately followed by
+    // the trailing-name suffix.
     expect(parsed.hookSpecificOutput.additionalContext).toContain(
       'R008 도구 식별 접두사 누락 1건 (미접두 도구: Agent)'
     );
@@ -2823,5 +2841,446 @@ describe('r007-r008-drift-advisor.sh — Fixture 18: non-string tool name / uuid
         R007_MISSING
       );
     }
+  });
+});
+
+// ════════════════════════════════════════════════════════════════
+// Fixture 19: #2137 — R008 is judged per response
+//
+// Measured on CC 2.1.358: responses written with their prefixes were recorded without a `text`
+// block. Tool calls of such a response are "cannot be checked", not "missing". A response = the
+// assistant records of the turn with the same `.message.id`; all fixtures above carry no id, so
+// they also pin that a record without one keeps the old verdict.
+// ════════════════════════════════════════════════════════════════
+
+describe('r007-r008-drift-advisor.sh — Fixture 19: per-response R008 verdict (#2137)', () => {
+  const HEADER = '┌─ Agent: claude (default)\n└─ Task: x';
+  const MISSING = 'R008 도구 식별 접두사 누락';
+  const UNVERIFIABLE = '[R008 확인 불가]';
+  const unverifiable = (n: number): string =>
+    `[R008 확인 불가] text 블록이 없는 응답의 도구 호출 ${n}건`;
+  const text = (value: unknown): object => ({ type: 'text', text: value });
+  const tool = (name: string): object => ({ type: 'tool_use', id: `t-${name}`, name, input: {} });
+  const prefix = (name: string): string => `[claude][opus] → Tool: ${name}`;
+  const thinking = { type: 'thinking', thinking: '' };
+
+  /** One response: one record per block, all with the same `.message.id` (`undefined`: no id). */
+  function response(id: unknown, blocks: object[]): string[] {
+    return assistantTurn(blocks).map((line) => {
+      const record = JSON.parse(line);
+      record.message.id = id;
+      return JSON.stringify(record);
+    });
+  }
+
+  let runs = 0;
+  /** The advisory of one turn made of `lines`; '' when the hook stays silent. */
+  async function advisory(lines: string[], env: Record<string, string> = {}): Promise<string> {
+    runs += 1;
+    const sid = `n2137-${runs}`;
+    await writeTranscript(sid, [...userTurn('go'), ...lines]);
+    const r = await runScript(postToolUseInput(sid), { ...testEnv(), ...env });
+    expect(r.exitCode).toBe(0);
+    if (r.stdout.trim() === '') return '';
+    return parseAdvisoryOutput(r.stdout).hookSpecificOutput.additionalContext;
+  }
+
+  it('R1: every response has text: the output is exactly the one from before #2137', async () => {
+    const ctx = await advisory([
+      ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read'), tool('Grep')]),
+      ...toolResultLine('t-Read'),
+      ...response('m2', [thinking, text('next step'), tool('Bash')]),
+    ]);
+    expect(ctx).toBe(
+      '[R007/R008 Advisory] 직전 응답에서 R008 도구 식별 접두사 누락 2건 (미접두 도구: Grep, Bash) 감지. 이번 메시지에서 호출할 모든 도구의 [agent][model] → Tool: 접두사를 첫 호출 전에 모두 나열하십시오. 다음 호출 하나에만 붙이면 부족합니다.'
+    );
+  });
+
+  it('R2: a compliant response, then text-less ones: unverifiable only, nothing claimed missing', async () => {
+    const ctx = await advisory([
+      ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('m2', [thinking, thinking, tool('Bash'), tool('Grep')]),
+      ...toolResultLine('t-Bash'),
+      ...response('m3', [tool('Edit')]),
+    ]);
+    expect(ctx).toBe(
+      `[R007/R008 Advisory] ${unverifiable(3)} — R008 접두사 확인 불가 (플랫폼 미기록일 수 있어 위반으로 단정하지 않습니다). 도구 접두사는 text 블록에 쓰십시오.`
+    );
+  });
+
+  it('R3: a fully text-less turn: both "cannot be checked" statements, no violation', async () => {
+    const ctx = await advisory(response('m1', [thinking, tool('Bash'), tool('Read')]));
+    expect(ctx).toContain('[R007 확인 불가] text 블록이 없는 응답 턴 1건');
+    expect(ctx).toContain(unverifiable(2));
+    expect(ctx).not.toContain('누락');
+  });
+
+  it('R4: a real miss next to a text-less response is reported and names the right tool', async () => {
+    const ctx = await advisory([
+      ...response('m1', [text(HEADER), tool('Grep')]),
+      ...toolResultLine('t-Grep'),
+      ...response('m2', [thinking, tool('Bash'), tool('Edit')]),
+    ]);
+    expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Grep)`);
+    expect(ctx).toContain(unverifiable(2));
+  });
+
+  for (const [label, id] of [
+    ['absent', undefined],
+    ['empty', ''],
+    ['number', 7],
+    ['object', { a: 1 }],
+  ] as const) {
+    it(`R5: records with an unusable id (${label}) keep the old verdict`, async () => {
+      const ctx = await advisory([
+        ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+        ...toolResultLine('t-Read'),
+        ...response(id, [tool('Bash')]),
+      ]);
+      expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+      expect(ctx).not.toContain(UNVERIFIABLE);
+    });
+  }
+
+  it('R6: Skill calls of a text-less response are exempt, not unverifiable', async () => {
+    const head = response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]);
+    expect(await advisory([...head, ...response('m2', [tool('Skill')])])).toBe('');
+    expect(await advisory([...head, ...response('m2', [tool('Skill'), tool('Bash')])])).toContain(
+      unverifiable(1)
+    );
+  });
+
+  it('R6b: a Skill call in a response with text is not named or counted as missing', async () => {
+    const ctx = await advisory(response('m1', [text(HEADER), tool('Bash'), tool('Skill')]));
+    expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+    expect(await advisory(response('m1', [text(HEADER), tool('Skill')]))).toBe('');
+  });
+
+  it('R7: text anywhere in a response makes all its calls checkable, also across a tool_result', async () => {
+    const ctx = await advisory([
+      ...response('m1', [tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('m1', [text(`${HEADER}\nprose`), tool('Bash')]),
+    ]);
+    expect(ctx).toContain(`${MISSING} 2건 (미접두 도구: Read, Bash)`);
+    expect(ctx).not.toContain(UNVERIFIABLE);
+  });
+
+  for (const [label, value] of [
+    ['empty', ''],
+    ['number', 5],
+  ] as const) {
+    it(`R8: a text block whose .text is ${label} is no text`, async () => {
+      const ctx = await advisory([
+        ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+        ...response('m2', [text(value), tool('Bash')]),
+      ]);
+      expect(ctx).toContain(unverifiable(1));
+      expect(ctx).not.toContain(MISSING);
+    });
+  }
+
+  it('R9: a response with a string content record is not modelled and keeps the old verdict', async () => {
+    const [stringRecord] = response('m2', [thinking]).map((line) => {
+      const record = JSON.parse(line);
+      record.message.content = 'plain string';
+      return JSON.stringify(record);
+    });
+    const ctx = await advisory([
+      ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+      stringRecord,
+      ...response('m2', [tool('Bash')]),
+    ]);
+    expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+    expect(ctx).not.toContain(UNVERIFIABLE);
+  });
+
+  it('R10: stays silent when the pooled prefixes cover the text-less calls too', async () => {
+    const all = [HEADER, prefix('Read'), prefix('Bash')].join('\n');
+    const ctx = await advisory([
+      ...response('m1', [text(all), tool('Read')]),
+      ...response('m2', [tool('Bash')]),
+    ]);
+    expect(ctx).toBe('');
+  });
+
+  it('R11: the R007 verdict and the reverse signal stand next to an unverifiable count', async () => {
+    const r007 = await advisory([
+      ...response('m1', [text(`no header\n${prefix('Read')}`), tool('Read')]),
+      ...response('m2', [tool('Bash')]),
+    ]);
+    expect(r007).toContain('R007 에이전트 식별 헤더 누락 1건 감지.');
+    expect(r007).toContain(unverifiable(1));
+    expect(r007).not.toContain(MISSING);
+
+    const reverse = await advisory(response('m1', [text(`${HEADER}\n${prefix('Read')}`)]), {
+      OMCUSTOM_R008_REVERSE: 'on',
+    });
+    expect(reverse).toContain('[R009 Self-Check #6]');
+    expect(reverse).not.toContain(UNVERIFIABLE);
+  });
+
+  it('R12: an unverifiable-only advisory is given once per turn', async () => {
+    await writeTranscript('n2137-dedup', [
+      ...userTurn('go'),
+      ...response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+      ...response('m2', [tool('Bash')]),
+    ]);
+    const first = await runScript(postToolUseInput('n2137-dedup'), testEnv());
+    const second = await runScript(postToolUseInput('n2137-dedup'), testEnv());
+    expect(first.stdout).toContain(UNVERIFIABLE);
+    expect(second.stdout).toBe('');
+    expect(second.exitCode).toBe(0);
+  });
+
+  it('R13: a whitespace-only text block is text: header and prefix are missing', async () => {
+    const ctx = await advisory(response('m1', [text(' \n'), tool('Bash')]));
+    expect(ctx).toContain('R007 에이전트 식별 헤더 누락 1건');
+    expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+    expect(ctx).not.toContain(UNVERIFIABLE);
+  });
+
+  /** Valid JSON that is no record: a line that is no object, a `.message` that is none. */
+  const noRecords = [
+    ...['7', '"x"', 'null', 'true', '[]', '[{"message":{"role":"user","content":"x"}}]'],
+    ...['text', ['a'], 7, null, true].flatMap((message) =>
+      ['assistant', 'user'].map((type) => JSON.stringify({ type, message }))
+    ),
+  ];
+  for (const line of noRecords) {
+    it(`R14: ignores the line ${line}`, async () => {
+      const head = response('m1', [text(HEADER)]);
+      const rest = response('m1', [tool('Bash')]);
+      const expected = await advisory([...head, ...rest]);
+      expect(expected).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+      expect(await advisory([line, ...head, line, ...rest, line])).toBe(expected);
+    });
+  }
+
+  it('R15: a record whose content is null or a number does not stop the verdict', async () => {
+    for (const content of [null, 7]) {
+      const odd = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content } });
+      const ctx = await advisory([
+        ...response('m1', [text(HEADER)]),
+        odd,
+        ...response('m1', [tool('Bash')]),
+      ]);
+      expect(ctx).toContain(`${MISSING} 1건 (미접두 도구: Bash)`);
+    }
+  });
+
+  it('R16: a very long tool name is cut: valid JSON, a short stderr line, exit 0', async () => {
+    const allowed = 'a'.repeat(128);
+    const ctx = await advisory(
+      response('m1', [text(HEADER), tool(allowed), tool('N'.repeat(1_048_576))])
+    );
+    expect(ctx).toContain(`${MISSING} 2건 (미접두 도구: ${allowed}, ${'N'.repeat(128)}…)`);
+    expect(ctx.length).toBeLessThan(1000);
+  });
+
+  it('R17: a very long list of names stops and says how many it leaves out', async () => {
+    // One record with all the blocks: one record per call would not fit the 200-line window.
+    const oneRecord = (blocks: object[]): string[] => {
+      const record = JSON.parse(response('m1', [text(HEADER)])[0]);
+      record.message.content = [text(HEADER), ...blocks];
+      return [JSON.stringify(record)];
+    };
+    const names = Array.from({ length: 2000 }, (_, i) => `tool_${i}`);
+    const ctx = await advisory(oneRecord(names.map(tool)));
+    expect(ctx).toContain(`${MISSING} 2000건`);
+    const list = ctx.match(/미접두 도구: (.*?) 외 (\d+)건\)/);
+    const shown = list?.[1]?.split(', ') ?? [];
+    expect(shown.length).toBeGreaterThan(500);
+    expect(shown).toEqual(names.slice(0, shown.length));
+    expect(shown.length + Number(list?.[2])).toBe(2000);
+    expect(ctx.length).toBeLessThan(9000);
+
+    // 199 names of a usual length, the most one call per line can give, are all shown.
+    const usual = Array.from({ length: 199 }, (_, i) => `mcp__server__tool_${i}`);
+    const all = await advisory(oneRecord(usual.map(tool)));
+    expect(all).toContain(`(미접두 도구: ${usual.join(', ')})`);
+  });
+
+  it('R18: exits 0 when a command fails on the way: no advisory, no error code', async () => {
+    const bin = join(tmpRoot, 'bin');
+    await mkdir(bin);
+    const jq = Bun.which('jq');
+    await writeFile(
+      join(bin, 'jq'),
+      `#!/bin/bash\ncase "$1" in -cn) exit 5 ;; esac\nexec '${jq}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    await writeTranscript('jq-fails', [
+      ...userTurn('go'),
+      ...response('m1', [text(HEADER), tool('Bash')]),
+    ]);
+    const r = await runScript(postToolUseInput('jq-fails'), {
+      ...testEnv(),
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain(MISSING);
+  });
+
+  it('R19: blank lines at the end are lines of the 200-line window', async () => {
+    // The boundary and the prefixes are outside the window: nothing can be judged.
+    const long = [
+      ...response('m1', [text(`${HEADER}\n${prefix('Bash')}`)]),
+      ...Array.from({ length: 210 }, () => '{}'),
+      ...response('m2', [text('next'), tool('Bash')]),
+    ];
+    for (const tail of [['{}'], [''], ['', '', '']]) {
+      expect(await advisory([...long, ...tail])).toBe('');
+    }
+    // A short transcript is judged with and without them.
+    const short = response('m1', [text(HEADER), tool('Bash')]);
+    expect(await advisory([...short, '', ''])).toBe(await advisory(short));
+    expect(await advisory(short)).toContain(`${MISSING} 1건`);
+  });
+
+  it('R19b: a transcript without a boundary is judged up to 199 lines, with or without a last newline', async () => {
+    const end = response('m1', [text(HEADER), tool('Bash')]);
+    for (const [size, last, expected] of [
+      [199, '\n', '0\t1\t0\t0\n'],
+      [199, '', '0\t1\t0\t0\n'],
+      [200, '\n', ''],
+      [200, '', ''],
+    ] as const) {
+      const lines = [...Array.from({ length: size - end.length }, () => '{}'), ...end];
+      await writeFile(join(transcriptDir, 'edge.jsonl'), lines.join('\n') + last);
+      const r = await runScript(postToolUseInput('edge'), {
+        ...testEnv(),
+        OMCUSTOM_R007_COUNTS: 'on',
+      });
+      expect([size, last, r.stdout]).toEqual([size, last, expected]);
+    }
+  });
+
+  it('R20: reads a transcript_path with a backslash, a tab or a newline', async () => {
+    const lines = [...userTurn('go'), ...response('m1', [text(HEADER), tool('Bash')])];
+    for (const name of ['plain', 'a\\b', 'a\tb', 'a\nb', 'a\\tb', 'a%s\\\\n', 'a\\0b']) {
+      const dir = join(tmpRoot, 'paths', name);
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 't.jsonl');
+      await writeFile(path, `${lines.join('\n')}\n`);
+      const input = {
+        session_id: 'odd-path',
+        hook_event_name: 'PostToolUse',
+        transcript_path: path,
+      };
+      const r = await runScript(JSON.stringify(input), {
+        OMCUSTOM_TRANSCRIPT_BASE: '',
+        OMCUSTOM_R007_COUNTS: 'on',
+      });
+      expect([name, r.stdout]).toEqual([name, '0\t1\t0\t0\n']);
+    }
+  });
+
+  it('R21: a header or an arrow on the border of a read block is still read', async () => {
+    const blocksOf = (text: string): object => ({
+      role: 'assistant',
+      id: 'm1',
+      content: [{ type: 'text', text }],
+    });
+    const withArrow = (pad: string): object => ({
+      type: 'assistant',
+      uuid: 'border',
+      message: blocksOf(`┌─ Agent: claude (default)\n${pad}\n[claude][opus] → Tool: Bash`),
+    });
+    const withHeader = (pad: string): object => ({
+      type: 'assistant',
+      uuid: 'border',
+      cwd: pad,
+      message: blocksOf('┌─ Agent: claude (default)\n[claude][opus] → Tool: Bash'),
+    });
+    for (const offset of BORDER_OFFSETS) {
+      const arrow = lineWithMarkAt(offset, '→', withArrow);
+      expect([offset, await advisory([arrow, ...response('m1', [tool('Bash')])])]).toEqual([
+        offset,
+        '',
+      ]);
+      const header = lineWithMarkAt(offset, '┌', withHeader);
+      expect([offset, await advisory([header, ...response('m1', [tool('Bash')])])]).toEqual([
+        offset,
+        '',
+      ]);
+    }
+  });
+
+  it('R22: a long advisory reaches the model without a broken character', async () => {
+    // The Korean instruction follows the names: their length moves it over the border of a block.
+    for (const last of [115, 116, 117, 118]) {
+      const names = Array.from({ length: 31 }, () => 'n'.repeat(120));
+      names.push('m'.repeat(last));
+      const sid = `n2137-long-${last}`;
+      await writeTranscript(sid, [
+        ...userTurn('go'),
+        ...response('m1', [text(HEADER), ...names.map(tool)]),
+      ]);
+      const r = await runScript(postToolUseInput(sid), testEnv());
+      const ctx = parseAdvisoryOutput(r.stdout).hookSpecificOutput.additionalContext;
+      expect(Buffer.byteLength(ctx)).toBeGreaterThan(4095);
+      expect(ctx).not.toContain('\uFFFD');
+      expect(`${ctx}\n`).toBe(r.stderr);
+    }
+  });
+
+  describe('counts mode (OMCUSTOM_R007_COUNTS)', () => {
+    /** r008 = 1 and r008-unverifiable = 2, with a tool name that imitates the advisory text. */
+    const mixed = (): string[] => [
+      ...userTurn('go'),
+      ...response('m1', [text(HEADER), tool('R008 도구 식별 접두사 누락 9건')]),
+      ...toolResultLine('t-x'),
+      ...response('m2', [thinking, tool('Bash'), tool('Edit')]),
+    ];
+
+    it('prints the four numbers alone, every time, and leaves the dedup marker alone', async () => {
+      await writeTranscript('counts', mixed());
+      const env = { ...testEnv(), OMCUSTOM_R007_COUNTS: 'on' };
+      for (let i = 0; i < 2; i += 1) {
+        const r = await runScript(postToolUseInput('counts'), env);
+        expect(r).toEqual({ stdout: '0\t1\t0\t2\n', stderr: '', exitCode: 0 });
+      }
+      expect(await readdir(markerDir)).toEqual([]);
+      expect((await runScript(postToolUseInput('counts'), testEnv())).stdout).toContain(MISSING);
+    });
+
+    it('prints zeros for a clean turn, r007 and r007-textless in their own places', async () => {
+      const cases: ReadonlyArray<readonly [string, string[], string]> = [
+        [
+          'clean',
+          response('m1', [text(`${HEADER}\n${prefix('Read')}`), tool('Read')]),
+          '0\t0\t0\t0',
+        ],
+        ['r007', response('m1', [text(`prose\n${prefix('Read')}`), tool('Read')]), '1\t0\t0\t0'],
+        ['textless', response('m1', [tool('Read')]), '0\t0\t1\t1'],
+      ];
+      for (const [name, lines, expected] of cases) {
+        await writeTranscript(`counts-${name}`, [...userTurn('go'), ...lines]);
+        const r = await runScript(postToolUseInput(`counts-${name}`), {
+          ...testEnv(),
+          OMCUSTOM_R007_COUNTS: 'on',
+        });
+        expect(r.stdout).toBe(`${expected}\n`);
+      }
+    });
+
+    it('is off for every value but "on": the advisory is the normal one', async () => {
+      await writeTranscript('counts-off', mixed());
+      const outputs: string[] = [];
+      for (const value of ['', 'off', '1']) {
+        await rm(markerDir, { recursive: true, force: true });
+        await mkdir(markerDir);
+        const r = await runScript(postToolUseInput('counts-off'), {
+          ...testEnv(),
+          OMCUSTOM_R007_COUNTS: value,
+        });
+        outputs.push(parseAdvisoryOutput(r.stdout).hookSpecificOutput.additionalContext);
+      }
+      expect(new Set(outputs).size).toBe(1);
+      expect(outputs[0]).toContain(unverifiable(2));
+    });
   });
 });

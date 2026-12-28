@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
+import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
@@ -85,6 +86,7 @@ interface Lab {
   codex: string;
 }
 
+const linkStub = useSharedStubs();
 let root = '';
 let labN = 0;
 /** The pinned fake agy (AGY_BIN) that agy auto-answer requires in the terminal (#2087). */
@@ -115,9 +117,7 @@ function newLab(): Lab {
   chmodSync(state, 0o700);
   const codex = join(dir, 'codex-home');
   mkdirSync(codex);
-  const stub = join(dir, 'hc-stub');
-  writeFileSync(stub, STUB);
-  chmodSync(stub, 0o755);
+  const stub = linkStub(join(dir, 'hc-stub'), STUB);
   return { dir, stub, work: join(dir, 'work'), state, codex };
 }
 

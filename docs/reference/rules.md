@@ -99,7 +99,7 @@ Parallel execution requirements:
 Orchestrator coordination:
 
 - The main conversation is the only orchestrator
-- The orchestrator must not write or edit files directly; it delegates to subagents
+- The orchestrator must not write or edit files directly; it delegates to subagents and herdr children (agents in herdr terminals)
 - Subagents do not spawn other subagents
 - Clear delegation patterns
 

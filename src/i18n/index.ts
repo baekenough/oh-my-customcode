@@ -2,7 +2,7 @@
  * i18n initialization and typed translation function
  */
 
-import i18next from 'i18next';
+import i18next, { type TOptions } from 'i18next';
 import en from './locales/en.json';
 import ko from './locales/ko.json';
 import type { SupportedLanguage, TranslationKey } from './types.js';
@@ -31,6 +31,23 @@ export function detectLanguage(): SupportedLanguage {
  */
 export async function initI18n(language?: SupportedLanguage): Promise<void> {
   const lng = language || detectLanguage();
+
+  // Keep i18next's key and language resolution. Our catalogs use flat {{name}} tokens.
+  // Match the original template once: a path containing {{count}} or $& is literal data.
+  i18next.use({
+    type: 'i18nFormat',
+    handleAsObject: true,
+    parse(template: unknown, options: TOptions): unknown {
+      // With returnObjects, i18next also passes non-string leaves to the parser.
+      if (typeof template !== 'string' || options.skipInterpolation) return template;
+      const values: Record<string, unknown> =
+        options.replace && typeof options.replace === 'object' ? options.replace : options;
+      return template.replace(/\{\{([^{}]+)\}\}/g, (token, name: string) => {
+        const key = name.trim();
+        return Object.hasOwn(values, key) ? String(values[key] ?? '') : token;
+      });
+    },
+  });
 
   await i18next.init({
     lng,

@@ -337,7 +337,7 @@ Add priority label (`P1`, `P2`, `P3`) based on categorization. Default for auto-
 - This skill runs in the main conversation context (via workflow skill step)
 - Genuine defect/process gap items are auto-registered as issues WITHOUT user confirmation (session 102 directive)
 - Only "즉시 실행" (code-changing immediate action) items require user confirmation
-- All file modifications delegated to specialist subagents per R010
+- All file modifications delegated to specialist agents per R010
 - Issue creation uses the `gh` CLI with `--body-file`; the body file is written and `gh issue create` is run in one mgr-gitnerd delegation (R010), not by the orchestrator directly
 - If no follow-up candidates found, report "No follow-up actions needed" and complete
 - PR review feedback is available shortly after PR creation — the omc_pr_analyzer bot comments automatically

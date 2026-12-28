@@ -69,12 +69,13 @@ async function runExport(targetDir: string, outputPath: string, force: boolean):
     process.exit(1);
   }
   if (!result.success) {
-    console.error('\nExport failed — no .claude/ directory found in current project.');
+    console.error(`\n${i18n.t('cli.sync.noClaudeDir')}`);
     process.exit(1);
   }
 
-  console.log(`\nSnapshot exported: ${result.exportPath} (${result.fileCount} files)`);
-  console.log(`Team members can install with: omcustom init --from-snapshot ${result.exportPath}`);
+  const path = result.exportPath;
+  console.log(`\n${i18n.t('cli.sync.exported', { path, count: String(result.fileCount) })}`);
+  console.log(i18n.t('cli.sync.installHint', { path }));
 }
 
 /**
@@ -82,27 +83,30 @@ async function runExport(targetDir: string, outputPath: string, force: boolean):
  */
 function printDriftDetails(result: SyncCheckResult): void {
   if (result.unchanged > 0) {
-    console.log(`  ✓ ${result.unchanged} files in sync`);
+    console.log(`  ✓ ${i18n.t('cli.sync.filesInSync', { count: String(result.unchanged) })}`);
   }
 
   if (result.modified.length > 0) {
-    console.log(`  ⚠ ${result.modified.length} files modified since install:`);
-    for (const f of result.modified) {
-      console.log(`    modified: ${f}`);
+    const count = String(result.modified.length);
+    console.log(`  ⚠ ${i18n.t('cli.sync.filesModified', { count })}`);
+    for (const path of result.modified) {
+      console.log(`    ${i18n.t('cli.sync.modifiedEntry', { path })}`);
     }
   }
 
   if (result.removed.length > 0) {
-    console.log(`  ✗ ${result.removed.length} files removed:`);
-    for (const f of result.removed) {
-      console.log(`    removed: ${f}`);
+    const count = String(result.removed.length);
+    console.log(`  ✗ ${i18n.t('cli.sync.filesRemoved', { count })}`);
+    for (const path of result.removed) {
+      console.log(`    ${i18n.t('cli.sync.removedEntry', { path })}`);
     }
   }
 
   if (result.added.length > 0) {
-    console.log(`  + ${result.added.length} files added (not in lockfile):`);
-    for (const f of result.added) {
-      console.log(`    added: ${f}`);
+    const count = String(result.added.length);
+    console.log(`  + ${i18n.t('cli.sync.filesAdded', { count })}`);
+    for (const path of result.added) {
+      console.log(`    ${i18n.t('cli.sync.addedEntry', { path })}`);
     }
   }
 }
@@ -116,30 +120,34 @@ async function runCheck(targetDir: string, options: SyncOptions): Promise<void> 
 
   // The comparison could not be made: report why instead of a drift/in-sync summary.
   if (result.error) {
-    console.error(`\nSync check failed: ${result.error}`);
+    console.error(`\n${i18n.t('cli.sync.checkFailed', { error: result.error })}`);
     process.exit(1);
   }
 
   if (!result.referenceVersion) {
-    console.error('\nNo lockfile found. Run omcustom init first.');
+    console.error(`\n${i18n.t('cli.sync.noLockfile')}`);
     process.exit(1);
   }
 
   const label = options.reference
-    ? `external snapshot at ${options.reference}`
-    : `lockfile (v${result.referenceVersion})`;
+    ? i18n.t('cli.sync.labelSnapshot', { path: options.reference })
+    : i18n.t('cli.sync.labelLockfile', { version: result.referenceVersion });
 
-  console.log(`\nSync check — comparing against ${label}\n`);
+  console.log(`\n${i18n.t('cli.sync.comparing', { label })}\n`);
 
   if (result.inSync) {
-    console.log(`  ✓ ${result.unchanged} files in sync`);
+    console.log(`  ✓ ${i18n.t('cli.sync.filesInSync', { count: String(result.unchanged) })}`);
   } else {
     printDriftDetails(result);
   }
 
-  console.log(
-    `\nSummary: ${result.unchanged} unchanged, ${result.modified.length} modified, ${result.removed.length} removed, ${result.added.length} added`
-  );
+  const counts = {
+    unchanged: String(result.unchanged),
+    modified: String(result.modified.length),
+    removed: String(result.removed.length),
+    added: String(result.added.length),
+  };
+  console.log(`\n${i18n.t('cli.sync.summary', counts)}`);
 
   if (!result.inSync) {
     process.exit(1);
@@ -153,9 +161,9 @@ export function syncCommand(program: Command): void {
   program
     .command('sync')
     .description(i18n.t('cli.sync.description'))
-    .option('--check', 'Compare current state against lockfile (default behavior)')
-    .option('--reference <path>', 'Compare against an external snapshot instead of the lockfile')
-    .option('--export <path>', 'Export current .claude/ state as a reusable snapshot')
+    .option('--check', i18n.t('cli.sync.checkOption'))
+    .option('--reference <path>', i18n.t('cli.sync.referenceOption'))
+    .option('--export <path>', i18n.t('cli.sync.exportOption'))
     .option('--force', i18n.t('cli.sync.forceOption'))
     .action(async (options: SyncOptions) => {
       const targetDir = resolve('.');

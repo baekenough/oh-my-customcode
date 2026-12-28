@@ -294,9 +294,13 @@ async function writePlan(plan: ExportPlan, exportPath: string, guard: ReplaceGua
   }
 }
 
-/** The mode of a file for those who may enter the project folder. */
+/**
+ * The mode of a file that the export makes itself: group and others may read it only if they may
+ * both list (r) and enter (x) the project folder.
+ */
 async function fileModeIn(projectDir: string): Promise<number> {
-  return ((await stat(projectDir)).mode & 0o644) | 0o600;
+  const { mode } = await stat(projectDir);
+  return (mode & (mode << 2) & 0o044) | 0o600;
 }
 
 /**
@@ -328,9 +332,11 @@ async function writeSnapshotLockfile(
 async function ignoreBackups(projectDir: string, exportPath: string): Promise<void> {
   const ignoreFile = join(exportPath, '.gitignore');
   const isNew = !existsSync(ignoreFile);
-  if (!(await ensureBackupGitignore(exportPath)) || !isNew) return;
+  const createMode = await fileModeIn(projectDir);
+  if (!(await ensureBackupGitignore(exportPath, { createMode })) || !isNew) return;
+  // The umask may have taken the owner bits
   const { mode } = await stat(ignoreFile);
-  await chmod(ignoreFile, stricterMode(mode, await fileModeIn(projectDir)));
+  await chmod(ignoreFile, stricterMode(mode, createMode));
 }
 
 /**

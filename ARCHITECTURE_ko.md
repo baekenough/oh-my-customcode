@@ -182,7 +182,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 ### 4.1 싱글톤 오케스트레이터 (R010)
 
-메인 대화가 **유일한 오케스트레이터**입니다. 라우팅 스킬과 Agent 도구를 통해 조율하며, **절대 직접 파일을 작성하거나 편집하지 않습니다** -- 모든 파일 변경은 서브에이전트에 위임됩니다.
+메인 대화가 **유일한 오케스트레이터**입니다. 라우팅 스킬과 Agent 도구, `herdr-delegate` 스킬을 통해 조율하며 서브에이전트와 herdr 자식(herdr 터미널의 에이전트)에 위임합니다. **절대 직접 파일을 작성하거나 편집하지 않습니다** -- 모든 파일 변경은 해당 에이전트에 위임합니다.
 
 <p align="center">
   <img src="assets/diagrams/02-orchestration-flow.png" alt="Orchestration Flow" width="800" />

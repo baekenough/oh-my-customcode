@@ -4,7 +4,7 @@
 
 ## Core Rule
 
-메인 대화가 **유일한 오케스트레이터**이며 라우팅 스킬과 Agent 도구로 서브에이전트에 위임합니다. Subagents MUST NOT spawn other subagents — 플랫폼 제약이 아니라 프로젝트 정책입니다.
+메인 대화가 **유일한 오케스트레이터**이며 라우팅 스킬과 Agent 도구·`herdr-delegate`로 서브에이전트·herdr 자식에 위임합니다. Subagents MUST NOT spawn other subagents — 플랫폼 제약이 아니라 프로젝트 정책입니다.
 <!-- DETAIL: platform-vs-policy version note
 > **Platform vs policy (CC v2.1.219+)**: CC는 기본적으로 subagent 중첩 스폰을 depth 3까지 허용합니다 (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; v2.1.217에서 depth 1 기본값 도입 → v2.1.219에서 depth 3로 상향). 그러나 oh-my-customcode는 오케스트레이터 단일성을 위해 **정책으로** flat delegation을 요구합니다 — 서브에이전트는 다른 서브에이전트를 스폰하지 않습니다. 이는 플랫폼 제약이 아니라 프로젝트 규칙이며, 위반은 R010 위반입니다.
 -->
@@ -16,7 +16,7 @@ Original wording (pre-#1817): "Teams members CAN spawn sub-agents via the Agent 
 > **v2.1.172+**: The CC platform now allows sub-agents to spawn their own sub-agents (up to 5 levels deep). oh-my-customcode RETAINS the sole-orchestrator design (subagents do not spawn subagents via the Agent tool) as a DELIBERATE project architecture choice — for predictable R009 parallelism and R018 coordination — NOT a platform limitation. The sanctioned nesting path remains the Agent Teams Exception (Teams members acting as local orchestrators) (pre-#1817).
 -->
 
-**The orchestrator MUST NEVER directly write, edit, or create files. ALL file modifications MUST be delegated to appropriate subagents.**
+**The orchestrator MUST NEVER directly write, edit, or create files. ALL file modifications MUST be delegated to appropriate agents.**
 
 위임서 세부는 `.claude/contexts/delegation.md`, 커밋·PR 세부는 `.claude/contexts/commit-release.md`에 있고 아래 heading은 색인입니다.
 <!-- DETAIL: Self-Check (Before File Modification)
@@ -100,7 +100,7 @@ The main conversation is the **sole orchestrator**. It uses routing skills to de
 -->
 ## Common Violations
 
-파일 쓰기·git 명령·번들 작업은 전문 에이전트에 위임합니다 — "1줄이라서" 예외는 없습니다.
+파일 쓰기·git 명령·번들 작업은 전문 에이전트에 위임합니다 — "1줄이라서" 예외는 없습니다. Bash 파일 쓰기(리다이렉트·heredoc·`tee`·`sed -i`·복사 후 편집)도 스크래치·임시 디렉토리까지 위임합니다. 출력 캡처·stdin 프로그램처럼 파일을 남기지 않는 방식은 허용합니다.
 herdr 자식의 샌드박스 제약으로 남은 호스트 단계(이미지 빌드·컨테이너 기동·서버 기동·테스트·스캔)와 그 실행 스크립트도 서브에이전트에 위임하고, 오케스트레이터는 결과만 읽어 검증합니다(#2089).
 <!-- DETAIL: Common Violations extended code examples
 ```
@@ -871,7 +871,7 @@ After restart/compaction: re-read CLAUDE.md, all delegation rules still apply. N
 
 - 오케스트레이터는 읽기 전용 도구(Read, Glob/Grep 또는 `git grep`/`find`)만 씁니다.
 - 전문 에이전트가 있으면 general-purpose를 쓰지 않습니다.
-- 구현자와 다른 모델 계열의 코딩 에이전트(herdr의 Codex·agy 등, `herdr-delegate` 스킬)를 쓸 수 있으면 같은 변경의 검증·리뷰는 그 에이전트에 맡깁니다. 없으면 기존 방식을 따릅니다.
+- herdr 활성 시 구현은 `herdr-delegate` Roles를 따릅니다. 각 부분의 검증·리뷰는 구현자와 다른 모델 계열(Codex·agy 등)을 쓸 수 있으면 거기에 맡기고, 없으면 기존 방식을 따릅니다.
 - 다른 산출물의 번호·SHA를 인용하는 GitHub 기록은 참조 대상을 먼저 만들고 그 출력의 번호를 인용합니다(#1803).
 <!-- DETAIL: Delegation Rules original wording (pre-#1970 visible text)
 | Task Type | Required Agent |

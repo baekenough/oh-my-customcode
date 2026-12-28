@@ -176,4 +176,4 @@ The `auto-dev.yaml` (and other workflow YAML files) exist in **4 locations**. On
 - Pipeline not found → list available pipelines with suggestion
 - YAML parse error → report with line number
 - Step failure (error: halt-and-report) → stop execution, save state, report failure with context
-- All file writes delegated to subagents per R010
+- All file writes delegated to agents per R010

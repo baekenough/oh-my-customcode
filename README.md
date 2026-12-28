@@ -63,7 +63,7 @@ This is not a fallback. It is the design. The system treats missing expertise as
 
 ### Orchestration
 
-The main conversation acts as a singleton orchestrator (R010). It never writes files directly. Every action is delegated through routing skills to specialized agents.
+The main conversation acts as a singleton orchestrator (R010). It never writes files directly. All work is delegated through routing skills and the Agent tool to specialized subagents, and through `herdr-delegate` to herdr children (agents in herdr terminals).
 
 ```
 User (natural language)

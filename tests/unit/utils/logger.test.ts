@@ -220,6 +220,21 @@ describe('logger utilities', () => {
       expect(call).toContain('/test/backup');
     });
 
+    it('keeps token names and replacement syntax in log values literal', () => {
+      setColors(false);
+      const path = "/{{error}}/$&/$$/$1/$`/$'";
+      info('lockfile.read_failed', { path, error: 'denied' });
+      expect(consoleInfoSpy).toHaveBeenCalledWith(
+        `[INFO] Failed to read lockfile: ${path} — denied`
+      );
+    });
+
+    it('matches exact parameter names in a fallback and leaves unknown tokens alone', () => {
+      setColors(false);
+      info('missing {{a.b}} {{axb}} {{a.b}} {{constructor}}', { 'a.b': 'x' });
+      expect(consoleInfoSpy).toHaveBeenCalledWith('[INFO] missing x {{axb}} x {{constructor}}');
+    });
+
     it('should use Korean messages when locale is ko', () => {
       setLocale('ko');
 

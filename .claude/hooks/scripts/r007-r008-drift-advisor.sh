@@ -18,12 +18,12 @@
 # an advisory so the next response self-corrects.
 #
 # This is the PROACTIVE complement to the retroactive session-reflection.sh (Stop hook, #1190).
-# Detection patterns are shared with session-reflection.sh.
+# Detection patterns are shared with session-reflection.sh, except the advisor-only ones.
 #
-# Advisory-only: NEVER blocks. Exit status (MEASURED, bash 3.2, `set -euo pipefail`): rc=0 in every
-# probe (4 hook events x valid/corrupt/missing transcript, plus malformed JSON, empty stdin, array and
-# scalar payloads); the final statement is `exit 0` but the script is not trap-protected, so rc=0 is
-# observed, not proven for all inputs.
+# Advisory-only: NEVER blocks. Exit status: 0. MEASURED (bash 3.2, `set -euo pipefail`) in every probe
+# (4 hook events x valid/corrupt/missing transcript, plus malformed JSON, empty stdin, array and scalar
+# payloads); the EXIT trap below keeps it 0 when a command fails on an input nobody thought of. What
+# was not printed by then is lost: no advisory for that turn.
 #
 # Scope gate (#1650 D): the advisor judges the ORCHESTRATOR's turns only. When the hook fires
 # from INSIDE a subagent session (the payload carries `agent_id`) it exits immediately — see
@@ -70,7 +70,7 @@
 # — R009 MANDATES those batches, so the advisor fired against rule-compliant behavior
 # (measured: 212 bytes on a compliant live turn, 348 on a synthetic fixture; both must be 0).
 #
-# The verdict is now a per-turn count comparison:
+# The verdict is now a per-turn count comparison (calls of text-less responses are left out, #2137):
 #     violations = max(0, tool_use_blocks − announce_lines)
 #
 # Announce lines counted (over ALL text blocks of the turn, split into lines):
@@ -128,9 +128,9 @@
 #   OMCUSTOM_TRANSCRIPT_BASE   — transcript 디렉토리 경로 override (설정 시 최우선)
 #   OMCUSTOM_R007_MARKER_DIR   — dedup 마커 디렉토리 override (기본 ${TMPDIR:-/tmp})
 #   OMCUSTOM_R008_REVERSE=on   — 역방향 신호(예고했으나 도구 미호출) 활성화. 기본 off.
-
+#   OMCUSTOM_R007_COUNTS=on    — 문장 대신 판정 숫자만 출력 (homework 스킬 계수 스크립트 전용). 기본 off.
 set -euo pipefail
-
+trap 'exit 0' EXIT
 # ── stdin 읽기 ──
 input=$(cat)
 
@@ -151,7 +151,7 @@ fi
 meta=$(printf '%s' "$input" | jq -r 'select(type == "object") | [(.session_id // ""), (.hook_event_name // ""), (.transcript_path // ""), (.agent_id // "")] | @tsv' 2>/dev/null) || exit 0
 session_id=$(printf '%s' "$meta" | cut -f1)
 hook_event_name=$(printf '%s' "$meta" | cut -f2)
-transcript_in=$(printf '%s' "$meta" | cut -f3)
+transcript_in=$(printf '%b' "$(printf '%s' "$meta" | cut -f3)") # %b undoes the escapes of @tsv (#2137)
 agent_id=$(printf '%s' "$meta" | cut -f4)
 
 if [ -z "$session_id" ]; then
@@ -218,10 +218,10 @@ if [ ! -f "$TRANSCRIPT_PATH" ]; then
 fi
 
 # ── 마지막 assistant 턴 재구성 + R007/R008 판정 (jq 1회 fork) ──
-# 출력: "<turn-uuid>\t<r007-count>\t<r008-count>\t<r008-reverse-count>" (턴이 없으면 무출력)
+# 출력(TSV, 턴이 없으면 무출력): turn-uuid, r007, r008, r008-reverse, 도구 이름, r007-textless, r008-unverifiable
 #
 # ── 역방향 신호는 이 advisor 전용 (session-reflection.sh에 복제하지 않는다) ────────────
-# forward 판정식은 session-reflection.sh(Stop 훅)와 공유되지만, 역방향 신호는 의도적으로
+# forward 판정식은 session-reflection.sh(Stop 훅)와 공유되지만(#2137 응답 단위 제외 포함), 역방향 신호는 의도적으로
 # 여기에만 둔다. 근거: 역방향이 잡는 결함 턴은 tool_use가 0건이라 PostToolUse/SubagentStop이
 # 애초에 발화하지 않고, Stop 훅은 세션이 끝난 뒤라 그 턴을 교정할 기회가 이미 없다. 두
 # 파일에 복제하면 같은 결함을 두 번 보고하면서 교정 기회는 여전히 0인 상태가 된다.
@@ -229,7 +229,9 @@ fi
 JQ_LAST_TURN='
 split("\n")
 | map(select(length > 0) | (fromjson? // empty))
-| map(select((.isSidechain // false) != true))
+| map(select(type == "object" and (.message | type) == "object" and (.isSidechain // false) != true))
+# (#2137) A line that is no object (7, "x", []) and a record whose .message is no object are ignored like
+# a broken line. Indexing the first is a jq error, which would leave the whole transcript unjudged.
 # (#1876) api-request-blob records carry a copy of the request message (role=assistant/user,
 # no isSidechain) — they are NOT conversation lines. Left in, a trailing assistant blob is picked
 # as $last and double-counts tool_use/announce blocks, and a user blob acts as a turn boundary.
@@ -334,18 +336,37 @@ split("\n")
     # 미announce Read — 은 새로 발화한다(의도된 동작, v1.1.62 적대적 리뷰 재현 C1/C2).
     | ($an_tool + (if $an_spawn > $an_tool_agent then $an_spawn - $an_tool_agent else 0 end)) as $announce
     | ([ $blocks[] | select((.type? == "tool_use") and ((.name? // "") != "Skill")) ] | length) as $ntools
-    # 미접두 도구 이름 (#1687): $ntools와 동일한 필터(non-Skill tool_use)로 순서를 보존한 이름
-    # 목록을 뽑는다. $r008(누락 건수)이 어떤 도구인지 shell에서 드러내기 위한 부가 필드 —
-    # 판정식($r008 산출) 자체는 건드리지 않는다.
-    | ([ $blocks[] | select((.type? == "tool_use") and ((.name? // "") != "Skill")) | (.name? // "" | if type == "array" or type == "object" then "" else . end) ]) as $tool_names_list
+    # (#2137) A tool call can be checked only when its RESPONSE has text. A response = the assistant
+    # records of this turn with the same `.message.id` (one content block per record, so one response
+    # spans several records). Measured on CC 2.1.358: responses written with prefixes were recorded
+    # with thinking and tool_use blocks only, so their calls are "cannot be checked", not missing.
+    #   * Text = a non-empty string `.text`, the same test as $textless_old.
+    #   * No usable string id (absent, empty, not a string): the response cannot be rebuilt, so each
+    #     such record counts as having text and its calls keep the old verdict. A response with a
+    #     record whose `.content` is not an array keeps it too.
+    #   * Known trade-off: a response that really had no text is no longer reported as missing.
+    | (reduce ($turn[] | select((.message.id? | type) == "string" and (.message.id | length) > 0)) as $m ({};
+         .[$m.message.id] = ((.[$m.message.id] // false)
+           or (($m.message.content | type) != "array")
+           or (([ $m.message.content[]? | select(.type? == "text") | .text? | strings | select(length > 0) ] | length) > 0))
+       )) as $has_text
+    # 미접두 도구 이름 (#1687): 확인할 수 있는 non-Skill tool_use의 이름을 순서대로 뽑는다. $r008(누락
+    # 건수)이 어떤 도구인지 shell에서 드러내는 데 쓰고, 그 개수($nchk)가 $r008의 분모다. A name is cut
+    # after 128 characters: Claude Code leaves out an MCP tool with a longer one (CHANGELOG 2.1.292).
+    | ([ $turn[] | select(.message.id? | if type == "string" and length > 0 then $has_text[.] else true end)
+         | .message.content[]? | select((.type? == "tool_use") and ((.name? // "") != "Skill")) | (.name? // "" | if type == "array" or type == "object" then "" else tostring | if length > 128 then .[0:128] + "…" else . end end) ]) as $tool_names_list
+    | ($tool_names_list | length) as $nchk
     # 전체 tool_use(Skill 포함)가 0건인 턴은 forward 판정을 무조건 0으로 고정한다(#1625
     # 찐빠 #3, 이슈 제안 그대로). $ntools(Skill 제외) 기반 산식은 정상 입력에서는 이미
     # 0을 내지만, 명시 가드로 불변식을 코드에 못박아 향후 산식 변경이 이 보장을 조용히
     # 깨뜨리지 않게 한다. $nall_tools는 아래 REVERSE 신호와 공유하는 단일 바인딩이다.
     | ($blocks | map(select(.type? == "tool_use")) | length) as $nall_tools
     | (if $nall_tools == 0 then 0
-       elif $ntools > $announce then $ntools - $announce
+       elif $nchk > $announce then $nchk - $announce
        else 0 end) as $r008
+    # (#2137) Calls that cannot be checked. 0 when the pooled announces cover every call of the turn:
+    # that turn was clean before, so this signal never makes the advisor speak where it was silent.
+    | (if $ntools > $announce then $ntools - $nchk else 0 end) as $unver
     # REVERSE signal (#1595 제안 #6): announced a tool call, then ended the turn without
     # emitting ANY tool_use block (R009 Self-Check #6). Uses its OWN ANCHORED counter — do NOT
     # reuse $announce. MEASURED over 482 orchestrator turns:
@@ -362,21 +383,26 @@ split("\n")
     | ([ $lines[] | select(test("^\\[[^\\]]+\\]\\[[^\\]]+\\] ?(→|->|—>) ?Tool:")) ] | length) as $an_anchored
     # $nall_tools는 위 forward r008 가드에서 이미 바인딩됨 — 재바인딩하지 않고 재사용한다.
     | (if $nall_tools == 0 and $an_anchored > 0 then $an_anchored else 0 end) as $r008rev
-    | [$tuuid, ($r007 | tostring), ($r008 | tostring), ($r008rev | tostring), ($tool_names_list | join(",")), ($textless | tostring)] | @tsv
+    | [$tuuid, ($r007 | tostring), ($r008 | tostring), ($r008rev | tostring), ($tool_names_list | join(",")), ($textless | tostring), ($unver | tostring)] | @tsv
       )
       end
   end
 '
 
 # ── 윈도우 포화 여부 판별 (#1628) ──
+# The "x" keeps the newlines at the end, which $( ) drops: blank lines at the end of the transcript
+# are lines of the window too, and without them a full window looked shorter than 200 lines (#2137).
 # tail -n 200이 실제로 200줄을 반환했는지(포화 — 윈도우 밖에 잘려나간 내용이 있을 수 있음)를
 # jq 호출 전에 bash에서 측정해 $wlc로 전달한다. awk는 트레일링 개행 유무와 무관하게 정확한
 # 레코드 수를 센다(wc -l은 트레일링 개행이 없는 마지막 줄을 놓칠 수 있음).
-window_content=$(tail -n 200 "$TRANSCRIPT_PATH" 2>/dev/null) || window_content=""
+window_content=$(tail -n 200 "$TRANSCRIPT_PATH" 2>/dev/null || true; printf x)
+window_content=${window_content%x}
 window_line_count=$(printf '%s' "$window_content" | awk 'END{print NR}')
 : "${window_line_count:=0}"
 
-result=$(printf '%s' "$window_content" | jq -Rsr --argjson wlc "$window_line_count" "$JQ_LAST_TURN" 2>/dev/null) || result=""
+# Not `jq -Rs`: it reads a line in blocks of 4,095 bytes and breaks a character that lies on the border
+# (measured on jq 1.7.1 and 1.8.1), so that a correct header or arrow no longer matched (#2137).
+result=$(printf '%s' "$window_content" | jq -nr --rawfile raw /dev/stdin --argjson wlc "$window_line_count" "\$raw | $JQ_LAST_TURN" 2>/dev/null) || result=""
 
 if [ -z "$result" ]; then
   exit 0
@@ -386,15 +412,27 @@ turn_uuid=$(printf '%s' "$result" | cut -f1)
 r007_violations=$(printf '%s' "$result" | cut -f2)
 r008_violations=$(printf '%s' "$result" | cut -f3)
 r008_reverse=$(printf '%s' "$result" | cut -f4)
-# 미접두 도구 이름 목록 (#1687) — $ntools와 동일 필터의 순서 보존 목록, "," join.
+# 미접두 도구 이름 목록 (#1687) — text 있는 응답의 non-Skill 도구만, 순서 보존, "," join.
 tool_names=$(printf '%s' "$result" | cut -f5)
 # text 블록 없는 턴 (#1950) — r007 판정과 별개 신호(필드 6)
 r007_textless=$(printf '%s' "$result" | cut -f6)
+# text 블록 없는 응답의 도구 호출 수 (#2137) — r008 누락과 별개 신호(필드 7)
+r008_unverifiable=$(printf '%s' "$result" | cut -f7)
 
 : "${r007_violations:=0}"
 : "${r008_violations:=0}"
 : "${r008_reverse:=0}"
 : "${r007_textless:=0}"
+: "${r008_unverifiable:=0}"
+
+# Counts mode (#2137): the counting script of the homework skill reads the numbers here and not in the
+# advisory text, because that text quotes tool names of the transcript. One line: r007, r008,
+# r007-textless and r008-unverifiable, separated by tabs. No marker is read or written.
+if [ "${OMCUSTOM_R007_COUNTS:-}" = "on" ]; then
+  printf '%s\t%s\t%s\t%s\n' \
+    "$r007_violations" "$r008_violations" "$r007_textless" "$r008_unverifiable"
+  exit 0
+fi
 
 # 역방향 신호는 OPT-IN, 기본 off.
 # 측정 정밀도는 3/3이지만 표본이 3건뿐이고, 배선 구조상 "예방"이 불가능하다:
@@ -406,7 +444,7 @@ fi
 
 # ── 위반이 없으면 아무것도 출력하지 않는다 (오탐 방지) ──
 if [ "$r007_violations" -eq 0 ] && [ "$r008_violations" -eq 0 ] && [ "$r008_reverse" -eq 0 ] \
-  && [ "$r007_textless" -eq 0 ]; then
+  && [ "$r007_textless" -eq 0 ] && [ "$r008_unverifiable" -eq 0 ]; then
   exit 0
 fi
 
@@ -544,9 +582,10 @@ if [ "$r008_violations" -gt 0 ]; then
     instruction="이번 메시지에서 호출할 모든 도구의 [agent][model] → Tool: 접두사를 첫 호출 전에 모두 나열하십시오. 다음 호출 하나에만 붙이면 부족합니다."
   fi
   # 미접두 도구 이름 귀속 (#1687): announce는 턴 단위로 매칭되므로, $tool_names(순서 보존,
-  # non-Skill tool_use)의 마지막 r008_violations개를 부족분으로 귀속한다. 카운트 문구
+  # 확인 가능한 non-Skill tool_use)의 마지막 r008_violations개를 부족분으로 귀속한다. 카운트 문구
   # "R008 도구 식별 접두사 누락 N건"은 위에서 이미 확정되어 바이트 동일 유지 — 이 접미사는
-  # 항상 그 뒤에 이어붙인다(scripts/count-r007-r008.sh의 grep -oE 앵커와 무관).
+  # 항상 그 뒤에 이어붙인다. The list stops at 8,000 characters and says how many names it leaves out:
+  # Claude Code cuts the output of a hook at 10,000 characters (CHANGELOG 2.1.314).
   if [ -n "$tool_names" ]; then
     r008_missing_tools=$(printf '%s' "$tool_names" | awk -F',' -v n="$r008_violations" '{
       total = NF
@@ -554,11 +593,15 @@ if [ "$r008_violations" -gt 0 ]; then
       if (start < 1) start = 1
       out = ""
       for (i = start; i <= total; i++) {
+        if (length(out) + length($i) > 8000) {
+          out = out " 외 " (total - i + 1) "건"
+          break
+        }
         if (out != "") out = out ", "
         out = out $i
       }
       print out
-    }')
+    }') || r008_missing_tools=""
     if [ -n "$r008_missing_tools" ]; then
       violation_desc="${violation_desc} (미접두 도구: ${r008_missing_tools})"
     fi
@@ -579,6 +622,11 @@ if [ "$r007_textless" -gt 0 ]; then
   advisory_text="${advisory_text} [R007 확인 불가] text 블록이 없는 응답 턴 ${r007_textless}건 — R007 헤더 확인 불가 (플랫폼 미기록일 수 있어 위반으로 단정하지 않습니다). 이번 응답은 text 블록에 ┌─ Agent: 헤더를 먼저 쓰십시오."
 fi
 
+# text 블록이 없는 응답의 도구 호출 (#2137): 접두사를 확인할 수 없다는 사실만 전하며 위반 단정이 아니다.
+if [ "$r008_unverifiable" -gt 0 ]; then
+  advisory_text="${advisory_text} [R008 확인 불가] text 블록이 없는 응답의 도구 호출 ${r008_unverifiable}건 — R008 접두사 확인 불가 (플랫폼 미기록일 수 있어 위반으로 단정하지 않습니다). 도구 접두사는 text 블록에 쓰십시오."
+fi
+
 if [ "$r008_reverse" -gt 0 ]; then
   advisory_text="${advisory_text} [R009 Self-Check #6] 직전 턴은 도구 호출 ${r008_reverse}건을 예고하고도 tool_use 블록 없이 종료했습니다 — 예고한 호출을 지금 실행하거나, 실행하지 않기로 한 사유를 명시하십시오."
 fi
@@ -589,7 +637,8 @@ printf '%s\n' "$advisory_text" >&2
 # #1547 fix: hookSpecificOutput.additionalContext로 모델 컨텍스트에 실제 전달.
 # decision 필드는 절대 포함하지 않는다 — "block"을 쓰면 Stop/SubagentStop 정지를
 # 강제로 막아버려 advisory-only 원칙(R021)을 위반하게 된다. exit code는 반드시 0.
-jq -cn --arg event "$hook_event_name" --arg ctx "$advisory_text" \
+# The text goes through stdin: an argument has a size limit (128 KiB on Linux). --rawfile: see above.
+printf '%s' "$advisory_text" | jq -cn --rawfile ctx /dev/stdin --arg event "$hook_event_name" \
   '{hookSpecificOutput: {hookEventName: $event, additionalContext: $ctx}}'
 
 if [ -n "$turn_uuid" ]; then

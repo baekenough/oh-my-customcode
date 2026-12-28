@@ -56,7 +56,7 @@ A single atomic change spans two or more of: `.claude/agents/`, `.claude/skills/
 - **Suggestion**: Route the request through mgr-creator (R010 protected path rule)
 
 ### 5. Direct Orchestrator Write (BLOCK)
-An implementation step would have the orchestrator (main conversation) directly write or edit files, bypassing subagent delegation.
+An implementation step would have the orchestrator (main conversation) directly write or edit files, bypassing agent delegation.
 - **Signal**: Request implies "I will write X" from orchestrator context rather than "delegate to specialist"
 - **Suggestion**: Delegate file writes to appropriate specialist agent per R010 delegation table
 
