@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
+import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
@@ -163,6 +164,7 @@ function getJson(t: Term): string {
 const AGY_APPS = ['antigravity', 'agy'];
 const AGY_PID = '@AGYPID@';
 
+const linkStub = useSharedStubs();
 let root = '';
 let labN = 0;
 /** The pinned fake agy (AGY_BIN) that agy auto-answer requires in the terminal (#2087). */
@@ -191,7 +193,7 @@ interface Lab {
   state: string;
 }
 
-function newLab(): Lab {
+function newLab(hc: 'shared' | 'private' = 'shared'): Lab {
   labN += 1;
   const dir = join(root, `lab${labN}`);
   const bin = join(dir, 'bin');
@@ -202,14 +204,18 @@ function newLab(): Lab {
   mkdirSync(state, { mode: 0o700 });
   chmodSync(state, 0o700);
   const stub = join(dir, 'hc-stub');
-  writeFileSync(stub, STUB);
-  chmodSync(stub, 0o755);
+  if (hc === 'private') {
+    // Resolution and exact path assertions exercise a regular file in the lab.
+    writeFileSync(stub, STUB);
+    chmodSync(stub, 0o755);
+  } else {
+    linkStub(stub, STUB);
+  }
   // pgrep stub: exit code from pgrep.rc (default 1 = no such process).
-  writeFileSync(
+  linkStub(
     join(bin, 'pgrep'),
-    `#!/bin/sh\nexit "$(cat "${join(dir, 'pgrep.rc')}" 2>/dev/null || echo 1)"\n`
+    `#!/bin/sh\nexit "$(cat "$STUB_LAB/pgrep.rc" 2>/dev/null || echo 1)"\n`
   );
-  chmodSync(join(bin, 'pgrep'), 0o755);
   return { dir, stub, work: join(dir, 'work'), bin, state };
 }
 
@@ -585,8 +591,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
   });
 
   describe('hc-detect.sh', () => {
-    function detectLab(): Lab {
-      const lab = newLab();
+    function detectLab(lab = newLab()): Lab {
       const other = join(lab.dir, 'other');
       mkdirSync(other);
       const terminals = [
@@ -608,7 +613,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
     }
 
     test('active: own address shown, same-cwd candidates by foreground cwd, self excluded', () => {
-      const lab = detectLab();
+      const lab = detectLab(newLab('private'));
       const r = run(lab, 'hc-detect.sh', [], {
         HC_TERMINAL_ID: SELF,
         HC_SCOPE: 'SCOPE-SENTINEL-1',
@@ -655,7 +660,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
     });
 
     test('inactive when HC is set but not executable (no PATH fallback)', () => {
-      const lab = detectLab();
+      const lab = detectLab(newLab('private'));
       const r = run(lab, 'hc-detect.sh', [], {
         HC_TERMINAL_ID: SELF,
         HC: join(lab.dir, 'missing-hc'),
@@ -663,11 +668,125 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(r.code).toBe(1);
       expect(r.stdout).toContain('inactive (herdr CLI not found');
     });
+
+    // `hc get` on a child marks its news as seen, so a child row (non-empty
+    // parent) is read from `hc ls --json` alone. Rows carry the fields hc 0.1.23
+    // prints: status is a string and only there with an agent status, name and
+    // parent only on a child, and there is no foreground.
+    interface Row {
+      address: string;
+      parent?: unknown;
+      agent?: string;
+      status?: string;
+      cwd?: string;
+    }
+
+    function childLab(
+      rows: (lab: Lab, other: string) => Row[],
+      lab = newLab()
+    ): { lab: Lab; other: string } {
+      const other = join(lab.dir, 'other');
+      mkdirSync(other);
+      const terminals = rows(lab, other).map((row) => ({
+        agent: 'antigravity',
+        cwd: lab.work,
+        state: 'live',
+        turn: 1,
+        where: 'w / 1',
+        ...('parent' in row ? { name: `n-${row.address}` } : {}),
+        ...row,
+      }));
+      writeFileSync(join(lab.dir, 'ls.json'), JSON.stringify({ terminals }));
+      return { lab, other };
+    }
+
+    const detect = (lab: Lab, args: string[] = []) =>
+      run(lab, 'hc-detect.sh', args, { HC_TERMINAL_ID: SELF });
+    const getCalls = (lab: Lab) => lines(calls(lab)).filter((l) => l.startsWith('get '));
+    const tableRows = (stdout: string) => stdout.split('\n').filter((l) => /^t\d\t/.test(l));
+
+    test('child rows get no hc get, rows without a parent get one', () => {
+      const { lab } = childLab(() => [
+        { address: 't1', parent: SELF, status: 'working' },
+        { address: 't2', parent: 't99', status: 'idle' },
+        { address: 't3' },
+        { address: 't4', parent: null },
+        { address: 't5', parent: '' },
+      ]);
+      // Every terminal has a get reply, so a call for a child would succeed.
+      for (const name of ['t1', 't2', 't3', 't4', 't5']) {
+        term(lab, name, [{ app: 'codex', status: 'done', cwd: lab.work }]);
+      }
+      const r = detect(lab);
+      expect(r.code).toBe(0);
+      expect(getCalls(lab)).toEqual(['get --json t3', 'get --json t4', 'get --json t5']);
+      expect(tableRows(r.stdout)).toEqual([
+        `t1\tantigravity\tworking\tyes\t${lab.work}`,
+        `t2\tantigravity\tidle\tyes\t${lab.work}`,
+        `t3\tcodex\tdone\tyes\t${lab.work}`,
+        `t4\tcodex\tdone\tyes\t${lab.work}`,
+        `t5\tcodex\tdone\tyes\t${lab.work}`,
+      ]);
+    });
+
+    test('a child is matched by its ls cwd, a row without parent by the foreground cwd', () => {
+      const { lab, other } = childLab((l, o) => [
+        { address: 't1', parent: SELF, cwd: l.work },
+        { address: 't2', parent: SELF, cwd: o },
+        { address: 't3', cwd: o },
+      ]);
+      term(lab, 't1', [{ cwd: lab.work, fgCwd: other }]);
+      term(lab, 't2', [{ cwd: other, fgCwd: lab.work }]);
+      term(lab, 't3', [{ app: 'codex', cwd: other, fgCwd: lab.work }]);
+      const r = detect(lab, ['--all']);
+      expect(tableRows(r.stdout)).toEqual([
+        `t1\tantigravity\t-\tyes\t${lab.work}`,
+        `t2\tantigravity\t-\tno\t${other}`,
+        `t3\tcodex\tidle\tyes\t${lab.work}`,
+      ]);
+      expect(tableRows(detect(lab).stdout).map((l) => l.split('\t')[0])).toEqual(['t1', 't3']);
+    });
+
+    test('the output format of a child row is that of any other row', () => {
+      const { lab } = childLab(
+        () => [{ address: 't1', parent: SELF, status: 'idle' }],
+        newLab('private')
+      );
+      const r = detect(lab);
+      expect(r.stdout).toBe(
+        [
+          `herdr-delegate: active (hc: ${lab.stub}; self: ${SELF})`,
+          'address\tagent\tstatus\tcwd-match\tcwd',
+          `t1\tantigravity\tidle\tyes\t${lab.work}`,
+          'candidates: 1',
+          '',
+        ].join('\n')
+      );
+      expect(getCalls(lab)).toEqual([]);
+    });
+
+    test.each([
+      ['zero', 0],
+      ['false', false],
+      ['true', true],
+      ['a number', 7],
+      ['an empty object', {}],
+      ['an empty list', []],
+      ['a list', ['t9']],
+      ['an object', { address: 't9' }],
+      ['a blank', ' '],
+    ])('a parent that is %s counts as a child: no hc get', (_name, parent) => {
+      const { lab } = childLab(() => [{ address: 't1', parent, status: 'idle' }]);
+      term(lab, 't1', [{ app: 'codex', status: 'done', cwd: lab.work }]);
+      const r = detect(lab);
+      expect(getCalls(lab)).toEqual([]);
+      expect(tableRows(r.stdout)).toEqual([`t1\tantigravity\tidle\tyes\t${lab.work}`]);
+    });
   });
 
   describe('hc resolution order', () => {
     test('HC unset: hc on PATH is used', () => {
-      const lab = newLab();
+      const lab = newLab('private');
       writeFileSync(join(lab.bin, 'hc'), STUB);
       chmodSync(join(lab.bin, 'hc'), 0o755);
       term(lab, 't1', [{ status: 'idle' }]);
@@ -678,7 +797,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
 
     const noHcOnPath = Bun.which('hc', { PATH: BASE_PATH }) === null;
     test.skipIf(!noHcOnPath)('HC unset, no hc on PATH: $HOME/.local/bin/herdr-core is used', () => {
-      const lab = newLab();
+      const lab = newLab('private');
       const bin = join(lab.dir, '.local', 'bin');
       mkdirSync(bin, { recursive: true });
       writeFileSync(join(bin, 'herdr-core'), STUB);
@@ -690,7 +809,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
     });
 
     test.skipIf(!noHcOnPath)('nothing found: exit 2', () => {
-      const lab = newLab();
+      const lab = newLab('private');
       const r = run(lab, 'hc-watch.sh', ['t1'], { HC: UNSET });
       expect(r.code).toBe(2);
       expect(r.stderr).toContain('herdr CLI not found');

@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -46,7 +46,7 @@ Supporting this structure are `guides/` (56 reference topic directories) and `.c
 
 ## Orchestration Layer
 
-The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents. No subagent spawns other subagents. See [[orchestration]] for the full model.
+The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents: subagents through the Agent tool, or herdr children through [[herdr-delegate]]. No subagent spawns other subagents. See [[orchestration]] for the full model.
 
 ## File System Map
 
@@ -78,3 +78,4 @@ guides/              # 56 reference topic directories
 - Current file inventory on 2026-12-14: 49 agent definitions (the `agora-runner` agent was removed together with the `agora` skill, which `herdr-delegate` replaced in the skill count), 115 SKILL.md files, 23 rule files, and 56 direct guide topic directories. Highest rule ID R023 does not imply every number from R000 through R023 is present.
 - Content-drift resync 2026-12-24 (v2.0.44): the `ecomode` context file was removed; `.claude/contexts/` holds 5 context files (plus `index.yaml`).
 - Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.
+- Content-drift resync 2026-12-28 (#2139): delegation covers subagents and herdr children.

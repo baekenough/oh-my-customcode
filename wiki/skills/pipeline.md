@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -448,6 +448,12 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - **CC version note delegations (#2104)** require that each sentence keeps the source's environment, mode and condition qualifiers, that the note states its evidence instead of narrating how it was written, and that "unchanged" statements are checked against other changes in the same tree.
 - **Intermediate correction rounds (#2110)**: the writer runs only the targeted tests (lint, typecheck and global invariant scans unchanged); the full suite runs on the final tree before the exit verdict. Reviewers get a time bound and a result-length bound, and the next round's brief is written while the fix is in progress.
 
+### v2.0.49: herdr lanes and requirement-sentence comparison (#2137, #2139)
+
+- **Lanes in the plan (#2139)**: when `herdr-delegate` is active, the `deep-plan` wave table also gets a column naming the lane (Claude agent or Codex) for each file owner, decided by the `herdr-delegate` Roles table; with no Codex share the reason is written.
+- **Lanes in implement (#2139)**: when `herdr-delegate` is active (`hc-detect.sh` exit 0), a lane is chosen per file owner before delegating (a lane named in the wave table is followed; agent routing applies to the Claude lane). After the implementation report and before the deep-verify review, each part is re-verified by a side that did not write it. When herdr is inactive or Codex cannot be used, the existing way applies.
+- **Requirement and warning sentences (#2137)**: a delegation that edits a document compares every requirement and warning sentence of the target documents on the base branch with the new body and lists the removed or weakened ones with reasons, reporting 0 when there is none. This does not replace the rule-compression check of 「Delegations adding visible text」. A `deep-verify` review brief for a document change carries the same item.
+
 ## Relationships
 
 - **Used by agents**: orchestrator
@@ -519,3 +525,4 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-22 (v2.0.43): `auto-dev.yaml` changes summarized in "v2.0.43" above; the platform axis of the review-claim condition now reads CI runner ubuntu-latest and macOS users (the `test` jobs moved to Linux).
 - Content-drift resync 2026-12-24 (v2.0.44): `SKILL.md` Parallel Rules now call 4 the R009 default rather than its hard cap, which is 5.
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the `auto-dev.yaml` budget item now names 40,000 always-loaded and 140,000 total characters of delivered text.
+- Content-drift resync 2026-12-28 (#2137, #2139): `auto-dev.yaml` changes summarized in "v2.0.49" above; `SKILL.md` changed one Error Handling line (writes are delegated "to agents"), which this page does not state.

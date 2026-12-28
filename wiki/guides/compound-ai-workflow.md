@@ -1,7 +1,7 @@
 ---
 title: "Compound AI Workflow"
 type: guide
-updated: 2026-11-24
+updated: 2026-12-28
 sources:
   - guides/compound-ai-workflow/README.md
 related:
@@ -62,10 +62,11 @@ CLAUDE.md → 본 가이드 → .claude/rules/ → .claude/skills/ → .claude/a
 - **Scaled Delegation 구현**: [[structured-dev-cycle]], [[pipeline]]
 - **Memory 누적**: [[r011]] (memory integration), [[r013]] (ecomode)
 - **병렬 실행**: [[r009]] (independent tasks → parallel)
-- **위임 규칙**: [[r010]] (orchestrator → subagent delegation)
+- **위임 규칙**: [[r010]] (orchestrator → agent delegation: subagents or herdr children)
 
 ## Sources
 
 - `guides/compound-ai-workflow/README.md` — 원본 (5원칙 상세, 스펙트럼, entry point)
 - 관련 이슈: #1172 (scout:internalize compound-ai-workflow)
 - Content-drift resync 2026-11-24 (#1987): source no longer states a fixed rule range ("R000-R023") in the Taste as Configuration row or the learning path; it now refers to the rule files in `.claude/rules/`.
+- Sync 2026-12-28 (#2139): the R010 summary line now covers herdr children; the guide source is unchanged.

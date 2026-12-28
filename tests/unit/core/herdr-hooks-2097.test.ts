@@ -18,8 +18,9 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // #2097: herdr-idle-advisor.sh also emits a lane reminder on Agent/Task spawns while
 // herdr-delegate is active, even with no idle/done candidate: re-run hc-detect.sh, pick the lane
-// from the Roles table (project overrides in CLAUDE.md or .claude/rules/* win), and keep only git,
-// R017 verification and memory work in-session. Rate limit: at most once per 300 s per session
+// from the Roles table (project overrides in CLAUDE.md or .claude/rules/* win), and keep git, R017
+// verification and memory work in-session. #2139: both messages also give Codex part of an
+// implementation that can be split by file, and verifier families are chosen part by part. Rate limit: at most once per 300 s per session
 // (state ${OMC_STATE_DIR}/.claude-herdr-lane-${PPID}). Same stub-hc sandbox as the #2065 suite.
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
@@ -268,6 +269,56 @@ describe('#2097 herdr-idle-advisor.sh lane reminder', () => {
     expect(readFileSync(laneFile(), 'utf-8')).toMatch(/^\d+\n$/);
     // The first call also records the empty idle set (#2065 throttle state).
     expect(readFileSync(idleFile(), 'utf-8')).toMatch(/^\d+ -\n$/);
+  });
+
+  /** The lane-only advisory (no idle/done candidate). */
+  function laneOnly(): string {
+    setTerminals(NO_CANDIDATE);
+    return contextOf(adviseShown());
+  }
+
+  /** The idle advisory alone: a fresh lane stamp keeps the lane reminder out. */
+  function idleOnly(): string {
+    setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
+    writeFileSync(laneFile(), `${Math.floor(Date.now() / 1000)}\n`);
+    const ctx = contextOf(adviseShown());
+    expect(ctx).not.toContain('(#2097)');
+    return ctx;
+  }
+
+  const LAST_RESORT =
+    'no lane judges a part it wrote; last resort when no other lane is usable: a fresh Claude subagent.';
+
+  it('the lane reminder gives Codex part of an implementation split by file (#2139)', () => {
+    expect(laneOnly()).toContain(
+      "implementation that can be split by file -> Codex owns part of it, within the table's limits"
+    );
+  });
+
+  it('the idle advisory alone names that implementation share and the Roles table (#2139)', () => {
+    const ctx = idleOnly();
+    expect(ctx).toContain('and part of an implementation that can be split by file');
+    expect(ctx).toContain('limits: the herdr-delegate Roles table');
+  });
+
+  it('both texts ask for the reason when an implementation is not split (#2139)', () => {
+    expect(laneOnly()).toContain("within the table's limits, else say why;");
+    expect(idleOnly()).toContain(
+      'can be split by file (else say why; limits: the herdr-delegate Roles table)'
+    );
+  });
+
+  it('the idle advisory names re-verification in the words of the Roles table (#2139)', () => {
+    expect(idleOnly()).toContain(
+      'Codex = real-environment repro / re-verification of an implementation or a fix,'
+    );
+  });
+
+  it('both texts keep a fresh Claude subagent as the last resort checker (#2139)', () => {
+    expect(laneOnly()).toContain(LAST_RESORT);
+    expect(idleOnly()).toContain(
+      `Claude-written parts go to Codex or agy, Codex-written parts to agy, else a Claude subagent; ${LAST_RESORT}`
+    );
   });
 
   it('active + idle candidates: the idle advisory carries the lane lines too', () => {

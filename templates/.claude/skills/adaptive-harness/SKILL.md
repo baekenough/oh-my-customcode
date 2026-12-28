@@ -321,7 +321,7 @@ Reads the bundle and applies the `active_agents` list to the current project by 
 ## Execution Rules
 
 - `--scan` uses Read, Glob, Grep only — no writes, safe to run anytime
-- All file writes (profile, logs, agent moves) are delegated to subagents (R010)
+- All file writes (profile, logs, agent moves) are delegated to agents (R010)
 - `--dry-run` suppresses all writes; outputs `[would ...]` for every action
 - Profile changes are always logged to `.claude/outputs/harness-adaptations/` for auditability
 - When profile already exists, the skill merges new detections rather than overwriting

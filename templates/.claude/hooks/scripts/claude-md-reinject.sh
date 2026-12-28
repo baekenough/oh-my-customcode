@@ -215,7 +215,7 @@ for line in lines[1:-1]:
       [ -n "$herdr_rows" ] || herdr_rows="- (none in this directory)"
       herdr_ctx="[herdr-delegate] This session runs inside herdr. Terminals in this directory (address agent state):
 ${herdr_rows}
-Use the herdr-delegate skill: check idle herdr agents at every delegation point; verification/review by a different model family."
+Use herdr-delegate: check idle herdr agents before every spawn/dispatch, not a wait; verification/review by another model family."
     fi
   fi
 fi

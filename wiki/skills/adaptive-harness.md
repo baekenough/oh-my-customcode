@@ -1,7 +1,7 @@
 ---
 title: Adaptive Harness
 type: skill
-updated: 2026-10-05
+updated: 2026-12-28
 sources:
   - .claude/skills/adaptive-harness/SKILL.md
 related:
@@ -48,3 +48,4 @@ Writes (profile, `.inactive/` moves, `.claude/outputs/harness-adaptations/YYYY-M
 ## Sources
 
 - `.claude/skills/adaptive-harness/SKILL.md` — skill definition
+- Sync check 2026-12-28: `SKILL.md` changed one Execution Rules line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.

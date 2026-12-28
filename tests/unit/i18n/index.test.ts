@@ -183,6 +183,29 @@ describe('i18n', () => {
       expect(result).toContain('/test/path');
     });
 
+    it('substitutes only the original tokens, including in a fallback message', () => {
+      const name = "{{version}} $& $$ $1 $` $' $t(common.success)";
+      expect(t('cli.update.updated', { name, version: 0 })).toBe(`Updated ${name} to 0`);
+      expect(
+        t('missing.key', {
+          defaultValue: '{{name}}/{{version}}/{{other}}/{{ name }}',
+          name,
+          version: 0,
+        })
+      ).toBe(`${name}/0/{{other}}/${name}`);
+    });
+
+    it('preserves missing parameters and treats values in a missing key as data', () => {
+      expect(t('init.configCreated')).toBe('Configuration created at {{path}}');
+      expect(i18next.t('init.configCreated', { path: undefined })).toBe(
+        'Configuration created at '
+      );
+      expect(t('cli.update.updated', { name: '' })).toBe('Updated  to {{version}}');
+      expect(
+        t('missing.{{name}}.{{version}}.{{constructor}}', { name: '{{version}}', version: 2 })
+      ).toBe('missing.{{version}}.2.{{constructor}}');
+    });
+
     it('should handle interpolation with numbers', () => {
       // Use a key that supports number interpolation if available
       const result = t('list.agentCount', { count: 5 });
@@ -197,6 +220,12 @@ describe('i18n', () => {
     });
 
     describe('i18n.t', () => {
+      it('uses the requested language without reinterpreting the name', () => {
+        expect(
+          i18n.t('cli.update.updated', { lng: 'ko', name: '{{version}}', version: 'v2' })
+        ).toBe('{{version}}을(를) v2으로 업데이트 완료');
+      });
+
       it('should translate known keys', () => {
         const result = i18n.t('common.success');
 
@@ -313,6 +342,59 @@ describe('i18n', () => {
   });
 
   describe('i18next instance', () => {
+    it('renders a replacement map once and respects skipInterpolation', async () => {
+      await initI18n('en');
+      const replace = { name: '{{version}}', version: 'v2' };
+      expect(i18next.t('cli.update', { returnObjects: true, replace })).toMatchObject({
+        updated: 'Updated {{version}} to v2',
+      });
+      expect(i18next.t('cli.update.updated', { replace })).toBe('Updated {{version}} to v2');
+      expect(i18next.t('cli.update.updated', { replace, skipInterpolation: true })).toBe(
+        'Updated {{name}} to {{version}}'
+      );
+      expect(i18next.t('cli.update.updated', { ...replace, replace: null })).toBe(
+        'Updated {{version}} to v2'
+      );
+      expect(t('missing.{{replace}}.{{version}}', { replace: '{{version}}', version: 2 })).toBe(
+        'missing.{{version}}.2'
+      );
+    });
+
+    it('preserves numbers, booleans and null in an array default', async () => {
+      await initI18n('en');
+      const result = i18next.t('missing.arr', {
+        returnObjects: true,
+        defaultValue: ['a {{x}}', 123, true, null],
+        x: 'Z',
+      });
+      expect(result).toStrictEqual(['a Z', 123, true, null]);
+    });
+
+    it('uses a replacement map only for string leaves in an object default', async () => {
+      await initI18n('en');
+      const result = i18next.t('missing.obj', {
+        returnObjects: true,
+        defaultValue: { s: 'hi {{x}}', n: 42 },
+        replace: { x: 'Z' },
+      });
+      expect(result).toStrictEqual({ s: 'hi Z', n: 42 });
+    });
+
+    it('preserves nested resource types with and without skipInterpolation', async () => {
+      await initI18n('en');
+      const data = { items: [false, 0, null, { label: '{{x}}', flags: [true, false] }] };
+      i18next.addResourceBundle('en', 'mixed', { data });
+      try {
+        const options = { ns: 'mixed', returnObjects: true, replace: { x: 'Z' } } as const;
+        expect(i18next.t('data', { ...options, skipInterpolation: true })).toStrictEqual(data);
+        expect(i18next.t('data', options)).toStrictEqual({
+          items: [false, 0, null, { label: 'Z', flags: [true, false] }],
+        });
+      } finally {
+        i18next.removeResourceBundle('en', 'mixed');
+      }
+    });
+
     it('should be exported for advanced usage', () => {
       expect(i18next).toBeDefined();
     });

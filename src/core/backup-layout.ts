@@ -371,6 +371,8 @@ export interface BackupGitignoreOptions {
   upcoming?: string;
   /** Told why the file could not be changed; without it, that is logged */
   onFailure?: (reason: string) => void;
+  /** Permission bits to make a new `.gitignore` with, less what the umask takes */
+  createMode?: number;
 }
 
 /**
@@ -384,7 +386,7 @@ export async function ensureBackupGitignore(
   targetDir: string,
   options: BackupGitignoreOptions = {}
 ): Promise<boolean> {
-  const { dryRun = false, upcoming } = options;
+  const { dryRun = false, upcoming, createMode } = options;
   try {
     const backupNames = await listBackupFolders(targetDir);
     if (upcoming !== undefined) backupNames.push(upcoming);
@@ -404,6 +406,7 @@ export async function ensureBackupGitignore(
     if (missing.length === 0) return false;
     await writeProjectFile(targetDir, gitignorePath, withPatterns(existing, missing), {
       preview: dryRun,
+      createMode,
     });
     if (dryRun) debug('backup.gitignore_dry_run', { patterns: missing.join(', ') });
     else info('backup.gitignore_updated', { path: gitignorePath, patterns: missing.join(', ') });

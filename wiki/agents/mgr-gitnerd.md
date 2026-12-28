@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-12-22
+updated: 2026-12-28
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -203,3 +203,4 @@ commit dispatcher는 source 정정·영향 재검증 뒤 mandatory source Sauron
 - Content-drift resync 2026-12-07 (v2.0.33, #2023 #5/#6): `auto-dev.yaml` now gates the release-PR merge on the required-checks-verdict block (exit 0 only), reads required-check names from branch protection at run time, and adds the runner-not-acquired rerun procedure.
 - Content-drift resync 2026-12-08 (v2.0.34, #2038 #6/#8, #2034): `auto-dev.yaml` now requires a push log file and a pre-push hook check for every push delegation (added under Push Rules). The verdict block's `<polls>` sizing, its re-run limit, the scratch-copy link stop rule (#2034) and the standing-rules acknowledgement (#2038 #7) are summarized on [[pipeline]]. This page states only the merge gate, so it does not restate them.
 - Content-drift resync 2026-12-08 (v2.0.35, #2046 P3): added the numeric exit-code subshell form for every delegated command, push and PR creation included, under Push Rules. The `printf '%s\n'` HALT lines (#2041), `<polls>` sizing (#2045) and the other #2046 items are summarized on [[pipeline]]; this page's merge-gate paragraph does not state them.
+- Sync check 2026-12-28 (#2137, #2139): `auto-dev.yaml` (a source here) gained herdr lane bullets and a requirement-sentence comparison for document delegations; this page does not state them, so no body change.

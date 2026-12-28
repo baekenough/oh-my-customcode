@@ -34,7 +34,7 @@ const SKILL_DIR = join(REPO_ROOT, '.claude/skills/herdr-delegate');
 const SELF = 't0';
 const TIMEOUT_MS = 15_000;
 const INSTRUCTION =
-  'Use the herdr-delegate skill: check idle herdr agents at every delegation point; verification/review by a different model family.';
+  'Use herdr-delegate: check idle herdr agents before every spawn/dispatch, not a wait; verification/review by another model family.';
 
 interface Run {
   exitCode: number | null;

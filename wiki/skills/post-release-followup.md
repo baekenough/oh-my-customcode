@@ -1,7 +1,7 @@
 ---
 title: Post-Release Followup
 type: skill
-updated: 2026-11-12
+updated: 2026-12-28
 sources:
   - .claude/skills/post-release-followup/SKILL.md
 related:
@@ -57,3 +57,4 @@ Results written to `.claude/outputs/sessions/{date}/`. Auto-registered GitHub is
 - Content-drift resync 2026-09-24 (v1.1.81, #1725): added the `[가설]` tag requirement for unverified proposed fixes in `## 권장 조치` — tagging only the root-cause diagnosis while leaving the proposed fix stated as settled fact was found to carry forward unverified-fix risk into a later session.
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
 - Content-drift resync 2026-11-12 (v2.0.25, #1966 #3): SKILL.md added a clause that the `{권장 사항}` under `## 권장 조치` is written only after reading the code cited as its basis (file:line or anchor) and checking the proposal does not contradict it (comments included); if it does, the proposal is omitted or marked `[가설]` with the contradicting code's file:line. It precedes the existing `[가설]` tag requirement.
+- Sync check 2026-12-28: `SKILL.md` changed one line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.

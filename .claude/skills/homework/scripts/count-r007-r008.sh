@@ -27,17 +27,25 @@
 # This is boundary-DETECTION only. It is NOT the advisor's pass/fail logic — that stays
 # entirely inside the advisor and is never duplicated here.
 #
-# Advisor input mechanism used: synthetic hook stdin JSON — `{session_id, hook_event_name:
-# "UserPromptSubmit", transcript_path: <prefix file>}`. `transcript_path` wins over the
-# advisor's own default path (OMCUSTOM_TRANSCRIPT_BASE is left UNSET here, so it never
-# overrides transcript_path — see advisor lines ~204-211). `agent_id` is deliberately OMITTED:
-# an absent agent_id keeps the advisor's orchestrator-scope gate open (advisor lines ~158-195);
+# Advisor input mechanism used: synthetic hook stdin JSON — `{session_id: "count-<N>",
+# hook_event_name: "UserPromptSubmit"}` — with OMCUSTOM_TRANSCRIPT_BASE set to this script's own
+# folder for that one call, so the advisor reads `<folder>/count-<N>.jsonl` and no path has to pass
+# through JSON (#2137: a TMPDIR with a backslash, tab or newline). `agent_id` is deliberately
+# OMITTED: an absent agent_id keeps the advisor's orchestrator-scope gate (`case "$hook_event_name"`) open;
 # setting it would make the advisor silently exit 0 on every turn (#1650 D subagent-session
 # gate), producing a false "0 violations" count.
 #
 # Each turn gets a CUMULATIVE prefix (lines[0 .. end-of-turn]), matching how the advisor sees a
 # transcript in production (it always tails the last 200 lines of the file it is given, and the
 # file only ever grows) — so per-turn results here are what the hook would actually have fired.
+# The prefix is cut from the transcript itself, broken and blank lines included, because the
+# advisor counts the lines of its 200-line window before it parses them.
+#
+# The numbers come from the advisor's counts mode (OMCUSTOM_R007_COUNTS=on, one line of four
+# numbers), never from its advisory text: that text quotes tool names, which are transcript data
+# (#2137). In that mode an empty output means that the advisor did not judge the turn: its 200-line
+# window is full and holds no user boundary, or (rare) it gave no numbers for another reason, such as a
+# failing jq. Such turns are in `turns_not_judged` and add 0 to the counts that come from the advisor.
 #
 # SEPARATE metric (#1907 P3 / #1906 C): `tool_use_after_tool_result_no_text`. It is computed by
 # this script's own record-adjacency pass over the canonical lines (it never calls the advisor)
@@ -72,14 +80,13 @@
 # metric is not a turn-boundary claim; it only counts the adjacency shape. It reports the number
 # as measured and makes no statement about why the text block is absent.
 #
-# SEPARATE metric (#1950): `r007_textless` — turns whose advisor output carries the text-less
-# statement ("text 블록이 없는 응답 턴 N건"). Such a turn has NO text block, or (#1959) an empty first
+# SEPARATE metric (#1950): `r007_textless` — turns for which the advisor gives its text-less signal.
+# Such a turn has NO text block, or (#1959) an empty first
 # text block followed by a non-empty text block whose first line carries no R007 header (only the first
 # line of the FIRST non-empty block is checked; a header there means the turn is not counted).
 # `r007_missing` reads the first text block, which is absent or empty in both shapes, so the advisor
 # cannot judge R007 from it. It is counted apart from `r007_missing` (a turn WITH text but no header)
-# and is never folded into it. The count is taken from the advisor's own output, so it matches the
-# hook 1:1.
+# and is never folded into it. The count is the advisor's own, so it matches the hook 1:1.
 # Sub-count `r007_textless_after_notification` (#1954 찐빠 #1): of those text-less turns, the ones whose
 # opening boundary record is a notification. MEASURED on a real transcript (10170 lines): a
 # notification is an ordinary boundary record — `type:"user"`, `.message.content` a bare string whose
@@ -87,19 +94,28 @@
 # distinguishable by that anchored prefix on the boundary record. A text-block array content, or the
 # marker appearing mid-string (e.g. a "session is being continued" summary quoting one), does not count.
 #
-# Usage: scripts/count-r007-r008.sh <transcript.jsonl> [--json]
+# SEPARATE metric (#2137): `r008_unverifiable` — tool calls the advisor could not check, because their
+# response (assistant records with one `.message.id`) has no text block. It is the advisor's own count
+# and never added into `r008_missing`. A turn whose prefixes cover all its calls counts 0.
+#
+# Location: ships with the homework skill, so it reaches installed projects. The advisor is resolved
+# from this file's own path (`<project>/.claude/hooks/scripts/`), whatever the current directory is.
+#
+# Usage: .claude/skills/homework/scripts/count-r007-r008.sh <transcript.jsonl> [--json]
 #
 # Output (default): human-readable summary.
 # Output (--json):  {"turns":N,"r007_missing":N,"r008_missing":N,"tool_use_after_tool_result_no_text":N,
-#                    "r007_textless":N,"r007_textless_after_notification":N}
+#                    "r007_textless":N,"r007_textless_after_notification":N,"r008_unverifiable":N,
+#                    "turns_not_judged":N}
 #
 # macOS zsh-invoked bash: no GNU-only flags; `mktemp -d` uses the BSD-compatible template form.
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-ADVISOR="${REPO_ROOT}/.claude/hooks/scripts/r007-r008-drift-advisor.sh"
+# CDPATH is emptied: with an exported CDPATH, `cd <relative>` also prints the path it chose.
+SCRIPT_DIR="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLAUDE_ROOT="$(CDPATH='' cd "${SCRIPT_DIR}/../../.." && pwd)"
+ADVISOR="${CLAUDE_ROOT}/hooks/scripts/r007-r008-drift-advisor.sh"
 
 usage() {
   echo "Usage: $(basename "$0") <transcript.jsonl> [--json]" >&2
@@ -127,6 +143,11 @@ if [ ! -f "$ADVISOR" ]; then
   echo "count-r007-r008: advisor script not found: $ADVISOR" >&2
   exit 1
 fi
+# An advisor without the counts mode would print its advisory text, or nothing: no numbers at all.
+if ! grep -q 'OMCUSTOM_R007_COUNTS' "$ADVISOR"; then
+  echo "count-r007-r008: the advisor script is older than this script (no counts mode): $ADVISOR" >&2
+  exit 1
+fi
 if ! command -v jq >/dev/null 2>&1; then
   echo "count-r007-r008: jq is required" >&2
   exit 1
@@ -146,16 +167,18 @@ CANONICAL="${WORK_DIR}/canonical.jsonl"
 META="${WORK_DIR}/meta.tsv"
 CUTPOINTS_FILE="${WORK_DIR}/cutpoints.txt"
 NOTIF_FILE="${WORK_DIR}/notification_boundaries.txt"
-MARKER_DIR="${WORK_DIR}/markers"
-mkdir -p "$MARKER_DIR"
 
-# ── Canonicalize: parse each non-empty line as JSON, drop unparseable lines (matches the
-# advisor's own `fromjson? // empty` tolerance) and any non-object JSON value, re-serialize
-# compactly one object per line. This is the single source both for prefix slicing (below) AND
-# for the boundary-metadata pass — a well-formed JSONL with no raw-text edge cases.
-jq -R -c 'fromjson? // empty | select(type == "object")' "$TRANSCRIPT" > "$CANONICAL" 2>/dev/null || true
+# ── Canonicalize: one output line per line of the transcript, so that the index of a record is its
+# line number in the file. A line that is not a JSON object (broken, blank, another JSON value)
+# becomes `null`: the passes below see no role in it, as the advisor skips it. --rawfile and not -R, which
+# breaks a character on the border of its 4,095-byte blocks. The newline at the end of the file gives one
+# more `null`, which no pass counts.
+jq -n -c --rawfile raw "$TRANSCRIPT" '
+  $raw | split("\n")[]
+  | (fromjson? // null) | if type == "object" then . else null end
+' > "$CANONICAL" 2>/dev/null || true
 
-if [ ! -s "$CANONICAL" ]; then
+if ! grep -qv '^null$' "$CANONICAL"; then
   echo "count-r007-r008: no parseable JSON records in $TRANSCRIPT" >&2
   exit 1
 fi
@@ -187,7 +210,7 @@ jq -s -r '
   | $L[$i] as $r
   | select((($r.isSidechain? // false) != true) and (($r.type? // "") != "api-request-blob")
            and ($r.message.role? == "user")
-           and (($r.message.content? // "" | type) == "string")
+           and (($r.message.content? | type) == "string")
            and ($r.message.content | test("^\\s*<(task-notification|system-reminder)>")))
   | $i
 ' "$CANONICAL" > "$NOTIF_FILE"
@@ -244,59 +267,43 @@ r007_missing_total=0
 r008_missing_total=0
 r007_textless_total=0
 r007_textless_after_notification_total=0
+r008_unverifiable_total=0
+turns_not_judged=0
+counts_re=$'^([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)$'
 
 turn_no=0
 while IFS=$'\t' read -r cutpoint boundary_idx; do
   [ -n "$cutpoint" ] || continue
   turn_no=$((turn_no + 1))
-  prefix_file="${WORK_DIR}/prefix_${turn_no}.jsonl"
-  head -n "$((cutpoint + 1))" "$CANONICAL" > "$prefix_file"
+  head -n "$((cutpoint + 1))" "$TRANSCRIPT" > "${WORK_DIR}/count-${turn_no}.jsonl"
 
-  stdin_payload=$(
-    jq -cn --arg tp "$prefix_file" --arg sid "count-${turn_no}" \
-      '{session_id: $sid, hook_event_name: "UserPromptSubmit", transcript_path: $tp}'
-  )
-
-  advisor_out=$(
-    printf '%s' "$stdin_payload" \
-      | OMCUSTOM_R007_MARKER_DIR="$MARKER_DIR" bash "$ADVISOR" 2>/dev/null
-  ) || advisor_out=""
+  # Every OMCUSTOM_* variable the advisor reads is unset or set here: an inherited one would make it
+  # read another file, stay silent, or use the marker folder of the session.
+  counts=$(
+    unset OMCUSTOM_R007_ADVISOR OMCUSTOM_R007_MARKER_DIR OMCUSTOM_R008_REVERSE
+    printf '{"session_id":"count-%s","hook_event_name":"UserPromptSubmit"}' "$turn_no" \
+      | OMCUSTOM_R007_COUNTS=on OMCUSTOM_TRANSCRIPT_BASE="$WORK_DIR" bash "$ADVISOR" 2>/dev/null
+  ) || counts=""
 
   turns_scanned=$((turns_scanned + 1))
 
-  r007_n=0
-  r008_n=0
-  textless_n=0
-  if [ -n "$advisor_out" ]; then
-    ctx=$(printf '%s' "$advisor_out" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null) || ctx=""
-    # NOTE: the label itself contains digits ("R007"/"R008"), so the count must be extracted
-    # anchored to the trailing "건" suffix (e.g. "1건") — a bare `[0-9]+` scan over the whole
-    # matched substring would also pick up "007"/"008" from the rule-name label.
-    r007_match=$(printf '%s' "$ctx" | grep -oE 'R007 에이전트 식별 헤더 누락 [0-9]+건' || true)
-    r008_match=$(printf '%s' "$ctx" | grep -oE 'R008 도구 식별 접두사 누락 [0-9]+건' || true)
-    # #1950: the text-less statement is its own phrase — it does not contain "헤더 누락", so the
-    # r007_missing anchor above can never match it.
-    textless_match=$(printf '%s' "$ctx" | grep -oE 'text 블록이 없는 응답 턴 [0-9]+건' || true)
-    if [ -n "$textless_match" ]; then
-      textless_suffixed=$(printf '%s' "$textless_match" | grep -oE '[0-9]+건' || true)
-      textless_n="${textless_suffixed%건}"
-      : "${textless_n:=0}"
-    fi
-    if [ -n "$r007_match" ]; then
-      r007_suffixed=$(printf '%s' "$r007_match" | grep -oE '[0-9]+건' || true)
-      r007_n="${r007_suffixed%건}"
-      : "${r007_n:=0}"
-    fi
-    if [ -n "$r008_match" ]; then
-      r008_suffixed=$(printf '%s' "$r008_match" | grep -oE '[0-9]+건' || true)
-      r008_n="${r008_suffixed%건}"
-      : "${r008_n:=0}"
-    fi
+  if [ -z "$counts" ]; then
+    turns_not_judged=$((turns_not_judged + 1))
+    continue
   fi
+  if [[ ! "$counts" =~ $counts_re ]]; then
+    echo "count-r007-r008: the advisor gave no counts for turn ${turn_no}" >&2
+    exit 1
+  fi
+  r007_n="${BASH_REMATCH[1]}"
+  r008_n="${BASH_REMATCH[2]}"
+  textless_n="${BASH_REMATCH[3]}"
+  unverifiable_n="${BASH_REMATCH[4]}"
 
   r007_missing_total=$((r007_missing_total + r007_n))
   r008_missing_total=$((r008_missing_total + r008_n))
   r007_textless_total=$((r007_textless_total + textless_n))
+  r008_unverifiable_total=$((r008_unverifiable_total + unverifiable_n))
   if [ "$textless_n" -gt 0 ] && [ "$boundary_idx" != "-1" ] && grep -qx "$boundary_idx" "$NOTIF_FILE"; then
     r007_textless_after_notification_total=$((r007_textless_after_notification_total + textless_n))
   fi
@@ -310,7 +317,9 @@ if [ "$JSON_OUT" = "1" ]; then
     --argjson notext "$tool_use_no_text_total" \
     --argjson textless "$r007_textless_total" \
     --argjson textless_notif "$r007_textless_after_notification_total" \
-    '{turns: $turns, r007_missing: $r007, r008_missing: $r008, tool_use_after_tool_result_no_text: $notext, r007_textless: $textless, r007_textless_after_notification: $textless_notif}'
+    --argjson r008_unv "$r008_unverifiable_total" \
+    --argjson not_judged "$turns_not_judged" \
+    '{turns: $turns, r007_missing: $r007, r008_missing: $r008, tool_use_after_tool_result_no_text: $notext, r007_textless: $textless, r007_textless_after_notification: $textless_notif, r008_unverifiable: $r008_unv, turns_not_judged: $not_judged}'
 else
   echo "turns scanned:       $turns_scanned"
   echo "R007 header missing: $r007_missing_total"
@@ -318,4 +327,6 @@ else
   echo "tool_use after tool_result, no text: $tool_use_no_text_total"
   echo "R007 unverifiable (text-less turns): $r007_textless_total"
   echo "  of which after a notification:     $r007_textless_after_notification_total"
+  echo "R008 unverifiable (calls in text-less responses): $r008_unverifiable_total"
+  echo "turns not judged by the advisor: $turns_not_judged"
 fi

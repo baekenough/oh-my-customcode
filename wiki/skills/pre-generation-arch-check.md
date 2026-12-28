@@ -1,7 +1,7 @@
 ---
 title: Pre-Generation Architecture Check
 type: skill
-updated: 2026-04-19
+updated: 2026-12-28
 sources:
   - .claude/skills/pre-generation-arch-check/SKILL.md
 related:
@@ -57,3 +57,4 @@ Consistent with R021 advisory-first enforcement model. Future promotion to a Pre
 ## Sources
 
 - `.claude/skills/pre-generation-arch-check/SKILL.md` — skill definition
+- Sync check 2026-12-28: `SKILL.md` changed one line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.

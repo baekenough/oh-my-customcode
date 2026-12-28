@@ -312,9 +312,13 @@ TRANSCRIPT_PATH="$1"
 PROJECT_ROOT="$2"
 SESSION_ID="$3"
 SCRIPT_DIR="$4"
-BG_TASKS_JSON="${5:-[]}"
-SESSION_CRONS_JSON="${6:-[]}"
-BG_DANGLING_COUNT="${7:-0}"
+BG_DANGLING_COUNT="${5:-0}"
+# The two lists come through stdin, each ended by a NUL: as an argument a long one stopped the worker
+# from starting ("Argument list too long", #2137).
+IFS= read -r -d '' BG_TASKS_JSON || true
+IFS= read -r -d '' SESSION_CRONS_JSON || true
+BG_TASKS_JSON="${BG_TASKS_JSON:-[]}"
+SESSION_CRONS_JSON="${SESSION_CRONS_JSON:-[]}"
 
 # 출력 디렉토리 준비
 OUTPUT_DIR="${PROJECT_ROOT}/.claude/outputs/reflections"
@@ -351,13 +355,25 @@ ISO8601="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 # 남기고 `→ Tool:` 라인을 쓰지 않으므로, Skill tool_use를 세면 규칙을 정확히 지킨 턴에
 # `R008 접두사=1` 오탐이 찍힌다.
 #
-# 이 판정은 r007-r008-drift-advisor.sh와 공유된다 — 한쪽만 고치면 재오염된다.
+# 이 판정(턴 단위 개수 비교, Skill 제외, 아래 응답 단위 제외)은 r007-r008-drift-advisor.sh와
+# 공유된다 — 한쪽만 고치면 재오염된다. 비문자열 `.text`를 빈 문자열로 세는 처리도 같다. 단일 spawn 표기, 역방향 신호 등
+# advisor에만 있는 판정은 여기에 없다.
+#
+# Per-response exclusion (#2137, same rules as the advisor): a response = the assistant records of
+# the turn with the same `.message.id`. CC can record a response written with prefixes without its
+# text block, so tool calls of a response without text are "cannot be checked", not missing. Text =
+# a non-empty string `.text`. A record without a usable string id, and a response with non-array
+# content, keep the old verdict. Known trade-off: a response that really had no text is no longer
+# reported as missing.
 #
 # 성능: 줄마다 jq를 포크하던 구조를 jq 1회 포크로 교체.
 JQ_REFLECT='
 split("\n")
 | map(select(length > 0) | (fromjson? // empty))
-| map(select((.isSidechain // false) != true))
+| map(select(type == "object" and (.message | type) == "object" and (.isSidechain // false) != true))
+# (#2137) A line that is no object and a record whose .message is no object are ignored like a broken
+# line, as in the advisor. The first is a jq error; the second makes `.message.role?` empty, and an
+# empty update resets the turn counter of the foreach below.
 # (#1876) api-request-blob records are request copies, not conversation lines — same filter as
 # r007-r008-drift-advisor.sh (shared verdict; fixing one side only re-contaminates).
 # Denylist chosen: in the review corpus, records with `.message.role` were type user 10606 /
@@ -371,51 +387,77 @@ split("\n")
       {g: ., l: $l}) ]
 | map(select(.l.message.role? == "assistant"))
 | group_by(.g)
-| map({ blocks: [ .[].l.message.content[]? | select(.type? != "thinking") ] })
+| map(
+    (reduce (.[] | .l | select((.message.id? | type) == "string" and (.message.id | length) > 0)) as $m ({};
+       .[$m.message.id] = ((.[$m.message.id] // false)
+         or (($m.message.content | type) != "array")
+         or (([ $m.message.content[]? | select(.type? == "text") | .text? | strings | select(length > 0) ] | length) > 0))
+     )) as $has_text
+    | { blocks: [ .[].l.message.content[]? | select(.type? != "thinking") ],
+        checkable: [ .[].l
+                     | select(.message.id? | if type == "string" and length > 0 then $has_text[.] else true end)
+                     | .message.content[]? | select((.type? == "tool_use") and ((.name? // "") != "Skill")) ] })
 | . as $turns
 | ($turns | length) as $total
 | [ range(0; $total)
     | . as $ti
     | ($turns[$ti].blocks) as $blocks
-    | ([ $blocks[] | select(.type? == "text") ][0].text? // "") as $ftext
+    # A non-string `.text` counts as "", as in the advisor (#1962): only strings reach split and join.
+    | ([ $blocks[] | select(.type? == "text") ][0] | ((.text? | strings) // "")) as $ftext
     | (($ftext | split("\n") | .[0]) // "") as $fline
     | ( if ($ftext | length) > 0
            and ((($fline | test("^┌─ Agent:")) or ($fline | test("^\\[.+\\]"))) | not)
         then [ {k: "R007", turn: ($ti + 1), s: ($fline[0:120])} ]
         else [] end )
-      + ( ([ $blocks[] | select(.type? == "text") | (.text? // "") ] | join("\n") | split("\n")) as $lines
+      + ( ([ $blocks[] | select(.type? == "text") | ((.text? | strings) // "") ] | join("\n") | split("\n")) as $lines
           | ([ $lines[] | select(test("\\[.+\\]\\[.+\\] ?(→|->|—>) ?Tool:")) ] | length) as $an_tool
           | ([ $lines[] | select(test("^[[:space:]]*\\[[0-9]+\\][[:space:]].*(→|->|—>)")) ] | length) as $an_spawn_item
           | ([ $lines[] | select(test("\\[.+\\]\\[.+\\] ?(→|->|—>) ?Spawning:")) ] | length) as $an_spawn_hdr
           | ($an_tool + (if $an_spawn_item > 0 then $an_spawn_item else $an_spawn_hdr end)) as $announce
-          | ([ $blocks[] | select((.type? == "tool_use") and ((.name? // "") != "Skill")) ]) as $tus
+          | ([ $blocks[] | select((.type? == "tool_use") and ((.name? // "") != "Skill")) ] | length) as $ntools
+          | ($turns[$ti].checkable) as $tus
           | (if ($tus | length) > $announce then ($tus | length) - $announce else 0 end) as $r008n
-          | if $r008n > 0
-            then [ $tus[(($tus | length) - $r008n):][]
-                   | {k: "R008", turn: ($ti + 1), s: (.name? // "")} ]
-            else [] end )
+          # 0 when the announces cover every call of the turn: that turn was clean before (#2137).
+          | (if $ntools > $announce then $ntools - ($tus | length) else 0 end) as $unver
+          | (if $r008n > 0
+             then [ $tus[(($tus | length) - $r008n):][]
+                    | {k: "R008", turn: ($ti + 1),
+                       # cut like the names of the advisor
+                       s: (.name? // "" | tostring | if length > 128 then .[0:128] + "…" else . end)} ]
+             else [] end)
+            + (if $unver > 0 then [ {k: "UNVER", n: $unver} ] else [] end) )
   ]
 | flatten
-| . as $viol
+| . as $all
+| [ $all[] | select(.k != "UNVER") ] as $viol
 | ( [ ($total | tostring),
       ([ $viol[] | select(.k == "R007") ] | length | tostring),
-      ([ $viol[] | select(.k == "R008") ] | length | tostring) ] | @tsv ),
+      ([ $viol[] | select(.k == "R008") ] | length | tostring),
+      ([ $all[] | select(.k == "UNVER") | .n ] | add // 0 | tostring) ] | @tsv ),
   ( $viol[0:3][]
     | if .k == "R007" then "- [R007 turn \(.turn)]: \(.s)"
       else "- [R008 turn \(.turn)]: \(.s), missing prefix" end )
 '
 
-analysis=$(jq -Rsr "$JQ_REFLECT" < "$TRANSCRIPT_PATH" 2>/dev/null) || analysis=""
+# --rawfile, not `jq -Rs`: that one breaks a character on the border of its 4,095-byte blocks, so that
+# a correct header or arrow no longer matched (#2137).
+analysis=$(jq -nr --rawfile raw "$TRANSCRIPT_PATH" "\$raw | $JQ_REFLECT" 2>/dev/null) || analysis=""
+# The program always prints a counts line, so no output means that it failed. The log then says so:
+# "0 violations in 0 turns" would read as a clean session.
+analysis_failed=0
+[ -n "$analysis" ] || analysis_failed=1
 
 counts_line=$(printf '%s\n' "$analysis" | head -1)
 total_turns=$(printf '%s' "$counts_line" | cut -f1)
 r007_violations=$(printf '%s' "$counts_line" | cut -f2)
 r008_violations=$(printf '%s' "$counts_line" | cut -f3)
+r008_unverifiable=$(printf '%s' "$counts_line" | cut -f4)
 sample_lines=$(printf '%s\n' "$analysis" | tail -n +2)
 
 [ -n "$total_turns" ] || total_turns=0
 [ -n "$r007_violations" ] || r007_violations=0
 [ -n "$r008_violations" ] || r008_violations=0
+[ -n "$r008_unverifiable" ] || r008_unverifiable=0
 
 if [ -n "$sample_lines" ]; then
   sample_count=$(printf '%s\n' "$sample_lines" | grep -c . || true)
@@ -452,9 +494,18 @@ fi
   echo ""
   echo "## Session ${SESSION_ID} — ${ISO8601}"
   echo ""
-  echo "- **R007 violations**: ${r007_violations}"
-  echo "- **R008 violations**: ${r008_violations}"
-  echo "- Total assistant turns analyzed: ${total_turns}"
+  if [ "$analysis_failed" -eq 1 ]; then
+    echo "- **Analysis failed**: the transcript could not be analyzed, so R007/R008 violations and turns are not known"
+  else
+    echo "- **R007 violations**: ${r007_violations}"
+    echo "- **R008 violations**: ${r008_violations}"
+  fi
+  if [ "$r008_unverifiable" -gt 0 ]; then
+    echo "- **R008 cannot be checked**: ${r008_unverifiable} (tool calls in responses without a text block; not counted as violations)"
+  fi
+  if [ "$analysis_failed" -eq 0 ]; then
+    echo "- Total assistant turns analyzed: ${total_turns}"
+  fi
   echo "- **Background tasks (#1196)**: total=${bg_total}, dangling=${BG_DANGLING_COUNT}"
   echo "- **Session crons (#1196)**: total=${cron_total}"
   if [ $sample_count -gt 0 ]; then
@@ -474,6 +525,10 @@ fi
   fi
 } >> "${LOG_FILE}"
 
+if [ "$analysis_failed" -eq 1 ]; then
+  echo "[session-reflection] Analysis failed: no counts bg_dangling=${BG_DANGLING_COUNT} crons=${cron_total}" >&2
+  exit 0
+fi
 echo "[session-reflection] Analysis complete: R007=${r007_violations} R008=${r008_violations} turns=${total_turns} bg_dangling=${BG_DANGLING_COUNT} crons=${cron_total}" >&2
 WORKER_EOF
 
@@ -490,14 +545,13 @@ else
 fi
 
 (
-  bash "$WORKER_SCRIPT" \
+  # `|| true`: the worker script is removed also when the worker fails.
+  printf '%s\0%s\0' "$bg_tasks_json" "$session_crons_json" | bash "$WORKER_SCRIPT" \
     "$TRANSCRIPT_PATH" \
     "$PROJECT_ROOT" \
     "$session_id" \
     "$SCRIPT_DIR" \
-    "$bg_tasks_json" \
-    "$session_crons_json" \
-    "$bg_dangling_count"
+    "$bg_dangling_count" || true
   rm -f "$WORKER_SCRIPT"
 ) </dev/null >/dev/null 2>>"$_err_log" &
 disown $! 2>/dev/null || true

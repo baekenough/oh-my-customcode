@@ -1,7 +1,7 @@
 ---
 title: Dynamic Agent Creation
 type: concept
-updated: 2026-12-22
+updated: 2026-12-28
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-orchestrator-coordination.md

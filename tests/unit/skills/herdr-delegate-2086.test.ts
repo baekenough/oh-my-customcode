@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
 
 // ---------------------------------------------------------------------------
@@ -82,6 +83,7 @@ interface Lab {
   bin: string;
 }
 
+const linkStub = useSharedStubs();
 let root = '';
 let labN = 0;
 
@@ -106,9 +108,7 @@ function newLab(): Lab {
   chmodSync(state, 0o700);
   const codex = join(dir, 'codex-home');
   mkdirSync(codex);
-  const stub = join(dir, 'hc-stub');
-  writeFileSync(stub, STUB);
-  chmodSync(stub, 0o755);
+  const stub = linkStub(join(dir, 'hc-stub'), STUB);
   writeFileSync(join(dir, 'templates.json'), JSON.stringify({ templates: [] }));
   writeFileSync(join(dir, 'run.json'), JSON.stringify({ address: 't9' }));
   return { dir, stub, work: join(dir, 'work'), state, codex, bin: join(dir, 'bin') };

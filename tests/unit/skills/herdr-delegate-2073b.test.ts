@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
+import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
 
 // #2073 L6: `agy-answer.sh --cwd ""` must fail closed (agy-dialog.py refuses an
@@ -54,6 +55,7 @@ const SCREEN = [
   '╰────────────────────────────╯',
 ].join('\n');
 
+const linkStub = useSharedStubs();
 let root = '';
 let n = 0;
 let agyRoot = '';
@@ -85,9 +87,7 @@ function lab() {
   mkdirSync(state, { mode: 0o700 });
   chmodSync(state, 0o700);
   writeFileSync(join(dir, 'screen.txt'), SCREEN);
-  const stub = join(dir, 'hc-stub');
-  writeFileSync(stub, STUB);
-  chmodSync(stub, 0o755);
+  const stub = linkStub(join(dir, 'hc-stub'), STUB);
   return { dir, stub, state, work: realpathSync(work) };
 }
 

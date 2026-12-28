@@ -35,6 +35,8 @@
  * 4. OMCUSTOM_SESSION_REFLECTION=off → analysis skipped, no log file
  * 5. Sample cap             → ≤ 3 sample entries even with 5 violations
  * 6. Multi-line turn reconstruction + isSidechain filtering (#1553)
+ * 7. api-request-blob exclusion (#1876)
+ * 8. Per-response R008 verdict (#2137)
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -415,7 +417,7 @@ async function workerJqEnv(mode: 'hold' | 'fail'): Promise<Record<string, string
     `${[
       '#!/bin/bash',
       // biome-ignore lint/suspicious/noTemplateCurlyInString: literal bash ${1:-} in fixture script
-      'if [ "${1:-}" = -Rsr ]; then',
+      'if [ "${1:-}" = -nr ]; then',
       '  printf "%s\\n" "[fixture] worker jq diagnostic" >&2',
       '  printf "%s\\n" entered > "$OMCC_WORKER_ENTERED"',
       '  if [ "$OMCC_WORKER_MODE" = fail ]; then exit 7; fi',
@@ -476,7 +478,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     }
   }, 15000);
 
-  it('retains worker stderr and analysis fallback when owned jq exits with an error', async () => {
+  it('says that the analysis failed when owned jq exits with an error: no counts (#2137)', async () => {
     const sid = 'failed-worker-analysis';
     const logPath = await writeTranscript(sid, [
       ...userTurn('fixture'),
@@ -487,11 +489,11 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe(`${input}\n`);
     expect(result.stderr).toBe('');
-    const log = await waitForLog(logPath, 'Total assistant turns analyzed: 0');
-    // jq failure uses the existing empty-analysis fallback; it is not proof
-    // that this deliberately violating transcript contains no violations.
-    expect(log).toContain('**R007 violations**: 0');
-    expect(log).toContain('**R008 violations**: 0');
+    const log = await waitForLog(logPath, '**Session crons (#1196)**');
+    // This transcript has a violation: "0 violations in 0 turns" would be a false statement.
+    expect(log).toContain('- **Analysis failed**: the transcript could not be analyzed');
+    expect(log).not.toContain('violations**:');
+    expect(log).not.toContain('Total assistant turns analyzed');
     await waitForWorkers();
     expect(spawned.every((s) => workerScripts(s).length === 0)).toBe(true);
     const diagnostic = await readFile(
@@ -499,7 +501,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       'utf-8'
     );
     expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
-    expect(diagnostic).toContain('[session-reflection] Analysis complete:');
+    expect(diagnostic).toContain('[session-reflection] Analysis failed: no counts');
   }, 15000);
 });
 
@@ -1103,5 +1105,342 @@ describe('session-reflection.sh — Fixture 7: api-request-blob exclusion (#1876
 
     const log = await waitForLog(logPath, '**R008 violations**: 1');
     expect(log).toContain('**R008 violations**: 1');
+  }, 15000);
+});
+
+// ════════════════════════════════════════════════════════════════
+// Fixture 8: #2137 — R008 is judged per response
+//
+// Twin of Fixture 19 in r007-r008-drift-advisor.test.ts: the two hooks apply the same exclusion.
+// A response = the assistant records of one turn with the same `.message.id`. Tool calls of a
+// response without a text block are "cannot be checked", not "missing". The fixtures above carry
+// no id, so they also pin that a record without one keeps the old verdict.
+// ════════════════════════════════════════════════════════════════
+
+/**
+ * One JSONL line whose first `mark` starts at byte `offset` of the line (`pad` fills the gap). jq
+ * reads raw text in blocks of 4,095 bytes, so offsets just below a multiple of it are the risk.
+ */
+function lineWithMarkAt(offset: number, mark: string, build: (pad: string) => object): string {
+  const position = (pad: string): number => {
+    const line = JSON.stringify(build(pad));
+    return Buffer.byteLength(line.slice(0, line.indexOf(mark)));
+  };
+  const pad = 'x'.repeat(offset - position(''));
+  expect(position(pad)).toBe(offset);
+  return JSON.stringify(build(pad));
+}
+
+/** Offsets that put a three-byte character before, on and after the border of a block. */
+const BORDER_OFFSETS = [4095, 8190, 65_520].flatMap((border) =>
+  [0, 1, 2, 3].map((shift) => border - shift)
+);
+
+describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)', () => {
+  const HEADER = '┌─ Agent: claude (default)\n└─ Task: x';
+  const text = (value: unknown): object => ({ type: 'text', text: value });
+  const tool = (name: string): object => ({ type: 'tool_use', id: `t-${name}`, name, input: {} });
+  const prefix = (name: string): string => `[claude][opus] → Tool: ${name}`;
+  const thinking = { type: 'thinking', thinking: '' };
+
+  /** One response: one record per block, all with the same `.message.id` (`undefined`: no id). */
+  function response(id: unknown, blocks: object[]): string[] {
+    return assistantTurn(blocks).map((line) => {
+      const record = JSON.parse(line);
+      record.message.id = id;
+      return JSON.stringify(record);
+    });
+  }
+
+  interface Entry {
+    turns: number;
+    r007: number;
+    r008: number;
+    /** The number on the "cannot be checked" line; null when the line is absent. */
+    unchecked: number | null;
+    samples: string[];
+    /** The whole log entry with the timestamp removed. */
+    body: string;
+  }
+
+  let runs = 0;
+  /** The log entry of a session made of `lines` (the first user prompt is added). */
+  async function reflect(lines: string[], stop: object = {}): Promise<Entry> {
+    runs += 1;
+    const sid = `n2137-${runs}`;
+    const logPath = await writeTranscript(sid, [...userTurn('go'), ...lines]);
+    await rm(logPath, { force: true });
+    const input = JSON.stringify({ ...JSON.parse(stopInput(sid)), ...stop });
+    const r = await runScript(input, testEnv());
+    expect(r.exitCode).toBe(0);
+    const log = await waitForLog(logPath, '**Session crons (#1196)**');
+    const count = (label: RegExp): number => Number(log.match(label)?.[1] ?? Number.NaN);
+    const unchecked = log.match(/\*\*R008 cannot be checked\*\*: (\d+)/)?.[1];
+    return {
+      turns: count(/Total assistant turns analyzed: (\d+)/),
+      r007: count(/\*\*R007 violations\*\*: (\d+)/),
+      r008: count(/\*\*R008 violations\*\*: (\d+)/),
+      unchecked: unchecked === undefined ? null : Number(unchecked),
+      samples: log.split('\n').filter((l) => l.startsWith('- [R00')),
+      body: log.replace(/ — \d{4}-\d\d-\d\dT[\d:]+Z/, ''),
+    };
+  }
+
+  const missing = (turn: number, name: string): string =>
+    `- [R008 turn ${turn}]: ${name}, missing prefix`;
+
+  it('S1: every response has text: the log entry is exactly the one from before #2137', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER), text(prefix('Read')), tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('b', [text('next step'), tool('Bash')]),
+    ]);
+    expect(entry.body).toBe(
+      [
+        '',
+        '## Session n2137-1',
+        '',
+        '- **R007 violations**: 0',
+        '- **R008 violations**: 1',
+        '- Total assistant turns analyzed: 1',
+        '- **Background tasks (#1196)**: total=0, dangling=0',
+        '- **Session crons (#1196)**: total=0',
+        '',
+        '### Sample violations (최대 3개)',
+        missing(1, 'Bash'),
+        '',
+      ].join('\n')
+    );
+  }, 15000);
+
+  it('S2: a mixed turn: calls of the text-less response are not reported as missing', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER), text(prefix('Read')), tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('b', [thinking, tool('Bash'), tool('Grep')]),
+    ]);
+    expect(entry).toMatchObject({ r007: 0, r008: 0, unchecked: 2, samples: [] });
+    expect(entry.body).toContain(
+      '- **R008 violations**: 0\n- **R008 cannot be checked**: 2 (tool calls in responses without a text block; not counted as violations)\n- Total assistant turns analyzed: 1\n'
+    );
+  }, 15000);
+
+  it('S3: a fully text-less turn: no violation, every call counted as cannot be checked', async () => {
+    const entry = await reflect([
+      ...response('a', [thinking, tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('b', [tool('Write')]),
+    ]);
+    expect(entry).toMatchObject({ r007: 0, r008: 0, unchecked: 2, samples: [] });
+  }, 15000);
+
+  it('S4: a real miss next to a text-less response: the sample names the checkable tool', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER), tool('Edit')]),
+      ...toolResultLine('t-Edit'),
+      ...response('b', [thinking, tool('Bash')]),
+    ]);
+    expect(entry).toMatchObject({ r008: 1, unchecked: 1, samples: [missing(1, 'Edit')] });
+  }, 15000);
+
+  it('S5: a record without a usable string id keeps the old verdict', async () => {
+    for (const id of [undefined, '', 7]) {
+      const entry = await reflect([...response(id, [thinking, tool('Read'), tool('Grep')])]);
+      expect(entry).toMatchObject({ r008: 2, unchecked: null });
+      expect(entry.samples).toEqual([missing(1, 'Read'), missing(1, 'Grep')]);
+    }
+  }, 30000);
+
+  it('S6: a response with non-array content keeps the old verdict', async () => {
+    const record = JSON.stringify({
+      type: 'assistant',
+      message: { role: 'assistant', id: 'a', content: 'plain string' },
+    });
+    const entry = await reflect([...response('a', [tool('Read')]), record]);
+    expect(entry).toMatchObject({ r008: 1, unchecked: null });
+  }, 15000);
+
+  it('S7: an empty-string text block is not text', async () => {
+    const entry = await reflect([...response('a', [text(''), tool('Read')])]);
+    expect(entry).toMatchObject({ r008: 0, unchecked: 1 });
+  }, 15000);
+
+  it('S8: Skill calls of a text-less response are exempt, not counted', async () => {
+    const entry = await reflect([...response('a', [thinking, tool('Skill')])]);
+    expect(entry).toMatchObject({ r008: 0, unchecked: null });
+  }, 15000);
+
+  it('S9: several turns: counts add up and a response id is judged inside its turn', async () => {
+    const entry = await reflect([
+      ...response('a', [tool('Read'), tool('Grep')]),
+      ...userTurn('second'),
+      ...response('b', [text(HEADER), tool('Edit')]),
+      ...userTurn('third'),
+      ...response('b', [tool('Bash')]),
+    ]);
+    expect(entry).toMatchObject({
+      turns: 3,
+      r007: 0,
+      r008: 1,
+      unchecked: 3,
+      samples: [missing(2, 'Edit')],
+    });
+  }, 15000);
+
+  it('S10: announces that cover every call of the turn: no cannot-be-checked line', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER), text(`${prefix('Read')}\n${prefix('Bash')}`), tool('Read')]),
+      ...toolResultLine('t-Read'),
+      ...response('b', [thinking, tool('Bash')]),
+    ]);
+    expect(entry).toMatchObject({ r007: 0, r008: 0, unchecked: null, samples: [] });
+  }, 15000);
+
+  it('S11: a whitespace-only text block is text: header and prefix are missing', async () => {
+    const entry = await reflect([...response('a', [text(' \n'), tool('Bash')])]);
+    expect(entry).toMatchObject({ r007: 1, r008: 1, unchecked: null });
+  }, 15000);
+
+  it('S12: a numeric text block under its own id is no text, also after a normal header', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER)]),
+      ...response('b', [text(5), tool('Bash')]),
+    ]);
+    expect(entry).toMatchObject({ turns: 1, r007: 0, r008: 0, unchecked: 1 });
+  }, 15000);
+
+  for (const [label, value] of [
+    ['number', 7],
+    ['boolean', true],
+    ['object', {}],
+    ['array', ['x']],
+  ] as const) {
+    it(`S13: a text block with a ${label} does not drop the counts of the session`, async () => {
+      const second = [...userTurn('next'), ...response('b', [text('no header'), tool('Bash')])];
+      const expected = {
+        turns: 2,
+        r007: 1,
+        r008: 1,
+        samples: ['- [R007 turn 2]: no header', missing(2, 'Bash')],
+      };
+      const first = await reflect([...response('a', [text(value)]), ...second]);
+      expect(first).toMatchObject(expected);
+      const later = await reflect([...response('a', [text(HEADER), text(value)]), ...second]);
+      expect(later).toMatchObject(expected);
+    }, 20000);
+  }
+
+  /** Valid JSON that is no record: a line that is no object, a `.message` that is none. */
+  const noRecords = [
+    ...['7', '"x"', 'null', 'true', '[]', '[{"message":{"role":"user","content":"x"}}]'],
+    ...['text', ['a'], 7, null, true].flatMap((message) =>
+      ['assistant', 'user'].map((type) => JSON.stringify({ type, message }))
+    ),
+  ];
+  for (const line of noRecords) {
+    it(`S15: ignores the line ${line}`, async () => {
+      const entry = await reflect([
+        ...response('a', [text('no header'), tool('Read')]),
+        ...userTurn('next'),
+        ...response('b', [text(HEADER)]),
+        line,
+        ...response('b', [tool('Bash')]),
+        line,
+      ]);
+      expect(entry).toMatchObject({
+        turns: 2,
+        r007: 1,
+        r008: 2,
+        unchecked: null,
+        samples: ['- [R007 turn 1]: no header', missing(1, 'Read'), missing(2, 'Bash')],
+      });
+    }, 15000);
+  }
+
+  it('S16: a record whose content is null or a number does not stop the analysis', async () => {
+    for (const content of [null, 7]) {
+      const odd = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content } });
+      const entry = await reflect([
+        ...response('a', [text(HEADER)]),
+        odd,
+        ...response('a', [tool('Bash')]),
+      ]);
+      expect(entry).toMatchObject({ turns: 1, r007: 0, r008: 1, samples: [missing(1, 'Bash')] });
+    }
+  }, 20000);
+
+  it('S17: a very long tool name is cut in the samples and does not stop the analysis', async () => {
+    const entry = await reflect([
+      ...response('a', [text(HEADER), tool('a'.repeat(128)), tool('N'.repeat(1_048_576))]),
+    ]);
+    expect(entry).toMatchObject({ turns: 1, r008: 2 });
+    expect(entry.samples).toEqual([missing(1, 'a'.repeat(128)), missing(1, `${'N'.repeat(128)}…`)]);
+  }, 20000);
+
+  it('S18: lists of background tasks and crons beyond the argument limit reach the log', async () => {
+    const task = { id: 'b1', status: 'running', description: 'd'.repeat(1_200_000) };
+    const cron = { id: 'c1', schedule: '* * * * *', prompt: 'two\nlines' };
+    const entry = await reflect([...response('a', [text(HEADER)])], {
+      background_tasks: [task],
+      session_crons: [cron],
+    });
+    expect(entry.body).toContain('**Background tasks (#1196)**: total=1, dangling=1');
+    expect(entry.body).toContain(`  - id=b1 status=running desc=${'d'.repeat(60)}\n`);
+    expect(entry.body).toContain('**Session crons (#1196)**: total=1');
+    expect(entry.body).toContain('  - id=c1 schedule=* * * * * prompt=two');
+  }, 30000);
+
+  it('S19: the worker script is removed also when the worker fails', async () => {
+    const notADir = join(tmpRoot, 'file');
+    await writeFile(notADir, '');
+    await writeTranscript('worker-fails', [...userTurn('go'), ...response('a', [text(HEADER)])]);
+    const r = await runScript(stopInput('worker-fails'), {
+      ...testEnv(),
+      OMCUSTOM_PROJECT_ROOT: notADir,
+    });
+    expect(r.exitCode).toBe(0);
+    // Throws when a worker script of this test is still there at the deadline.
+    await waitForWorkers(8000);
+    expect(existsSync(join(notADir, '.claude'))).toBe(false);
+  }, 15000);
+
+  it('S20: a header or an arrow on the border of a read block is still read', async () => {
+    const blocksOf = (text: string): object => ({
+      role: 'assistant',
+      id: 'm1',
+      content: [{ type: 'text', text }],
+    });
+    const withArrow = (pad: string): object => ({
+      type: 'assistant',
+      uuid: 'border',
+      message: blocksOf(`┌─ Agent: claude (default)\n${pad}\n[claude][opus] → Tool: Bash`),
+    });
+    const withHeader = (pad: string): object => ({
+      type: 'assistant',
+      uuid: 'border',
+      cwd: pad,
+      message: blocksOf('┌─ Agent: claude (default)\n[claude][opus] → Tool: Bash'),
+    });
+    // One session: every turn puts the character at another offset, and no turn has a miss.
+    const lines = BORDER_OFFSETS.flatMap((offset) => [
+      lineWithMarkAt(offset, '→', withArrow),
+      ...response('m1', [tool('Bash')]),
+      ...userTurn('next'),
+      lineWithMarkAt(offset, '┌', withHeader),
+      ...response('m1', [tool('Bash')]),
+      ...userTurn('next'),
+    ]);
+    expect(await reflect(lines)).toMatchObject({
+      turns: 2 * BORDER_OFFSETS.length,
+      r007: 0,
+      r008: 0,
+      samples: [],
+    });
+  }, 15000);
+
+  it('S14: a session without an assistant turn is analyzed, not failed', async () => {
+    const entry = await reflect([]);
+    expect(entry).toMatchObject({ turns: 0, r007: 0, r008: 0 });
+    expect(entry.body).not.toContain('Analysis failed');
   }, 15000);
 });

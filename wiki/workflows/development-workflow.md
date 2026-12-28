@@ -1,7 +1,7 @@
 ---
 title: Development Workflow
 type: workflow
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-parallel-execution.md
@@ -18,7 +18,7 @@ related:
 
 # Development Workflow
 
-Code gets written through a five-stage pipeline: intent detection → routing → agent spawn → implementation → verification. The orchestrator coordinates but never writes; all file operations flow through specialist subagents.
+Code gets written through a five-stage pipeline: intent detection → routing → agent spawn → implementation → verification. The orchestrator coordinates but never writes; all file operations flow through specialist agents (subagents, or herdr children when herdr is active).
 
 ## Overview
 
@@ -61,7 +61,7 @@ Claude subagents run 4 at a time by default (hard cap 5); herdr children have th
 
 The specialist agent executes using its configured skills and tools. Language agents apply best-practice skills (`go-best-practices`, `python-best-practices`, etc.). Backend agents compose language skills with framework-specific patterns.
 
-Key constraint from [[wiki/rules/r010]]: the orchestrator cannot write files. All implementation work happens inside the spawned agent.
+Key constraint from [[wiki/rules/r010]]: the orchestrator cannot write files. All implementation work happens inside the spawned agent, or, with herdr active, partly in a herdr child: Codex owns part of work that can be split by file, else the reason is said ([[herdr-delegate]]).
 
 ## Stage 5: Verification
 

@@ -481,7 +481,7 @@ describe('no other code writes files into a project unseen', () => {
     'core/snapshot.ts': { calls: { copyDirectory: 1 }, why: 'copies with the guard as an option' },
     'core/sync.ts': {
       calls: { chmod: 1, mkdir: 2 },
-      why: 'makes the folder that the user named for the export, and those above it, after it was checked; closes a .gitignore it made there',
+      why: 'makes the folder that the user named for the export, and those above it, after it was checked; gives the owner its bits on a .gitignore made there',
     },
     'core/updater.ts': {
       calls: { copyDirectory: 1, copyFile: 2, link: 1, moveFile: 2, rm: 1, rmdir: 1, unlink: 3 },

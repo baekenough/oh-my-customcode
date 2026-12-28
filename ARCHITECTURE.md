@@ -194,7 +194,7 @@ Four hooks form the observability backbone, added as part of the Harness Enginee
 
 ### 4.1 Singleton Orchestrator (R010)
 
-The main conversation is the **sole orchestrator**. It coordinates via routing skills and the Agent tool. It NEVER writes or edits files directly — all file mutations are delegated to subagents. The only exception: Agent Teams members act as local orchestrators for their own sub-tasks and can spawn sub-agents only when their tool set includes the Agent tool; otherwise they use file channels and orchestrator relay.
+The main conversation is the **sole orchestrator**. It coordinates via routing skills, the Agent tool and the `herdr-delegate` skill, delegating to subagents and herdr children (agents in herdr terminals). It NEVER writes or edits files directly — all file mutations are delegated to those agents. The only exception: Agent Teams members act as local orchestrators for their own sub-tasks and can spawn sub-agents only when their tool set includes the Agent tool; otherwise they use file channels and orchestrator relay.
 
 <p align="center">
   <img src="assets/diagrams/02-orchestration-flow.png" alt="Orchestration Flow" width="800" />

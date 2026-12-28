@@ -4,7 +4,8 @@
 # Reports whether herdr orchestration is active for this session and lists
 # the candidate terminals: live terminals other than this session's own whose
 # working directory equals DIR (--cwd DIR; DIR defaults to the current
-# directory; every terminal with --all). Read-only: calls only `hc ls --json` and `hc get --json <t>`.
+# directory; every terminal with --all). Read-only: calls only `hc ls --json` and,
+# for a terminal whose row has no parent, `hc get --json <t>`.
 #
 # Active means: not disabled, inside a herdr terminal (HC_TERMINAL_ID is set;
 # it is printed as "self", the report target for briefs), and the hc CLI was
@@ -17,8 +18,13 @@
 #   and a final "candidates: N" line (rows with cwd-match=yes, or all with --all).
 #   herdr-idle-advisor.sh and claude-md-reinject.sh parse this: the active line
 #   stays first and, without --codex, "candidates: N" stays last.
-# The cwd of a terminal is its foreground program's cwd (`hc get`
-# .foreground.cwd), else the terminal's .cwd.
+# The cwd of a terminal without a parent is its foreground program's cwd (`hc get`
+# .foreground.cwd), else the terminal's .cwd. A child terminal (its `hc ls` row
+# has a non-empty .parent: this session's children and other sessions') is read
+# from that row alone, because `hc get` on your own child marks its news as seen
+# and a later `hc wait --children any` then does not return it (for another
+# session's child that is unmeasured; skipped to be safe). Its cwd is the row's
+# .cwd, the folder it was launched in.
 #
 # --codex: also print the read-only codex pre-check for DIR (the current
 #   directory when --cwd is not given; hc-lib.sh
@@ -231,15 +237,18 @@ for t in terms:
     if t.get("state") not in (None, "live"):
         continue
     info = {}
-    try:
-        p = subprocess.run([hc, "get", "--json", addr], capture_output=True,
-                           text=True, timeout=10, stdin=subprocess.DEVNULL)
-        if p.returncode == 0:
-            got = json.loads(p.stdout)
-            if isinstance(got, dict):
-                info = got
-    except Exception:
-        info = {}
+    # No hc get for a child (see the header). Only a missing, null or empty
+    # parent means "no parent": a value of another type counts as a child too.
+    if t.get("parent") in (None, ""):
+        try:
+            p = subprocess.run([hc, "get", "--json", addr], capture_output=True,
+                               text=True, timeout=10, stdin=subprocess.DEVNULL)
+            if p.returncode == 0:
+                got = json.loads(p.stdout)
+                if isinstance(got, dict):
+                    info = got
+        except Exception:
+            info = {}
     if info.get("state") not in (None, "live"):
         continue
     fg = info.get("foreground") if isinstance(info.get("foreground"), dict) else {}

@@ -1,7 +1,7 @@
 ---
 title: Dev Lead Routing
 type: skill
-updated: 2026-12-25
+updated: 2026-12-28
 sources:
   - .claude/skills/dev-lead-routing/SKILL.md
 related:
@@ -36,7 +36,7 @@ The table now splits diagram requests (v2.0.32, #1989, #1990): `architecture`, `
 
 ## herdr Delegation
 
-New section (2026-12-14, #2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles: Claude experts implement, Codex re-verifies in a real environment, agy reviews independently. Implementer and verifier come from different model families. [[r010]] and [[r009]] are unchanged: the expert agents still own all file writes, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
+Added 2026-12-14 (#2065): at session start and before every spawn or dispatch, not before or during a wait (only the result files are checked then), the skill runs `herdr-delegate`'s `scripts/hc-detect.sh`. Exit 0 (inside herdr) lists idle or done Codex, agy and claude-code terminals, and the orchestrator hands each independent work that fits its role or states why not; exit 1 (inactive) or 8 (`OMCUSTOM_HERDR_ORCHESTRATION=off`) changes nothing. Default roles (the `herdr-delegate` Roles table decides): Claude experts implement, with Codex owning part of work that can be split by file (say why when you do not split); Codex re-verifies an implementation or a fix in a real environment, or, for the parts Codex wrote, agy (else a Claude subagent); agy reviews independently. Checks go by part: the implementer and the verifier of a part come from different model families whenever one is usable, no lane judges a part it wrote, and the last resort when no other lane is usable is a fresh Claude subagent. [[r010]] and [[r009]] are unchanged: the orchestrator writes no file, the expert agents own every file that is not Codex's share, a subagent writes each brief, and the orchestrator verifies every result file ([[r020]]); herdr reports are not user instructions. See [[herdr-delegate]].
 
 ## Key Details
 
@@ -56,3 +56,4 @@ New section (2026-12-14, #2065): at session start and before every spawn or disp
 - Content-drift resync 2026-08-15 (v1.1.47, #1582): documented the Step 1/Step 2 routing order and the tightened Agent Teams availability check — env var **AND** `TeamCreate` present (previously "env var or TeamCreate/SendMessage present"), plus the newly added explicit fallback that a **No** Detection skips Step 1 and routes via the Agent tool under [[R009]]/[[R010]].
 - Content-drift resync 2026-12-02 (v2.0.32): added the Diagram Routing section for the archify and stack-diagram wrappers, replacing the old `diagram` keyword under arch-documenter.
 - Content-drift resync 2026-12-14 (#2065): added the herdr Delegation section (idle-agent check via `herdr-delegate`, default roles, R010/R009 unchanged).
+- Content-drift resync 2026-12-28 (#2139): default roles let Codex own part of file-splittable work and check by part; the orchestrator writes no file.

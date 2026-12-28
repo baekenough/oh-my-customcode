@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.48",
-  "generatedAt": "2026-12-25T11:00:36.945Z",
-  "templateVersion": "2.0.48",
+  "generatorVersion": "2.0.49",
+  "generatedAt": "2026-12-28T02:52:08.446Z",
+  "templateVersion": "2.0.49",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "72580a44e2b7b03c659084f72cb91383a321410ba82498723a688e425baa9653",
@@ -305,7 +305,7 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/claude-md-reinject.sh": {
-      "templateHash": "6777d83181040a90c826e9be1f7f4d90542a325306d496ce8ff8a0eadc6d6599",
+      "templateHash": "30f9a15032c523ae08b5dd3e1b78905384ac8c475625b50fe25c3e66ac5ad240",
       "size": 20185,
       "component": "hooks"
     },
@@ -370,8 +370,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/herdr-idle-advisor.sh": {
-      "templateHash": "35c62a9cccadf81ec97e2a8cf0c9216538c95dd7986cc844ceb1ced2adced1cd",
-      "size": 24854,
+      "templateHash": "114e094a979235e64fbbe9c8347c0a44ca0639022172c49044e2fd6d1f82e096",
+      "size": 25297,
       "component": "hooks"
     },
     ".claude/hooks/scripts/model-escalation-advisor.sh": {
@@ -400,8 +400,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/r007-r008-drift-advisor.sh": {
-      "templateHash": "12a8662feef053b966f097c6aa2c30d0cd90e57384516f44f15f93134eb34af4",
-      "size": 39265,
+      "templateHash": "475522a5ee11e8997c1b4f868d1c958abd04c4d5ef8e5147b593cd1119793756",
+      "size": 43691,
       "component": "hooks"
     },
     ".claude/hooks/scripts/rule-deletion-guard.sh": {
@@ -435,8 +435,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-reflection.sh": {
-      "templateHash": "48dc799510728ab58d2874403d886dfad99ca113d1713727c9be4191ee34be9d",
-      "size": 24004,
+      "templateHash": "c5c9a741636f3cecc5d339154d1b02651d35f060a66f81fb18916256ae1d8e88",
+      "size": 27835,
       "component": "hooks"
     },
     ".claude/hooks/scripts/skill-extractor-analyzer.sh": {
@@ -545,8 +545,8 @@
       "component": "rules"
     },
     ".claude/rules/MUST-orchestrator-coordination.md": {
-      "templateHash": "dafb72dd1a9ec35b44b9636c901d8cdff0b247ea83de943358a3f59b4b9f932c",
-      "size": 128143,
+      "templateHash": "8feb3a10ba6492e2f4513e3623a4bbd5f7931fc66b2c42660e1be9ed42097274",
+      "size": 128401,
       "component": "rules"
     },
     ".claude/rules/MUST-parallel-execution.md": {
@@ -625,8 +625,8 @@
       "component": "skills"
     },
     ".claude/skills/adaptive-harness/SKILL.md": {
-      "templateHash": "bbe6ce25cc2a4557dd9ba5181ef886d11d7f5f672c21b94af07d5703ed72a9cc",
-      "size": 13101,
+      "templateHash": "638628c73b0eb952d98fc2505e1aecf36aed4dbfd227cc20496fda31ab5aba6e",
+      "size": 13098,
       "component": "skills"
     },
     ".claude/skills/adversarial-review/SKILL.md": {
@@ -735,8 +735,8 @@
       "component": "skills"
     },
     ".claude/skills/dev-lead-routing/SKILL.md": {
-      "templateHash": "fb32758e7fefdc1408c48ec7038347f20b5058b4800331045a20bc9e1528df47",
-      "size": 10444,
+      "templateHash": "bcc6d7f79bd99ab44c99747482316f201c7c520846c7a70aa0df96ae072a92e2",
+      "size": 10859,
       "component": "skills"
     },
     ".claude/skills/dev-refactor/SKILL.md": {
@@ -780,8 +780,8 @@
       "component": "skills"
     },
     ".claude/skills/fsd/SKILL.md": {
-      "templateHash": "c2bacd8c6bb6d76a359059c6634b922278673dc1c7bbb697c210bb3add1d7cf1",
-      "size": 26947,
+      "templateHash": "9120ea6a9810b545366969a801c01e47e651bb3f11275c9a5d6176e34f51c661",
+      "size": 26944,
       "component": "skills"
     },
     ".claude/skills/go-backend-best-practices/SKILL.md": {
@@ -840,8 +840,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/SKILL.md": {
-      "templateHash": "af5ccd258bfdfa83d3bf44eee31d8196779c4d51228b09573e59ad20a817507f",
-      "size": 63382,
+      "templateHash": "95838e5c5f571de0a436d9b14443af130e104b77e638e05714fab6c74f186025",
+      "size": 64464,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/README.md": {
@@ -880,8 +880,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-detect.sh": {
-      "templateHash": "936808a00c2703429b4d881d144ab5ed8e42532c65bf8d66a78e09ab0bbbb1e9",
-      "size": 10328,
+      "templateHash": "d7301aeffb0f44e277102aaf72f9a53d366b76806d07d40d6467977ee066c397",
+      "size": 11007,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/hc-dispatch.sh": {
@@ -915,8 +915,13 @@
       "component": "skills"
     },
     ".claude/skills/homework/SKILL.md": {
-      "templateHash": "cb0261ceef099290ea0efc0658ab737d571ddcce01e1d1364e9d42953247d508",
-      "size": 18664,
+      "templateHash": "e3b993441865129d1926f4852f39514eb3fb81c3116f0cbf445aea3f41c73e34",
+      "size": 19557,
+      "component": "skills"
+    },
+    ".claude/skills/homework/scripts/count-r007-r008.sh": {
+      "templateHash": "fa2c8926cc67496142b06eb90c79ec023a9e86a7238f7a694d7995d5a2e28521",
+      "size": 18133,
       "component": "skills"
     },
     ".claude/skills/idea/SKILL.md": {
@@ -1055,8 +1060,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/SKILL.md": {
-      "templateHash": "883156819a3ca7028331e7019382c202a6c8da4cf3ed55ae0864e7722d087224",
-      "size": 8348,
+      "templateHash": "d1255a3d3c1033d05088ee601f9aea52b4462e2565fe5776b87775c7b70f3663",
+      "size": 8345,
       "component": "skills"
     },
     ".claude/skills/pipeline/labels.md": {
@@ -1070,8 +1075,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "a25b18a55c8b6d02a7a6269b2f3c6be46bd13abc40444688b2444da1cb249c99",
-      "size": 230584,
+      "templateHash": "6b8c85e26ab5fa4e68bc3d7e33b66ef4c062b5bd883b9098199742bf61d50eb9",
+      "size": 232159,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1080,8 +1085,8 @@
       "component": "skills"
     },
     ".claude/skills/post-release-followup/SKILL.md": {
-      "templateHash": "a54bd2fe01eb387242128f09413920f1cccdeab901b70f5a0722242efc333bb7",
-      "size": 16333,
+      "templateHash": "2d76a5d909d0f16d9c80d9efc0e1a617ec2773a2d9f168b69bcb967ff5b9473d",
+      "size": 16330,
       "component": "skills"
     },
     ".claude/skills/postgres-best-practices/SKILL.md": {
@@ -1095,8 +1100,8 @@
       "component": "skills"
     },
     ".claude/skills/pre-generation-arch-check/SKILL.md": {
-      "templateHash": "03c64a53c95ed60d7079773abb8015a0b345888e67cbfea3b4f0cc194a96e670",
-      "size": 5395,
+      "templateHash": "3683c4b18ec1f7a01496f6a99e5d41701e381b01cb59099f071b9b89cca5e534",
+      "size": 5392,
       "component": "skills"
     },
     ".claude/skills/product-strategy/SKILL.md": {
@@ -1120,8 +1125,8 @@
       "component": "skills"
     },
     ".claude/skills/qa-lead-routing/SKILL.md": {
-      "templateHash": "0c9ad4ef34cca72dddac4b901fe405faee5d3e1d11c56efa7abefce8be0c27f8",
-      "size": 6336,
+      "templateHash": "5fc1b918af6fb88bd2979ca61caced476572582e603d46696d13b00f44a545af",
+      "size": 6766,
       "component": "skills"
     },
     ".claude/skills/react-best-practices/SKILL.md": {
@@ -1195,8 +1200,8 @@
       "component": "skills"
     },
     ".claude/skills/secretary-routing/SKILL.md": {
-      "templateHash": "9c66cd365dec43d632627d1e1125af943157f5637daa98ebf402bc25efbc9aa1",
-      "size": 8638,
+      "templateHash": "e85b995c2c7855903d7cdbbbc0926e8878ae82195c24b0de5dffdc1ec5fc5b62",
+      "size": 9098,
       "component": "skills"
     },
     ".claude/skills/semble-integration/SKILL.md": {
@@ -1730,8 +1735,8 @@
       "component": "guides"
     },
     "guides/harness-engineering/README.md": {
-      "templateHash": "862e98db3711b8c537527dcea97aa1c69fadadbb69e414d264d442efdf9c6bc1",
-      "size": 24948,
+      "templateHash": "37ed17582d197b50c94dd548e8f20e343ed408d9626bd4b85160cd7c83e79614",
+      "size": 24942,
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {

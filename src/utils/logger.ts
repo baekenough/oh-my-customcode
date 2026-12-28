@@ -433,16 +433,13 @@ export function setColors(enabled: boolean): void {
  */
 function getMessage(key: string, params?: Record<string, string>): string {
   const messages = MESSAGES[currentOptions.locale] || MESSAGES.en;
-  let message = messages[key] || key;
+  const message = messages[key] || key;
+  if (!params) return message;
 
-  // Replace template variables
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      message = message.replace(new RegExp(`{{${k}}}`, 'g'), v);
-    }
-  }
-
-  return message;
+  // A callback keeps both dollar sequences and tokens inside a value literal.
+  return message.replace(/\{\{([^{}]+)\}\}/g, (token, name: string) =>
+    Object.hasOwn(params, name) ? params[name] : token
+  );
 }
 
 /**

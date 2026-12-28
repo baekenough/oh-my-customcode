@@ -301,7 +301,7 @@ describe('r007-r008-drift-advisor.sh — advisory covers the whole message (#209
     const text = await advisory('sid-w1');
     expect(text).toContain('이번 메시지에서 호출할 모든 도구');
     expect(text).toContain('첫 호출 전에');
-    // The counting phrases that scripts/count-r007-r008.sh and older tests read are unchanged.
+    // The counting phrases that older tests read are unchanged.
     expect(text).toContain('R007 에이전트 식별 헤더 누락 1건');
     expect(text).toContain('R008 도구 식별 접두사 누락 1건');
   });
