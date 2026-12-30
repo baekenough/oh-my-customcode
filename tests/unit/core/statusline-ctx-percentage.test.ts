@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -14,9 +14,8 @@ import { join, resolve } from 'node:path';
  * Isolation notes (observed in statusline.sh):
  * - Every run gets OMCUSTOM_STATE_DIR = a per-test sandbox (#2048), so nothing below
  *   reaches the real per-user state directory.
- * - The script writes `<state dir>/.claude-cost-${PPID}` (bridge file). The spawned bash
- *   sees the spawning process (this test process) as `$PPID`, which the first test
- *   verifies, so the exact name is derived from `process.pid`.
+ * - The script writes no `.claude-cost-*` file any more: the cost bridge went with the session
+ *   cost cap hook, its only reader. The cost itself is still shown.
  * - The script writes `<state dir>/statusline-pr-${project_name}` only when it finds a git
  *   branch (`${current_dir}/.git/HEAD`) and `gh` exists. The fixture directory is a
  *   fresh mkdtemp dir that is not a git repo, so no branch is found, `gh` is never
@@ -34,7 +33,6 @@ const RED = `${ESC}[0;31m`;
 
 let projectDir: string;
 let projectName: string;
-let costFile: string;
 let prCacheFile: string;
 let debugFile: string;
 let stateDir: string;
@@ -78,7 +76,6 @@ beforeEach(() => {
   projectName = projectDir.split('/').at(-1) ?? '';
   expect(projectName).toStartWith('omcustom-statusline-ctx-');
   stateDir = mkdtempSync(join(tmpdir(), 'omcustom-statusline-ctx-state-'));
-  costFile = `${stateDir}/.claude-cost-${process.pid}`;
   prCacheFile = `${stateDir}/statusline-pr-${projectName}`;
   // statusline.sh appends here (the `STATUSLINE_DEBUG` state_append right after
   // `# END omcustom-state-io`, #2040) only when STATUSLINE_DEBUG is set (unset in childEnv).
@@ -90,23 +87,17 @@ afterEach(() => {
   expect(existsSync(debugFile)).toBe(false);
   // Only the exact names this test can have produced are removed.
   rmSync(debugFile, { force: true });
-  rmSync(costFile, { force: true });
   rmSync(prCacheFile, { force: true });
   rmSync(projectDir, { recursive: true, force: true });
   rmSync(stateDir, { recursive: true, force: true });
 });
 
 describe('statusline.sh CTX% (#2026)', () => {
-  test('the spawned script sees this test process as $PPID, so the bridge file name is derivable', () => {
-    const probe = spawnSync('bash', ['-c', 'echo "$PPID"'], { env: childEnv(), encoding: 'utf8' });
-    expect(probe.stdout.trim()).toBe(`${process.pid}`);
-
+  test('shows the session cost and writes no cost file', () => {
     const output = run({ used_percentage: 50 });
     expect(output).toContain('CTX:50%');
-    expect(existsSync(costFile)).toBe(true);
-    // Bridge columns: cost, ctx_pct, timestamp, rl_5h, rl_7d, rl_5h_resets, rl_7d_resets
-    const fields = readFileSync(costFile, 'utf8').trim().split('\t');
-    expect(fields[1]).toBe('50');
+    expect(output).toContain('$0.00');
+    expect(readdirSync(stateDir).filter((name) => name.startsWith('.claude-cost'))).toEqual([]);
   });
 
   test('does not touch the network or the PR cache for a non-git directory', () => {

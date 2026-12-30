@@ -1,7 +1,7 @@
 ---
 title: Adaptive Harness
 type: skill
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - .claude/skills/adaptive-harness/SKILL.md
 related:
@@ -34,7 +34,7 @@ Default (no flag) runs `--scan` then `--optimize`. `--dry-run` suppresses all wr
 ## Relationships
 
 - **Invoked by**: [[analysis]] (`/omcustom:analysis` calls `--scan` after its own tech-stack pass)
-- **Triggered by**: `SessionStart` hook `adaptive-harness-scan.sh` — lightweight profile existence check only, not a full scan
+- **Triggered by**: the user or `/omcustom:analysis`; no hook checks the profile since v2.0.51, so run `/omcustom:adaptive-harness --scan` on first use or after project manifests change
 - **Delegates gaps to**: [[mgr-creator]] when `--optimize` finds an active agent missing from `.claude/agents/`
 - **Followed by**: [[mgr-sauron]] structural verification (R017) after `--optimize` moves files
 - **Feeds**: [[r016]] — failure patterns from `--learn` may trigger rule updates
@@ -49,3 +49,4 @@ Writes (profile, `.inactive/` moves, `.claude/outputs/harness-adaptations/YYYY-M
 
 - `.claude/skills/adaptive-harness/SKILL.md` — skill definition
 - Sync check 2026-12-28: `SKILL.md` changed one Execution Rules line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.
+- Content-drift resync 2026-12-31 (v2.0.51): the SessionStart profile check hook was removed (SKILL 1.1.0).

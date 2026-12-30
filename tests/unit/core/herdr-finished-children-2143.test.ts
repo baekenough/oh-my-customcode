@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { silentUtf8Locale } from '../../helpers/silent-locale.js';
 
 // #2143 proposal 1: herdr-finished-children-advisor.sh (PreToolUse Agent|Task) names the herdr
 // children of this session that finished a turn and are still open, before a commit/push delegation
@@ -208,28 +209,6 @@ function expectSilent(r: Run): void {
     exitCode: 0,
     stdout: '',
     stderr: '',
-  });
-}
-
-/**
- * The first UTF-8 locale that bash takes without a word: en_US.UTF-8 where it is installed, else any
- * other from the usual names and `locale -a`. The probe sets it, leaves it for C inside a function
- * (bash warns again on the way back) and starts a child bash. Undefined when none passes.
- */
-function silentUtf8Locale(): string | undefined {
-  const installed = Bun.spawnSync(['locale', '-a'], { stdout: 'pipe', stderr: 'ignore' })
-    .stdout.toString()
-    .split('\n')
-    .filter((name) => /utf-?8$/i.test(name));
-  const names = ['en_US.UTF-8', 'en_US.utf8', 'C.UTF-8', 'C.utf8', ...installed];
-  return names.find((name) => {
-    const probe = 'export LC_ALL="$1"; f() { local LC_ALL=C; :; }; f; bash -c :';
-    const p = Bun.spawnSync(['bash', '-c', probe, '_', name], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
-    });
-    return p.exitCode === 0 && p.stderr.toString() === '';
   });
 }
 

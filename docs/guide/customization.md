@@ -169,7 +169,9 @@ Be careful when editing CLAUDE.md. Breaking changes may affect agent behavior.
 
 When running `omcustom update`, paths listed in `preserveFiles` in `.omcustomrc.json` and the customization manifest's preserve rules are kept. An entry is the path of a file, or of a directory with everything below it, relative to the project root; it is not a glob pattern. `MUST-*.md` rules that you edited are kept without being listed; `update` names them, because they stay on their old text. If the lockfile cannot tell whether you edited such a rule, `update` first copies it to `.omcustom-backup-<timestamp>/retired/` and then updates it. See [CLI Commands](/guide/commands) for the retired-file handling.
 
-`update` also registers omcustom hooks that no project settings file registers, without changing your own hooks. To keep hooks you removed from coming back, set `preferences.autoRegisterHooks` to `false` in `.omcustomrc.json`.
+`update` also registers omcustom hooks that no project settings file registers, and replaces hooks that an older version registered, without changing your own hooks or hooks you edited (see [Hook registration](/guide/commands#hook-registration)). A hook whose script is missing is not registered; the command names the script. To keep hooks you removed from coming back, set `preferences.autoRegisterHooks` to `false` in `.omcustomrc.json`.
+
+From 2.0.51 the audit log hook (`audit-log.sh`) is off by default; to have it write `~/.claude/audit.jsonl`, set the environment variable `OMCUSTOM_AUDIT_LOG` to `1` or `on`.
 
 To get the shipped version of files that these settings keep, and of `MUST-*.md` rules that you edited:
 

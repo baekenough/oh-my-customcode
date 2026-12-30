@@ -1,6 +1,6 @@
 #!/bin/bash
 # PreCompact hook: serialize active task state before context compaction
-# Pairs with PostCompact prompt that restores this state
+# claude-md-reinject.sh reads this snapshot on SessionStart(compact).
 
 # BEGIN omcustom-state-dir (#2048)
 # Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
@@ -197,14 +197,16 @@ collect_state() {
   local autonomous=""
   local dev_stage=""
   local tool_count=""
-  local loop_count=""
   local raw=""
 
   # Pipeline state (a planted name that sorts first is skipped)
-  for f in "${OMC_STATE_DIR}"/.claude-pipeline-*-$PPID.json; do
+  for f in "${OMC_STATE_DIR}"/.claude-pipeline-*-"$PPID".json; do
     if state_ok "$f"; then
       raw=$(state_read "$f") || raw=''
-      pipeline_state=$(printf '%s\n' "$raw" | jq -c '.' 2>/dev/null) && break
+      if pipeline_state=$(printf '%s\n' "$raw" | jq -ces 'select(length == 1) | .[0] | objects | select(length > 0)' 2>/dev/null); then
+        break
+      fi
+      pipeline_state=""
     fi
   done
 
@@ -214,37 +216,44 @@ collect_state() {
   # Dev stage (structured-dev-cycle)
   dev_stage=$(state_read "${OMC_STATE_DIR}/.claude-dev-stage-$PPID") || dev_stage=''
 
+  case "$dev_stage" in
+    *[![:space:]]*) ;;
+    *) dev_stage="" ;;
+  esac
+
+  # Counters only supplement active work. An empty result retires the previous snapshot.
+  if [ -z "$pipeline_state" ] && [ -z "$autonomous" ] && [ -z "$dev_stage" ]; then
+    return 0
+  fi
+
   # Tool call counter (writer: strategic-compact-advisor.sh, same path expression)
   tool_count=$(state_read "${OMCUSTOM_COMPACT_COUNTER_FILE:-${OMC_STATE_DIR}/claude-tool-count-$PPID}") || tool_count=''
 
-  # Auto-continue loop count (writer: auto-continue-guard.sh)
-  loop_count=$(state_read "${OMCUSTOM_LOOP_COUNT_FILE:-${OMC_STATE_DIR}/.claude-loop-count-${PPID}}") || loop_count=''
-
-  # Build JSON (keep under 500 bytes for context efficiency)
+  # Build the snapshot.
   jq -n \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg pipeline "$pipeline_state" \
     --arg auto "$autonomous" \
     --arg stage "$dev_stage" \
     --arg tools "$tool_count" \
-    --arg loops "$loop_count" \
     '{
       captured_at: $ts,
       pipeline: (if $pipeline != "" then ($pipeline | fromjson? // null) else null end),
       autonomous_mode: ($auto == "true"),
       dev_stage: (if $stage != "" then $stage else null end),
-      tool_calls: (if $tools != "" then ($tools | tonumber? // null) else null end),
-      loop_count: (if $loops != "" then ($loops | tonumber? // null) else null end)
+      tool_calls: (if $tools != "" then ($tools | tonumber? // null) else null end)
     } | del(.[] | nulls)'
 }
 
-state=$(collect_state 2>/dev/null)
-
-if [ -n "$state" ] && [ "$state" != "{}" ]; then
-  state_write "$STATE_FILE" "$state"
-  echo "[PreCompact] Task state saved to $STATE_FILE" >&2
-else
-  echo "[PreCompact] No active task state to save" >&2
+if command -v jq >/dev/null 2>&1 && state=$(collect_state 2>/dev/null); then
+  if [ -n "$state" ]; then
+    state_write "$STATE_FILE" "$state"
+  elif state_ok "$STATE_FILE"; then
+    command rm -f -- "$STATE_FILE" 2>/dev/null || true
+  fi
 fi
 
-cat
+# Print nothing: Claude Code shows the stdout of a PreCompact hook to the user and takes it as
+# instructions for the summary. Read stdin to its end so that the writer never meets a closed pipe.
+command cat > /dev/null 2>&1 || true
+exit 0

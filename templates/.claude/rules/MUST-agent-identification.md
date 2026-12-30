@@ -90,7 +90,7 @@ Correct: With sub-skill
 
 ## Multi-Turn Self-Check (MANDATORY)
 
-Before every response, re-check: (1) it starts with `┌─ Agent: ...` or `[agent-name]`; (2) every tool call has the `[agent-name][model] → Tool: ...` prefix. Fix immediately if not; do not rely on prior turns or PostCompact.
+Before every response, re-check: (1) it starts with `┌─ Agent: ...` or `[agent-name]`; (2) every tool call has the `[agent-name][model] → Tool: ...` prefix. Fix immediately if not; do not rely on prior turns or compaction.
 
 <!-- DETAIL: Multi-Turn Self-Check (MANDATORY) original wording
 ## Multi-Turn Self-Check (MANDATORY)
@@ -100,7 +100,7 @@ Before every response, re-check: (1) it starts with `┌─ Agent: ...` or `[age
 1. 이번 응답이 `┌─ Agent: ...` 또는 `[agent-name]` 단축 헤더로 시작하는가?
 2. 이번 응답에서 호출하는 모든 도구에 `[agent-name][model] → Tool: ...` prefix 가 있는가?
 
-체크 실패 시 즉시 헤더/prefix 추가 후 도구 호출. PostCompact hook 만으로 보장되지 않으며 압축 없이도 멀티턴 누락이 발생하므로 매 턴 자가 점검 강제.
+체크 실패 시 즉시 헤더/prefix 추가 후 도구 호출. 훅만으로 보장되지 않으며 압축 없이도 멀티턴 누락이 발생하므로 매 턴 자가 점검 강제.
 -->
 
 <!-- DETAIL: Common Multi-Turn Violation example (redundant with Short Response Discipline table below)

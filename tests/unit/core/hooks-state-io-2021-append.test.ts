@@ -45,27 +45,18 @@ const END_MARKER = '# END omcustom-state-io';
 
 const A1A_SCRIPTS = [
   'agent-start-recorder.sh',
-  'stall-detection-advisor.sh',
   'stuck-detector.sh',
   'task-outcome-recorder.sh',
   'audit-log.sh',
   'context-budget-advisor.sh',
   'git-delegation-guard.sh',
   'destructive-git-guard.sh',
-  'feedback-collector.sh',
-  'auto-dev-token-tracker.sh',
-  'auto-dev-token-summary.sh',
-  'auto-continue-guard.sh',
 ] as const;
 
 const HANG_TIMEOUT_MS = 5_000;
 const PID = process.pid;
 const IS_ROOT = process.getuid?.() === 0;
 const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
-
-const HAVE = (tool: string): boolean => Bun.which(tool) !== null;
-const HAVE_SQLITE = HAVE('sqlite3');
-const HAVE_JQ = HAVE('jq');
 
 // -------------------------------------------------------------------
 // Shared helpers
@@ -669,17 +660,21 @@ interface Point {
   refused: (r: Run) => void;
   /** Positive control with an own regular file at the path seeded with the bait. */
   positive: (r: Run) => void;
-  requires?: () => boolean;
 }
 
+// task-outcome-recorder.sh finds the start row by both ids.
+const IDS = { session_id: 's1', agent_id: 'a1' };
 const subagentStop = (agent = 'x') =>
-  JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: agent, agent_id: 'a1' });
+  JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: agent, ...IDS });
+const subagentStart = (agent: string) =>
+  JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: agent, ...IDS });
 const startRecord = (agent: string, ageSeconds: number) =>
   `${JSON.stringify({
     start_epoch: String(Math.floor(Date.now() / 1000) - ageSeconds),
     agent_type: agent,
     model: 'm',
     description: 'd',
+    ...IDS,
   })}\n`;
 const readInput = () => JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '/x' } });
 const statePath = (name: string) => () => join(sb.state, name);
@@ -695,30 +690,20 @@ const additionalContext = (r: Run): string => {
   };
   return parsed.hookSpecificOutput.additionalContext;
 };
-const sqliteRows = (db: string): string[] =>
-  Bun.spawnSync(['sqlite3', db, "select target_name||'|'||action_type from improvement_actions;"])
-    .stdout.toString()
-    .split('\n')
-    .filter((l) => l !== '');
-const dbPath = () => join(sb.home, '.omcustom', 'eval.db');
-const makeDb = (withTable: boolean) => {
-  mkdirSync(join(sb.home, '.omcustom'), { recursive: true });
-  writeFileSync(dbPath(), '');
-  if (withTable) {
-    const sql =
-      'CREATE TABLE improvement_actions (id INTEGER PRIMARY KEY, target_type TEXT, target_name TEXT, action_type TEXT, description TEXT, confidence TEXT, feedback_source TEXT, status TEXT, created_at TEXT);';
-    expect(Bun.spawnSync(['sqlite3', dbPath(), sql]).exitCode).toBe(0);
-  }
-};
-const failures = (agent: string, n: number) =>
-  `${Array(n)
-    .fill(JSON.stringify({ agent_type: agent, outcome: 'failure' }))
-    .join('\n')}\n`;
-const spendEntry = `${JSON.stringify({ ts: 't', phase: 'bait-phase', agent: 'a', tokens_in: 4, tokens_out: 8 })}\n`;
+const budgetPath = statePath(`.claude-context-budget-${PID}`);
+
+/** PATH with a `date` that knows %N everywhere; without it the hook writes no perf line. */
+function nanosecondClock(): Record<string, string> {
+  const bin = join(sb.root, 'bin');
+  const real = Bun.which('date') ?? '/bin/date';
+  const shim = `#!/bin/sh\ncase "$1" in +%s%N) echo 1700000000000000000 ;; *) exec '${real}' "$@" ;; esac\n`;
+  writeFileSync(join(bin, 'date'), shim, { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH ?? ''}` };
+}
 
 const POINTS: Point[] = [
   {
-    id: 'agent-start-recorder W(append)+R3(count): AGENT_START_FILE',
+    id: 'agent-start-recorder W(append): AGENT_START_FILE',
     script: 'agent-start-recorder.sh',
     path: statePath(`.claude-agent-starts-${PID}`),
     input: () => JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x', model: 'm' }),
@@ -728,39 +713,6 @@ const POINTS: Point[] = [
       const lines = fileLines(join(sb.state, `.claude-agent-starts-${PID}`));
       expect(lines.length).toBeGreaterThanOrEqual(3);
       expect(JSON.parse(lines[lines.length - 1]).agent_type).toBe('x');
-    },
-  },
-  {
-    id: 'stall-detection-advisor R4(gate, grep, loop, rewrite): AGENT_START_FILE',
-    script: 'stall-detection-advisor.sh',
-    path: statePath(`.claude-agent-starts-${PID}`),
-    input: () => subagentStop('x'),
-    bait: () => startRecord('x', 5),
-    refused: (r) => {
-      expect(r.stdout).toBe(`${subagentStop('x')}\n`);
-      expect(nodeKind(join(sb.state, `.claude-agent-durations-${PID}`))).toBe('missing');
-    },
-    positive: () => {
-      const durations = fileLines(join(sb.state, `.claude-agent-durations-${PID}`));
-      expect(durations).toHaveLength(1);
-      expect(fileLines(join(sb.state, `.claude-agent-starts-${PID}`))).toEqual([]);
-    },
-  },
-  {
-    id: 'stall-detection-advisor W(append)+R4(count, jq -s): DURATION_FILE',
-    script: 'stall-detection-advisor.sh',
-    path: statePath(`.claude-agent-durations-${PID}`),
-    input: () => subagentStop('x'),
-    bait: () => `${JSON.stringify({ agent_type: 'z', duration_seconds: 1 })}\n`,
-    prepare: () =>
-      writeFileSync(
-        join(sb.state, `.claude-agent-starts-${PID}`),
-        `${startRecord('x', 5)}${startRecord('y', 600)}`
-      ),
-    refused: (r) => expect(r.stderr).not.toContain('Stall Detection Advisory'),
-    positive: (r) => {
-      expect(r.stderr).toContain('Stall Detection Advisory');
-      expect(fileLines(join(sb.state, `.claude-agent-durations-${PID}`))).toHaveLength(2);
     },
   },
   {
@@ -797,7 +749,7 @@ const POINTS: Point[] = [
       ),
   },
   {
-    id: 'task-outcome-recorder W(append)+R2(count): OUTCOME_FILE',
+    id: 'task-outcome-recorder W(append): OUTCOME_FILE',
     script: 'task-outcome-recorder.sh',
     path: statePath(`.claude-task-outcomes-${PID}`),
     input: () => subagentStop('x'),
@@ -818,7 +770,7 @@ const POINTS: Point[] = [
     positive: () => expect(outcomeRecord().pattern_used).toBe('parallel'),
   },
   {
-    id: 'task-outcome-recorder R2(grep): AGENT_START_FILE',
+    id: 'task-outcome-recorder R2(read, by ids): AGENT_START_FILE',
     script: 'task-outcome-recorder.sh',
     path: statePath(`.claude-agent-starts-${PID}`),
     input: () => subagentStop('x'),
@@ -830,6 +782,7 @@ const POINTS: Point[] = [
     id: 'audit-log W2(perf log)',
     script: 'audit-log.sh',
     path: statePath(`.claude-hook-perf-${PID}.log`),
+    env: () => ({ OMCUSTOM_AUDIT_LOG: '1' }), // opt-in
     input: readInput,
     bait: () => VICTIM_TEXT,
     refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
@@ -842,6 +795,7 @@ const POINTS: Point[] = [
     id: 'context-budget-advisor W4(perf log, OMCUSTOM_STATE_DIR)',
     script: 'context-budget-advisor.sh',
     path: statePath(`.claude-hook-perf-${PID}.log`),
+    env: nanosecondClock,
     input: readInput,
     bait: () => VICTIM_TEXT,
     refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
@@ -854,7 +808,10 @@ const POINTS: Point[] = [
     id: 'context-budget-advisor W4(perf log, OMCUSTOM_CONTEXT_BUDGET_FILE sibling)',
     script: 'context-budget-advisor.sh',
     path: statePath('budget.perf.log'),
-    env: () => ({ OMCUSTOM_CONTEXT_BUDGET_FILE: join(sb.state, 'budget') }),
+    env: () => ({
+      ...nanosecondClock(),
+      OMCUSTOM_CONTEXT_BUDGET_FILE: join(sb.state, 'budget'),
+    }),
     input: readInput,
     bait: () => VICTIM_TEXT,
     refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
@@ -864,26 +821,20 @@ const POINTS: Point[] = [
   {
     id: 'context-budget-advisor R6(read): BUDGET_FILE',
     script: 'context-budget-advisor.sh',
-    path: statePath(`.claude-context-budget-${PID}`),
+    path: budgetPath,
     input: readInput,
     bait: () => 'tool_count=24\n',
     replacedByWriter: true,
-    refused: (r) => expect(r.stderr).not.toContain('Tools used: 25'),
-    positive: (r) => expect(r.stderr).toContain('Tools used: 25'),
-  },
-  {
-    id: 'context-budget-advisor R6(count): r010 VIOLATION_FILE',
-    script: 'context-budget-advisor.sh',
-    path: statePath(`.claude-r010-violations-${PID}`),
-    input: readInput,
-    bait: () => 'seed 1\nseed 2\n',
-    prepare: () =>
-      writeFileSync(join(sb.state, `.claude-context-budget-${PID}`), 'tool_count=49\n'),
     refused: (r) => {
-      expect(r.stderr).toContain('[Compliance]');
-      expect(r.stderr).not.toContain('R010 violations this session');
+      expect(r.stderr).toBe('');
+      // Counted from 0, not from the bait (a planted directory cannot be replaced).
+      if (nodeKind(budgetPath()) === 'file')
+        expect(fileLines(budgetPath())[1]).toBe('tool_count=1');
     },
-    positive: (r) => expect(r.stderr).toContain('R010 violations this session: 2'),
+    positive: (r) => {
+      expect(r.stderr).toBe('');
+      expect(fileLines(budgetPath())[1]).toBe('tool_count=25');
+    },
   },
   {
     id: 'git-delegation-guard W6(append)+R(count): r010 VIOLATION_FILE',
@@ -922,106 +873,6 @@ const POINTS: Point[] = [
     positive: (r) =>
       expect(additionalContext(r)).toContain('First-tier destructive git warnings: 3 this session'),
   },
-  {
-    id: 'feedback-collector R8(read): OUTCOMES_FILE',
-    script: 'feedback-collector.sh',
-    path: statePath(`.claude-task-outcomes-${PID}`),
-    input: () => '{"hook_event_name":"Stop"}',
-    bait: () => failures('a', 3),
-    prepare: () => makeDb(true),
-    requires: () => HAVE_SQLITE && HAVE_JQ,
-    refused: (r) => {
-      expect(r.stdout).toBe('{"hook_event_name":"Stop"}\n');
-      expect(sqliteRows(dbPath())).toEqual([]);
-    },
-    positive: () => expect(sqliteRows(dbPath())).toEqual(['a|augment']),
-  },
-  {
-    id: 'feedback-collector W7(log: sqlite stderr + INSERT failed)',
-    script: 'feedback-collector.sh',
-    path: statePath(`.claude-feedback-collector-${PID}.log`),
-    input: () => '{"hook_event_name":"Stop"}',
-    bait: () => VICTIM_TEXT,
-    prepare: () => {
-      makeDb(false);
-      writeFileSync(join(sb.state, `.claude-task-outcomes-${PID}`), failures('a', 3));
-    },
-    requires: () => HAVE_SQLITE && HAVE_JQ,
-    refused: (r) => expect(r.stdout).toBe('{"hook_event_name":"Stop"}\n'),
-    positive: () => {
-      const log = readFileSync(join(sb.state, `.claude-feedback-collector-${PID}.log`), 'utf-8');
-      expect(log).toContain('no such table');
-      expect(log).toContain('[feedback-collector] INSERT failed for a');
-    },
-  },
-  {
-    id: 'auto-dev-token-tracker R13(gate, jq): PIPELINE_STATE',
-    script: 'auto-dev-token-tracker.sh',
-    path: statePath(`.claude-pipeline-auto-dev-${PID}.json`),
-    input: () => JSON.stringify({ tool_input: { subagent_type: 'a', description: 'd' } }),
-    bait: () => '{"current_phase":"bait-phase"}\n',
-    requires: () => HAVE_JQ,
-    refused: () => {
-      const log = join(sb.state, `auto-dev-spend-${PID}.json`);
-      expect(fileLines(log).join('\n')).not.toContain('bait-phase');
-    },
-    positive: () => {
-      const lines = fileLines(join(sb.state, `auto-dev-spend-${PID}.json`));
-      expect(lines).toHaveLength(1);
-      expect(JSON.parse(lines[0]).phase).toBe('bait-phase');
-    },
-  },
-  {
-    id: 'auto-dev-token-tracker W12(append): auto-dev-spend LOG_FILE',
-    script: 'auto-dev-token-tracker.sh',
-    path: statePath(`auto-dev-spend-${PID}.json`),
-    input: () => JSON.stringify({ tool_input: { subagent_type: 'a', description: 'd' } }),
-    bait: () => VICTIM_TEXT,
-    prepare: () =>
-      writeFileSync(
-        join(sb.state, `.claude-pipeline-auto-dev-${PID}.json`),
-        '{"current_phase":"p1"}\n'
-      ),
-    requires: () => HAVE_JQ,
-    refused: (r) => expect(r.stdout).toContain('subagent_type'),
-    positive: () => {
-      const lines = fileLines(join(sb.state, `auto-dev-spend-${PID}.json`));
-      expect(JSON.parse(lines[lines.length - 1]).phase).toBe('p1');
-    },
-  },
-  {
-    id: 'auto-dev-token-summary R(gate, jq -s): auto-dev-spend LOG_FILE',
-    script: 'auto-dev-token-summary.sh',
-    path: statePath(`auto-dev-spend-${PID}.json`),
-    input: () => '{"hook_event_name":"Stop"}',
-    bait: () => spendEntry,
-    requires: () => HAVE_JQ,
-    refused: (r) => {
-      expect(r.stdout).toBe('{"hook_event_name":"Stop"}');
-      expect(r.stderr).not.toContain('auto-dev Token Spend Summary');
-    },
-    positive: (r) => {
-      expect(r.stderr).toContain('auto-dev Token Spend Summary');
-      expect(r.stderr).toContain('bait-phase');
-    },
-  },
-  {
-    // #2021 F2: a followed bait `3` would make this completion the 4th and spoof the advisory.
-    id: 'auto-continue-guard R(read)+W(rename): loop counter',
-    script: 'auto-continue-guard.sh',
-    path: statePath(`.claude-loop-count-${PID}`),
-    input: () => subagentStop('x'),
-    bait: () => '3\n',
-    replacedByWriter: true,
-    refused: (r) => {
-      expect(r.stdout).toBe(`${subagentStop('x')}\n`);
-      expect(r.stderr).not.toContain('[ConsecutiveCompletions]');
-    },
-    positive: (r) => {
-      expect(r.stderr).toContain('[ConsecutiveCompletions] ADVISORY: 4+');
-      expect(readFileSync(join(sb.state, `.claude-loop-count-${PID}`), 'utf-8')).toBe('4\n');
-    },
-  },
 ];
 
 function expectAfterRefusal(p: Point, kind: Plant, bait: string): void {
@@ -1036,7 +887,7 @@ function expectAfterRefusal(p: Point, kind: Plant, bait: string): void {
 describe('#2021 A1a write/read points refuse every plant (exit 0, no hang, victim intact)', () => {
   for (const p of POINTS) {
     for (const kind of PLANTS) {
-      const skip = (p.requires !== undefined && !p.requires()) || (kind === 'mode000' && IS_ROOT);
+      const skip = kind === 'mode000' && IS_ROOT;
       it.skipIf(skip)(`${p.id} — ${kind}`, () => {
         // The bait is evaluated once: some baits carry a time-based start_epoch.
         const bait = p.bait();
@@ -1049,20 +900,17 @@ describe('#2021 A1a write/read points refuse every plant (exit 0, no hang, victi
       });
     }
 
-    it.skipIf(p.requires !== undefined && !p.requires())(
-      `${p.id} — own file (positive control)`,
-      () => {
-        p.prepare?.();
-        writeFileSync(p.path(), p.bait());
-        const r = runHook(p.script, p.input(), p.env?.() ?? {});
-        expectCleanExit(r);
-        p.positive(r);
-      }
-    );
+    it(`${p.id} — own file (positive control)`, () => {
+      p.prepare?.();
+      writeFileSync(p.path(), p.bait());
+      const r = runHook(p.script, p.input(), p.env?.() ?? {});
+      expectCleanExit(r);
+      p.positive(r);
+    });
   }
 });
 
-describe('#2021 env precedence and ring buffers', () => {
+describe('#2021 env precedence and append-only recorders', () => {
   it('task-outcome-recorder reads the start file through OMCUSTOM_AGENT_STARTS_FILE (R2 fix)', () => {
     const starts = join(sb.root, 'custom-starts');
     writeFileSync(starts, startRecord('x', 30));
@@ -1093,18 +941,20 @@ describe('#2021 env precedence and ring buffers', () => {
     expect(readdirSync(sb.state)).toEqual([]);
   });
 
-  it('ring buffers still trim own files (state_count_lines positive path)', () => {
-    const seed = (n: number) => `${Array(n).fill('{"agent_type":"seed"}').join('\n')}\n`;
-    const starts = join(sb.state, `.claude-agent-starts-${PID}`);
-    writeFileSync(starts, seed(55));
-    const input = JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x' });
-    expectCleanExit(runHook('agent-start-recorder.sh', input));
-    expect(fileLines(starts)).toHaveLength(50);
-
-    const outcomes = join(sb.state, `.claude-task-outcomes-${PID}`);
-    writeFileSync(outcomes, seed(55));
-    expectCleanExit(runHook('task-outcome-recorder.sh', subagentStop('x')));
-    expect(fileLines(outcomes)).toHaveLength(50);
+  it('the recorders keep every earlier row, past the former limit of 50, and add one', () => {
+    const seed = `${Array.from({ length: 55 }, (_, i) => `{"agent_type":"seed-${i}"}`).join('\n')}\n`;
+    for (const [script, name, input] of [
+      ['agent-start-recorder.sh', `.claude-agent-starts-${PID}`, subagentStart('x')],
+      ['task-outcome-recorder.sh', `.claude-task-outcomes-${PID}`, subagentStop('x')],
+    ] as const) {
+      const file = join(sb.state, name);
+      writeFileSync(file, seed);
+      expectCleanExit(runHook(script, input));
+      expect(readFileSync(file, 'utf-8').startsWith(seed)).toBe(true);
+      const rows = fileLines(file);
+      expect(rows).toHaveLength(56);
+      expect(JSON.parse(rows[55] ?? '').agent_type).toBe('x');
+    }
   });
 
   it('stuck-detector still blocks the third identical edit through OMCUSTOM_STATE_DIR', () => {
@@ -1121,49 +971,5 @@ describe('#2021 env precedence and ring buffers', () => {
     const input = JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x' });
     expectCleanExit(runHook('agent-start-recorder.sh', input));
     expect(readdirSync(sb.state)).toEqual([`.claude-agent-starts-${PID}`]);
-  });
-});
-
-// #2021 F2 (review r1): auto-continue-guard read its counter with `head -c 16` after `-f`/`! -L`
-// checks, so a counter owned by another uid (or a hard link) holding `3` spoofed the advisory.
-describe('#2021 F2: auto-continue-guard never counts a non-acceptable counter', () => {
-  const counter = () => join(sb.state, `.claude-loop-count-${PID}`);
-  const ADVISORY = '[ConsecutiveCompletions]';
-
-  it('a counter not owned by the uid from `id -u` (id shim, uid+1) does not spoof the advisory', () => {
-    writeFileSync(counter(), '3\n');
-    const shim = join(sb.root, 'bin', 'id');
-    writeFileSync(shim, `#!/bin/sh\necho ${(process.getuid?.() ?? 1000) + 1}\n`, { mode: 0o755 });
-    const r = runHook('auto-continue-guard.sh', subagentStop('x'), {
-      PATH: `${join(sb.root, 'bin')}:${process.env.PATH ?? ''}`,
-    });
-    expectCleanExit(r);
-    expect(r.stderr).not.toContain(ADVISORY);
-  });
-
-  for (const bad of ['3\n4\n', '3;touch PWNED\n', '0x3\n', `${'3'.repeat(10)}\n`]) {
-    it(`own counter text ${JSON.stringify(bad)} counts as 0: no advisory, nothing run`, () => {
-      writeFileSync(counter(), bad);
-      const r = runHook('auto-continue-guard.sh', subagentStop('x'));
-      expectCleanExit(r);
-      expect(r.stderr).not.toContain(ADVISORY);
-      expect(existsSync(join(sb.root, 'PWNED'))).toBe(false);
-      expect(readFileSync(counter(), 'utf-8')).toBe('1\n');
-    });
-  }
-
-  it('an own counter with trailing newlines still counts (3 -> 4, advisory)', () => {
-    writeFileSync(counter(), '3\n\n\n');
-    const r = runHook('auto-continue-guard.sh', subagentStop('x'));
-    expectCleanExit(r);
-    expect(r.stderr).toContain(`${ADVISORY} ADVISORY: 4+`);
-    expect(readFileSync(counter(), 'utf-8')).toBe('4\n');
-  });
-
-  it('four sequential completions from no counter advise on the 4th only', () => {
-    const runs = [0, 1, 2, 3].map(() => runHook('auto-continue-guard.sh', subagentStop('x')));
-    expect(runs.map((r) => r.exitCode)).toEqual([0, 0, 0, 0]);
-    expect(runs.map((r) => r.stderr.includes(ADVISORY))).toEqual([false, false, false, true]);
-    expect(readdirSync(sb.state)).toEqual([`.claude-loop-count-${PID}`]);
   });
 });

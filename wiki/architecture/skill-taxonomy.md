@@ -1,7 +1,7 @@
 ---
 title: Skill Taxonomy
 type: architecture
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - .claude/rules/MUST-agent-design.md
   - CLAUDE.md
@@ -74,7 +74,7 @@ Memory persistence uses native auto-memory (per-agent MEMORY.md files) handled b
 
 ### Utility Skills
 - `result-aggregation` — parallel agent result synthesis
-- `model-escalation` — advisory model escalation
+- `model-escalation` — criteria for escalating a model, applied by the orchestrator
 - `task-decomposition` — large task splitting
 - `reasoning-sandwich` — pre/post reasoning template
 

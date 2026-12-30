@@ -120,15 +120,14 @@ echo "Running tests with coverage..."
 COVERAGE_OUTPUT=$(env -u FORCE_COLOR NO_COLOR=1 bun test --coverage --parallel 2>&1)
 TEST_EXIT_CODE=$?
 echo "$COVERAGE_OUTPUT"
+# Printed on every run, so this log shows how the tests ended (#2146)
+echo "Test exit code: $TEST_EXIT_CODE"
 
-# Check if tests passed first
+# Any non-zero exit fails the commit, as in the CI Test job: a leaked process.exitCode or an
+# unhandled error can exit non-zero with " 0 fail"
 if [ $TEST_EXIT_CODE -ne 0 ]; then
-    if echo "$COVERAGE_OUTPUT" | grep -q "pass" && echo "$COVERAGE_OUTPUT" | grep -qE '^ *0 fail'; then
-        :
-    else
-        echo "Tests failed. Please fix the failing tests before committing."
-        exit 1
-    fi
+    echo "Tests failed. Please fix the failing tests before committing."
+    exit 1
 fi
 
 # Extract coverage percentages from "All files" line
@@ -186,6 +185,10 @@ if [ -n "$COVERAGE_LINE" ]; then
     fi
 
     echo "Coverage check passed: Function $FUNC_COV%, Line $LINE_COV% (threshold: $THRESHOLD%)"
+else
+    # CI fails here too: its shell stops on the grep that finds no such line
+    echo "No \"All files\" line in the test output; coverage was not checked."
+    exit 1
 fi
 
 # Validate agent/skill/guide counts match CLAUDE.md

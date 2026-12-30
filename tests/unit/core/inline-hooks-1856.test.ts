@@ -27,7 +27,6 @@ const DEV =
 const MD =
   'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated';
 const COMPACT = 'Suggest manual compaction at logical intervals';
-const PR = 'Log PR URL and provide review command after PR creation';
 
 function inlineCommand(description: string): string {
   const cfg = JSON.parse(readFileSync(HOOKS_JSON, 'utf-8')) as {
@@ -120,7 +119,7 @@ describe('dev-server PreToolUse advisory (#1856)', () => {
   });
 
   const shells = ['/bin/sh', '/bin/dash'].filter((s) => existsSync(s));
-  const inlineDescs = [DEV, MD, PR];
+  const inlineDescs = [DEV, MD];
   for (const sh of shells) {
     it(`every inline hook parses and exits 0 for a plain ls -la payload under ${sh}`, () => {
       for (const d of inlineDescs) {
@@ -183,6 +182,22 @@ describe('.md creation PreToolUse hook (#1856)', () => {
 
     it(`keeps valid JSON when the path contains quotes and a backslash under ${sh}`, () => {
       notice('/work/it\'s "quoted" \\ name.md', sh);
+    });
+
+    it(`stays silent when the file is there already, also as a dangling link, under ${sh}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), 'omcc-md-notice-'));
+      try {
+        const file = join(dir, 'notes.md');
+        notice(file, sh);
+        writeFileSync(file, 'x');
+        const link = join(dir, 'link.md');
+        symlinkSync(join(dir, 'nowhere'), link);
+        for (const path of [file, link]) {
+          expect(run(cmd, write(path), sh)).toEqual({ code: 0, stdout: '', stderr: '' });
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     for (const path of ['/work/README.md', '/work/skills/x/SKILL.md', '/work/main.ts']) {
@@ -374,43 +389,5 @@ describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2
       stderr: '',
     });
     expect(readFileSync(counter, 'utf-8')).toBe('50\n');
-  });
-});
-
-describe('gh pr create PostToolUse hook (#1775)', () => {
-  const cmd = inlineCommand(PR);
-  const URL = 'https://github.com/example/repo/pull/42';
-  const post = (extra: Record<string, unknown>) => ({
-    hook_event_name: 'PostToolUse',
-    tool_name: 'Bash',
-    tool_input: { command: 'gh pr create --fill', description: 'create PR' },
-    ...extra,
-  });
-
-  it('reads the URL from tool_response.stdout', () => {
-    const r = run(
-      cmd,
-      post({
-        tool_response: {
-          interrupted: false,
-          isImage: false,
-          noOutputExpected: false,
-          stderr: '',
-          stdout: `${URL}\n`,
-        },
-      })
-    );
-    expect(r.code).toBe(0);
-    expect(r.stderr).toContain(`PR created: ${URL}`);
-  });
-
-  it('falls back to legacy tool_output.output', () => {
-    const r = run(cmd, post({ tool_output: { output: URL } }));
-    expect(r.stderr).toContain(`PR created: ${URL}`);
-  });
-
-  it('prints no PR line without a URL', () => {
-    const r = run(cmd, post({ tool_response: { stdout: 'nothing here', stderr: '' } }));
-    expect(r.stderr).not.toContain('PR created');
   });
 });

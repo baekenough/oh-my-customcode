@@ -583,7 +583,8 @@ describe('file-preservation', () => {
       });
     });
 
-    describe('hooks key keeps user hooks and fresh omcustom groups (#1768 D1)', () => {
+    // `init` brings the registrations in line after the restore: registerMissingHooks (#2143)
+    describe('hooks key: what the user had comes back as it was (#1768 D1)', () => {
       const pretty = (value: unknown): string => JSON.stringify(value, null, 2);
       const GENERATED_SCRIPT = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/scripts/guard.sh"';
       const generatedGroup = {
@@ -613,7 +614,7 @@ describe('file-preservation', () => {
         return readJsonFile<Record<string, unknown>>(targetPath);
       }
 
-      it('replaces stale omcustom groups with the generated ones and keeps user groups and events', async () => {
+      it('keeps every group and event of the user, old omcustom ones included', async () => {
         const preserved = {
           mySetting: 'keep-me',
           hooks: {
@@ -624,9 +625,7 @@ describe('file-preservation', () => {
         const result = await runMerge(preserved, { hooks: { PreToolUse: [generatedGroup] } });
 
         expect(result.mySetting).toBe('keep-me');
-        const hooks = result.hooks as Record<string, unknown[]>;
-        expect(hooks.PreToolUse).toEqual([generatedGroup, userGroup]);
-        expect(hooks.Elicitation).toEqual(preserved.hooks.Elicitation);
+        expect(result.hooks).toEqual(preserved.hooks);
       });
 
       it('is idempotent when the merged output is restored again', async () => {
@@ -645,10 +644,7 @@ describe('file-preservation', () => {
           'settings.json'
         );
 
-        expect((result.hooks as Record<string, unknown[]>).PreToolUse).toEqual([
-          generatedGroup,
-          userGroup,
-        ]);
+        expect(result.hooks).toEqual({ PreToolUse: [userGroup] });
       });
 
       it('keeps the old deepMerge behavior when the target has no hooks block', async () => {

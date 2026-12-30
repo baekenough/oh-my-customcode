@@ -7,23 +7,28 @@ user-invocable: false
 
 # Stuck Recovery Skill
 
-Detects when tasks are stuck in repetitive failure loops and advises recovery strategies. **Advisory-only** — the orchestrator decides the action (R010).
+Detects when tasks are stuck in repetitive failure loops and advises recovery strategies. The hook blocks only identical operations in a row; everything else is advice, and the orchestrator decides the action (R010).
 
 ## Detection Signals
 
-| Signal | Pattern | Threshold |
-|--------|---------|-----------|
-| Repeated error | Same error message appears 3+ times | 3 occurrences |
-| Edit loop | Same file edited 3+ times in sequence | 3 edits |
-| Agent retry | Same agent_type fails 3+ times consecutively | 3 failures |
-| Tool loop | Same tool called 5+ times with similar input | 5 calls |
+"In a row" counts `CLAUDE_STUCK_THRESHOLD` calls (default 3).
+
+| Signal | Pattern | `stuck-detector.sh` |
+|--------|---------|---------------------|
+| Edit loop | Identical edit of the same file, in a row | Hard block (exit 2) |
+| Tool loop | Same tool and target, in a row (read-only Bash excluded) | Hard block (exit 2) |
+| Repeated error | Same error, in a row | Hard block (exit 2) |
+| Repeated error, spread out | Same error 3 times within the last 10 calls | One `additionalContext` per error and session |
+| Agent retry | Same agent_type fails 3+ times in a row | Nothing; the orchestrator watches the results |
+
+Both error signals need `is_error: true` in the PostToolUse input. That field did not occur in 391 recorded events, so do not count on them.
 
 ## Recovery Strategies
 
 | Strategy | When | Action |
 |----------|------|--------|
 | Fresh context | Repeated same error | Suggest rephrasing the task |
-| Model escalation | Agent retry loop | Trigger model-escalation advisory |
+| Model escalation | Agent retry loop | Apply the model-escalation criteria |
 | Alternative approach | Edit loop detected | Suggest different file/method |
 | Human intervention | All automated strategies exhausted | Ask user for guidance |
 | Context reset | Long-running task (>30min) or context >80% | Structured handoff: save state to memory, create fresh session with task summary |
@@ -31,30 +36,21 @@ Detects when tasks are stuck in repetitive failure loops and advises recovery st
 ## Architecture
 
 ```
-PostToolUse (Edit, Write, Bash, Task) → stuck-detector.sh
-  Tracks: tool_name, file_path, error_hash, agent_type
-  Storage: <state dir>/.claude-tool-history-$PPID (JSON lines, max 100)
-  Detection: sliding window pattern matching
-  Output: stderr advisory when loop detected
+PostToolUse (Edit, Write, Bash, Task, Agent) → stuck-detector.sh
+  Tracks: tool, path (file path or Bash command), error hash, edit hash
+  Storage: <state dir>/.claude-tool-history-$PPID (JSON lines, last 100)
+  Output: exit 2 + stderr on a hard block; otherwise at most one additionalContext
 ```
 
-## Advisory Format
+## Hook Messages
 
-```
---- [Stuck Detection] Loop detected ---
-  Signal: {signal_type}
-  Pattern: {description}
-  Occurrences: {count}/{threshold}
-  💡 Recovery: {suggested_strategy}
----
-```
+A hard block prints `=== [Stuck Detection] HARD BLOCK ===` with the reason to stderr; exit 2 delivers it to the model. The spread-out error notice reads "The same error appeared {n} times in the last 10 tool calls. Rephrase the task or try a different approach."
 
 ## Integration
 
 - Complements model-escalation skill (escalation is one recovery strategy)
-- Respects R010 (advisory only, orchestrator decides)
+- Respects R010 (the orchestrator decides the recovery)
 - Uses same PPID-scoped temp file pattern as other hooks
-- Works with task-outcome-recorder.sh data when available
 
 ## Context Reset Strategy
 

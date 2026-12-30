@@ -4,7 +4,7 @@ description: Full Self Driving — autonomous release loop processing all auto-d
 scope: harness
 user-invocable: true
 argument-hint: "[<max-releases>]"
-version: 0.1.0
+version: 0.2.0
 effort: high
 ---
 
@@ -66,7 +66,7 @@ When open PRs are found during an iteration:
 
 | PR state | Action |
 |----------|--------|
-| CI passing, auto-mergeable, PR inside the unattended merge boundary (below) | Merge via mgr-gitnerd (R010); a "[Merge Without Review]" classifier denial at the spawn is the expected path — stop, do not retry or reroute through another agent, show the user `! gh pr merge <N> --merge` (no `--admin`; no `--delete-branch`, unlike the release step's command, because auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`) and wait (#1930 P1, #1933 1) |
+| CI passing, auto-mergeable, PR inside the unattended merge boundary (below) | Merge via mgr-gitnerd (R010); a "[Merge Without Review]" classifier denial at the spawn is the expected path — stop, do not retry or reroute through another agent, show the user `! gh pr merge <N> --merge` (neither this command nor the release step's takes `--admin` or `--delete-branch`; auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`) and wait (#1930 P1, #1933 1) |
 | CI failing with known pattern (e.g., dependabot frozen-lockfile cascade → `bun install` lockfile regeneration), PR inside the boundary | Fix CI, then merge |
 | PR outside the unattended merge boundary (below) | Do NOT merge; defer and report the author and head repository to the user |
 | CI failing with unknown cause | Diagnose; if fixable within iteration, fix and merge; otherwise defer |
@@ -170,6 +170,7 @@ FSD의 루프 드라이버는 **메인 대화(오케스트레이터) 자신**입
 | FSD 진입 시 1회(반복마다가 아님), 첫 동작 전에 자율 모드 인벤토리(워크플로우, 최근 run, publish 대상, 수동 개입 지점, 이번 작업이 트리거할 워크플로우)를 실측합니다 | R020 「Self-Check (Before Declaring Done)」, #1984 |
 | 반복 시작 시 무인 마커 갱신(`<state dir>/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
 | `/pipeline auto-dev` 1회 → homework 아티팩트 1개 기록 → 열린 PR 처리 | 「Iteration Flow」 |
+| 반복 끝에 컨테이너(`docker ps -a`), 남은 프로세스(`hc-leftovers.sh <scratch>`), 유휴 herdr 자식(`hc-detect.sh --finished-children`), scratch 폴더를 확인하고 반납합니다. 끝난 자기 폴더는 작업 중에도 만든 쪽이 안전 래퍼로 치우며, homework 목록에는 남은 것만 적습니다 | R009 |
 | 반복 끝에 수렴 판정(적격 이슈 0 AND 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복 수 == homework 아티팩트 수**를 `ls .claude/outputs/sessions/{YYYY-MM-DD}/homework-*.md`로 대조 — 세션이 UTC 자정을 넘길 수 있으므로 세션이 걸친 **모든 날짜 디렉토리**를 포함합니다(예: `ls .claude/outputs/sessions/2026-09-1[78]/homework-*.md`) | R020, #1688 |
 | 종료 경로와 무관하게 마커 제거(`rm`, 안전 래퍼면 옵션 없이) | 「무인 모드 마커」 |
 | 반복의 릴리즈는 PR 생성 전에 auto-dev 릴리즈 단계의 마일스톤 배정 게이트가 PASS여야 합니다(마일스톤 vX.Y.Z가 open이고 스코프 이슈 전부가 배정됨) | auto-dev.yaml release 단계 "Milestone assignment gate", #1789 찐빠 #2(인라인 루프가 scope-selection의 마일스톤 생성·배정 부수효과를 건너뛰어 릴리즈가 마일스톤 없이 나감) |
@@ -188,9 +189,9 @@ Each iteration operates under full project rules — no relaxation because FSD i
 | R015 (intent persistence) | If user explicitly defers a specific PR this session, honor that deferral — do not retry it. |
 | R017 (sync verification) | mgr-sauron passes required before structural commits and right before every push (#1993). |
 | R020 (completion verification) | Each release verified via `npm view`, `gh release view`, closed issues before `[Done]`. PR merges verified via `gh pr view` ground-truth before declaring iteration complete. |
-| cost-cap advisory (`cost-cap-advisor.sh`, Conversation Block) | FSD는 사용자가 명시 호출한 다중 릴리즈 루프라 세션 비용이 상한(기본 USD 5)을 필연적으로 넘는다. advisory 발화는 루프를 멈추는 신호가 아니며, 오케스트레이터는 발화 사실과 누적 비용을 반복 경계(homework 게이트)에서 사용자에게 고지한다. 상한을 올리려면 `CLAUDE_COST_CAP`(v1.1.61 세션 실측: 착수 직후 USD 5.38에서 발화). |
+| 누적 세션 비용 | 누적 비용은 루프를 멈추거나, 사용자에게 묻거나, 검사를 줄이는 사유가 아닙니다. |
 
-`/homework` runs as a **retrospective gate** between iterations — findings go through `omcustom-feedback`'s Phase 4A confirmation gate. The loop does NOT skip homework on the grounds that it is "automated". If homework requires user confirmation (e.g., to file a feedback issue), the loop pauses and waits. When a gate question asks whether to clean a shared directory whose ownership is unconfirmed (e.g. leftover probe files under `/tmp`), the choices include from the start "the user runs it via `!`" with the exact command, besides delegated deletion (#1919 P3).
+`/homework` runs as a **retrospective gate** between iterations — findings go through `omcustom-feedback`'s Phase 4A confirmation gate. The loop does NOT skip homework on the grounds that it is "automated". If homework requires user confirmation (e.g., to file a feedback issue), the loop pauses and waits. When a gate question asks whether to clean a shared directory whose ownership is unconfirmed (e.g. leftover probe files under `/tmp`), the directory stays and is reported, and the only removal offered is "the user runs it via `!`" with the exact command; agents remove only what they made themselves (R002, R009; #1919 P3).
 
 **Homework 제출 게이트 묶음 (opt-in, #1652 #4)**: 기본 계약은 위와 같이 **반복마다** 게이트를
 제시하는 것이다. 사용자가 세션 중 명시적으로 지시하거나(예: "homework 게이트는 수렴 시점에 1회로
@@ -246,7 +247,7 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 | Skill / Rule | Role |
 |--------------|------|
 | `omcustom:goal` | Separate planning workflow skill (`/omcustom:goal`); not invoked by the `/goal` in the expression above (built-in command) |
-| `omcustom-loop` | SubagentStop command hooks (outcome recording and advisories only) — no orchestrator-workflow continuation; these hooks do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) and `auto-continue-guard.sh` has no `exit 2` statement (its only explicit exit is `exit 0`), echoes the payload, and the CC 2.1.310 SubagentStop payload has no top-level `decision`/`continue` key (CC 2.1.310 binary SubagentStop payload builder, inspected during the v2.0.6/v2.0.7 reviews), so it does not block |
+| `omcustom-loop` | SubagentStop hooks (outcome record and R007/R008 drift advisory) — no orchestrator-workflow continuation; they do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
 | `pipeline` | `/pipeline auto-dev` — the core release pipeline per iteration |
 | `homework` | Retrospective 찐빠 audit gate per iteration |
 | `mgr-gitnerd` | PR merge operations — all open PR merges delegated here (R010) |
@@ -295,8 +296,9 @@ jq -r '.permissions.defaultMode // "unset"' "$(git rev-parse --show-toplevel)/.c
 (`[pre-triage] excluded ...`)에 나타납니다.
 
 ⚠ **커밋 위임 타임아웃 (#1645)**: 메인 워크트리의 `.husky/pre-commit` 이 전체 테스트
-스위트(10코어 `--parallel` 약 110초)를 돌리므로, `git commit` 을 위임할 때는 Bash `timeout: 400000` 을 명시한다.
-기본값 120000ms 로는 exit 143(SIGTERM)으로 끊긴다. `--no-verify` 우회는 금지(R010).
+스위트를 돌려 foreground Bash 한도(600000ms)를 넘길 수 있으므로(이 저장소 실측 574~606초,
+2026-12-30), `git commit` 을 위임할 때는 백그라운드 Bash 호출로 실행해 출력을 파일에 저장하고
+끝날 때까지 기다리며 중간에 끊지 않도록 명시한다. `--no-verify` 우회는 금지(R010).
 
 ## Artifact Output
 

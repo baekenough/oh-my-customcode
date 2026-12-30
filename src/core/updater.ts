@@ -52,8 +52,21 @@ import { mergeEntryDoc, parseEntryDoc, wrapInManagedMarkers } from './entry-merg
 import { isProtectedFile } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
 import { migrateHookCommands } from './hook-command-migration.js';
-import { findRtkInterceptMentions, stripRtkInterceptHooks } from './hook-group-merge.js';
-import { isHookRegistrationDisabled, registerMissingHooks } from './hook-registration.js';
+import {
+  findRtkInterceptMentions,
+  findScriptsInUse,
+  type HookLabel,
+  RTK_SCRIPT,
+  type SettingsContent,
+  stripRtkInterceptHooks,
+} from './hook-group-merge.js';
+import {
+  type HookChanges,
+  type HookRegistrationOptions,
+  isHookRegistrationDisabled,
+  projectDirsOf,
+  registerMissingHooks,
+} from './hook-registration.js';
 import {
   assessWrite,
   downgradeMessage,
@@ -299,6 +312,11 @@ export interface UpdateResult {
     wouldChangeSettings: string[];
     settingsConflicts: string[];
   };
+  /** After a full or hooks-component update */
+  hookRetirement?: HookChanges & {
+    /** Retired scripts that a settings file still names, with those files; they are not moved */
+    inUse: Record<string, string[]>;
+  };
   /**
    * How many hooks of hooks.json were registered in settings.local.json because no project
    * settings file registered them (#2117); on a dry run `wouldRegister` counts them instead.
@@ -535,14 +553,33 @@ export function deletionPreservedReason(
   return isPathPreserved(path, config, customizations) ? EXPLICITLY_PRESERVED : null;
 }
 
+/** What the user's settings say about hook registrations and about retired scripts. */
+export async function hookOptionsOf(
+  options: UpdateOptions,
+  config: OmccConfig
+): Promise<Required<Pick<HookRegistrationOptions, 'register' | 'isPreserved'>>> {
+  const customizations = await loadDeletionCustomizations(options);
+  return {
+    register: !isHookRegistrationDisabled(config),
+    isPreserved: (path) => deletionPreservedReason(path, config, customizations) !== null,
+  };
+}
+
 /** `deletionPreservedReason` for a path the preserve settings cover. */
 const EXPLICITLY_PRESERVED = 'explicitly preserved';
 
 /** What `update` deletes of the retired RTK feature, relative to the project root. */
-const RTK_DELETE_TARGETS = ['.claude/skills/rtk-exec', '.claude/hooks/scripts/rtk-intercept.sh'];
+const RTK_DELETE_TARGETS = ['.claude/skills/rtk-exec', RTK_SCRIPT];
 
-/** Runs whose RTK settings wiring was already stripped, so it is not handled twice. */
-const rtkSettingsHandled = new WeakSet<UpdateResult>();
+/**
+ * Runs whose RTK settings wiring was already stripped, so it is not handled twice: the hooks taken
+ * out, what the settings files hold after the last step so far, and which of them name the script all
+ * the same, or may (not readable or writable).
+ */
+const rtkSettingsHandled = new WeakMap<
+  UpdateResult,
+  { unregistered: HookLabel[]; contents: SettingsContent[]; inUse: Map<string, string[]> }
+>();
 
 /** Files at or below an RTK target without following symlinks (a symlink is one entry). */
 async function listRtkEntries(absolute: string, relativePath: string): Promise<string[]> {
@@ -580,6 +617,12 @@ async function noteRtkDeletion(
       `RTK is retired: ${options.dryRun ? 'would delete' : 'deleted'} ${path} although it was ${reasons.join(' and ')}`
     );
   }
+}
+
+/** Throws while settings files name a script: no registration may be left without its script. */
+function assertUnnamed(files: readonly string[] = []): void {
+  if (files.length === 0) return;
+  throw new Error(`still named in ${files.join(' and ')}, or that file cannot be read`);
 }
 
 /** Throws when a file, a link or a folder with everything in it could not be removed. */
@@ -621,6 +664,7 @@ async function deleteRtkTarget(
       if (code === 'ENOENT' || code === 'ENOTDIR') return;
       throw err;
     }
+    assertUnnamed(rtkSettingsHandled.get(result)?.inUse.get(relativePath));
     const root = await realpath(options.targetDir);
     const parent = await realpath(dirname(absolute));
     if (parent !== root && !parent.startsWith(`${root}${sep}`)) {
@@ -657,9 +701,9 @@ async function deleteRtkTarget(
 
 /**
  * Delete the retired RTK feature (no backup): its settings wiring first (a hook must not point at
- * a deleted script), then the skill directory and the hook script. Independent of lock ownership,
- * modification, preserve settings, settings conflicts and the selected components. Returns the
- * RTK lock paths for the lock regeneration.
+ * a deleted script), then the skill directory and the hook script. The script stays while a settings
+ * file names it. Otherwise independent of lock ownership, modification, preserve settings and the
+ * selected components. Returns the RTK lock paths for the lock regeneration.
  */
 async function retireRtkFiles(
   options: UpdateOptions,
@@ -808,6 +852,7 @@ async function retireOrphanFile(
     }
     await validateOwnedTarget(options.targetDir, path, true);
     if (preservedReason) throw new Error(preservedReason);
+    assertUnnamed(result.hookRetirement?.inUse[path]);
     const lockEntry = ownedLockEntry(lockfile, path);
     if (!lockEntry) {
       throw new Error('missing or invalid old ownership');
@@ -2041,16 +2086,26 @@ async function migrateHookCommandsInSettingsLocal(
   result: UpdateResult,
   rewriteCommands = true
 ): Promise<void> {
-  rtkSettingsHandled.add(result);
-  for (const name of ['settings.json', 'settings.local.json']) {
-    await migrateRtkSettingsFile(targetDir, options, result, name, rewriteCommands);
+  const contents: SettingsContent[] = [];
+  const unregistered: HookLabel[] = [];
+  for (const [file, name] of [
+    ['shared', 'settings.json'],
+    ['local', 'settings.local.json'],
+  ] as const) {
+    contents.push(
+      await migrateRtkSettingsFile(targetDir, options, result, name, rewriteCommands, (event) =>
+        unregistered.push({ file, event, label: RTK_SCRIPT })
+      )
+    );
   }
+  const inUse = findScriptsInUse(contents, [RTK_SCRIPT]);
+  rtkSettingsHandled.set(result, { unregistered, contents, inUse });
 }
 
 /**
  * Report hooks that still mention rtk-intercept.sh after the strip, naming event, matcher and the
  * script path only (never the full command, which can hold inline secrets). Hooks running the
- * deleted project script inside a longer command will fail and are warned about every run; a
+ * project script inside a longer command keep it there and are warned about every run; a
  * script of that name elsewhere is not deleted, so it is only mentioned on the run that changed
  * the file.
  */
@@ -2067,7 +2122,7 @@ function warnAboutKeptRtkHooks(
   if (failing.length > 0) {
     retirement.settingsConflicts.push(path);
     result.warnings.push(
-      `RTK retirement kept ${failing.length} hook(s) in ${path} that run the project script rtk-intercept.sh inside a longer command (${failing.map(label).join(', ')}); they will fail once the script is deleted — edit them yourself`
+      `RTK retirement kept ${failing.length} hook(s) in ${path} that run the project script rtk-intercept.sh inside a longer command (${failing.map(label).join(', ')}); the script stays as long as they do — edit them yourself`
     );
   }
   if (elsewhere.length > 0 && changedFile) {
@@ -2090,23 +2145,35 @@ function parseSettingsText(raw: string): { bom: string; current: Record<string, 
   return { bom, current: parsed as Record<string, unknown> };
 }
 
+/**
+ * Re-anchor the commands of one settings file, and take the RTK hook out. Returns what is known about
+ * the file afterwards.
+ */
 async function migrateRtkSettingsFile(
   targetDir: string,
   options: UpdateOptions,
   result: UpdateResult,
   name: string,
-  rewriteCommands: boolean
-): Promise<void> {
+  rewriteCommands: boolean,
+  /** Told the event of each hook that was taken out */
+  onRemoved: (event: string) => void
+): Promise<SettingsContent> {
   const layout = getProviderLayout();
   const path = `${layout.rootDir}/${name}`;
   const settingsPath = join(targetDir, path);
   const retirement = getRtkRetirement(result);
   let writing = false;
+  let content: SettingsContent = { path, text: null };
   try {
     const raw = await readTextFile(settingsPath);
+    content = { path, text: raw };
     const { bom, current } = parseSettingsText(raw);
-    const projectDirs = [...new Set([targetDir, await realpath(targetDir)])];
-    const hooks = stripRtkInterceptHooks(current.hooks, projectDirs);
+    content = { path, settings: current };
+    const projectDirs = await projectDirsOf(targetDir);
+    const removedFrom: string[] = [];
+    const hooks = stripRtkInterceptHooks(current.hooks, projectDirs, (event) =>
+      removedFrom.push(event)
+    );
     const retired = hooks !== current.hooks;
     const input = retired ? { ...current, hooks } : current;
     const { settings, rewritten } =
@@ -2119,82 +2186,101 @@ async function migrateRtkSettingsFile(
       findRtkInterceptMentions(settings.hooks, projectDirs),
       retired
     );
-    if (!retired && rewritten === 0) {
-      return;
-    }
+    if (!retired && rewritten === 0) return content;
 
     const trailingNewline = raw.endsWith('\n') ? '\n' : '';
     writing = true;
-    const content = `${bom}${JSON.stringify(settings, null, 2)}${trailingNewline}`;
-    await writeSettings(targetDir, options, result, settingsPath, content);
+    const text = `${bom}${JSON.stringify(settings, null, 2)}${trailingNewline}`;
+    await writeSettings(targetDir, options, result, settingsPath, text);
+    content = { path, settings };
+    removedFrom.forEach(onRemoved);
     if (options.dryRun) {
       retirement.wouldChangeSettings.push(path);
-      return;
+      return content;
     }
     retirement.settingsChanged.push(path);
     info('update.hook_commands_migrated', { count: String(rewritten) });
   } catch (err) {
-    if (!writing && (err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if (!writing && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { path, settings: {} };
+    }
     getRtkRetirement(result).settingsConflicts.push(path);
-    const warning = `RTK retirement could not safely migrate ${path}; its RTK files are deleted anyway`;
+    const warning = `RTK retirement could not safely migrate ${path}`;
     // Only a failed write is a failed repair; a file that cannot be parsed is reported as before
     if (writing) markRepairFailed(result, path, errorMessage(err, String(err)), warning);
     else result.warnings.push(warning);
     // Non-blocking: a parse, read or write failure should not abort the update
     if (!options.dryRun) warn('update.hook_commands_migration_failed', { path: settingsPath });
   }
+  return content;
 }
 
 const HOOKS_JSON_FILE = '.claude/hooks/hooks.json';
 
+/** The `hooks` of the settings files that can be used. */
+const hooksByFile = (contents: readonly SettingsContent[]): Map<string, unknown> =>
+  new Map(
+    contents.flatMap((file) =>
+      'settings' in file ? [[file.path, (file.settings as { hooks?: unknown }).hooks]] : []
+    )
+  );
+
 /**
- * Register the omcustom hooks that no project settings file registers (#2117), on full updates and
- * hooks-component updates. Runs after the RTK strip and the command re-anchoring, so it compares
- * settings those steps are done with. `hooksJsonPath` is what a dry run compares with when the
- * update would replace the installed hooks.json.
+ * Bring the hook registrations in line with hooks.json (#2117), on full updates and
+ * hooks-component updates. Runs after the RTK strip and the command re-anchoring, and before any
+ * retired file is moved: `inUse` then says which scripts must stay. `isCopied` is for a dry run, see
+ * {@link dryRunCopies}.
  */
 async function registerHooksAfterUpdate(
   options: UpdateOptions,
   result: UpdateResult,
   config: OmccConfig,
-  hooksJsonPath?: string
+  isCopied?: (path: string) => boolean
 ): Promise<void> {
-  if (!componentsToUpdate(options).includes('hooks') || isHookRegistrationDisabled(config)) {
-    return;
-  }
-  const { registered, problem } = await registerMissingHooks(options.targetDir, {
+  if (!componentsToUpdate(options).includes('hooks')) return;
+  const settings = await hookOptionsOf(options, config);
+  const rtk = rtkSettingsHandled.get(result) ?? { unregistered: [], contents: [] };
+  const outcome = await registerMissingHooks(options.targetDir, {
     dryRun: options.dryRun,
-    hooksJsonPath,
+    isCopied,
+    previewedHooks: options.dryRun ? hooksByFile(rtk.contents) : undefined,
+    ...settings,
   });
+  const { replaced, kept, inUse, problem, registered, changedFiles } = outcome;
+  const unregistered = [...rtk.unregistered, ...outcome.unregistered];
+  // A hook added just now can call the RTK script as well
+  rtkSettingsHandled.set(result, { ...rtk, inUse });
+  result.warnings.push(...outcome.warnings);
+  result.hookRetirement = { unregistered, replaced, kept, inUse: Object.fromEntries(inUse) };
+  for (const path of changedFiles) writerOf(options.targetDir, result).touched.add(path);
+  if (outcome.declaredRetired > 0) {
+    result.warnings.push(
+      `${HOOKS_JSON_FILE} still declares ${outcome.declaredRetired} hook(s) that oh-my-customcode no longer ships. They do not run: Claude Code does not load hooks.json, and omcustom does not register them. Remove the entries from the file`
+    );
+  }
   if (problem !== undefined) {
-    const warning = `Missing hooks were not registered: ${problem}. The settings files were left unchanged; fix the file and run 'omcustom update' again`;
+    const warning = `Hook registrations could not be updated: ${problem}. Fix the file and run 'omcustom update' again`;
     result.hookRegistration = { registered: 0, wouldRegister: 0, problem: warning };
-    const target = `${getProviderLayout().rootDir}/settings.local.json (hook registration)`;
-    markRepairFailed(result, target, problem, warning);
+    markRepairFailed(result, 'hook registration', problem, warning);
     return;
   }
-  if (registered > 0) {
-    const path = relative(options.targetDir, statusLineSettingsPath(options.targetDir));
-    writerOf(options.targetDir, result).touched.add(path);
-  }
+  if (!settings.register) return;
   result.hookRegistration = {
     registered: options.dryRun ? 0 : registered,
     wouldRegister: options.dryRun ? registered : 0,
   };
 }
 
-/** The packaged hooks.json when a dry run says the installed one would be replaced by it. */
-function dryRunHooksJson(
+/** Tells which files of the hooks component the real run would copy; undefined when it copies none. */
+function dryRunCopies(
   options: UpdateOptions,
   result: UpdateResult,
   config: OmccConfig,
   customizations: CustomizationManifest | null
-): string | undefined {
-  const wouldCopy =
-    options.dryRun &&
-    result.updatedComponents.includes('hooks') &&
-    (options.forceOverwriteAll || !isPathPreserved(HOOKS_JSON_FILE, config, customizations));
-  return wouldCopy ? resolveTemplatePath(HOOKS_JSON_FILE) : undefined;
+): ((path: string) => boolean) | undefined {
+  if (!options.dryRun || !result.updatedComponents.includes('hooks')) return undefined;
+  const isKept = overwriteGuard(config, customizations, options);
+  return (path) => !isKept(path);
 }
 
 /** The success line of an update; none with a failure, which the CLI summary names. */
@@ -2292,12 +2378,8 @@ async function runFullUpdatePostProcessing(
   // settings.local.json, so migrate it on full updates and hooks-component updates (#1767).
   if (fullUpdate || options.components?.includes('hooks')) {
     await migrateHookCommandsInSettingsLocal(options.targetDir, options, result);
-    await registerHooksAfterUpdate(
-      options,
-      result,
-      config,
-      dryRunHooksJson(options, result, config, customizations)
-    );
+    const isCopied = dryRunCopies(options, result, config, customizations);
+    await registerHooksAfterUpdate(options, result, config, isCopied);
   }
 }
 
@@ -3463,9 +3545,10 @@ async function finishUpToDateRun(
     await migrateHookCommandsInSettingsLocal(options.targetDir, options, result);
   }
   if (fullUpdate) await backfillStatusLineRefreshInterval(options.targetDir, options, result);
-  await retireOrphansWithoutUpdates(options, result, config, lockfile);
-  // An up-to-date project can still have lost its registrations (#2117)
+  // An up-to-date project can still have lost its registrations (#2117). Settings first: a script
+  // moves away only when no settings file names it any more.
   await registerHooksAfterUpdate(options, result, config);
+  await retireOrphansWithoutUpdates(options, result, config, lockfile);
   if (!options.dryRun) {
     checkAndInstallCodexAfterUpdate();
     await updateProjectRegistry(options.targetDir, config.version, { onlyIfChanged: true });

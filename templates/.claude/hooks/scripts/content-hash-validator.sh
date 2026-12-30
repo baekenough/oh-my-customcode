@@ -1,19 +1,20 @@
 #!/bin/bash
 # Content-Hash Validator — Detect stale file state for Edit operations
-# Trigger: PostToolUse on Read/Edit/Write (stores or refreshes the hash), PreToolUse on Edit (validates)
+# Trigger: PostToolUse on Read/Write (stores or refreshes the hash), PreToolUse on Edit (validates).
+#   After an Edit, post-edit-checks.sh runs this script once the formatter is done.
 # Purpose: Advisory warning when file content changed outside the model's own Read/Edit/Write
 # Protocol (#1885, per event):
 #   PostToolUse (Read|Edit|Write): store/refresh hash of .tool_input.file_path, stdin pass-through to stdout.
 #   PreToolUse (Edit): validate; stdout is one JSON line (hookSpecificOutput.additionalContext) or nothing.
 #     No stderr, no passthrough (#1775 probe B: exit-0 stderr did not reach the model in CC 2.1.310 `claude -p`, haiku, one PreToolUse Bash hook run; other events/modes/versions not measured).
 #   Missing hook_event_name: Read and Write store, Edit VALIDATES (Edit was historically PreToolUse-only).
-# Store: per-path atomic files in ${OMC_STATE_DIR}/.claude-content-hashes-${PPID}.d/<cksum of path>
+# Store: per-path atomic files in ${OMC_STATE_DIR}/.claude-content-hashes-<parent pid>.d/<cksum of path>
 #   (line 1 = hash, line 2 = path). Each entry is written to a unique temp file in the same dir, then
 #   mv -f'd onto the entry, so parallel hook calls never share a read-modify-write file. No ring buffer:
 #   the directory is session-scoped (PPID) and entries are tiny. Every state operation is wrapped so a
 #   failure never aborts or leaks stderr.
-# Known limitation: a file rewritten after its hash was stored (a parallel PostToolUse formatter hook such
-#   as prettier/gofmt/ruff, or a Bash edit) can still trigger the warning on the next Edit.
+# Known limitation: a file rewritten after its hash was stored (a Bash edit, say) still triggers the
+#   warning on the next Edit.
 # Always exits 0 (advisory only, never blocks)
 
 set -uo pipefail
@@ -21,6 +22,7 @@ set -uo pipefail
 # Dependency check: exit silently if jq not available
 command -v jq >/dev/null 2>&1 || exit 0
 
+exec 2>/dev/null # bash 4.4 and later warn about a NUL byte in $(cat)
 input=$(cat)
 
 # Guard: non-object stdin (non-JSON / JSON array / empty) — swallow and exit 0.
@@ -117,14 +119,30 @@ printf '%s' "$input" | jq -e 'type=="object"' >/dev/null 2>&1 || exit 0
 
 # The store is used only when one lstat sees a directory owned by this uid, not world-writable,
 # in an acceptable parent (state_dir_ok, #2021); otherwise both store and validate are skipped.
-STORE_DIR="${OMC_STATE_DIR}/.claude-content-hashes-${PPID}.d"
+# It is named by the parent of the hook. post-edit-checks.sh, which starts this script as its own
+# child, passes that number on; anything but digits is ignored. OMCUSTOM_HOOK_CONTENT is a file with the
+# text it left in the edited file.
+case "${OMCUSTOM_HOOK_PPID:-}" in
+  '' | *[!0-9]*) store_pid=$PPID ;;
+  *) store_pid=$OMCUSTOM_HOOK_PPID ;;
+esac
+STORE_DIR="${OMC_STATE_DIR}/.claude-content-hashes-${store_pid}.d"
 
 ctx=""
 add() { if [ -z "$ctx" ]; then ctx="$1"; else ctx="${ctx}"$'\n'"$1"; fi; }
 
-tool_name=$(printf '%s\n' "$input" | jq -r '.tool_name // "unknown"' 2>/dev/null || echo unknown)
-event=$(printf '%s\n' "$input" | jq -r '.hook_event_name // ""' 2>/dev/null || echo "")
-file_path=$(printf '%s\n' "$input" | jq -r '.tool_input.file_path? // ""' 2>/dev/null || echo "")
+# One jq for the three fields: tool, event and path on lines of their own. The dot at the end keeps an
+# empty path apart from a missing line.
+# A path with a line break is neither stored nor checked: line 2 of an entry could not hold it.
+fields=$(printf '%s\n' "$input" | jq -r '
+  (.tool_name // "unknown", .hook_event_name // "" | tostring | gsub("\n"; " ")),
+  (.tool_input.file_path? // "" | tostring | if contains("\n") then "" else . end) + "."
+' 2>/dev/null) || fields=$'unknown\n\n.'
+tool_name=${fields%%$'\n'*}
+fields=${fields#*$'\n'}
+event=${fields%%$'\n'*}
+file_path=${fields#*$'\n'}
+file_path=${file_path%.}
 
 mode="other"
 if [ "$event" = "PreToolUse" ]; then
@@ -138,7 +156,8 @@ else
   case "$tool_name" in Read|Edit|Write) mode="store" ;; esac
 fi
 
-file_hash() { md5 -q "$1" 2>/dev/null || md5sum "$1" 2>/dev/null | cut -d' ' -f1 || echo "unknown"; }
+# By redirection: GNU md5sum marks the hash when the name it was given holds a backslash.
+file_hash() { { md5 -q <"$1" || md5sum <"$1" | cut -d' ' -f1 || echo "unknown"; } 2>/dev/null; }
 entry_for() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 
 # BEGIN omcustom-state-io (#2021)
@@ -243,7 +262,7 @@ case "$mode" in
   "store")
     if [ -n "$file_path" ] && [ -f "$file_path" ]; then
       {
-        content_hash=$(file_hash "$file_path")
+        content_hash=$(file_hash "${OMCUSTOM_HOOK_CONTENT:-$file_path}")
         mkdir -p "$STORE_DIR"
         if state_dir_ok "$STORE_DIR"; then
           tmp=$(mktemp "$STORE_DIR/.tmp.XXXXXX")
@@ -268,7 +287,7 @@ case "$mode" in
         current_hash=$(file_hash "$file_path")
 
         if [ "$current_hash" != "unknown" ] && [ "$stored_hash" != "$current_hash" ]; then
-          add "[Content-Hash] WARNING: $(basename "$file_path") may have changed since last Read"
+          add "[Content-Hash] WARNING: $(basename -- "$file_path") may have changed since last Read"
           add "[Content-Hash] Stored hash: ${stored_hash:0:8}... Current: ${current_hash:0:8}..."
           add "[Content-Hash] Advisory: re-read the file before editing if unsure"
         fi

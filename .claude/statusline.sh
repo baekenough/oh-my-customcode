@@ -304,14 +304,6 @@ if [[ -n "${STATUSLINE_DEBUG:-}" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 4b. Cost & context data bridge — write to temp file for hooks
-# ---------------------------------------------------------------------------
-# state_write publishes through its own mktemp sibling and rename(2); the former predictable
-# `.tmp.$$` name was opened with `>` and followed a planted link (#2021).
-COST_BRIDGE_FILE="${OMC_STATE_DIR}/.claude-cost-${PPID}"
-state_write "$COST_BRIDGE_FILE" "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$cost_usd" "$ctx_pct" "$(date +%s)" "$rl_5h_pct" "$rl_7d_pct" "$rl_5h_resets" "$rl_7d_resets")"
-
-# ---------------------------------------------------------------------------
 # 4c. Countdown helper — converts resets_at epoch to human-readable duration
 # ---------------------------------------------------------------------------
 _countdown() {

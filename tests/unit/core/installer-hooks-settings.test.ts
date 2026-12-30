@@ -1,189 +1,102 @@
 /**
- * Tests for installer.ts hooks.json → settings.local.json wiring (#1623).
- *
- * `.claude/hooks/hooks.json` is a declarative source that CC does not load directly
- * (see hook-wiring-research.md §A/§B) — without a merge step into settings.local.json,
- * every hook copied by `omcustom init` never fires for end users. `installHooksSettings()`
- * in installer.ts bridges this gap by delegating to `mergeHooksIntoSettings()` from
- * `./hooks-settings.js`.
- *
- * Ownership boundary: this file tests installer.ts's wiring/call-site behavior only
- * (invocation, warning propagation, skip conditions, error containment). The actual
- * matcher-DSL → CC-regex conversion and merge-policy semantics belong to
- * hooks-settings.ts and are exercised by that module's own test file — NOT duplicated
- * here (R023 verification-code duplication anti-pattern). `mock.module` intercepts the
- * static `./hooks-settings.js` import in installer.ts with a lightweight fake merge
- * implementation, so these tests remain valid regardless of hooks-settings.ts's actual
- * (possibly still-in-progress) implementation.
+ * `omcustom init` registers the hooks of `.claude/hooks/hooks.json` in settings.local.json (#1623):
+ * Claude Code does not load hooks.json, so without that step no installed hook would run. What a
+ * registration does with hooks that are there already is tested in hook-retirement*.test.ts.
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import * as codexInstaller from '../../../src/core/codex-installer.js';
+import { convertHooksJson, type RawHooksJson } from '../../../src/core/hooks-settings.js';
+import { type InstallOptions, install } from '../../../src/core/installer.js';
+import { resolveTemplatePath } from '../../../src/utils/fs.js';
 
-// Capture the real module before any mock.module call. bun's mock.module persists across
-// test files (mock.restore() does not undo it), so without the afterAll re-registration
-// below, later files importing hooks-settings.js would receive this file's stub (#1767).
-// This top-level capture runs once and does not affect per-test mocking behavior.
-const realHooksSettings = { ...(await import('../../../src/core/hooks-settings.js')) };
-
-afterAll(() => {
-  mock.module('../../../src/core/hooks-settings.js', () => realHooksSettings);
-});
+const HOOKS_JSON = '.claude/hooks/hooks.json';
+const LOCAL = '.claude/settings.local.json';
 
 describe('installer hooks.json -> settings.local.json wiring (#1623)', () => {
-  let tempDir: string;
-  let consoleLogSpy: ReturnType<typeof spyOn>;
-  let consoleInfoSpy: ReturnType<typeof spyOn>;
-  let consoleWarnSpy: ReturnType<typeof spyOn>;
-  let consoleErrorSpy: ReturnType<typeof spyOn>;
-  let consoleDebugSpy: ReturnType<typeof spyOn>;
+  let project: string;
+  let spies: Array<{ mockRestore(): void }>;
 
   beforeEach(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), 'omcustom-installer-hooks-settings-test-'));
-    consoleLogSpy = spyOn(console, 'log').mockImplementation(() => {});
-    consoleInfoSpy = spyOn(console, 'info').mockImplementation(() => {});
-    consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    consoleDebugSpy = spyOn(console, 'debug').mockImplementation(() => {});
+    project = await mkdtemp(join(tmpdir(), 'omcustom-installer-hooks-settings-test-'));
+    spies = [
+      spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(true),
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+        spyOn(console, method).mockImplementation(() => {})
+      ),
+    ];
   });
 
   afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-    consoleLogSpy.mockRestore();
-    consoleInfoSpy.mockRestore();
-    consoleWarnSpy.mockRestore();
-    consoleErrorSpy.mockRestore();
-    consoleDebugSpy.mockRestore();
-    mock.restore();
+    for (const spy of spies) spy.mockRestore();
+    await rm(project, { recursive: true, force: true });
   });
 
-  /**
-   * Realistic fake merge: reads the `hooks` key out of hooks.json and writes it into
-   * settings.local.json, preserving any other pre-existing keys — this mirrors the
-   * documented default merge policy (replace omcustom-managed block, preserve the rest)
-   * closely enough to validate installer.ts's call-site contract end-to-end.
-   */
-  function installFakeMergeModule(opts?: { warnings?: string[]; throws?: Error }) {
-    mock.module('../../../src/core/hooks-settings.js', () => ({
-      mergeHooksIntoSettings: async (settingsPath: string, hooksJsonPath: string) => {
-        if (opts?.throws) {
-          throw opts.throws;
-        }
-        const hooksJson = JSON.parse(await readFile(hooksJsonPath, 'utf-8'));
-        let settings: Record<string, unknown> = {};
-        try {
-          settings = JSON.parse(await readFile(settingsPath, 'utf-8'));
-        } catch {
-          settings = {};
-        }
-        settings.hooks = hooksJson.hooks;
-        await writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
-        return { warnings: opts?.warnings ?? [] };
-      },
-    }));
-  }
+  const runInstall = (options: Partial<InstallOptions> = {}) =>
+    install({ targetDir: project, skipConfirm: true, ...options });
+  const put = async (path: string, content: string): Promise<void> => {
+    await mkdir(dirname(join(project, path)), { recursive: true });
+    await writeFile(join(project, path), content);
+  };
+  const settings = async (): Promise<Record<string, unknown>> =>
+    JSON.parse(await readFile(join(project, LOCAL), 'utf-8'));
 
-  it('merges hooks.json content into settings.local.json when hooks component is installed', async () => {
-    installFakeMergeModule();
-    const { install } = await import('../../../src/core/installer.js');
-
-    const result = await install({ targetDir: tempDir, skipConfirm: true });
+  it('registers every hook of hooks.json', async () => {
+    const result = await runInstall();
 
     expect(result.success).toBe(true);
-    const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-    const content = JSON.parse(await readFile(settingsPath, 'utf-8'));
-    expect(content.hooks).toBeDefined();
-    expect(typeof content.hooks).toBe('object');
-    expect(Object.keys(content.hooks as Record<string, unknown>).length).toBeGreaterThan(0);
+    const shipped = JSON.parse(await readFile(resolveTemplatePath(HOOKS_JSON), 'utf-8'));
+    expect((await settings()).hooks).toEqual(convertHooksJson(shipped as RawHooksJson).hooks);
   });
 
-  it('preserves existing settings.local.json keys (statusLine + user custom key) after hooks merge', async () => {
-    installFakeMergeModule();
-    const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-    await mkdir(join(tempDir, '.claude'), { recursive: true });
-    await writeFile(settingsPath, JSON.stringify({ enableAllProjectMcpServers: true }), 'utf-8');
+  it('preserves existing settings.local.json keys next to statusLine and hooks', async () => {
+    await put(LOCAL, JSON.stringify({ enableAllProjectMcpServers: true }));
 
-    const { install } = await import('../../../src/core/installer.js');
-    const result = await install({ targetDir: tempDir, skipConfirm: true });
+    const result = await runInstall();
 
     expect(result.success).toBe(true);
-    const content = JSON.parse(await readFile(settingsPath, 'utf-8'));
-    // Pre-existing user key preserved
+    const content = await settings();
     expect(content.enableAllProjectMcpServers).toBe(true);
-    // statusLine still installed by installSettingsLocal (unaffected by hooks merge)
     expect(content.statusLine).toBeDefined();
-    // hooks merged in
     expect(content.hooks).toBeDefined();
   });
 
-  it('skips the hooks merge when the hooks component is not installed (hooks.json absent at target)', async () => {
-    let mergeCalled = false;
-    mock.module('../../../src/core/hooks-settings.js', () => ({
-      mergeHooksIntoSettings: async () => {
-        mergeCalled = true;
-        return { warnings: [] };
-      },
-    }));
-
-    const { install } = await import('../../../src/core/installer.js');
-    const result = await install({
-      targetDir: tempDir,
-      skipConfirm: true,
-      components: ['rules'],
-    });
+  it('registers nothing when the hooks component is not installed', async () => {
+    const result = await runInstall({ components: ['rules'] });
 
     expect(result.success).toBe(true);
-    expect(mergeCalled).toBe(false);
-    const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-    const content = JSON.parse(await readFile(settingsPath, 'utf-8'));
+    expect((await settings()).hooks).toBeUndefined();
+  });
+
+  // Without a backup or --force, an existing hooks.json stays
+  it('says which hooks of an existing hooks.json could not be converted', async () => {
+    const hook = { type: 'command', command: 'echo mine' };
+    const groups = [
+      { matcher: '&& (', hooks: [hook] },
+      { matcher: 'Bash', hooks: [hook] },
+    ];
+    await put(HOOKS_JSON, JSON.stringify({ hooks: { PreToolUse: groups } }));
+
+    const result = await runInstall();
+
+    expect(result.success).toBe(true);
+    expect(result.warnings.join('\n')).toContain('matcher could not be auto-converted');
+    expect((await settings()).hooks).toEqual({ PreToolUse: [groups[1]] });
+  });
+
+  it('names a hooks.json that is not JSON, and installs the rest', async () => {
+    await put(HOOKS_JSON, '{ broken');
+
+    const result = await runInstall();
+
+    expect(result.success).toBe(true);
+    expect(result.warnings.join('\n')).toContain('hooks were NOT installed');
+    expect(result.notWritten).toContain(LOCAL);
+    const content = await settings();
+    expect(content.statusLine).toBeDefined();
     expect(content.hooks).toBeUndefined();
-  });
-
-  it('propagates warnings returned by mergeHooksIntoSettings into InstallResult.warnings', async () => {
-    installFakeMergeModule({ warnings: ['hooks: 2 matcher(s) could not be auto-converted'] });
-    const { install } = await import('../../../src/core/installer.js');
-
-    const result = await install({ targetDir: tempDir, skipConfirm: true });
-
-    expect(result.success).toBe(true);
-    expect(
-      result.warnings.some((w) => w.includes('2 matcher(s) could not be auto-converted'))
-    ).toBe(true);
-  });
-
-  it('adds a warning and keeps install successful when mergeHooksIntoSettings throws', async () => {
-    installFakeMergeModule({ throws: new Error('malformed hooks.json') });
-    const { install } = await import('../../../src/core/installer.js');
-
-    const result = await install({ targetDir: tempDir, skipConfirm: true });
-
-    expect(result.success).toBe(true);
-    expect(
-      result.warnings.some(
-        (w) =>
-          w.includes('Failed to merge hooks into settings.local.json') &&
-          w.includes('malformed hooks.json')
-      )
-    ).toBe(true);
-    const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-    expect(await readFile(settingsPath, 'utf-8')).toBeTruthy();
-  });
-
-  it('remains stable across repeated installs (idempotency)', async () => {
-    installFakeMergeModule();
-    const { install } = await import('../../../src/core/installer.js');
-
-    const first = await install({ targetDir: tempDir, skipConfirm: true });
-    expect(first.success).toBe(true);
-
-    const second = await install({ targetDir: tempDir, force: true, skipConfirm: true });
-    expect(second.success).toBe(true);
-
-    const settingsPath = join(tempDir, '.claude', 'settings.local.json');
-    const content = JSON.parse(await readFile(settingsPath, 'utf-8'));
-    expect(content.hooks).toBeDefined();
-    expect(content.statusLine).toBeDefined();
   });
 });

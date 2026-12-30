@@ -4,7 +4,7 @@ description: 다중 세션 transcript에서 반복 실패 패턴(instinct)을 �
 scope: core
 user-invocable: true
 argument-hint: "[--days <n>] [--min-repeat <n>] [--dry-run]"
-version: 0.1.0
+version: 0.2.0
 effort: medium
 ---
 
@@ -162,7 +162,6 @@ R016 트리거 감지 시 오케스트레이터는 두 스킬을 순차 실행�
 | R016 (continuous-improvement) | 3회 반복 트리거 → 자동 실행 후보 |
 | mgr-creator | 승인된 후보 SKILL.md 생성 위임 |
 | sys-memory-keeper | 채굴 결과를 project memory로 보존 |
-| feedback-collector | feedback 이벤트 소스 공유 |
 | R011 (memory) | User Model의 Override Decisions 반영 |
 
 ## 안전 규칙

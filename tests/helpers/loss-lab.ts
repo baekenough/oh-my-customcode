@@ -5,9 +5,10 @@
  * `update --all` is not run from here: it needs projects under HOME, and skips others silently.
  */
 
-import { afterAll, beforeAll, spyOn } from 'bun:test';
+import { afterAll, beforeAll, onTestFinished, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -44,7 +45,7 @@ export type Command = (project: string) => Promise<CommandOutcome>;
 
 export interface LossLab {
   root: string;
-  /** A copy of the folder in this state, in a directory of its own */
+  /** A copy in its own directory, available until the current test finishes. */
   project(state: FolderState): Promise<string>;
   init: Command;
   snapshot: Command;
@@ -52,7 +53,6 @@ export interface LossLab {
   doctorFix: Command;
   /** Run anything in a project folder, with its output captured */
   run(project: string, action: () => Promise<void>): Promise<CommandOutcome>;
-  dispose(): Promise<void>;
 }
 
 export const sha256 = (bytes: string | Buffer): string =>
@@ -132,23 +132,59 @@ async function shippedByOlderVersion(project: string, paths: readonly string[]):
   await writeFile(lockPath, JSON.stringify(lock, null, 2));
 }
 
+// Explicit: bun applies the preload default to the first file of a serial run only
+const HOOK_MS = 60_000;
+
+async function unlockDirectories(path: string): Promise<void> {
+  if (!(await lstat(path)).isDirectory()) return;
+  await chmod(path, 0o700);
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    if (entry.isDirectory()) await unlockDirectories(join(path, entry.name));
+  }
+}
+
+async function removeFolder(path: string): Promise<void> {
+  const remove = () => rm(path, { recursive: true, force: true });
+  try {
+    await remove();
+  } catch (err) {
+    // Bun can report ENOTEMPTY when a test leaves a non-writable directory behind.
+    const { code } = err as NodeJS.ErrnoException;
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err;
+    await unlockDirectories(path);
+    await remove();
+  }
+}
+
 /** The lab of the running test file, see {@link useLossLab}. */
 export let lab: LossLab;
 
-/** One lab for all tests of the file that calls this. */
+/** Share the templates and registry within the current suite. */
 export function useLossLab(): void {
+  let setup: ReturnType<typeof createLossLab> | undefined;
   beforeAll(async () => {
-    lab = await createLossLab();
-  });
-  afterAll(() => lab.dispose());
+    setup = createLossLab();
+    ({ lab } = await setup);
+  }, HOOK_MS);
+  // A hook that runs out of time leaves its work running while bun goes on to afterAll, so wait for
+  // the setup here. One that failed has cleaned up and was reported by beforeAll.
+  afterAll(async () => {
+    const made = await setup?.catch(() => undefined);
+    await made?.dispose();
+  }, HOOK_MS);
 }
 
-export async function createLossLab(): Promise<LossLab> {
+/** What the console has printed during the running command */
+interface Captured {
+  output: string[];
+}
+
+async function createLossLab(): Promise<{ lab: LossLab; dispose(): Promise<void> }> {
   await initI18n('en');
   await i18n.changeLanguage('en');
-  let output: string[] = [];
+  const captured: Captured = { output: [] };
   const record = (...args: unknown[]): void => {
-    output.push(args.join(' '));
+    captured.output.push(args.join(' '));
   };
   const spies = [
     spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(true),
@@ -158,26 +194,44 @@ export async function createLossLab(): Promise<LossLab> {
     spyOn(console, 'error').mockImplementation(record),
     spyOn(console, 'info').mockImplementation(record),
   ];
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'omcustom-loss-')));
+  let root: string | undefined;
+  const dispose = async (): Promise<void> => {
+    _setRegistryDirForTesting(undefined);
+    for (const spy of spies) spy.mockRestore();
+    if (root !== undefined) await removeFolder(root);
+  };
+  try {
+    // Two steps, so that the folder is removed also when resolving its path fails
+    root = await mkdtemp(join(tmpdir(), 'omcustom-loss-'));
+    root = await realpath(root);
+    return { lab: await prepareLab(root, captured), dispose };
+  } catch (err) {
+    // The setup error is the one to report; a cleanup error must not replace it
+    await dispose().catch((cleanup) => console.error(cleanup));
+    throw err;
+  }
+}
+
+async function prepareLab(root: string, captured: Captured): Promise<LossLab> {
   _setRegistryDirForTesting(join(root, 'registry'));
 
   const inProject = async (
     project: string,
     run: () => Promise<string | null>
   ): Promise<CommandOutcome> => {
-    output = [];
+    captured.output = [];
     const cwd = spyOn(process, 'cwd').mockReturnValue(project);
     // A command that fails sets it, and the test run would end with it
     const { exitCode } = process;
     try {
-      return { failure: await run(), output };
+      return { failure: await run(), output: captured.output };
     } finally {
       cwd.mockRestore();
       process.exitCode = exitCode ?? 0;
     }
   };
   const failedInit = (result: { failed?: true; errors?: string[] }): string | null =>
-    result.failed ? [...(result.errors ?? []), ...output].join('\n') : null;
+    result.failed ? [...(result.errors ?? []), ...captured.output].join('\n') : null;
 
   const init: Command = (project) =>
     inProject(project, async () => failedInit(await initCommand({ yes: true, lang: 'en' })));
@@ -237,11 +291,13 @@ export async function createLossLab(): Promise<LossLab> {
   await writeFile(join(snapshotDir, 'CLAUDE.md'), '# Team instructions\n');
 
   let count = 0;
-  return {
+  const instance: LossLab = {
     root,
     async project(state) {
-      const project = join(root, `case-${++count}`, 'project');
-      await mkdir(dirname(project));
+      const folder = join(root, `case-${++count}`);
+      onTestFinished(() => removeFolder(folder), HOOK_MS);
+      const project = join(folder, 'project');
+      await mkdir(folder);
       await cp(states[state], project, { recursive: true });
       return project;
     },
@@ -254,10 +310,6 @@ export async function createLossLab(): Promise<LossLab> {
         await action();
         return null;
       }),
-    async dispose() {
-      _setRegistryDirForTesting(undefined);
-      for (const spy of spies) spy.mockRestore();
-      await rm(root, { recursive: true, force: true });
-    },
   };
+  return instance;
 }

@@ -21,7 +21,7 @@
 #    have left the hook functionally silent. Hints are now delivered through
 #    `hookSpecificOutput.additionalContext` (JSON on stdout, exit 0), the same contract used
 #    by the sibling UserPromptSubmit advisors r007-r008-drift-advisor.sh and
-#    fail-axis-cause-advisor.sh. The stderr line is kept purely as a human audit trail.
+#    fail-axis-cause-advisor.sh. The stderr line shows up in debug mode at most.
 #
 #    `hookEventName` MUST echo the ACTUAL firing event — a wrong value invalidates the
 #    output — so a missing `hook_event_name` is a hard `exit 0` with no guessed default.

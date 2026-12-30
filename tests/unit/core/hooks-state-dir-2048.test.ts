@@ -266,7 +266,7 @@ describe('#2048 omcustom-state-dir block identity and placement', () => {
     const source = rel(`${REPO_ROOT}/.claude/`).sort();
     const mirror = rel(`${REPO_ROOT}/templates/.claude/`).sort();
     expect(mirror).toEqual(source);
-    expect(source.length).toBeGreaterThanOrEqual(28);
+    expect(source.length).toBeGreaterThanOrEqual(21);
     for (const name of source) {
       const a = readFileSync(join(REPO_ROOT, '.claude', name), 'utf-8');
       const b = readFileSync(join(REPO_ROOT, 'templates/.claude', name), 'utf-8');
@@ -580,7 +580,7 @@ describe('#2048 refusal path', () => {
     const hooks = readdirSync(SCRIPTS_DIR)
       .filter((n) => n.endsWith('.sh') && n !== 'omcustom-state-dir.sh')
       .filter((n) => readFileSync(join(SCRIPTS_DIR, n), 'utf-8').includes(`\n${BEGIN}\n`));
-    expect(hooks.length).toBeGreaterThanOrEqual(26);
+    expect(hooks.length).toBeGreaterThanOrEqual(19);
     const input = JSON.stringify({
       tool_name: 'Bash',
       tool_input: { command: 'git status', file_path: join(sb.root, 'f.txt') },
@@ -620,6 +620,8 @@ describe('#2048 refusal path', () => {
   });
 
   function envCheck(extra: Record<string, string>): Run {
+    // New enough, so there is no notice for the person.
+    writeFileSync(join(sb.bin, 'claude'), '#!/bin/bash\necho 3.0.0\n', { mode: 0o755 });
     return spawnRun(
       ['bash', join(SCRIPTS_DIR, 'session-env-check.sh')],
       darwinEnv({ CLAUDE_PROJECT_DIR: sb.root, ...extra }),
@@ -638,7 +640,6 @@ describe('#2048 refusal path', () => {
     for (const part of [
       '[omcustom-state-dir] The per-user state directory was refused:',
       'getconf DARWIN_USER_TEMP_DIR failed or printed no absolute path',
-      'the cost cap (cost-cap-advisor)',
       'the context budget gates (context-budget-advisor)',
       'the structured-dev-cycle stage gate (stage-blocker)',
       'state-backed advisories',
@@ -651,7 +652,8 @@ describe('#2048 refusal path', () => {
     );
     expect(ctx).not.toContain('/omcustom-state-');
     expect(ctx).not.toContain('chmod 700');
-    expect(r.stderr).toContain('[omcustom-state-dir] The per-user state directory was refused:');
+    // stderr of a hook that exits 0 reaches nobody (v2.0.51).
+    expect(r.stderr).toBe('');
   });
 
   it.skipIf(IS_ROOT)(
@@ -669,12 +671,15 @@ describe('#2048 refusal path', () => {
     }
   );
 
-  it('session-env-check passes stdin through when the dir is accepted (negative control)', () => {
+  it('session-env-check says nothing when the dir is accepted (negative control)', () => {
     const r = envCheck({});
-    expect(r.exitCode).toBe(0);
-    expect(r.stdout).toBe('{"hook_event_name":"SessionStart","source":"startup"}');
-    expect(readFileSync(join(shownDir(), `.claude-env-status-${PID}`), 'utf-8')).toContain(
-      'agent_teams='
+    expect({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }).toEqual({
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+    });
+    expect(readFileSync(join(shownDir(), `.claude-env-status-${PID}`), 'utf-8')).toBe(
+      'agent_teams=disabled\n'
     );
   });
 

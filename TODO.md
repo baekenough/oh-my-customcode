@@ -15,7 +15,6 @@
 
 - NPM_TOKEN 90-day expiry — reissued 2026-08-29, next expiry ≈ 2026-11-27 (R017 credential gate)
 - R006 DETAIL hook-event table: per-event CC Version column not yet cross-checked (carried since v1.1.52)
-- PostCompact live-firing probe unresolved (R021 footnote)
 
 ---
 
@@ -44,6 +43,7 @@
 
 ## Completed (Archived)
 
+### PostCompact live-firing probe, R021 footnote (a prompt hook on PostCompact never ran in Claude Code 2.1.358; removed in v2.0.51) — CLOSED
 ### #52 - `omcc update` command (P1-High) — CLOSED
 ### #54 - Pre-flight CLI version check (P2-Medium) — CLOSED
 ### #55 - GitHub Projects setup spec (P3-Low) — CLOSED

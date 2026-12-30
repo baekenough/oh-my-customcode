@@ -1,9 +1,10 @@
 /**
  * Hook self-update cache path vs. invalid HOME (#1775).
  *
- * omcustom-auto-update.sh and session-env-check.sh used to build the cache path as
- * "$HOME/.oh-my-customcode", so HOME="" resolved to "/.oh-my-customcode". Contract: when HOME is
- * unset, empty or not absolute, both hooks skip the cache entirely (no read, no write, no mkdir).
+ * omcustom-auto-update.sh used to build the cache path as "$HOME/.oh-my-customcode", so HOME=""
+ * resolved to "/.oh-my-customcode". Contract: when HOME is unset, empty or not absolute, the hook
+ * skips the cache entirely (no read, no write, no mkdir). session-env-check.sh read the same cache
+ * and kept records under $HOME until v2.0.50; it now keeps nothing there, whatever HOME is.
  * This deliberately differs from the TS resolver (src/utils/home.ts), which falls back to the
  * OS/passwd home; the shell hooks must not do that (tests would touch the real home).
  *
@@ -35,7 +36,7 @@ let tmp: string;
 let projectDir: string; // non-git, has .omcustomrc.json version 1.0.0
 let binDir: string; // stub npm + timeout
 let npmLog: string;
-let gitProjectDir: string; // temp `git init` repo with one commit + .omcustomrc.json
+let gitProjectDir: string; // a git project with .omcustomrc.json
 // #2048: hook state (env-status) goes to OMCUSTOM_STATE_DIR = this sandbox, kept outside `tmp`
 // so the "nothing created under tmp" snapshots are unaffected.
 let stateDir: string;
@@ -106,6 +107,9 @@ beforeAll(() => {
     '#!/bin/bash\nb="${HOME:-.}"\nmkdir -p "$b/.local/state/gh" && : > "$b/.local/state/gh/device-id"\nexit 0\n'
   );
   chmodSync(join(binDir, 'gh'), 0o755);
+  // The same for claude, whose version session-env-check.sh does ask for: new enough, no notice.
+  writeFileSync(join(binDir, 'claude'), '#!/bin/bash\necho "3.0.0 (Claude Code)"\n');
+  chmodSync(join(binDir, 'claude'), 0o755);
   chmodSync(join(binDir, 'npm'), 0o755);
   chmodSync(join(binDir, 'timeout'), 0o755);
 });
@@ -128,7 +132,7 @@ describe('omcustom-auto-update.sh cache with invalid HOME (#1775)', () => {
       const before = snapshot(tmp);
       const r = run(AUTO_UPDATE, home, ['-x']);
       expect(r.rc).toBe(0);
-      expect(r.stdout.trim()).toBe(INPUT);
+      expect(r.stdout).toBe('');
       expect(r.stderr).not.toContain('.oh-my-customcode');
       expect(existsSync('/.oh-my-customcode')).toBe(false);
       // relative HOME must not have created a relative dir under cwd either
@@ -163,51 +167,29 @@ describe('omcustom-auto-update.sh cache with invalid HOME (#1775)', () => {
   });
 });
 
-describe('session-env-check.sh cache with invalid HOME (#1775)', () => {
-  for (const [label, home] of INVALID_HOMES) {
-    it(`${label}: rc 0, cache skipped (no-cache), no /.oh-my-customcode access`, () => {
-      const r = run(ENV_CHECK, home, ['-x']);
-      expect(r.rc).toBe(0);
-      expect(r.stdout.trim()).toBe(INPUT);
-      expect(r.stderr).not.toContain('.oh-my-customcode/');
-      expect(r.stderr).not.toContain('available (current:');
-      expect(existsSync('/.oh-my-customcode')).toBe(false);
-      expect(existsSync(join(projectDir, '.oh-my-customcode'))).toBe(false);
-      const status = readFileSync(join(stateDir, `.claude-env-status-${process.pid}`), 'utf-8');
-      expect(status).toContain('omcustom_update=no-cache');
-    });
-  }
-
-  it('positive: valid temp HOME with newer cached version -> update available', () => {
-    const home = makeHomeWithCache('{"latestVersion": "9.9.9"}');
-    const r = run(ENV_CHECK, home);
-    expect(r.rc).toBe(0);
-    expect(r.stderr).toContain('v9.9.9 available (current: v1.0.0)');
-  });
-});
-
-describe('session-env-check.sh session-state write with invalid HOME, inside a git repo (#1775)', () => {
-  for (const [label, home] of INVALID_HOMES) {
-    it(`${label}: rc 0, no session-state dir created, rest of hook continues`, () => {
+describe('session-env-check.sh keeps nothing under HOME, valid or not (#1775)', () => {
+  for (const [label, home] of [...INVALID_HOMES, ['a temp HOME with a cache', 'temp']] as const) {
+    it(`${label}: rc 0, silent, state written, nothing read or created elsewhere`, () => {
+      const homeOfRun = home === 'temp' ? makeHomeWithCache('{"latestVersion": "9.9.9"}') : home;
+      const statusFile = join(stateDir, `.claude-env-status-${process.pid}`);
+      rmSync(statusFile, { force: true });
       const before = snapshot(tmp);
-      const r = run(ENV_CHECK, home, [], gitProjectDir);
-      expect(r.rc).toBe(0);
-      expect(r.stdout.trim()).toBe(INPUT);
-      expect(r.stderr).toContain('Session Environment Check');
+
+      const traced = run(ENV_CHECK, homeOfRun, ['-x'], gitProjectDir);
+      expect(traced.rc).toBe(0);
+      expect(traced.stdout).toBe('');
+      expect(traced.stderr).not.toContain('.oh-my-customcode');
+      expect(traced.stderr).not.toContain('session-state');
+      expect(readFileSync(statusFile, 'utf-8')).toBe('agent_teams=disabled\n');
+
+      expect(run(ENV_CHECK, homeOfRun, [], gitProjectDir)).toEqual({
+        rc: 0,
+        stdout: '',
+        stderr: '',
+      });
       expect(existsSync('/.claude')).toBe(false);
-      expect(existsSync(join(gitProjectDir, 'relative'))).toBe(false);
+      expect(existsSync('/.oh-my-customcode')).toBe(false);
       expect(snapshot(tmp)).toEqual(before);
     });
   }
-
-  it('positive: temp absolute HOME -> session-state written under it', () => {
-    const home = mkdtempSync(join(tmp, 'home-'));
-    const r = run(ENV_CHECK, home, [], gitProjectDir);
-    expect(r.rc).toBe(0);
-    const dir = join(home, '.claude', 'session-state');
-    expect(existsSync(dir)).toBe(true);
-    const files = readdirSync(dir).filter((f) => f.endsWith('.last-head'));
-    expect(files.length).toBe(1);
-    expect(readFileSync(join(dir, files[0]), 'utf-8').trim()).toMatch(/^[0-9a-f]{40}$/);
-  });
 });

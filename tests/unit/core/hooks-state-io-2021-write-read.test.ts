@@ -28,10 +28,10 @@ import { basename, dirname, join, resolve } from 'node:path';
  *
  * Isolation: every case runs in its own mkdtemp sandbox. OMCUSTOM_STATE_DIR and the per-file
  * envs (OMCUSTOM_TASK_COUNT_FILE, OMCUSTOM_TASK_OUTCOMES_FILE, OMCUSTOM_FAIL_MARKER_DIR,
- * OMCUSTOM_R007_MARKER_DIR, OMCUSTOM_COMPACT_COUNTER_FILE, OMCUSTOM_LOOP_COUNT_FILE) put every
+ * OMCUSTOM_R007_MARKER_DIR, OMCUSTOM_COMPACT_COUNTER_FILE) put every
  * state path there, so planted nodes never touch /tmp. A hook spawned directly by this process
- * sees process.pid as $PPID. Since #2040 the advisory marker dirs of agent-teams-advisor and
- * model-escalation-advisor, the StrategicCompact counter and the statusline debug log also sit
+ * sees process.pid as $PPID. Since #2040 the advisory marker dir of agent-teams-advisor, the
+ * StrategicCompact counter and the statusline debug log also sit
  * under OMCUSTOM_STATE_DIR. A mutated script that ignores OMCUSTOM_STATE_DIR would write into
  * the per-user state directory (#2048) or, if it regressed to a literal path, into /tmp; the
  * positive controls assert that no legacy /tmp name for this $PPID appears. Nothing here deletes
@@ -57,15 +57,12 @@ const A1B_HOOKS = [
   'session-env-check.sh',
   'session-autofix.sh',
   'session-autofix-prompt.sh',
-  'skill-extractor-analyzer.sh',
   'task-state-precompact.sh',
   'fail-axis-cause-advisor.sh',
   'r007-r008-drift-advisor.sh',
   'stage-blocker.sh',
-  'model-escalation-advisor.sh',
   'eval-core-batch-save.sh',
   'content-hash-validator.sh',
-  'cost-cap-advisor.sh',
 ] as const;
 
 const PID = process.pid;
@@ -313,9 +310,12 @@ function makeGitProject(): void {
   writeFileSync(join(box.proj, '.git', 'HEAD'), 'ref: refs/heads/feat-x\n');
 }
 
+/** agent-teams-advisor.sh goes on only when the state file of session-env-check.sh says so. */
+function confirmAgentTeams(): void {
+  writeFileSync(join(box.state, `.claude-env-status-${PID}`), 'agent_teams=enabled\n');
+}
+
 const SUCCESS3 = () => jsonl([1, 2, 3].map(() => ({ agent_type: 'a', outcome: 'success' })));
-const FAILURE3 = () =>
-  jsonl([1, 2, 3].map(() => ({ agent_type: 'qa-engineer', outcome: 'failure' })));
 
 // ---------------------------------------------------------------------------
 // Static: the frozen block, its mirrors, and no raw state redirects outside it
@@ -332,20 +332,18 @@ const FILE_PAIRS: Array<[string, string]> = [
   [STATUSLINE, TEMPLATE_STATUSLINE],
 ];
 
-/** Predictable state-path variables per file (session-env-check's STATE_FILE lives under HOME). */
+/** Predictable state-path variables per file. */
 const STATE_VARS: Record<string, string[]> = {
   'agent-teams-advisor.sh': ['COUNTER_FILE', 'ENV_STATUS', 'WORKFLOW_FILE', 'RELEASE_PLAN'],
   'session-env-check.sh': ['STATUS_FILE'],
   'session-autofix.sh': ['FIXES_FILE'],
   'session-autofix-prompt.sh': ['FIXES_FILE'],
-  'skill-extractor-analyzer.sh': ['OUTCOMES_FILE', 'PROPOSALS_FILE'],
   'task-state-precompact.sh': ['STATE_FILE'],
   'fail-axis-cause-advisor.sh': ['MARKER_FILE'],
   'r007-r008-drift-advisor.sh': ['MARKER_FILE'],
   'stage-blocker.sh': ['STAGE_FILE'],
   'eval-core-batch-save.sh': ['PPID_FILE'],
-  'cost-cap-advisor.sh': ['COST_FILE', 'ADVISORY_FILE'],
-  'statusline.sh': ['COST_BRIDGE_FILE', 'cache_file'],
+  'statusline.sh': ['cache_file'],
   'strategic-compact-advisor.sh': ['COUNTER_FILE'],
 };
 
@@ -354,7 +352,6 @@ const NO_LITERAL_TMP_REDIRECT = [
   STATUSLINE,
   hook('strategic-compact-advisor.sh'),
   hook('agent-teams-advisor.sh'),
-  hook('model-escalation-advisor.sh'),
   hook('task-state-precompact.sh'),
   hook('session-reflection.sh'),
 ];
@@ -425,7 +422,7 @@ describe('#2021 A1b static: frozen block, mirrors, no raw state I/O outside the 
     expect(LITERAL_TMP_REDIRECT.test('cmd 2>/dev/null')).toBe(false);
   });
 
-  for (const name of ['agent-teams-advisor.sh', 'model-escalation-advisor.sh']) {
+  for (const name of ['agent-teams-advisor.sh']) {
     test(`${name}: the marker dir is a 0700 dir under the state dir, checked by state_dir_ok (#2040)`, () => {
       const code = outsideBlock(readFileSync(hook(name), 'utf8')).join('\n');
       expect(code).toMatch(/^SHOWN_DIR="\$\{OMC_STATE_DIR\}\/\.claude-/m);
@@ -464,6 +461,7 @@ const WRITERS: WriterPoint[] = [
     script: () => hook('agent-teams-advisor.sh'),
     target: () => join(box.state, `.claude-task-count-${PID}`),
     victimText: () => '5\n',
+    setup: confirmAgentTeams,
     input: () => agentInput(),
     written: (text) => expect(text).toBe('1\n'),
     output: (r) => expect(r.stdout).toBe(''),
@@ -473,17 +471,17 @@ const WRITERS: WriterPoint[] = [
     script: () => hook('session-env-check.sh'),
     target: () => join(box.state, `.claude-env-status-${PID}`),
     victimText: () => 'agent_teams=enabled\n',
+    // New enough, so there is no notice.
+    setup: () =>
+      writeFileSync(join(box.bin, 'claude'), '#!/bin/bash\necho 3.0.0\n', { mode: 0o755 }),
     input: () => '{}',
     env: () => ({ CLAUDE_PROJECT_DIR: box.proj }),
     cwd: () => box.proj,
-    written: (text) => {
-      const lines = text.split('\n');
-      expect(lines).toHaveLength(9);
-      expect(lines[0]).toStartWith('codex=');
-      expect(lines[2]).toBe('agent_teams=disabled');
-      expect(lines[8]).toBe('');
+    written: (text) => expect(text).toBe('agent_teams=disabled\n'),
+    output: (r) => {
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toBe('');
     },
-    output: (r) => expect(r.stdout).toBe('{}'),
   },
   {
     id: 'W9 session-autofix findings',
@@ -500,33 +498,20 @@ const WRITERS: WriterPoint[] = [
     output: (r) => expect(r.stdout).toBe('{}\n'),
   },
   {
-    id: 'W10 skill-extractor-analyzer proposals',
-    script: () => hook('skill-extractor-analyzer.sh'),
-    target: () => join(box.state, `.claude-skill-proposals-${PID}`),
-    victimText: () => 'VICTIM\n',
-    setup: () => writeFileSync(join(box.state, `.claude-task-outcomes-${PID}`), SUCCESS3()),
-    input: () => '{"stop":true}',
-    written: (text) => expect(JSON.parse(text).candidates).toBe(1),
-    output: (r) => {
-      expect(r.stdout).toBe('{"stop":true}\n');
-      expect(r.stderr).toContain('1 skill candidate(s)');
-    },
-  },
-  {
     id: 'W11 task-state-precompact task state',
     script: () => hook('task-state-precompact.sh'),
     target: () => join(box.state, `.claude-task-state-${PID}.json`),
     victimText: () => 'VICTIM\n',
+    // A snapshot is written only while something is active.
+    setup: () => writeFileSync(join(box.state, `.claude-dev-stage-${PID}`), 'plan\n'),
     input: () => '{"trigger":"auto"}',
-    env: () => ({
-      OMCUSTOM_COMPACT_COUNTER_FILE: join(box.root, 'no-tool-count'),
-      OMCUSTOM_LOOP_COUNT_FILE: join(box.root, 'no-loop-count'),
-    }),
+    env: () => ({ OMCUSTOM_COMPACT_COUNTER_FILE: join(box.root, 'no-tool-count') }),
     written: (text) => {
       expect(text.endsWith('}\n')).toBe(true);
       expect(typeof JSON.parse(text).captured_at).toBe('string');
+      expect(JSON.parse(text).dev_stage).toBe('plan');
     },
-    output: (r) => expect(r.stdout).toBe('{"trigger":"auto"}'),
+    output: (r) => expect(r.stdout).toBe(''),
   },
   {
     id: 'W14 fail-axis-cause-advisor dedup marker',
@@ -558,20 +543,6 @@ const WRITERS: WriterPoint[] = [
     }),
     written: (text) => expect(text).toBe('turn-x\n'),
     output: (r) => expect(r.stdout).toContain('[R007/R008 Advisory]'),
-  },
-  {
-    id: 'W15 statusline cost bridge',
-    script: () => STATUSLINE,
-    target: () => join(box.state, `.claude-cost-${PID}`),
-    victimText: () => 'VICTIM\n',
-    input: () => statuslineInput(box.work),
-    written: (text) => {
-      expect(text.endsWith('\n')).toBe(true);
-      const fields = text.slice(0, -1).split('\t');
-      expect(fields).toHaveLength(7);
-      expect(fields[1]).toBe('33');
-    },
-    output: (r) => expect(r.stdout).toContain('CTX:33%'),
   },
   {
     id: 'W17/R17 statusline PR cache',
@@ -682,6 +653,7 @@ describe('#2021 writer/reader pairs keep their previous semantics', () => {
     'W1/R11: an own counter is read and incremented (5 -> 6)',
     () => {
       const target = join(box.state, `.claude-task-count-${PID}`);
+      confirmAgentTeams();
       writeFileSync(target, '5\n');
       const r = runHook(hook('agent-teams-advisor.sh'), agentInput());
       expectExit(r, 0);
@@ -695,6 +667,7 @@ describe('#2021 writer/reader pairs keep their previous semantics', () => {
     'W1: OMCUSTOM_TASK_COUNT_FILE wins over OMCUSTOM_STATE_DIR',
     () => {
       const custom = join(box.work, 'task-count');
+      confirmAgentTeams();
       writeFileSync(custom, '2\n');
       const r = runHook(hook('agent-teams-advisor.sh'), agentInput(), {
         OMCUSTOM_TASK_COUNT_FILE: custom,
@@ -773,8 +746,6 @@ interface ReaderPoint {
   honoured: (r: Run) => void;
 }
 
-const COST_INPUT = '{"tool_name":"Bash"}';
-
 const READERS: ReaderPoint[] = [
   {
     id: 'R1 stage-blocker stage file',
@@ -809,38 +780,6 @@ const READERS: ReaderPoint[] = [
     },
   },
   {
-    id: 'R10 skill-extractor-analyzer outcomes',
-    script: () => hook('skill-extractor-analyzer.sh'),
-    target: () => join(box.state, `.claude-task-outcomes-${PID}`),
-    victimText: SUCCESS3,
-    input: () => '{"stop":true}',
-    absent: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toBe('{"stop":true}\n');
-      expect(r.stderr).not.toContain('[skill-extractor]');
-      expect(existsSync(join(box.state, `.claude-skill-proposals-${PID}`))).toBe(false);
-    },
-    honoured: (r) => {
-      expectExit(r, 0);
-      expect(r.stderr).toContain('1 skill candidate(s)');
-    },
-  },
-  {
-    id: 'R7 model-escalation-advisor outcomes',
-    script: () => hook('model-escalation-advisor.sh'),
-    target: () => join(box.state, `.claude-task-outcomes-${PID}`),
-    victimText: FAILURE3,
-    input: () => agentInput('qa-engineer', 'sonnet'),
-    absent: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toBe('');
-    },
-    honoured: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toContain('Model Escalation Advisory');
-    },
-  },
-  {
     id: 'R9 eval-core-batch-save outcomes',
     script: () => hook('eval-core-batch-save.sh'),
     target: () => join(box.state, `.claude-task-outcomes-${PID}`),
@@ -850,11 +789,12 @@ const READERS: ReaderPoint[] = [
     env: () => ({ EVAL_FAKE_LOG: join(box.root, 'eval-core.log') }),
     absent: (r) => {
       expectExit(r, 0);
-      expect(r.stdout).toBe('{"stop":true}\n');
+      expect({ stdout: r.stdout, stderr: r.stderr }).toEqual({ stdout: '', stderr: '' });
       expect(existsSync(join(box.root, 'eval-core.log'))).toBe(false);
     },
     honoured: (r) => {
       expectExit(r, 0);
+      expect({ stdout: r.stdout, stderr: r.stderr }).toEqual({ stdout: '', stderr: '' });
       // eval-core inherits OMCUSTOM_STATE_DIR, so it reads the same ledger (#2021).
       const log = readFileSync(join(box.root, 'eval-core.log'), 'utf8');
       expect(log).toBe(`collect --ppid ${PID}|${box.state}|\n`);
@@ -864,33 +804,17 @@ const READERS: ReaderPoint[] = [
     id: 'R11 agent-teams-advisor env status gate',
     script: () => hook('agent-teams-advisor.sh'),
     target: () => join(box.state, `.claude-env-status-${PID}`),
-    victimText: () => 'agent_teams=disabled\n',
+    victimText: () => 'agent_teams=enabled\n',
     input: () => agentInput(),
+    // Not confirmed: silent, and the call is not counted.
     absent: (r) => {
       expectExit(r, 0);
-      expect(readFileSync(join(box.state, `.claude-task-count-${PID}`), 'utf8')).toBe('1\n');
-    },
-    honoured: (r) => {
-      expectExit(r, 0);
+      expect(r.stdout).toBe('');
       expect(existsSync(join(box.state, `.claude-task-count-${PID}`))).toBe(false);
     },
-  },
-  {
-    id: 'R12 cost-cap-advisor cost bridge',
-    script: () => hook('cost-cap-advisor.sh'),
-    target: () => join(box.state, `.claude-cost-${PID}`),
-    victimText: () => `5\t25\t${Math.floor(Date.now() / 1000)}\t0\t0\t0\t0\n`,
-    input: () => COST_INPUT,
-    env: () => ({ CLAUDE_COST_CAP: '5' }),
-    absent: (r) => {
-      expectExit(r, 0);
-      expect(r.stdout).toBe(`${COST_INPUT}\n`);
-      expect(r.stderr).not.toContain('[Cost Cap]');
-      expect(existsSync(join(box.state, `.claude-cost-advisory-${PID}`))).toBe(false);
-    },
     honoured: (r) => {
-      expectExit(r, 2);
-      expect(r.stderr).toContain('[Cost Cap] Session cost $5 has reached cap $5');
+      expectExit(r, 0);
+      expect(readFileSync(join(box.state, `.claude-task-count-${PID}`), 'utf8')).toBe('1\n');
     },
   },
   {
@@ -988,65 +912,6 @@ for (const point of READERS) {
   });
 }
 
-// F1 (review r1): cost-cap-advisor's advisory state is read only through the block. A planted or
-// unreadable state reads as "no advisory shown yet", so the 100% gate is fail-closed.
-describe('#2021 R12 cost-cap-advisor advisory state cannot suppress the 100% gate', () => {
-  const advisory = (): string => join(box.state, `.claude-cost-advisory-${PID}`);
-
-  function bridgeAt100(): void {
-    const now = Math.floor(Date.now() / 1000);
-    writeFileSync(join(box.state, `.claude-cost-${PID}`), `5\t25\t${now}\t0\t0\t0\t0\n`);
-  }
-
-  function runCostCap(): Run {
-    return runHook(hook('cost-cap-advisor.sh'), COST_INPUT, { CLAUDE_COST_CAP: '5' });
-  }
-
-  function expectGate(r: Run): void {
-    expectExit(r, 2);
-    expect(r.stderr).toContain('[Cost Cap] Session cost $5 has reached cap $5 (100%)');
-    expect(r.stdout).toBe(`${COST_INPUT}\n`);
-  }
-
-  test(
-    'positive control: an own advisory state at level 100 still dedupes the gate',
-    () => {
-      bridgeAt100();
-      expectGate(runCostCap());
-      expect(readFileSync(advisory(), 'utf8')).toBe('5\t100\n');
-      const again = runCostCap();
-      expectExit(again, 0);
-      expect(again.stderr).toBe('');
-    },
-    CASE_TIMEOUT_MS
-  );
-
-  for (const kind of PLANTS) {
-    test(
-      `planted ${kind}: the gate still exits 2 with the cap message, no hang, victim unchanged`,
-      () => {
-        bridgeAt100();
-        // Followed, this state would match cap 5 at level 100 and dedupe the gate away.
-        const victim = writeVictim('advisory', '5.0\t100\n');
-        plant(kind, advisory(), victim);
-        expectGate(runCostCap());
-        expect(readFileSync(victim, 'utf8')).toBe('5.0\t100\n');
-        if (kind === 'directory') {
-          // Nothing is published into a directory; the warning repeats on the next call.
-          expect(readdirSync(advisory())).toEqual([]);
-          expectGate(runCostCap());
-        } else {
-          // The planted node was replaced by our own state, which dedupes from now on.
-          expect(nodeKind(advisory())).toBe('file');
-          expect(readFileSync(advisory(), 'utf8')).toBe('5\t100\n');
-          expectExit(runCostCap(), 0);
-        }
-      },
-      CASE_TIMEOUT_MS
-    );
-  }
-});
-
 describe('#2021 R1 stage-blocker gate', () => {
   test(
     'a stage file planted as a link to a "plan" file does not block; an own one does',
@@ -1065,35 +930,7 @@ describe('#2021 R1 stage-blocker gate', () => {
   );
 });
 
-describe('#2021 R7/R9/R10 readers honour OMCUSTOM_TASK_OUTCOMES_FILE like their writer', () => {
-  test(
-    'model-escalation-advisor reads the override, not the state dir',
-    () => {
-      const custom = join(box.work, 'outcomes.jsonl');
-      writeFileSync(custom, FAILURE3());
-      const r = runHook(hook('model-escalation-advisor.sh'), agentInput('qa-engineer', 'sonnet'), {
-        OMCUSTOM_TASK_OUTCOMES_FILE: custom,
-      });
-      expectExit(r, 0);
-      expect(r.stdout).toContain('Model Escalation Advisory');
-    },
-    CASE_TIMEOUT_MS
-  );
-
-  test(
-    'skill-extractor-analyzer reads the override',
-    () => {
-      const custom = join(box.work, 'outcomes.jsonl');
-      writeFileSync(custom, SUCCESS3());
-      const r = runHook(hook('skill-extractor-analyzer.sh'), '{}', {
-        OMCUSTOM_TASK_OUTCOMES_FILE: custom,
-      });
-      expectExit(r, 0);
-      expect(r.stderr).toContain('1 skill candidate(s)');
-    },
-    CASE_TIMEOUT_MS
-  );
-
+describe('#2021 R9 reader honours OMCUSTOM_TASK_OUTCOMES_FILE like its writer', () => {
   test(
     'eval-core-batch-save gates on the override and passes it to eval-core',
     () => {
@@ -1128,7 +965,7 @@ describe('#2021 glob readers skip planted names that sort first', () => {
 });
 
 // ---------------------------------------------------------------------------
-// R16 task-state-precompact: five reader paths in one run
+// R16 task-state-precompact: four reader paths in one run
 // ---------------------------------------------------------------------------
 
 interface PrecompactPath {
@@ -1144,18 +981,18 @@ const PRECOMPACT_PATHS: Record<string, PrecompactPath> = {
   autonomous: { path: () => join(box.state, `.claude-autonomous-${PID}`), text: 'on\n' },
   stage: { path: () => join(box.state, `.claude-dev-stage-${PID}`), text: 'plan\n' },
   tools: { path: () => join(box.state, 'tool-count'), text: '42\n' },
-  loops: { path: () => join(box.state, 'loop-count'), text: '7\n' },
 };
 
 function runPrecompact(): Run {
   return runHook(hook('task-state-precompact.sh'), '{"trigger":"auto"}', {
     OMCUSTOM_COMPACT_COUNTER_FILE: PRECOMPACT_PATHS.tools.path(),
-    OMCUSTOM_LOOP_COUNT_FILE: PRECOMPACT_PATHS.loops.path(),
   });
 }
 
+const snapshotPath = (): string => join(box.state, `.claude-task-state-${PID}.json`);
+
 function precompactState(): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(box.state, `.claude-task-state-${PID}.json`), 'utf8'));
+  return JSON.parse(readFileSync(snapshotPath(), 'utf8'));
 }
 
 describe('#2021 R16 task-state-precompact readers', () => {
@@ -1169,36 +1006,14 @@ describe('#2021 R16 task-state-precompact readers', () => {
       expect(state.autonomous_mode).toBe(true);
       expect(state.dev_stage).toBe('plan');
       expect(state.tool_calls).toBe(42);
-      expect(state.loop_count).toBe(7);
-    },
-    CASE_TIMEOUT_MS
-  );
-
-  // The reader uses its writer's expression (auto-continue-guard.sh):
-  // ${OMCUSTOM_LOOP_COUNT_FILE:-${OMC_STATE_DIR}/.claude-loop-count-${PPID}}.
-  test(
-    'loop count: with only OMCUSTOM_STATE_DIR set, <dir>/.claude-loop-count-<ppid> is read',
-    () => {
-      const counter = join(box.state, `.claude-loop-count-${PID}`);
-      const precompact = (): Run =>
-        runHook(hook('task-state-precompact.sh'), '{"trigger":"auto"}', {
-          OMCUSTOM_COMPACT_COUNTER_FILE: PRECOMPACT_PATHS.tools.path(),
-        });
-      writeFileSync(counter, '9\n');
-      expectExit(precompact(), 0);
-      expect(precompactState().loop_count).toBe(9);
-      // The same default path planted as a link is refused like every other state file.
-      rmSync(counter);
-      symlinkSync(writeVictim('loop', '9\n'), counter);
-      expectExit(precompact(), 0);
-      expect(precompactState().loop_count).toBeUndefined();
+      expect(Object.keys(state)).toHaveLength(5); // and captured_at
     },
     CASE_TIMEOUT_MS
   );
 
   for (const kind of PLANTS) {
     test(
-      `planted ${kind} at all five paths: exit 0, no hang, victims unchanged, absent`,
+      `planted ${kind} at all four paths: exit 0, no hang, victims unchanged, absent`,
       () => {
         const victims: Array<[string, string]> = [];
         for (const [name, entry] of Object.entries(PRECOMPACT_PATHS)) {
@@ -1207,10 +1022,14 @@ describe('#2021 R16 task-state-precompact readers', () => {
           plant(kind, entry.path(), victim);
         }
         expectExit(runPrecompact(), 0);
-        const state = precompactState();
-        expect(Object.keys(state).sort()).toEqual(['autonomous_mode', 'captured_at']);
-        // An own (unreadable) autonomous marker still exists, which is all that flag checks.
-        expect(state.autonomous_mode).toBe(kind === 'mode000');
+        if (kind === 'mode000') {
+          // An own (unreadable) autonomous marker still exists, which is all that flag checks.
+          const state = precompactState();
+          expect(Object.keys(state).sort()).toEqual(['autonomous_mode', 'captured_at']);
+          expect(state.autonomous_mode).toBe(true);
+        } else {
+          expect(nodeKind(snapshotPath())).toBe('absent'); // nothing is active
+        }
         for (const [victim, text] of victims) expect(readFileSync(victim, 'utf8')).toBe(text);
       },
       CASE_TIMEOUT_MS
@@ -1376,6 +1195,8 @@ describe('#2040 R16 precompact reads the counter path the script writes', () => 
     () => {
       for (let i = 0; i < 3; i++) expectExit(runCounter(), 0);
       expect(readFileSync(counterPath(), 'utf8')).toBe('3\n');
+      // The counter only supplements active work.
+      writeFileSync(PRECOMPACT_PATHS.stage.path(), PRECOMPACT_PATHS.stage.text);
       // No OMCUSTOM_COMPACT_COUNTER_FILE: both sides use their default expression.
       const precompact = (): Run => runHook(hook('task-state-precompact.sh'), '{"trigger":"auto"}');
       expectExit(precompact(), 0);
@@ -1383,6 +1204,7 @@ describe('#2040 R16 precompact reads the counter path the script writes', () => 
       rmSync(counterPath());
       symlinkSync(writeVictim('tools', '3\n'), counterPath());
       expectExit(precompact(), 0);
+      expect(precompactState().dev_stage).toBe('plan');
       expect(precompactState().tool_calls).toBeUndefined();
     },
     CASE_TIMEOUT_MS
@@ -1411,18 +1233,12 @@ const MARKER_ADVISORS: MarkerAdvisor[] = [
     dir: () => join(box.state, `.claude-teams-advisory-shown-${PID}.d`),
     key: 'repeat',
     // The next call is #2, which raises the "repeat" advisory.
-    setup: () => writeFileSync(join(box.state, `.claude-task-count-${PID}`), '1\n'),
+    setup: () => {
+      confirmAgentTeams();
+      writeFileSync(join(box.state, `.claude-task-count-${PID}`), '1\n');
+    },
     input: () => agentInput(),
     emitted: 'Agent/Task tool call #2',
-  },
-  {
-    id: 'model-escalation-advisor',
-    script: 'model-escalation-advisor.sh',
-    dir: () => join(box.state, `.claude-model-advisory-shown-${PID}.d`),
-    key: 'esc:qa-engineer:sonnet->opus',
-    setup: () => writeFileSync(join(box.state, `.claude-task-outcomes-${PID}`), FAILURE3()),
-    input: () => agentInput('qa-engineer', 'sonnet'),
-    emitted: 'Model Escalation Advisory',
   },
 ];
 

@@ -1,5 +1,5 @@
 /**
- * `.husky/pre-commit` source lockfile gate (#2082).
+ * `.husky/pre-commit` source lockfile gate (#2082) and test step verdict (#2146).
  *
  * Runs the real hook, `scripts/sync-source-lockfile.ts` and `src/` against a throwaway
  * repository. The hook judges the content being committed, not the working tree. A `bun`
@@ -25,6 +25,8 @@ const HOOK = join(REPO_ROOT, '.husky', 'pre-commit');
 const SLOW_STEP = 'SHIM-TEST-STEP';
 const LOCKFILE = '.omcustom.lock.json';
 const RULE = '.claude/rules/a.md';
+/** The row of bun's coverage table that the hook and CI judge. */
+const ALL_FILES = 'All files | 99.00 | 99.00 |';
 
 const BUN_SHIM = `#!/bin/sh
 case "$*" in
@@ -35,6 +37,8 @@ case "$*" in
 esac
 if [ "$1" = "test" ]; then
   echo "${SLOW_STEP}"
+  printf '%s\\n' "\${STUB_TEST_OUTPUT-${ALL_FILES}}"
+  exit "\${STUB_TEST_EXIT:-0}"
 fi
 exit 0
 `;
@@ -349,5 +353,39 @@ describe('.husky/pre-commit lockfile check', () => {
     expect(exitCode).toBe(0);
     expect(output).toContain('worktree mode');
     expect(output).not.toContain(`Checking ${LOCKFILE}`);
+  });
+});
+
+describe('.husky/pre-commit test step', () => {
+  const summary = (fail: number) => `${ALL_FILES}\n 12 pass\n ${fail} fail`;
+  const testStep = (exit: number, output: string) =>
+    runHook({ STUB_TEST_EXIT: String(exit), STUB_TEST_OUTPUT: output });
+
+  test('passes on exit 0 and logs the exit code', () => {
+    const result = testStep(0, summary(0));
+
+    expect(result.output).toContain('\nTest exit code: 0\n');
+    expect(result.output).toContain('Coverage check passed');
+    expect(result.exitCode).toBe(0);
+  });
+
+  test.each([
+    ['" 0 fail" in the output, as with a leaked process.exitCode', 0],
+    ['failed tests', 2],
+  ])('fails on a non-zero exit with %s', (_label, fail) => {
+    const result = testStep(1, summary(fail));
+
+    expect(result.output).toContain('\nTest exit code: 1\n');
+    expect(result.output).toContain('Tests failed');
+    expect(result.output).not.toContain('All pre-commit checks passed');
+    expect(result.exitCode).toBe(1);
+  });
+
+  test('fails without the "All files" coverage line, as CI does', () => {
+    const result = testStep(0, ' 12 pass\n 0 fail');
+
+    expect(result.output).toContain('coverage was not checked');
+    expect(result.output).not.toContain('All pre-commit checks passed');
+    expect(result.exitCode).toBe(1);
   });
 });

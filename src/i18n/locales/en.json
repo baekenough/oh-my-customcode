@@ -220,7 +220,16 @@
       "selfUpdateFailed": "⚠ Self-update check failed — continuing with external updates",
       "allProjectSkippedSource": "  ℹ Skipped: {{name}} (source project cannot self-update)",
       "codexMissing": "[Codex] Codex CLI is not installed. Attempting installation...",
-      "codexInstalled": "[Codex] ✓ Codex CLI installed"
+      "codexInstalled": "[Codex] ✓ Codex CLI installed",
+      "hooksUnregistered": "Unregistered {{count}} hook(s) that oh-my-customcode no longer ships:",
+      "hooksWouldUnregister": "Would unregister {{count}} hook(s) that oh-my-customcode no longer ships:",
+      "hooksReplaced": "Replaced {{count}} hook(s) of an older version by the current ones:",
+      "hooksWouldReplace": "Would replace {{count}} hook(s) of an older version by the current ones:",
+      "hooksKeptEdited": "Kept {{count}} retired hook(s), because you edited or preserve the script:",
+      "hooksKeptOutdated": "Kept {{count}} hook(s) of an older version (automatic registration is off, hooks.json is preserved, or a file cannot be read):",
+      "hooksKeptOwn": "Kept {{count}} hook(s) of yours in groups that oh-my-customcode no longer ships:",
+      "hooksKeptBeside": "Kept {{count}} hook(s) of yours that now run next to the hook that replaced their group; remove them if both do the same:",
+      "auditLogOff": "The audit log (~/.claude/audit.jsonl) is now off by default, so no new entries are added. Set OMCUSTOM_AUDIT_LOG=1 to keep recording. Existing log files are left as they are."
     },
     "list": {
       "description": "List installed components",
@@ -337,7 +346,11 @@
           "notWired": "No hook is registered: 0 of {{total}} hooks in hooks.json are in .claude/settings.json or .claude/settings.local.json, so none of them run. Run 'omcustom doctor --fix' or 'omcustom update'",
           "partlyWired": "Hooks are partly registered: {{count}} of {{total}} are missing from .claude/settings.json and .claude/settings.local.json. Run 'omcustom doctor --fix' or 'omcustom update'",
           "registrationOff": "{{count}} of {{total}} hooks are not registered, and automatic registration is off ({{setting}} is false in .omcustomrc.json)",
-          "unreadable": "Hook registration could not be checked or repaired: {{reason}}. Fix the file, then run 'omcustom doctor --fix'"
+          "unreadable": "Hook registration could not be checked or repaired: {{reason}}. Fix the file, then run 'omcustom doctor --fix'",
+          "outdated": "outdated: {{hook}}",
+          "broken": "the script is missing: {{path}}",
+          "stale": "{{count}} finding(s): registered hooks that are outdated, or scripts that are not there. 'omcustom doctor --fix' or 'omcustom update' takes care of the outdated ones",
+          "missingScripts": "{{count}} script(s) that hooks call are not there. 'omcustom update' restores a shipped one; restore yours, or remove its hook from the settings file"
         },
         "orphans": {
           "pass": "No leftover files from retired templates ({{count}} retired paths checked)",
@@ -345,8 +358,10 @@
           "unmodified": "{{path}} — unmodified leftover; 'omcustom update' moves it to a backup (.omcustom-backup-<timestamp>/retired/)",
           "unowned": "{{path}} — matches a shipped version, but 'omcustom update' keeps it (the lockfile does not record this file with this content, or it is not an owned regular file); delete it manually",
           "preserved": "{{path}} — leftover kept by your preserve settings; delete it or remove it from the preserve settings deliberately",
-          "rtk": "{{path}} — retired RTK file. Run 'omcustom update' — it deletes RTK leftovers (the skill directory and the hook script, with no backup, even when modified or preserved) and removes the RTK hook wiring from '.claude/settings*.json'",
+          "stillRun": "{{path}} — retired hook script that {{files}} still names, or that file cannot be read; 'omcustom update' keeps it. Remove that hook or fix the file, then run 'omcustom update'",
+          "rtk": "{{path}} — retired RTK file. Run 'omcustom update' — it deletes RTK leftovers (the skill directory and the hook script, with no backup, even when modified or preserved; the script stays while a settings file still names it) and removes the RTK hook wiring from '.claude/settings*.json'",
           "modified": "{{path}} — modified leftover; review it and delete it manually",
+          "modifiedStillRun": "{{path}} — hook script that is not shipped any more, but was modified or is not recorded in the lockfile, and that {{files}} still names, or that file cannot be read. 'omcustom update' keeps it. If you do not need it, remove that hook first, then the file",
           "loadFailed": "Orphan check could not run: {{reason}}"
         }
       }

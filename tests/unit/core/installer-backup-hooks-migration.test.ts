@@ -296,13 +296,13 @@ describe('installer --backup restore: hook command migration (#1767)', () => {
     expect(commandsOf({ PreToolUse: userGroups }, 'PreToolUse')).toEqual([
       `bash "\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stage-blocker.sh"`,
     ]);
-    // The generated stage-blocker group (converted matcher) appears exactly once.
+    // It is that hook under a matcher the user chose, as in an update: no second one is added.
     const generatedGroups = preToolUse.filter(
       (g) =>
         g.matcher === generatedMatcher &&
         (g.hooks ?? []).some((h) => h.command?.includes('stage-blocker.sh'))
     );
-    expect(generatedGroups).toHaveLength(1);
+    expect(generatedGroups).toHaveLength(0);
   });
 
   function newInstallResult(): InstallResult {

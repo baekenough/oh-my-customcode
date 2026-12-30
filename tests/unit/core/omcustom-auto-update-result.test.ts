@@ -109,8 +109,8 @@ describe.skipIf(MISSING !== '')(MISSING ? `${TITLE} (skipped: ${MISSING})` : TIT
     });
     const read = (name: string) =>
       existsSync(join(base, name)) ? readFileSync(join(base, name), 'utf-8') : '';
-    // The hook ends with 0 and passes its input on, whatever failed.
-    expect({ exitCode, stdout: read('out') }).toEqual({ exitCode: 0, stdout: `${INPUT}\n` });
+    // The hook ends with 0 and prints nothing on stdout, whatever failed.
+    expect({ exitCode, stdout: read('out') }).toEqual({ exitCode: 0, stdout: '' });
     expect(read('npm.log')).toBe('install -g oh-my-customcode@latest\n');
     return { stderr: read('err'), updateCalls: read('omcustom.log') };
   }

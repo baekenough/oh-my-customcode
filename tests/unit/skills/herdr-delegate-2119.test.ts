@@ -674,6 +674,7 @@ test('every script ends with 8 and does nothing when herdr-delegate is switched 
     ['agy-allow.sh', []],
     ['agy-allow.sh', ['--check']],
     ['agy-allow.sh', ['--list-tools']],
+    ['hc-leftovers.sh', [lab.work]],
   ];
   expect(new Set(calls.map(([script]) => script))).toEqual(
     new Set(readdirSync(SCRIPTS).filter((n) => n.endsWith('.sh') && n !== 'hc-lib.sh'))

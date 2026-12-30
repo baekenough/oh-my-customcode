@@ -236,24 +236,24 @@ R018 (Agent Teams)은 조건부입니다: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=
 
 ## 보안
 
-oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 47개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
+oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 35개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
 
 | 훅 | 트리거 | 동작 |
 |----|--------|------|
 | secret-filter | Bash, Read, Grep 출력 | AWS 키, API 토큰, 개인 키, bearer 토큰 감지 |
-| audit-log | Edit, Write, Bash, Agent | `~/.claude/audit.jsonl`에 append-only JSONL 기록 |
+| audit-log | Edit, Write, Bash, Agent | `~/.claude/audit.jsonl`에 append-only JSONL 기록. 기본으로 꺼짐, `OMCUSTOM_AUDIT_LOG=1`(또는 `on`)로 켬 |
 | schema-validator | Write, Edit, Bash 입력 | 도구 입력 검증, 위험 패턴 플래그 |
 | claude-md-reinject | SessionStart (compact 재진입 시에만) | 압축 후 저장된 작업 상태의 복원 안내. CLAUDE.md 재주입은 Claude Code가 스스로 다시 로드하므로 기본으로 꺼짐, `OMCUSTOM_CLAUDEMD_REINJECT=1`(또는 `on`)로 켬 |
-| stuck-detector | PostToolUse, 반복 편집 | 에이전트가 진행 없이 같은 파일/편집을 반복하면 플래그 |
+| stuck-detector | PostToolUse (Edit, Write, Bash, Task, Agent) | 같은 작업(같은 편집, 같은 오류, 같은 도구와 대상)이 연달아 반복되면 하드 블록(exit 2). 사이에 다른 호출을 두고 되풀이되는 오류는 모델에 한 번 알립니다. 편집이나 도구가 단순히 반복되는 것에는 아무 말도 하지 않습니다 |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | 직전 턴이 필수 에이전트/도구 식별 헤더를 포함했는지 확인하는 어드바이저리 체크 |
 | herdr-idle-advisor | PreToolUse (Agent, Task), herdr 안에서만 | 서브에이전트 스폰 전에 같은 디렉토리의 유휴 Codex/agy/claude-code 터미널을 알려 주는 어드바이저리이며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
 | herdr-finished-children-advisor | PreToolUse (Agent, Task), herdr 안에서만 | mgr-gitnerd에 commit/push를 위임하기 전에, 이 세션이 띄운 herdr 자식 중 턴을 마치고도 열려 있는 것을 알려 주는 어드바이저리입니다. 아무것도 닫지 않으며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
 
 omcustom이 herdr 안에서 Codex나 Antigravity(agy) 자식을 띄우면 그 프로그램의 폴더 신뢰 창에 자동으로 답합니다. 세션이 직접 고른 폴더이므로 사람이 키를 누를 필요가 없으며, 프로그램은 그 폴더(Codex는 저장소 전체)를 계속 신뢰합니다. 로그인·업데이트·명령 실행 창에는 답하지 않고, `/`와 홈 폴더는 자동으로 신뢰하지 않습니다. 화면이 정확히 그 창인지 omcustom이 확신할 수 없으면 아무 키도 누르지 않고 사람에게 맡깁니다(자세한 내용: herdr-delegate `SKILL.md`의 "Known limits of the automatic trust answer"). 끄려면 `OMCUSTOM_HERDR_TRUST=0`을 설정하십시오.
 
-대부분의 훅은 어드바이저리(exit 0)입니다 — 경고만 하고 절대 차단하지 않습니다. 소수의 하드 블록 훅(예: `stage-blocker`, `rule-deletion-guard`)은 도구 호출 자체를 거부합니다(exit 2). 세 번째 그룹인 `stuck-detector`, `context-budget-advisor`, `cost-cap-advisor`는 `continueOnBlock`이 설정된 PostToolUse 훅으로 실행됩니다. 임계값에 도달하면 exit 2로 종료하지만 도구 호출은 이미 실행된 뒤이므로, 사유가 대화로 피드백되고 세션은 계속됩니다. oh-my-customcode 자체의 거버넌스 규칙(`.claude/rules/`)은 **어드바이저리 우선 집행 모델**을 따릅니다: 프롬프트 기반 가이드가 기본이며, 규칙이 차단 훅으로 승격되는 것은 반복적으로 관측된 위반이 있을 때뿐입니다. 규칙은 은퇴하기도 합니다 — 이미 수정된 플랫폼 버그에 묶인 조항이나 두 마이너 릴리즈 동안 발동되지 않은 조항은 무한히 누적되는 대신 HTML 주석으로 감싸집니다(소스 파일을 통해 여전히 읽을 수 있지만 에이전트의 컨텍스트에는 보이지 않음).
+대부분의 훅은 어드바이저리(exit 0)입니다 — 경고만 하고 절대 차단하지 않습니다. 소수의 하드 블록 훅(예: `stage-blocker`, `rule-deletion-guard`)은 도구 호출 자체를 거부합니다(exit 2). 세 번째 그룹인 `stuck-detector`, `context-budget-advisor`는 `continueOnBlock`이 설정된 PostToolUse 훅으로 실행됩니다. 임계값에 도달하면 exit 2로 종료하지만 도구 호출은 이미 실행된 뒤이므로, 사유가 대화로 피드백되고 세션은 계속됩니다. oh-my-customcode 자체의 거버넌스 규칙(`.claude/rules/`)은 **어드바이저리 우선 집행 모델**을 따릅니다: 프롬프트 기반 가이드가 기본이며, 규칙이 차단 훅으로 승격되는 것은 반복적으로 관측된 위반이 있을 때뿐입니다. 규칙은 은퇴하기도 합니다 — 이미 수정된 플랫폼 버그에 묶인 조항이나 두 마이너 릴리즈 동안 발동되지 않은 조항은 무한히 누적되는 대신 HTML 주석으로 감싸집니다(소스 파일을 통해 여전히 읽을 수 있지만 에이전트의 컨텍스트에는 보이지 않음).
 
-훅의 소스 오브 트루스는 `.claude/hooks/hooks.json`입니다. `omcustom init`은 이를 `src/core/hooks-settings.ts`를 통해 `.claude/settings.local.json`의 `hooks` 블록으로 병합하며, 이 파일은 Claude Code가 실제로 로드하는 settings 파일 중 하나입니다. 이 저장소가 자체적으로 추적하는 `.claude/settings.json`(및 `templates/` 미러)은 `sync:hooks` 생성기가 별도로 생성합니다. 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형태로 고정되어 있으므로, 세션의 작업 디렉터리가 하위 디렉터리로 이동해도 훅이 계속 동작합니다. 기여자는 settings의 `hooks` 블록을 직접 수정하지 말고, `hooks.json`을 수정한 뒤 `bun run sync:hooks`(`bun run build` 마지막에도 실행됨)로 재생성해야 합니다. 기존 설치본은 별도 조치가 필요 없습니다. `omcustom update`(전체 또는 hooks 컴포넌트)와 기존 설치본 위에서 실행하는 `omcustom init`(자동으로 백업합니다)이 `.claude/settings.local.json`의 이전 상대 경로 훅 명령을 자동으로 마이그레이션하며, 사용자 정의 훅은 건드리지 않습니다. `omcustom update`(전체 또는 hooks 컴포넌트)와 `omcustom doctor --fix`는 `hooks.json`의 훅 중 프로젝트 settings 파일 어디에도 등록되지 않은 훅을 `.claude/settings.local.json`에 등록합니다. 추가만 하므로 사용자의 훅과 그룹, 다른 settings 키는 그대로 유지됩니다. 이 동작을 끄려면 `.omcustomrc.json`에서 `preferences.autoRegisterHooks`를 `false`로 설정하십시오. 기존 `.claude/settings.local.json`에 대해 `omcustom init`을 다시 실행하면 훅을 교체하지 않고 병합합니다. omcustom 소유 훅 그룹은 갱신되고, 사용자 고유의 훅 그룹, 사용자 전용 훅 이벤트, 그 밖의 모든 settings 키는 보존됩니다(선행 BOM은 유지되며, 훅 병합 단계는 2칸 들여쓰기로 파일을 쓰고 항상 끝 개행으로 마무리하며, 기존 설치본 위에서 `init`이 복원된 파일의 이전 상대 경로 훅 명령을 다시 고정할 때는 명령이 하나라도 바뀐 경우에만 다시 쓰고 파일 고유의 BOM과 끝 개행 관례를 유지합니다). 기존 파일을 JSON 객체로 파싱할 수 없으면 바이트 단위로 그대로 두며, `init`은 훅이 설치되지 않았다는 경고를 출력합니다.
+훅의 소스 오브 트루스는 `.claude/hooks/hooks.json`입니다. `omcustom init`은 이를 `src/core/hooks-settings.ts`를 통해 `.claude/settings.local.json`의 `hooks` 블록으로 병합하며, 이 파일은 Claude Code가 실제로 로드하는 settings 파일 중 하나입니다. 이 저장소가 자체적으로 추적하는 `.claude/settings.json`(및 `templates/` 미러)은 `sync:hooks` 생성기가 별도로 생성합니다. 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형태로 고정되어 있으므로, 세션의 작업 디렉터리가 하위 디렉터리로 이동해도 훅이 계속 동작합니다. 기여자는 settings의 `hooks` 블록을 직접 수정하지 말고, `hooks.json`을 수정한 뒤 `bun run sync:hooks`(`bun run build` 마지막에도 실행됨)로 재생성해야 합니다. 기존 설치본은 별도 조치가 필요 없습니다. `omcustom update`(전체 또는 hooks 컴포넌트)와 기존 설치본 위에서 실행하는 `omcustom init`(자동으로 백업합니다)이 `.claude/settings.local.json`의 이전 상대 경로 훅 명령을 자동으로 마이그레이션하며, 사용자 정의 훅은 건드리지 않습니다. `omcustom update`(전체 또는 hooks 컴포넌트)와 `omcustom doctor --fix`는 `hooks.json`의 훅 중 프로젝트 settings 파일 어디에도 등록되지 않은 훅을 `.claude/settings.local.json`에 등록합니다. `update`, `init`, `doctor --fix`는 omcustom이 은퇴시킨 훅을 제거하고 이전 버전이 등록한 훅을 교체하되 수정하지 않은 것만 대상으로 합니다(세션 비용 상한 훅은 항상 제거). 직접 수정한 훅과 사용자의 훅은 남고, 출력에 모든 변경의 이름이 나옵니다. 스크립트가 없는 훅은 등록하지 않으며, 명령이 그 스크립트 이름을 알려 줍니다. `preferences.autoRegisterHooks`가 `false`이면 등록과 교체를 하지 않으며, 후속이 없는 은퇴 훅은 그래도 제거합니다. 이 설정은 `.omcustomrc.json`에 둡니다. 기존 `.claude/settings.local.json`에 대해 `omcustom init`을 다시 실행하면 훅을 교체하지 않고 병합합니다. omcustom 소유 훅 그룹은 갱신되고, 사용자 고유의 훅 그룹, 사용자 전용 훅 이벤트, 그 밖의 모든 settings 키는 보존됩니다(선행 BOM은 유지되며, 훅 병합 단계는 2칸 들여쓰기로 파일을 쓰고 항상 끝 개행으로 마무리하며, 기존 설치본 위에서 `init`이 복원된 파일의 이전 상대 경로 훅 명령을 다시 고정할 때는 명령이 하나라도 바뀐 경우에만 다시 쓰고 파일 고유의 BOM과 끝 개행 관례를 유지합니다). 기존 파일을 JSON 객체로 파싱할 수 없으면 바이트 단위로 그대로 두며, `init`은 훅이 설치되지 않았다는 경고를 출력합니다.
 
 ---
 
@@ -303,7 +303,7 @@ your-project/
 │   ├── agents/                 # 49개 에이전트 정의
 │   ├── skills/                 # 115개 스킬 모듈
 │   ├── rules/                  # 23개 거버넌스 규칙 (R000-R023)
-│   ├── hooks/                  # 47개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
+│   ├── hooks/                  # 35개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
 │   ├── schemas/                # 도구 입력 검증 스키마
 │   ├── specs/                  # 추출된 canonical spec
 │   └── contexts/               # 5개 공유 컨텍스트 파일
@@ -314,7 +314,7 @@ your-project/
 
 ## 외부 도구 통합
 
-v1.1.107부터 프로젝트 RTK 통합을 퇴역합니다. 공개 `/rtk-exec` 스킬, 자동 설치, doctor 연결 및 RTK 훅을 제거하며 머신에 별도로 설치한 RTK 바이너리는 유지합니다. `omcustom update`는 실행할 때마다 백업 없이 RTK 잔존 파일을 삭제합니다. 대상은 `.claude/skills/rtk-exec/` 디렉터리 전체와 `.claude/hooks/scripts/rtk-intercept.sh`이며, lock 소유권, 로컬 수정, preserve 설정(`preserveFiles`, customization manifest, 사용자 정의 구성 요소), settings 충돌, 선택한 구성 요소(`--agents`, `--skills`, …)와 무관합니다(전체 실행, 구성 요소 제한 실행, 이미 최신인 실행 모두 동일). 삭제 전에 `.claude/settings.json`과 `.claude/settings.local.json`에서 프로젝트 RTK 스크립트만 실행하는 모든 훅 명령(선택적 `bash `, 선택적 따옴표, 프로젝트 상대 경로, `./…`, `$CLAUDE_PROJECT_DIR`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_PROJECT_DIR:-.}`로 시작하는 경로(따옴표 유무 무관), 또는 프로젝트 절대 경로로 지정한 스크립트)를 이벤트나 matcher와 관계없이 제거하고 다른 설정은 모두 유지합니다. 프로젝트 스크립트를 다른 것(다른 명령, 인자, 파이프, 환경 변수 할당)과 함께 실행하는 명령은 유지되며, 경고에는 이벤트, matcher, 스크립트 경로만 표시합니다(전체 명령, 인자, `NAME=value`는 표시하지 않습니다). 이 명령은 직접 수정할 때까지 실행할 때마다 보고됩니다("will fail once the script is deleted"). 다른 위치의 `rtk-intercept.sh`만 실행하는 훅은 유지되며, 파일이 변경된 실행에서 한 번 안내합니다. 파싱할 수 없는 settings 파일은 건드리지 않으며 파일 삭제는 그대로 진행합니다. 심볼릭 링크는 따라가지 않고 링크만 해제하며, 상위 경로가 프로젝트 밖으로 해석되는 대상은 경고와 함께 건너뛰고, 삭제에 실패하면 다음 실행에서 다시 시도합니다. 수정되었거나 preserve된 파일을 삭제하면 경고("RTK is retired: deleted <path> although it was …")를 출력하며, `--dry-run`은 이를 "would delete"로 나열합니다. 다른 도구는 선택입니다:
+v1.1.107부터 프로젝트 RTK 통합을 퇴역합니다. 공개 `/rtk-exec` 스킬, 자동 설치, doctor 연결 및 RTK 훅을 제거하며 머신에 별도로 설치한 RTK 바이너리는 유지합니다. `omcustom update`는 실행할 때마다 백업 없이 RTK 잔존 파일을 삭제합니다. 대상은 `.claude/skills/rtk-exec/` 디렉터리 전체와 `.claude/hooks/scripts/rtk-intercept.sh`이며, lock 소유권, 로컬 수정, preserve 설정(`preserveFiles`, customization manifest, 사용자 정의 구성 요소), 선택한 구성 요소(`--agents`, `--skills`, …)와 무관합니다(전체 실행, 구성 요소 제한 실행, 이미 최신인 실행 모두 동일). 한 가지 예외로, 앞에 어떤 경로가 붙든 `rtk-intercept.sh`라는 파일 이름이 settings 파일 어딘가에 있는 동안, 또는 settings 파일이나 은퇴 훅 목록을 읽거나 쓸 수 없는 동안에는 `update`가 이 파일을 남기고 한 줄을 출력합니다. 그 밖에는 이전처럼 제거합니다. 삭제 전에 `.claude/settings.json`과 `.claude/settings.local.json`에서 프로젝트 RTK 스크립트만 실행하는 모든 훅 명령(선택적 `bash `, 선택적 따옴표, 프로젝트 상대 경로, `./…`, `$CLAUDE_PROJECT_DIR`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_PROJECT_DIR:-.}`로 시작하는 경로(따옴표 유무 무관), 또는 프로젝트 절대 경로로 지정한 스크립트)를 이벤트나 matcher와 관계없이 제거하고 다른 설정은 모두 유지합니다. 프로젝트 스크립트를 다른 것(다른 명령, 인자, 파이프, 환경 변수 할당)과 함께 실행하는 명령은 유지되며, 경고에는 이벤트, matcher, 스크립트 경로만 표시합니다(전체 명령, 인자, `NAME=value`는 표시하지 않습니다). 이 명령은 직접 수정할 때까지 실행할 때마다 보고되며, 그동안 스크립트는 남습니다. 다른 위치의 `rtk-intercept.sh`만 실행하는 훅은 유지되며, 파일이 변경된 실행에서 한 번 안내합니다. 파싱할 수 없는 settings 파일은 건드리지 않습니다. 이때 스크립트는 남고 스킬 디렉터리는 그대로 삭제합니다. 심볼릭 링크는 따라가지 않고 링크만 해제하며, 상위 경로가 프로젝트 밖으로 해석되는 대상은 경고와 함께 건너뛰고, 삭제에 실패하면 다음 실행에서 다시 시도합니다. 수정되었거나 preserve된 파일을 삭제하면 경고("RTK is retired: deleted <path> although it was …")를 출력하며, `--dry-run`은 이를 "would delete"로 나열합니다. 다른 도구는 선택입니다:
 
 | 도구 | 용도 | 설치 | 상태 |
 |------|------|------|------|

@@ -3,13 +3,13 @@
  * CLAUDE.md alone, and rows of that index are missing there, it says so.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UpdateOptions } from '../../../src/core/updater.js';
 import { i18n } from '../../../src/i18n/index.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
-import { createLossLab, type LossLab, put } from '../../helpers/loss-lab.js';
+import { lab, put, useLossLab } from '../../helpers/loss-lab.js';
 
 const RULE = '.claude/rules/SHOULD-ecomode.md';
 const ENTRY = 'CLAUDE.md';
@@ -18,11 +18,7 @@ const SLOW_TEST_MS = 60_000;
 const template = resolveTemplatePath('CLAUDE.md.en');
 const rulesOnly: Partial<UpdateOptions> = { components: ['rules'] };
 
-let lab: LossLab;
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 const text = (project: string, path: string): Promise<string> =>
   readFile(join(project, path), 'utf-8');

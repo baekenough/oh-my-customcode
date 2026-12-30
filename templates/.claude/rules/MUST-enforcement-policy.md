@@ -13,7 +13,11 @@ paths:
 
 ## Core Policy
 
-**advisory-first** 강제 모델이며, 대부분의 규칙은 프롬프트(CLAUDE.md, rules/)로 강제합니다. 압축 뒤에는 Claude Code가 CLAUDE.md와 상시 규칙(R007/R008/R009/R010)을 다시 로드합니다(PostCompact는 효과 미보장). 위반은 규칙 갱신을 트리거합니다(R016).
+**advisory-first** 강제 모델이며, 대부분의 규칙은 프롬프트(CLAUDE.md, rules/)로 강제합니다. 압축 뒤에는 Claude Code가 CLAUDE.md와 상시 규칙(R007/R008/R009/R010)을 다시 로드합니다. 위반은 규칙 갱신을 트리거합니다(R016).
+
+<!--
+v2.0.51: PostCompact prompt 훅 등록을 제거했습니다(이 이벤트에서 prompt 훅은 실행되지 않습니다). 아래 DETAIL의 PostCompact 배선 서술은 그 이전 상태입니다. 종료 0으로 끝나는 훅의 stderr 문구는 모델에 닿지 않습니다.
+-->
 
 <!-- DETAIL: Core Policy, footnote, Why Advisory-First and Integration, visible wording until v2.0.44
 **advisory-first** 강제 모델입니다. 대부분의 규칙은 hard block이 아니라 프롬프트(CLAUDE.md, rules/, `SessionStart` 재주입[^postcompact])로 강제하며, 에이전트 유연성을 보존하려는 의도적 설계입니다.
@@ -63,7 +67,7 @@ oh-my-customcode uses an **advisory-first enforcement model**. Most rules are en
 |------|-----------|-------|----------|
 | Hard Block | PreToolUse hook, exit 2 | stage-blocker, rule-deletion-guard | Prevents tool execution |
 | Soft Block | Stop hook prompt | R011 session-end saves | Auto-performs then approves |
-| Conversation Block | PostToolUse hook + `continueOnBlock` (CC v2.1.139+), exit 2 | stuck-detector, context-budget-advisor, cost-cap-advisor | Feeds rejection reason into conversation; Claude continues with awareness |
+| Conversation Block | PostToolUse hook + `continueOnBlock` (CC v2.1.139+), exit 2 | stuck-detector, context-budget-advisor | Feeds rejection reason into conversation; Claude continues with awareness |
 | Advisory | PreToolUse + PostToolUse + SubagentStop hooks | R007, R008, R009, R010, R018 | Warns via stderr or stdout `additionalContext`, never blocks |
 | Advisory (proactive) | UserPromptSubmit + SubagentStop + PostToolUse hooks | R007, R008 (`r007-r008-drift-advisor.sh` — #1229 UserPromptSubmit, #1545 SubagentStop, #1553 PostToolUse) | Reads last assistant turn; emits advisory if header/prefix absent. SubagentStop wiring (#1545) covers subagent stops in no-user-input loops (`/fsd`); PostToolUse (#1553) covers the orchestrator-only stretch before the first subagent spawn. Complements retroactive Stop-hook (`session-reflection.sh`, #1190). **v1.1.43부터 실제 발화**(파서 셀렉터 `.role`→`.message.role` 수정 — 상세는 Read 도구로 원문 주석 참조). v1.1.49부터 역방향(announce > tool_use) 신호 포함, 기본 off 옵트인 (#1595 #6). v1.1.73의 narration 채널 분리 옵션(`OMCUSTOM_R008_NARRATION`, #1701 #2)은 실 세션 5건(CC 2.1.233~2.1.274) 실측에서 narration 마커 매칭 0/354·판정 on/off 동일로 전제가 성립하지 않아 v1.1.74에서 은퇴했습니다(#1703) — R008 누락은 채널 오선택이 아니라 마커 미직렬화 형태입니다. **v1.1.62(#1650 D)부터 서브에이전트 세션에서는 침묵**: hook stdin의 `agent_id`(CC 스키마상 서브에이전트 내부 발화에만 존재)가 있으면 exit 0 — 단 `SubagentStart`/`SubagentStop`은 `agent_id`가 대상 식별자라 예외(판정 수행). 중첩 서브에이전트 안의 SubagentStop은 억제 못 함(R010 정책상 도달 불가 경로). 완료 보고가 advisory 응답으로 대체되던 훅 피드백 잠식(R020 8항, #1652 #3)의 advisory 계열 차단. |
 | Advisory (telemetry + advisory) | PostToolUseFailure hook | — (계측+어드바이저리, 규칙 강제 없음) | `failure-ledger.sh` (#1561, v1.1.44) — 실패를 JSONL 원장에 append, 무출력(모델 미도달)·비차단. 같은 이벤트의 `subagent-failure-advisor.sh`(Agent/Task)는 additionalContext advisory 전달 |

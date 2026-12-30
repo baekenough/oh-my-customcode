@@ -5,42 +5,10 @@ set -euo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 
 # Task/Agent Outcome Recorder Hook
-# Trigger: SubagentStop (settings.json wires this script to that event and no other)
-# Purpose: Record agent outcomes for model escalation decisions
-# Protocol: stdin JSON -> process -> stdout pass-through
-# Exit status (MEASURED, bash 3.2, `set -euo pipefail`): the only explicit exits are `exit 0`, but
-# there is no trap, so it is NOT guaranteed. rc=0 for a well-formed payload, malformed JSON, empty
-# stdin, array/scalar payloads and a corrupt AGENT_START_FILE. A start_epoch that is not a positive
-# decimal integer without a leading zero ("", "0", "null", "abc", "1792939922.5", "09", "-5") is
-# treated as no start record: rc=0 and duration_seconds 0 (measured on bash 3.2; before this check
-# "abc" gave rc=1 and "" recorded now_epoch, about 1.79e9, as the duration).
-#
-# MEASURED SubagentStop payload (CC 2.1.259 embedded hook schema; #1656 B):
-#   session_id, transcript_path, cwd, prompt_id?, permission_mode?, effort?,
-#   hook_event_name:"SubagentStop", stop_hook_active, agent_id,
-#   agent_transcript_path, agent_type,
-#   last_assistant_message?, background_tasks?, session_crons?
-#
-# Note what the event does NOT carry: no `tool_input`, no `tool_output`, no
-# `model`, no `description`, no `prompt`, and no error signal of any kind. The
-# selectors below therefore read the top-level fields first and fall back to
-# `last_assistant_message` — the one text-bearing field SubagentStop provides —
-# for the description and skill-name extraction. The `tool_input`/`tool_output`
-# branches are retained as fallbacks so the script stays correct if it is ever
-# re-wired to PostToolUse.
-#
-# This project's transcript corpus (889 files) holds ZERO SubagentStop hook
-# records — SubagentStop output is not attached to the parent transcript — so
-# the shape above is schema-derived, not corpus-derived.
-#
-# Outcome caveat: SubagentStop exposes no failure signal, so entries recorded
-# from that event are always outcome=success. There is no working hand-off for
-# that gap today: SubagentStop payload carries no failure signal;
-# subagent-failure-advisor.sh reads `.error` from PostToolUseFailure (Agent/Task) payloads,
-# not from SubagentStop, so this recorder still has no failure hand-off (#1656 G, #1775).
-# #1912 probe (CC 2.1.318, `claude -p`, haiku): SubagentStop fired only for the normally completed run, not for the
-# maxTurns-exhausted runs or the API-error run, and PostToolUseFailure fired for spawn and API errors but not for
-# maxTurns exhaustion. Interactive sessions and background subagents were not observed.
+# Trigger: SubagentStop
+# Record a compact JSONL outcome and pass the event through on stdout.
+# SubagentStop provides last_assistant_message but no error signal (#1656 B, #1656 G).
+# Its outcome defaults to success. The tool fields below also support PostToolUse payloads.
 
 input=$(cat)
 
@@ -48,75 +16,36 @@ input=$(cat)
 # jq's parse error propagates through `set -euo pipefail` as rc=5 without this.
 printf '%s' "$input" | jq -e 'type=="object"' >/dev/null 2>&1 || exit 0
 
-# Extract agent info. Measured SubagentStop fields come first; the PostToolUse
-# `tool_input.*` shape is kept as a fallback.
-# `?` suppresses "Cannot index string with ..." when tool_input arrives as a scalar;
-# `tostring` normalises a scalar (e.g. a numeric agent_type) instead of aborting.
-agent_type=$(printf '%s\n' "$input" | jq -r \
-  '(.agent_type? // .tool_input?.subagent_type? // "unknown") | tostring' 2>/dev/null) \
-  || agent_type="unknown"
-# SubagentStop carries no `model`; this resolves to "inherit" there by design.
-model=$(printf '%s\n' "$input" | jq -r \
-  '(.model? // .tool_input?.model? // "inherit") | tostring' 2>/dev/null) || model="inherit"
-# `strings` drops non-string shapes so an object-valued field degrades to "" rather
-# than dumping raw JSON into the description.
-description=$(printf '%s\n' "$input" | jq -r '
-  [ (.tool_input?.description? | strings),
-    (.description?             | strings),
-    (.last_assistant_message?  | strings) ]
-  | map(select(. != "")) | first // ""
-' 2>/dev/null | head -c 200) || description=""
+# Limit text inside jq so that it finishes writing even with pipefail and a long input.
+# Slice characters first, then remove whole characters until the preview fits the byte limit.
+fields=$(printf '%s\n' "$input" | jq -c '
+  def preview($limit):
+    (map(strings | select(length > 0)) | first // "")
+    | .[:$limit] | until(utf8bytelength <= $limit; .[:-1]);
+  ((.tool_response?.is_error? // .tool_output?.is_error? // false | tostring) == "true") as $failed
+  | {
+      agent_type: ((.agent_type? // .tool_input?.subagent_type? // "unknown") | tostring),
+      model: ((.model? // .tool_input?.model? // "inherit") | tostring),
+      session_id: ((.session_id | strings) // ""),
+      agent_id: ((.agent_id | strings) // ""),
+      cwd: ((.cwd | strings) // ""),
+      description: ([.tool_input?.description?, .description?, .last_assistant_message?] | preview(200)),
+      prompt: ([.tool_input?.prompt?, .last_assistant_message?] | preview(500)),
+      pattern_source: ([.tool_input?.description?] | preview(200)),
+      outcome: (if $failed then "failure" else "success" end),
+      error_summary: (if $failed then [.tool_response?.output?, .tool_output?.output?] | preview(200) else "" end)
+    }')
 
-# Session correlation keys (ledger contract shared with eval-core): the SubagentStop payload's
-# top-level `session_id` and `cwd`. `strings` degrades a missing or non-string value to "".
-session_id=$(printf '%s\n' "$input" | jq -r '(.session_id? | strings) // ""' 2>/dev/null) \
-  || session_id=""
-session_cwd=$(printf '%s\n' "$input" | jq -r '(.cwd? | strings) // ""' 2>/dev/null) \
-  || session_cwd=""
-
-# Extract skill name from description or prompt
+description=$(printf '%s\n' "$fields" | jq -r '.description')
 skill_name=""
-# `|| true`: a no-match grep exits 1 and `set -euo pipefail` would abort the hook.
-# Two guards follow. The `|| true` at the end of the `grep -oiE '[a-z]+-[a-z]+...'` line inside the
-# `if` below covers the case where the text passes the `grep -qiE` gate but not the name pattern.
-# The `|| true` at the end of the later `grep -oiE 'Skill:...'` line covers a payload with no
-# "Skill:" text, e.g. {"agent_type":"X"} (rc=1 without it).
-# Empty stdin now exits at the non-object guard above.
 if echo "$description" | grep -qiE '(skill:|routing|→.*skill)'; then
-  skill_name=$(echo "$description" | grep -oiE '[a-z]+-[a-z]+(-[a-z]+)*-?(routing|skill|practices|detection|decomposition|orchestration|pipeline|guards|cycle|plan|review|refactor|publish|version|audit|exec|analyze|bundle|report|setup|watch|lists|status|help|save|recall)' | head -1 || true)
+  skill_name=$(echo "$description" | grep -oiE '[a-z]+-[a-z]+(-[a-z]+)*-?(routing|skill|practices|detection|decomposition|orchestration|pipeline|guards|cycle|plan|review|refactor|publish|version|audit|exec|analyze|bundle|report|setup|watch|lists|status|help|save|recall)' | head -n 1 || true)
 fi
 # Fallback: check the prompt / last assistant message for a "Skill: {name}" pattern.
 # SubagentStop has no `prompt`, so `last_assistant_message` is the live source here.
 if [ -z "$skill_name" ]; then
-  prompt=$(printf '%s\n' "$input" | jq -r '
-    [ (.tool_input?.prompt?      | strings),
-      (.last_assistant_message?  | strings) ]
-    | map(select(. != "")) | first // ""
-  ' 2>/dev/null | head -c 500) || prompt=""
-  # POSIX character classes, not `\s`: BSD sed (macOS, this repo's runtime) does not
-  # implement the GNU `\s` escape, so `s/[Ss]kill:\s*//` stripped only the colon and
-  # left a leading space on every extracted skill name. Same family as the BSD `\?`
-  # gap recorded in R005. (#1656 B)
-  skill_name=$(echo "$prompt" | grep -oiE 'Skill:[[:space:]]*[a-z]+-[a-z]+(-[a-z]+)*' | sed 's/[Ss]kill:[[:space:]]*//' | head -1 || true)
-fi
-
-# Determine outcome. SubagentStop carries no error signal, so this is always false
-# there; `.tool_response.is_error` is the measured PostToolUse field (`.tool_output`
-# is the legacy shape) and both are kept for re-wiring safety.
-is_error=$(printf '%s\n' "$input" | jq -r '
-  (.tool_response?.is_error? // .tool_output?.is_error? // false) | tostring
-' 2>/dev/null) || is_error="false"
-
-if [ "$is_error" = "true" ]; then
-  outcome="failure"
-  error_summary=$(printf '%s\n' "$input" | jq -r '
-    [ (.tool_response?.output? | strings),
-      (.tool_output?.output?   | strings) ]
-    | map(select(. != "")) | first // ""
-  ' 2>/dev/null | head -c 200) || error_summary=""
-else
-  outcome="success"
-  error_summary=""
+  prompt=$(printf '%s\n' "$fields" | jq -r '.prompt')
+  skill_name=$(echo "$prompt" | grep -oiE 'Skill:[[:space:]]*[a-z]+-[a-z]+(-[a-z]+)*' | sed 's/[Ss]kill:[[:space:]]*//' | head -n 1 || true)
 fi
 
 # BEGIN omcustom-state-dir (#2048)
@@ -213,23 +142,8 @@ fi
 OUTCOME_FILE="${OMCUSTOM_TASK_OUTCOMES_FILE:-${OMC_STATE_DIR}/.claude-task-outcomes-${PPID}}"
 TASK_COUNT_FILE="${OMCUSTOM_TASK_COUNT_FILE:-${OMC_STATE_DIR}/.claude-task-count-${PPID}}"
 
-# --- Pattern Detection ---
-# Priority: skill-specific patterns > parallel > agent-count inference > default.
-#
-# INPUT SCOPE (#1656 D): the cascade below reads ONLY `tool_input.description` —
-# the spawn argument the orchestrator wrote — never `$description`, which now
-# falls back to `last_assistant_message`, i.e. free-form prose the subagent wrote
-# about itself. A closing summary that merely says "ran the parallel review" or
-# "orchestrator finished" would otherwise be recorded as
-# pattern_used=parallel/orchestrator, fabricating a workflow shape out of English.
-# SubagentStop carries no `tool_input`, so on that event this source is empty and
-# the pattern degrades to the session-level agent-count signal (a real, non-prose
-# signal) and then to "unknown" — an honest absence rather than a default
-# "sequential" that reads as a measurement.
-pattern_source=$(printf '%s\n' "$input" | jq -r '
-  (.tool_input?.description? | strings) // ""
-' 2>/dev/null | head -c 200) || pattern_source=""
-
+# Only the spawn description can specify the workflow. Ignore free-form closing prose (#1656 D).
+pattern_source=$(printf '%s\n' "$fields" | jq -r '.pattern_source')
 if [ -n "$pattern_source" ]; then
   pattern="sequential"
 else
@@ -354,77 +268,40 @@ else
   fi
 fi
 
-# Duration calculation from start recorder
-# ORDERING: This script MUST run BEFORE stall-detection-advisor.sh in hooks.json SubagentStop array.
-# Reason: stall-detection-advisor removes consumed entries from AGENT_START_FILE after reading.
-# Same path expression as the writer, agent-start-recorder.sh (#2021).
 AGENT_START_FILE="${OMCUSTOM_AGENT_STARTS_FILE:-${OMC_STATE_DIR}/.claude-agent-starts-${PPID}}"
 duration_seconds=0
-if state_ok "$AGENT_START_FILE"; then
-  start_epoch=$(grep -F "\"agent_type\":\"${agent_type}\"" "$AGENT_START_FILE" 2>/dev/null | tail -1 | jq -r '.start_epoch // "0"' 2>/dev/null || echo "0")
-  # Only a positive decimal integer without a leading zero is a usable epoch. Anything else
-  # ("", "0", "null", "abc", "1792939922.5", "09", negatives) takes the no-start-record path
-  # (duration 0): bash arithmetic would otherwise read "" as 0 and record now_epoch as the duration.
-  if [[ "$start_epoch" =~ ^[1-9][0-9]*$ ]]; then
+ids=$(printf '%s\n' "$fields" | jq -c 'select(.session_id != "" and .agent_id != "") | [.session_id, .agent_id]')
+if [ -n "$ids" ]; then
+  # A resumed agent uses the latest matching row. Validate its epoch after selecting it.
+  start_epoch=$(state_read "$AGENT_START_FILE" | jq -Rnr --argjson ids "$ids" '
+    last(inputs | fromjson? | objects | select([.session_id, .agent_id] == $ids))
+    | .start_epoch | tostring | select(test("^[1-9][0-9]{0,17}\\z"))' 2>/dev/null) || start_epoch=""
+  if [ -n "$start_epoch" ]; then
     now_epoch=$(date +%s)
-    duration_seconds=$((now_epoch - start_epoch))
+    if [ "$now_epoch" -gt "$start_epoch" ]; then duration_seconds=$((now_epoch - start_epoch)); fi
   fi
 fi
 
-# Append JSON line entry.
-# `-c` (compact) is REQUIRED, not cosmetic: this file is consumed as JSONL by
-# eval-core's outcome-parser (`content.split('\n')` + `JSON.parse(line)`) and by
-# model-escalation-advisor.sh (`grep -c '"agent_type":"X".*"outcome":"failure"'`,
-# `tail -N`), and the ring buffer below trims by `wc -l`. A pretty-printed entry
-# spans 11 lines (measured: 9 fields plus the braces; session_id and cwd were appended at the
-# end later, so the same pretty-printing would now take 13), so it broke every one of
-# those readers and let `tail -50` slice
-# an object in half. Sibling recorders (agent-start-recorder.sh, stuck-detector.sh)
-# already use `jq -cn`. (#1656 B)
+# Keep the ledger key order and one complete JSON object per line for eval-core.
 timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-entry=$(jq -cn \
-  --arg ts "$timestamp" \
-  --arg agent "$agent_type" \
-  --arg model "$model" \
-  --arg outcome "$outcome" \
-  --arg pattern "$pattern" \
-  --arg skill "$skill_name" \
-  --arg desc "$description" \
-  --arg err "$error_summary" \
-  --arg dur "$duration_seconds" \
-  --arg sid "$session_id" \
-  --arg cwd "$session_cwd" \
-  '{timestamp: $ts, agent_type: $agent, model: $model, outcome: $outcome, pattern_used: $pattern, skill: $skill, description: $desc, error_summary: $err, duration_seconds: ($dur | tonumber), session_id: $sid, cwd: $cwd}')
+entry=$(printf '%s\n' "$fields" | jq -c \
+  --arg ts "$timestamp" --arg pattern "$pattern" --arg skill "$skill_name" --arg dur "$duration_seconds" '
+  {timestamp: $ts, agent_type, model, outcome, pattern_used: $pattern, skill: $skill,
+   description, error_summary, duration_seconds: ($dur | tonumber), session_id, cwd}')
 
-# Append the record (#2009 H1, #2021) through the omcustom-state-io block above: a planted
-# symlink, hard link, FIFO or directory is skipped silently; a missing parent directory fails
-# the hook as an unguarded append did (#1800).
+# state_create links a temporary name, so a new file has two links until its creator removes that
+# name, and state_ok refuses it. Remove the name here instead of waiting for the creator: only when
+# our empty file has exactly two links, and only a name of the same inode. -ef opens nothing.
+if [ ! -s "$OUTCOME_FILE" ]; then
+  state_create "$OUTCOME_FILE"
+  if _omc_parent_ok "$OUTCOME_FILE" && [ -n "$(command find "$OUTCOME_FILE" -prune -type f \
+    -user "$_omc_uid" -size 0 -links 2 2>/dev/null)" ]; then
+    for name in "$OUTCOME_FILE".??????; do
+      [ -L "$name" ] || [ ! "$name" -ef "$OUTCOME_FILE" ] || command rm -f -- "$name" 2>/dev/null || true
+    done
+  fi
+fi
 state_append "$OUTCOME_FILE" "$entry"
 
-# Ring buffer: keep last 50 entries. Per-instance mktemp sibling + mv -f (#2009), never a
-# shared fixed `.tmp` name; failures are benign (own temp removed). A refused file counts 0
-# lines (#2021), so it is never trimmed.
-if [ -f "$OUTCOME_FILE" ]; then
-  line_count=$(state_count_lines "$OUTCOME_FILE")
-  if [ "$line_count" -gt 50 ]; then
-    ring_tmp=$(mktemp "${OUTCOME_FILE}.XXXXXX" 2>/dev/null) || ring_tmp=""
-    if [ -n "$ring_tmp" ]; then
-      if ! { tail -50 "$OUTCOME_FILE" > "$ring_tmp" && mv -f "$ring_tmp" "$OUTCOME_FILE"; } 2>/dev/null; then
-        rm -f "$ring_tmp" 2>/dev/null || true
-      fi
-    fi
-  fi
-fi
-
-# Report failures to stderr
-if [ "$outcome" = "failure" ]; then
-  echo "" >&2
-  echo "--- [Agent Outcome] FAILURE: ${agent_type}:${model} ---" >&2
-  echo "  ${description}" >&2
-  echo "  Error: $(echo "$error_summary" | head -c 100)" >&2
-  echo "-----------------------------------------------" >&2
-fi
-
-# Pass through
 printf '%s\n' "$input"
 exit 0

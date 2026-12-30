@@ -215,7 +215,7 @@ Note (#2036 (a)): this table aligns the text with R010 「Delegation Rules」 (l
 
 - **Task-scoped**: Expires when the delegated task completes or user gives a new instruction
 - **Session-local**: Never persisted to MEMORY.md or across sessions
-- **Compaction-aware**: PostCompact hook checks `.claude-autonomous-$PPID` in the state directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh` and preserves mode
+- **Compaction-aware**: `task-state-precompact.sh` (PreCompact) reads `.claude-autonomous-$PPID` in the state directory printed by `.claude/hooks/scripts/omcustom-state-dir.sh`, and `claude-md-reinject.sh` (SessionStart `compact`) restores the mode
 - **Explicit exit**: User says "stop", "wait", "멈춰", "잠깐" → mode deactivated
 
 ### Mutual Exclusion

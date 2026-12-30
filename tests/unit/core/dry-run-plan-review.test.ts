@@ -47,7 +47,7 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
 
   it.each([
     [LOCKFILE, 'read-only lockfile', 'edited agent'],
-    [`${LOCAL} (hook registration)`, 'read-only settings', 'no hooks registered'],
+    [`hook registration: ${LOCAL} cannot be written`, 'read-only settings', 'no hooks registered'],
     [`${LOCAL} (statusLine refreshInterval)`, 'read-only settings', 'status line without interval'],
   ])(
     '%s that cannot be written: named by both (%s, %s)',
@@ -96,7 +96,7 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
       const { output } = await lab.update({ dryRun: true, force: true })(project);
 
       const shown = output.join('\n');
-      expect(shown).not.toMatch(/Failed to|were not registered/);
+      expect(shown).not.toMatch(/Failed to|could not be updated/);
       const about = output
         .join('\n')
         .split('\n')

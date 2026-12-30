@@ -22,7 +22,7 @@ import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
 import { checkSelfUpdate } from '../core/self-update.js';
 import {
   type DeletionCustomizations,
-  deletionPreservedReason,
+  hookOptionsOf,
   isSourceProject,
   loadDeletionCustomizations,
   templatePathExists,
@@ -33,6 +33,7 @@ import { i18n } from '../i18n/index.js';
 import { readSortedDirectory } from '../utils/fs.js';
 import { parseJson } from '../utils/parse.js';
 import { parseYaml } from '../utils/parse-yaml.js';
+import { printHookChanges } from './hook-report.js';
 
 /**
  * Options for the doctor command
@@ -63,6 +64,8 @@ export interface CheckResult {
   fixOnWarn?: boolean;
   fixed?: boolean;
   details?: string[];
+  /** How many of the details are printed at least (default: 5) */
+  shownDetails?: number;
 }
 
 /**
@@ -508,36 +511,67 @@ async function checkHookWiring(
   rootDir: string,
   fileCount: number
 ): Promise<CheckResult> {
-  const { expected, missing, problem } = await inspectHookRegistration(targetDir, { rootDir });
+  // With an unreadable config the setting is unknown: report everything, and fixIssues() does not
+  // register anything
+  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
+  const register = config === null || !isHookRegistrationDisabled(config);
+  const settings = config === null ? {} : await hookOptionsOf({ targetDir }, config);
+  const { expected, missing, problem, outdated, broken } = await inspectHookRegistration(
+    targetDir,
+    { rootDir, ...settings }
+  );
+  const stale = [
+    ...broken.map((path) => i18n.t('cli.doctor.checks.hooks.broken', { path })),
+    ...outdated.map(({ event, label }) =>
+      i18n.t('cli.doctor.checks.hooks.outdated', { hook: `${event} ${label}` })
+    ),
+  ];
+  const isOutdated = outdated.length > 0;
   if (problem !== undefined) {
     return {
       name: 'Hooks',
       status: 'fail',
       message: i18n.t('cli.doctor.checks.hooks.unreadable', { reason: problem }),
-      fixable: false,
+      fixable: isOutdated,
+      fixOnWarn: isOutdated,
+      details: stale,
+      shownDetails: stale.length,
     };
   }
   const ok = `Hooks OK (${fileCount} files)`;
-  if (missing.length === 0) {
-    return { name: 'Hooks', status: 'pass', message: ok, fixable: false };
-  }
-
   const count = String(missing.length);
   const total = String(expected);
-  const details = missing.map(
-    ({ event, matcher, label }) => `${event}${matcher ? `[${matcher}]` : ''} ${label}`
-  );
-  // With an unreadable config the setting is unknown: report the missing hooks, and fixIssues()
-  // does not register them
-  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
-  if (config !== null && isHookRegistrationDisabled(config)) {
-    const note = i18n.t('cli.doctor.checks.hooks.registrationOff', {
-      count,
-      total,
-      setting: AUTO_REGISTER_HOOKS_SETTING,
-    });
-    return { name: 'Hooks', status: 'pass', message: `${ok}; ${note}`, fixable: false };
+  if (!register || missing.length === 0) {
+    const note =
+      missing.length === 0
+        ? ''
+        : `; ${i18n.t('cli.doctor.checks.hooks.registrationOff', {
+            count,
+            total,
+            setting: AUTO_REGISTER_HOOKS_SETTING,
+          })}`;
+    if (stale.length === 0) {
+      return { name: 'Hooks', status: 'pass', message: `${ok}${note}`, fixable: false };
+    }
+    return {
+      name: 'Hooks',
+      status: 'warn',
+      message: `${i18n.t(`cli.doctor.checks.hooks.${isOutdated ? 'stale' : 'missingScripts'}`, {
+        count: String(stale.length),
+      })}${note}`,
+      fixable: isOutdated,
+      fixOnWarn: isOutdated,
+      details: stale,
+      shownDetails: stale.length,
+    };
   }
+
+  const details = [
+    ...stale,
+    ...missing.map(
+      ({ event, matcher, label }) => `${event}${matcher ? `[${matcher}]` : ''} ${label}`
+    ),
+  ];
   const none = missing.length === expected;
   return {
     name: 'Hooks',
@@ -549,20 +583,19 @@ async function checkHookWiring(
     fixable: true,
     fixOnWarn: true,
     details,
+    shownDetails: stale.length,
   };
 }
 
-/** Create a missing hooks directory, else register the missing hooks. */
-async function fixHooks(targetDir: string, rootDir: string): Promise<boolean> {
-  const hooksDir = path.join(targetDir, rootDir, 'hooks');
-  if (!(await isDirectory(hooksDir))) {
-    return createMissingDirectory(targetDir, path.relative(targetDir, hooksDir));
-  }
-  const { registered, problem } = await registerMissingHooks(targetDir, { rootDir });
-  if (problem !== undefined) {
-    console.warn(i18n.t('cli.doctor.checks.hooks.unreadable', { reason: problem }));
-  }
-  return registered > 0;
+/** Bring the registrations in line with hooks.json; returns the check as it is afterwards. */
+async function fixHookWiring(targetDir: string, rootDir: string): Promise<CheckResult> {
+  const settings = await hookOptionsOf({ targetDir }, await loadConfig(targetDir));
+  const outcome = await registerMissingHooks(targetDir, { rootDir, ...settings });
+  printHookChanges(outcome);
+  const left = await checkHooks(targetDir, rootDir);
+  if (outcome.problem === undefined) return left;
+  const message = i18n.t('cli.doctor.checks.hooks.unreadable', { reason: outcome.problem });
+  return { ...left, status: 'fail', message, fixable: false };
 }
 
 /**
@@ -833,7 +866,7 @@ async function fixSingleIssue(
     Agents: () => createMissingDirectory(targetDir, path.join(rootDir, 'agents')),
     Skills: () => createMissingDirectory(targetDir, path.join(rootDir, 'skills')),
     Guides: () => createMissingDirectory(targetDir, 'guides'),
-    Hooks: () => fixHooks(targetDir, rootDir),
+    Hooks: () => createMissingDirectory(targetDir, path.join(rootDir, 'hooks')),
     Contexts: () => createMissingDirectory(targetDir, path.join(rootDir, 'contexts')),
     Symlinks: async () => {
       if (!check.details || check.details.length === 0) return false;
@@ -846,6 +879,24 @@ async function fixSingleIssue(
 
   const fixer = fixMap[check.name];
   return fixer ? fixer() : false;
+}
+
+/** A check after its fix. Where a part of it may be left, it is checked again and names that part. */
+async function fixCheck(
+  check: CheckResult,
+  targetDir: string,
+  rootDir: string
+): Promise<CheckResult> {
+  // Without a hooks folder only the folder is made
+  const wiring =
+    check.name === 'Hooks' && check.fixOnWarn ? await fixHookWiring(targetDir, rootDir) : null;
+  const isFixed = wiring
+    ? wiring.status === 'pass'
+    : await fixSingleIssue(check, targetDir, rootDir);
+  if (isFixed) {
+    return { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) };
+  }
+  return wiring ?? (check.name === 'Symlinks' ? checkSymlinks(targetDir, rootDir) : check);
 }
 
 /** Whether `--fix` acts on a check: a fixable failure, or a warning that opted in. */
@@ -882,16 +933,7 @@ export async function fixIssues(
     }
 
     console.log(i18n.t('cli.doctor.fixing', { name: check.name }));
-    const fixed = await fixSingleIssue(check, targetDir, rootDir);
-
-    fixedChecks.push(
-      fixed
-        ? { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) }
-        : // Some of the links may be gone: name the ones that are left
-          check.name === 'Symlinks'
-          ? await checkSymlinks(targetDir, rootDir)
-          : check
-    );
+    fixedChecks.push(await fixCheck(check, targetDir, rootDir));
   }
 
   return fixedChecks;
@@ -916,11 +958,12 @@ export function printCheck(check: CheckResult): void {
 
   // Print details if available (e.g., list of broken symlinks)
   if (check.details && check.details.length > 0 && !check.fixed) {
-    for (const detail of check.details.slice(0, 5)) {
+    const shown = Math.max(5, check.shownDetails ?? 0);
+    for (const detail of check.details.slice(0, shown)) {
       console.log(`         - ${detail}`);
     }
-    if (check.details.length > 5) {
-      console.log(`         ... and ${check.details.length - 5} more`);
+    if (check.details.length > shown) {
+      console.log(`         ... and ${check.details.length - shown} more`);
     }
   }
 }
@@ -1061,10 +1104,31 @@ async function classifyOrphan(
   return 'unmodified';
 }
 
+/** The line for one leftover: update also keeps its own script while a settings file names it. */
+async function describeOrphan(
+  entry: { path: string; sha256: string[] },
+  diskHash: string,
+  context: Parameters<typeof classifyOrphan>[2],
+  inUse: ReadonlyMap<string, string[]>
+): Promise<string> {
+  const kind = RTK_RETIRED_PATHS.has(entry.path)
+    ? 'rtk'
+    : await classifyOrphan(entry, diskHash, context);
+  const files = inUse.get(entry.path);
+  if (files && kind !== 'preserved') {
+    const key = kind === 'unmodified' || kind === 'rtk' ? 'stillRun' : 'modifiedStillRun';
+    return i18n.t(`cli.doctor.checks.orphans.${key}`, {
+      path: entry.path,
+      files: files.join(', '),
+    });
+  }
+  return i18n.t(`cli.doctor.checks.orphans.${kind}`, { path: entry.path });
+}
+
 /**
  * The retired RTK files. `omcustom update` deletes these unconditionally in a separate flow
- * (retireRtkFiles), so the generic orphan predicate does not apply; doctor reports them with a
- * message that says so.
+ * (retireRtkFiles) unless a settings file names the script, so the generic orphan predicate does not
+ * apply; doctor reports them with a message that says so.
  */
 const RTK_RETIRED_PATHS: ReadonlySet<string> = new Set(RETIRED_RTK_PATHS);
 
@@ -1131,6 +1195,13 @@ export async function checkOrphans(
   }
 
   const details: string[] = [];
+  // What update would leave in the settings files, with the hooks.json it would leave
+  const settings = await hookOptionsOf({ targetDir }, config);
+  const { inUse } = await registerMissingHooks(targetDir, {
+    dryRun: true,
+    isCopied: (path) => !settings.isPreserved(path),
+    ...settings,
+  });
   for (const entry of retired) {
     // Still shipped: not an orphan (guards a stale list, as update does)
     if (await templatePathExists(entry.path)) {
@@ -1140,17 +1211,18 @@ export async function checkOrphans(
     if (diskHash === null) {
       continue;
     }
-    // RTK paths follow update's dedicated RTK retirement, not the generic orphan predicate
-    if (RTK_RETIRED_PATHS.has(entry.path)) {
-      details.push(i18n.t('cli.doctor.checks.orphans.rtk', { path: entry.path }));
-      continue;
-    }
-    const kind = await classifyOrphan(entry, diskHash, {
-      targetDir,
-      lockfile,
-      preserved: deletionPreservedReason(entry.path, config, customizations) !== null,
-    });
-    details.push(i18n.t(`cli.doctor.checks.orphans.${kind}`, { path: entry.path }));
+    details.push(
+      await describeOrphan(
+        entry,
+        diskHash,
+        {
+          targetDir,
+          lockfile,
+          preserved: settings.isPreserved(entry.path),
+        },
+        inUse
+      )
+    );
   }
 
   if (details.length === 0) {

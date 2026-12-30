@@ -48,7 +48,7 @@ If an old global CLI cannot update itself, install the latest once with `npm ins
 
 ## init
 
-Initialize the agent system in your current project. An `init` that fails after it started, also on a single component or on the lockfile, exits with a non-zero code. The same holds for `init --from-snapshot`. The last line of the output is the result. Over an existing `.claude/`, `init` moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` first and then restores your settings and agent memory. When a file cannot be restored, for example a `settings.local.json` that is not valid JSON, or a settings file cannot be written, the rest is installed, the message names the original in the backup, and the exit code is non-zero. With `--from-snapshot` nothing is moved: only the files that the snapshot replaces are saved there. See [Replaced files](#replaced-files). A snapshot install records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
+Initialize the agent system in your current project. An `init` that fails after it started, also on a single component or on the lockfile, exits with a non-zero code. The same holds for `init --from-snapshot`. The last line of the output is the result. Over an existing `.claude/`, `init` moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` first and then restores your settings and agent memory. Hooks in your settings are treated as in an update, see [Hook registration](#hook-registration): your own hooks and your edits of omcustom hooks stay. To get the shipped version of a hook you edited, delete it from the settings file and run `init` or `update` again. When a file cannot be restored, for example a `settings.local.json` that is not valid JSON, or a settings file cannot be written, the rest is installed, the message names the original in the backup, and the exit code is non-zero. A `settings.json` that is not valid JSON or cannot be read stays in place as it was. With `--from-snapshot` nothing is moved: only the files that the snapshot replaces are saved there. See [Replaced files](#replaced-files). A snapshot install records its version in the lockfile, the registry and an existing `.omcustomrc.json`; it does not create the config.
 
 ```bash
 omcustom init [options]
@@ -165,7 +165,7 @@ A config without a `version` key counts as an installation.
 - `--force-overwrite-all` treats `CLAUDE.md` in the same way, also when it is in `preserveFiles`: your text outside the markers stays. Only together with `--force` is the whole document replaced, and then it is saved.
 - A `CLAUDE.md` without markers, from an older version or your own, is kept as it is below the new block. When it is an old copy of the shipped document, its headings are then there twice, for example `# AI Agent System`, and a run that processes the document says so. The command cannot tell whether you edited that copy, so it does not remove it: delete the part outside the markers that you do not need.
 - `rules/index.yaml` is merged with your entries. When the merge drops something, or you edited the file, the previous version is saved in the same folder as the others.
-- RTK leftovers are the exception: `update` deletes them without a backup, see the README.
+- RTK leftovers are the exception: `update` deletes them without a backup, but keeps the hook script while a settings file still names it.
 
 ### Retired files
 
@@ -184,15 +184,24 @@ RTK-related leftovers: see the README.
 
 Claude Code runs only the hooks that a settings file registers. A full update or `--hooks` registers in `.claude/settings.local.json` every hook of `.claude/hooks/hooks.json` that neither `.claude/settings.json` nor `.claude/settings.local.json` registers, and prints the count.
 
-- It only adds. Your own hooks, existing hook groups, and other settings keys stay as they are.
-- `--dry-run` prints how many hooks would be registered.
+It also replaces what an older version registered and this one no longer ships in that form, in both settings files. A hook goes only when it is exactly what a release wrote: the event, the matcher, and every key of the hook (only a missing `continueOnBlock: true` makes no difference). Its successor, when there is one, goes into the same file. `init`, `update` and `doctor --fix` work the same way and name each hook.
+
+- Your own hooks stay, also inside an omcustom hook group. A hook you edited, even by one character, is yours. Other settings keys stay as they are.
+- A plain call of a hook script that is no longer shipped is removed wherever it is registered, and `update` moves the script to its backup. When you edited that script, or your preserve settings name it, both stay. Two hooks are always removed: the session cost cap and RTK.
+- A script that a settings file still names, for example in a longer command of yours or with another path before its name, is not moved, and `update` says so. When a settings file cannot be read, no hook script is moved. `init`, which moves the whole `.claude/` folder to its backup, puts every file back that a settings file still names, your own scripts too.
+- When one hook replaced several and you had edited one of those, yours stays and runs next to the new one. `update` names it.
+- A hook whose script is not there is not registered, and the hook it would replace stays. The output names the script.
+- With a preserved `hooks.json`, hooks that the file declares stay in its version; only hooks without a successor go.
+- `--dry-run` prints what would be registered, replaced and removed.
 - If you replaced a hook inside an omcustom hook group (a group that still has its omcustom `description`), `update` treats that group as yours and leaves it; to get the omcustom hook back, delete the group and run `update` again.
-- A settings file that is not valid JSON is left unchanged and counts as a repair that failed: the exit code is `1`.
-- To turn it off, for example because you removed the hooks on purpose, set this in `.omcustomrc.json`:
+- A settings file that is not valid JSON, or cannot be read or written, is left unchanged and counts as a repair that failed: the exit code is `1`, also with registration turned off. When `.claude/settings.json` cannot be written, `.claude/settings.local.json` is not changed either.
+- To turn it off, for example because you removed the hooks on purpose, set this in `.omcustomrc.json`. Then nothing is registered or replaced; hooks that have no successor are still removed, because their scripts are gone:
 
 ```json
 { "preferences": { "autoRegisterHooks": false } }
 ```
+
+The audit log is off by default from 2.0.51: `audit-log.sh` writes `~/.claude/audit.jsonl` only when `OMCUSTOM_AUDIT_LOG` is `1` or `on`. An `update` that brings the new hook to a project from a version below 2.0.51 says so once (at the end of the run with `--all`) when the log file exists and the variable is not on; a dry run and a failed update say nothing. Existing log files stay.
 
 ### Examples
 
@@ -328,7 +337,7 @@ omcustom doctor [options]
 
 ### Hooks check
 
-The `Hooks` check compares `.claude/hooks/hooks.json` with the hooks registered in `.claude/settings.json` and `.claude/settings.local.json`. It fails when none is registered and warns when some are missing. `--fix` registers the missing ones the same way `update` does. With `preferences.autoRegisterHooks: false`, the check passes and only mentions the unregistered hooks.
+The `Hooks` check compares `.claude/hooks/hooks.json` with the hooks registered in `.claude/settings.json` and `.claude/settings.local.json`. It fails when none is registered. It warns when some are missing, when a registered hook is an outdated one of omcustom, and when a hook calls a script of the project that is not there. `--fix` registers and replaces hooks the same way `update` does; a missing script needs `omcustom update` or, when it is yours, your own fix, and stays a warning. When a file is broken, the check fails, and `--fix` still takes hooks without a successor out of the other file. With `preferences.autoRegisterHooks: false`, unregistered hooks are only mentioned, and `--fix` only removes hooks without a successor.
 
 ### Orphans check
 

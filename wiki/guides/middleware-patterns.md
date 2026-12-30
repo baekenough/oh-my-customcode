@@ -1,7 +1,7 @@
 ---
 title: Middleware Patterns Guide
 type: guide
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - guides/middleware-patterns/README.md
 related:
@@ -39,6 +39,10 @@ LangChain 6-stage lifecycle middleware 모델을 oh-my-customcode 기존 자산�
 
 **재시도** — R004의 3회 지수 백오프(1s/2s/4s) 정책이 `wrap_model_call` 단계에 명문화.
 
+## 여러 훅의 실행 순서
+
+한 이벤트에서 조건이 맞는 훅은 병렬로 실행되며 `hooks.json`의 선언 순서는 실행 순서가 아닙니다. 따라서 실행 순서에 의존하지 않고, 순서가 필요한 검사는 한 스크립트 안에서 차례로 처리합니다. `SubagentStart` 훅은 서브에이전트 시작을 기록합니다(`agent-start-recorder.sh`).
+
 ## Hook vs Skill 결정 기준
 
 | 필요 요건 | Hook | Skill |
@@ -73,3 +77,5 @@ SKILL.md `description` 첫 줄에 `[lifecycle: <단계>]` 명시 권장.
 - Rules: [[R001]] (금지 행동), [[R002]] (Permission Tiers), [[R004]] (재시도 정책), [[R006]] (훅 선언)
 - Skills: [[skills/action-validator]], [[skills/pipeline-guards]], [[skills/worker-reviewer-pipeline]]
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the context handoff pattern now cites R013 「Behaviors」 and the R006 Artifact Channel Protocol.
+- Content-drift resync 2026-12-31 (v2.0.51): the source now says prompt hooks do not run on `PostCompact`; this page has no `PostCompact` statement, so no body change.
+- Content-drift resync 2026-12-31 (v2.0.51, final sources): 훅은 병렬로 실행되고 선언 순서는 실행 순서가 아니며, `SubagentStart`는 HUD 이벤트가 아니라 시작 기록입니다.

@@ -113,14 +113,18 @@ export function parseRetiredTemplatePaths(data: unknown): RetiredTemplatePathsFi
 export async function loadRetiredTemplatePaths(
   filePath: string = resolveTemplatePath(RETIRED_TEMPLATE_PATHS_FILE)
 ): Promise<RetiredTemplatePathEntry[]> {
-  let raw: string;
   try {
-    raw = await readFile(filePath, 'utf-8');
+    return await readRetiredTemplatePaths(filePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return [];
-    }
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw err;
   }
+}
+
+/** {@link loadRetiredTemplatePaths} for a caller that must not take a missing list for an empty one. */
+export async function readRetiredTemplatePaths(
+  filePath: string = resolveTemplatePath(RETIRED_TEMPLATE_PATHS_FILE)
+): Promise<RetiredTemplatePathEntry[]> {
+  const raw = await readFile(filePath, 'utf-8');
   return parseRetiredTemplatePaths(parseJson(raw, basename(filePath))).paths;
 }

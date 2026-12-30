@@ -6,7 +6,7 @@
  * text afterwards, in its file or in a backup, who could not read it before.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { chmod, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
@@ -14,15 +14,16 @@ import {
   type Command,
   type CommandOutcome,
   contentsBelow,
-  createLossLab,
   type FolderState,
   filesBelow,
   isAsPrivate,
   LOCKFILE,
   type LossLab,
+  lab,
   put,
   readersOf,
   sha256,
+  useLossLab,
 } from '../../helpers/loss-lab.js';
 
 /**
@@ -156,12 +157,7 @@ const COMPONENTS = {
   contexts: ['.claude/contexts/'],
 } as const;
 
-let lab: LossLab;
-
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 /** Add `text` to a file (made when it is missing) in a way its format allows. */
 async function plant(project: string, path: string, text: string): Promise<string> {

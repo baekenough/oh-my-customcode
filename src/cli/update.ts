@@ -26,6 +26,7 @@ import {
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
+import { printAuditLogNotice, printHookChanges, printPathGroup } from './hook-report.js';
 import { printReplacedFiles } from './replaced-files.js';
 
 /**
@@ -429,6 +430,7 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
   console.log(i18n.t('cli.update.allProjectsFound', { count: String(projects.length) }));
 
   const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, wouldFail: 0 };
+  const results: UpdateResult[] = [];
 
   for (const [index, project] of projects.entries()) {
     const current = String(index + 1);
@@ -452,6 +454,7 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
       };
 
       const result = await update(updateOptions);
+      results.push(result);
       counts[reportProjectUpdateResult(project, result, currentVersion)]++;
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -461,6 +464,7 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
   }
 
   if (counts.failed > 0) process.exitCode = 1;
+  printAuditLogNotice(results);
   console.log(
     i18n.t(options.dryRun ? 'cli.update.allDryRunDone' : 'cli.update.allDone', {
       updated: String(counts.updated),
@@ -603,6 +607,7 @@ function printRetiredFiles(result: UpdateResult): void {
     }),
     merged
   );
+  if (result.hookRetirement) printHookChanges(result.hookRetirement, result.dryRun);
   const rtk = result.rtkRetirement;
   const others = new Set([...(result.orphanRetirement?.removed ?? []), ...(rtk?.removed ?? [])]);
   const deprecated = (result.removedDeprecatedFiles ?? []).filter((path) => !others.has(path));
@@ -620,15 +625,6 @@ function printRetiredFiles(result: UpdateResult): void {
     }),
     deleted
   );
-}
-
-/** Print `paths` below a header, or nothing when there are none. */
-function printPathGroup(header: string, paths: readonly string[]): void {
-  if (paths.length === 0) return;
-  console.log(header);
-  for (const path of paths) {
-    console.log(`  - ${path}`);
-  }
 }
 
 /**
@@ -901,6 +897,7 @@ export function printUpdateResults(result: UpdateResult): void {
     console.warn(warning);
   }
 
+  printAuditLogNotice([result]);
   printSummary(result, counts);
 }
 

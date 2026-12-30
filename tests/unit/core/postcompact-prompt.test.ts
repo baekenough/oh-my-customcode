@@ -1,11 +1,12 @@
 /**
- * PostCompact prompt hygiene (#2036 / #2048).
- * The prompt string cannot run helpers and $PPID is not expanded there, so the
- * /tmp/.claude-* autonomous/task-state lines were removed. All four copies must match.
+ * Hooks taken out in v2.0.51 because nobody received what they said: a prompt hook does not run on
+ * PostCompact, and stderr of a hook that exits 0 is shown nowhere (measured: Claude Code 2.1.358).
+ * A registration that names a script which is gone is an error at every event, so all four copies
+ * and both script folders are checked together.
  */
 
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..', '..', '..');
@@ -16,43 +17,55 @@ const FILES = [
   'templates/.claude/settings.json',
 ];
 
-// Measured from HEAD 89d2a37a; must stay unchanged so mergeHookBlocks replaces consumer groups.
-const DESCRIPTION =
-  'Reinforce enforced rules after context compaction — prevents rule amnesia (v2.1.76+)';
+const EVENTS = [
+  'PostCompact',
+  'Notification',
+  'TeammateIdle',
+  'TaskCreated',
+  'TaskCompleted',
+  'CwdChanged',
+  'FileChanged',
+];
+const SCRIPTS = [
+  'scripts/skill-extractor-analyzer.sh',
+  'scripts/feedback-collector.sh',
+  'scripts/model-escalation-advisor.sh',
+  'scripts/stall-detection-advisor.sh',
+  'scripts/auto-continue-guard.sh',
+  'scripts/auto-dev-token-tracker.sh',
+  'scripts/auto-dev-token-summary.sh',
+  'scripts/stale-todo-scanner.sh',
+  'scripts/adaptive-harness-scan.sh',
+  'scripts/cwd-change-detector.sh',
+  'scripts/file-change-validator.sh',
+  'scripts/stop-console-audit.sh',
+  'skill-count-reminder.sh',
+];
+/** Text of the inline hooks that went; the last one stands for the six Edit hooks. */
+const INLINE = ['[Spawn]', '[SubagentStart]', 'Non-interactive mode', 'PR created', 'prettier'];
 
-interface Group {
-  description?: string;
-  hooks: Array<{ type: string; prompt?: string }>;
-}
+describe.each(FILES)('retired hooks in %s', (file) => {
+  const text = readFileSync(join(ROOT, file), 'utf-8');
+  const { hooks } = JSON.parse(text) as { hooks: Record<string, unknown> };
 
-function postCompact(file: string): Group {
-  const json = JSON.parse(readFileSync(join(ROOT, file), 'utf-8'));
-  const groups = json.hooks.PostCompact as Group[];
-  expect(groups).toHaveLength(1);
-  return groups[0] as Group;
-}
-
-describe('PostCompact prompt', () => {
-  const prompts = FILES.map((f) => postCompact(f).hooks[0]?.prompt ?? '');
-
-  it('is identical in all four copies', () => {
-    for (const p of prompts) {
-      expect(p.length).toBeGreaterThan(0);
-      expect(p).toBe(prompts[0] as string);
-    }
+  it('registers nothing on an event without a listener', () => {
+    expect(Object.keys(hooks).filter((event) => EVENTS.includes(event))).toEqual([]);
   });
 
-  it('carries no /tmp/.claude- state references or autonomous git permission', () => {
-    for (const p of prompts) {
-      expect(p).not.toContain('/tmp/.claude-');
-      expect(p).not.toContain('may run directly');
-      expect(p).not.toContain('simple git');
-    }
+  it('names no script and holds no text that is gone', () => {
+    expect([...SCRIPTS, ...INLINE].filter((part) => text.includes(part))).toEqual([]);
   });
 
-  it('keeps the group description unchanged', () => {
-    for (const f of FILES) {
-      expect(postCompact(f).description).toBe(DESCRIPTION);
-    }
+  it('checks an edited file with one hook', () => {
+    expect(text.split('/.claude/hooks/scripts/post-edit-checks.sh')).toHaveLength(2);
   });
+});
+
+it('the script files are gone from both folders', () => {
+  const left = ['.claude', 'templates/.claude'].flatMap((tree) =>
+    SCRIPTS.map((script) => join(tree, 'hooks', script)).filter((path) =>
+      existsSync(join(ROOT, path))
+    )
+  );
+  expect(left).toEqual([]);
 });

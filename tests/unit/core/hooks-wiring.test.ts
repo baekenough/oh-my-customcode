@@ -24,7 +24,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -205,6 +204,29 @@ describe('hooks wiring: settings.json hooks block matches converter output', () 
 // Case 2: no cwd-relative hook commands
 // -------------------------------------------------------------------
 
+describe('hooks wiring: what compaction does not start (v2.0.51)', () => {
+  it.each(PAIRS)('$label: three checks leave out compact, nothing else changes', ({
+    settingsJson,
+  }) => {
+    const { hooks } = readJson(settingsJson) as {
+      hooks: { SessionStart: Array<{ matcher: string; hooks: Array<{ command: string }> }> };
+    };
+    const matchers = Object.fromEntries(
+      hooks.SessionStart.flatMap((group) =>
+        group.hooks.map(({ command }) => [/([\w-]+)\.sh"( .*)?$/.exec(command)?.[1], group.matcher])
+      )
+    );
+    expect(matchers).toEqual({
+      'omcustom-auto-update': 'startup|resume|clear',
+      'session-env-check': 'startup|resume|clear',
+      'session-autofix': 'startup|resume|clear',
+      'plugin-cache-check': '*', // decides by the source itself
+      'claude-md-reinject': 'compact',
+      'context-pack-injector': 'compact',
+    });
+  });
+});
+
 describe('hooks wiring: cwd-relative detection predicate', () => {
   it.each([
     'bash .claude/hooks/scripts/x.sh',
@@ -240,7 +262,6 @@ describe('hooks wiring: no cwd-relative hook commands (#1767)', () => {
 // -------------------------------------------------------------------
 
 const SCHEMA_VALIDATOR = join(REPO_ROOT, '.claude/hooks/scripts/schema-validator.sh');
-const SKILL_COUNT_REMINDER = join(REPO_ROOT, '.claude/hooks/skill-count-reminder.sh');
 const SUBDIR_CWD = join(REPO_ROOT, 'src');
 
 // Input the validator's Bash branch warns about ONLY when the schema file was located.
@@ -248,25 +269,6 @@ const DANGEROUS_BASH_INPUT = {
   tool_name: 'Bash',
   tool_input: { command: 'sudo rm -rf /etc' },
 };
-
-const SKILL_EDIT_INPUT = {
-  tool_name: 'Write',
-  tool_input: { file_path: `${REPO_ROOT}/.claude/skills/example-skill/SKILL.md` },
-};
-
-function actualSkillCount(): number {
-  const result = Bun.spawnSync({
-    cmd: ['find', '.claude/skills', '-name', 'SKILL.md'],
-    cwd: REPO_ROOT,
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: 15_000,
-  });
-  return result.stdout
-    .toString()
-    .split('\n')
-    .filter((line) => line.length > 0).length;
-}
 
 // #1885: schema-validator.sh delivers its advisory as one stdout line of PreToolUse
 // additionalContext JSON (stderr stays empty), so "schema file found" is observed there.
@@ -284,7 +286,6 @@ describe('hooks wiring: mid-session scripts locate the repo root themselves (#17
   it('fixture sanity: subdirectory cwd and schema file exist', () => {
     expect(existsSync(SUBDIR_CWD)).toBe(true);
     expect(existsSync(join(REPO_ROOT, '.claude/schemas/tool-inputs.json'))).toBe(true);
-    expect(actualSkillCount()).toBeGreaterThan(0);
   });
 
   describe('schema-validator.sh (observable: additionalContext containing [Schema] = schema file found)', () => {
@@ -315,26 +316,6 @@ describe('hooks wiring: mid-session scripts locate the repo root themselves (#17
       expect(r.stderr).toBe('');
     });
   });
-
-  describe('skill-count-reminder.sh (observable: reported count equals find at repo root)', () => {
-    it('control: repo-root cwd, no CLAUDE_PROJECT_DIR -> correct count', () => {
-      const r = runScript(SKILL_COUNT_REMINDER, SKILL_EDIT_INPUT, REPO_ROOT, null);
-      expect(r.stderr).toContain(`Current skill count: ${actualSkillCount()}`);
-      expect(r.exitCode).toBe(0);
-    });
-
-    it('subdirectory cwd, CLAUDE_PROJECT_DIR deleted -> correct count', () => {
-      const r = runScript(SKILL_COUNT_REMINDER, SKILL_EDIT_INPUT, SUBDIR_CWD, null);
-      expect(r.stderr).toContain(`Current skill count: ${actualSkillCount()}`);
-      expect(r.exitCode).toBe(0);
-    });
-
-    it('subdirectory cwd, CLAUDE_PROJECT_DIR=<repo root> -> correct count', () => {
-      const r = runScript(SKILL_COUNT_REMINDER, SKILL_EDIT_INPUT, SUBDIR_CWD, REPO_ROOT);
-      expect(r.stderr).toContain(`Current skill count: ${actualSkillCount()}`);
-      expect(r.exitCode).toBe(0);
-    });
-  });
 });
 
 // -------------------------------------------------------------------
@@ -343,8 +324,6 @@ describe('hooks wiring: mid-session scripts locate the repo root themselves (#17
 
 describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a subdirectory cwd (#1770)', () => {
   const CLAUDE_MD_REINJECT = join(REPO_ROOT, '.claude/hooks/scripts/claude-md-reinject.sh');
-  const ADAPTIVE_HARNESS_SCAN = join(REPO_ROOT, '.claude/hooks/scripts/adaptive-harness-scan.sh');
-  const STALE_TODO_SCANNER = join(REPO_ROOT, '.claude/hooks/scripts/stale-todo-scanner.sh');
 
   const REINJECT_MARKER = 'FIXTURE-ROOT-CLAUDE-MD-MARKER-1770';
   const CWD_ONLY_MARKER = 'CWD-ONLY-CLAUDE-MD-MARKER-1770';
@@ -363,26 +342,9 @@ describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a sub
     // reinject fixture
     writeFileSync(join(fixtureRoot, 'CLAUDE.md'), `# Fixture\n\n${REINJECT_MARKER}\n`);
 
-    // stale-todo fixture: 1 pending item, ancient date
-    writeFileSync(
-      join(fixtureRoot, 'TODO.md'),
-      '# TODO\n\n> Last updated: 2020-01-01\n\n- [ ] only pending item\n- [x] done item\n'
-    );
-
-    // adaptive fixture: profile older than package.json -> "may be stale"
-    mkdirSync(join(fixtureRoot, '.claude'), { recursive: true });
-    const profile = join(fixtureRoot, '.claude/project-profile.yaml');
-    writeFileSync(profile, 'name: fixture\n');
-    utimesSync(profile, new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'));
-    writeFileSync(join(fixtureRoot, 'package.json'), '{"name":"fixture"}\n');
-
     // negative-case cwd with its own (different) files; tmpdir is not inside a git repo
     plainCwd = mkdtempSync(join(tmpdir(), 'omcustom-hooks-c-t1-plain-'));
     writeFileSync(join(plainCwd, 'CLAUDE.md'), `# Plain\n\n${CWD_ONLY_MARKER}\n`);
-    writeFileSync(
-      join(plainCwd, 'TODO.md'),
-      '# TODO\n\n> Last updated: 2020-01-01\n\n- [ ] a\n- [ ] b\n- [ ] c\n'
-    );
     plainEmptyCwd = mkdtempSync(join(tmpdir(), 'omcustom-hooks-c-t1-empty-'));
   });
 
@@ -442,56 +404,11 @@ describe('hooks wiring: SessionStart scripts honor CLAUDE_PROJECT_DIR from a sub
       expect(r.stderr).not.toContain('No such file');
     });
   });
-
-  describe('stale-todo-scanner.sh (observable: stderr reports fixture TODO.md counts)', () => {
-    it('control: fixture-root cwd, var unset -> fixture TODO.md', () => {
-      const r = runScript(STALE_TODO_SCANNER, {}, fixtureRoot, null);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('TODO.md: last updated');
-      expect(r.stderr).toContain('Pending items: 1');
-    });
-
-    it('subdirectory cwd, CLAUDE_PROJECT_DIR=<fixture root> -> fixture TODO.md', () => {
-      const r = runScript(STALE_TODO_SCANNER, {}, fixtureSub, fixtureRoot);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('TODO.md: last updated');
-      expect(r.stderr).toContain('Pending items: 1');
-    });
-
-    it('negative: var unset, non-git cwd -> falls back to cwd TODO.md, no cd error', () => {
-      const r = runScript(STALE_TODO_SCANNER, {}, plainCwd, null);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('Pending items: 3');
-      expect(r.stderr).not.toContain('Pending items: 1');
-      expect(r.stderr).not.toContain('No such file');
-    });
-  });
-
-  describe('adaptive-harness-scan.sh (observable: staleness verdict comes from the fixture root)', () => {
-    it('control: fixture-root cwd, var unset -> profile stale (package.json newer)', () => {
-      const r = runScript(ADAPTIVE_HARNESS_SCAN, {}, fixtureRoot, null);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('Project profile may be stale');
-    });
-
-    it('subdirectory cwd, CLAUDE_PROJECT_DIR=<fixture root> -> uses fixture profile', () => {
-      const r = runScript(ADAPTIVE_HARNESS_SCAN, {}, fixtureSub, fixtureRoot);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('Project profile may be stale');
-      expect(r.stderr).not.toContain('No project profile found');
-    });
-
-    it('negative: var unset, non-git cwd without profile -> falls back to cwd, no file error', () => {
-      const r = runScript(ADAPTIVE_HARNESS_SCAN, {}, plainEmptyCwd, null);
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('No project profile found');
-      expect(r.stderr).not.toContain('No such file');
-    });
-  });
 });
 
 // -------------------------------------------------------------------
-// Case 5 (C-T2, #1770): session-autofix / session-env-check / omcustom-auto-update anchor to ROOT
+// Case 5 (C-T2, #1770): session-autofix / omcustom-auto-update anchor to ROOT;
+// session-env-check reads nothing of the project since v2.0.51
 // -------------------------------------------------------------------
 
 describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-update honor CLAUDE_PROJECT_DIR (#1770 C-T2)', () => {
@@ -515,9 +432,12 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
   let lockedDir = ''; // mode-000 dir used as CLAUDE_PROJECT_DIR (guarded-cd case)
   let missingDir = ''; // path that does not exist
 
-  const PASS_THROUGH = { hook_event_name: 'SessionStart', source: 'startup' };
+  const SESSION_START = { hook_event_name: 'SessionStart', source: 'startup' };
 
-  /** Like runScript, but also isolates HOME and accepts extra env (HOME is never the real one). */
+  /**
+   * Like runScript, but in a session of its own, as Claude Code starts hooks: without a terminal to
+   * ask on.
+   */
   function runIsolated(
     scriptPath: string,
     cwd: string,
@@ -533,10 +453,11 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
       cmd: ['bash', scriptPath],
       cwd,
       env,
-      stdin: new TextEncoder().encode(JSON.stringify(PASS_THROUGH)),
+      stdin: new TextEncoder().encode(JSON.stringify(SESSION_START)),
       stdout: 'pipe',
       stderr: 'pipe',
       timeout: 15_000,
+      detached: true,
     });
     return {
       exitCode: result.exitCode,
@@ -544,6 +465,12 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
       stderr: result.stderr.toString(),
     };
   }
+
+  /** Isolated HOME, and stubs in front of the programs that would leave the sandbox. */
+  const sandbox = (): Record<string, string> => ({
+    HOME: fixtureHome,
+    PATH: `${join(fixtureHome, 'bin')}:${process.env.PATH}`,
+  });
 
   function writeAgent(root: string, name: string, skills: string[]): void {
     mkdirSync(join(root, '.claude', 'agents'), { recursive: true });
@@ -566,15 +493,17 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
     writeAgent(fixtureRoot, 'a', ['ghost-skill']);
     writeAgent(plainCwd, 'b', ['ghost-one', 'ghost-two']);
 
-    // env-check fixture: installed 0.0.1 at the fixture root, 1.0.0 in the plain cwd;
-    // cache (read from the isolated HOME) says latest is 9.9.9
+    // auto-update fixture: installed 0.0.1 at the fixture root, 1.0.0 in the plain cwd; the cache in
+    // the isolated HOME (written by updateNotice) says latest is 9.9.9
     writeFileSync(join(fixtureRoot, '.omcustomrc.json'), '{"version": "0.0.1"}\n');
     writeFileSync(join(plainCwd, '.omcustomrc.json'), '{"version": "1.0.0"}\n');
-    mkdirSync(join(fixtureHome, '.oh-my-customcode'), { recursive: true });
-    writeFileSync(
-      join(fixtureHome, '.oh-my-customcode', 'self-update-cache.json'),
-      '{"checkedAt": "2026-01-01T00:00:00Z", "latestVersion": "9.9.9"}\n'
-    );
+    mkdirSync(join(fixtureHome, 'bin'));
+    for (const [name, body] of [
+      ['npm', 'exit 1'],
+      ['claude', 'echo "3.0.0 (Claude Code)"'],
+    ] as const) {
+      writeFileSync(join(fixtureHome, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    }
 
     chmodSync(lockedDir, 0o000);
   });
@@ -628,48 +557,56 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
     });
   });
 
-  describe('session-env-check.sh (observable: [Update Check] reads .omcustomrc.json from ROOT)', () => {
-    const home = (): Record<string, string> => ({ HOME: fixtureHome });
-
-    it('control: fixture-root cwd, var unset -> update available for fixture version', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, fixtureRoot, null, home());
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('v9.9.9 available (current: v0.0.1)');
+  // It no longer reads the project (the update check is omcustom-auto-update.sh's), so no folder may
+  // change what it does, a broken one included.
+  describe('session-env-check.sh (observable: the state file, and silence)', () => {
+    it.each([
+      ['fixture-root cwd, var unset', () => [fixtureRoot, null]],
+      ['subdirectory cwd, CLAUDE_PROJECT_DIR=<fixture root>', () => [fixtureSub, fixtureRoot]],
+      ['CLAUDE_PROJECT_DIR points at a missing dir', () => [plainCwd, missingDir]],
+      ['CLAUDE_PROJECT_DIR points at a mode-000 dir', () => [plainCwd, lockedDir]],
+    ] as Array<[string, () => [string, string | null]]>)('%s', (_label, where) => {
+      const statusFile = join(STATE_DIR, `.claude-env-status-${process.pid}`);
+      rmSync(statusFile, { force: true });
+      expect(runIsolated(SESSION_ENV_CHECK, ...where(), sandbox())).toEqual({
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+      });
+      expect(readFileSync(statusFile, 'utf-8')).toMatch(/^agent_teams=[a-z-]+\n$/);
     });
+  });
 
-    it('subdirectory cwd, CLAUDE_PROJECT_DIR=<fixture root> -> fixture .omcustomrc.json', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, fixtureSub, fixtureRoot, home());
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('v9.9.9 available (current: v0.0.1)');
+  describe('omcustom-auto-update.sh (observable: the notice names the version installed in ROOT)', () => {
+    /** The notice for the person; '' when the hook is silent. The latest version is always 9.9.9. */
+    function updateNotice(cwd: string, projectDir: string | null): string {
+      const cacheDir = join(fixtureHome, '.oh-my-customcode');
+      rmSync(cacheDir, { recursive: true, force: true }); // also what it remembers having told
+      mkdirSync(cacheDir);
+      const cache = { version: '9.9.9', timestamp: Math.floor(Date.now() / 1000) };
+      writeFileSync(join(cacheDir, 'self-update-cache.json'), JSON.stringify(cache));
+      const env = { ...sandbox(), OMCUSTOM_SKIP_AUTO_UPDATE: '', CLAUDE_CODE_ENTRYPOINT: 'cli' };
+      const r = runIsolated(OMCUSTOM_AUTO_UPDATE, cwd, projectDir, env);
+      expect({ exitCode: r.exitCode, stderr: r.stderr }).toEqual({ exitCode: 0, stderr: '' });
+      if (r.stdout === '') return '';
+      return (JSON.parse(r.stdout) as { systemMessage: string }).systemMessage;
+    }
+
+    it.each([
+      ['control: fixture-root cwd, var unset', () => [fixtureRoot, null], '0.0.1'],
+      ['subdirectory cwd, var=<fixture root>', () => [fixtureSub, fixtureRoot], '0.0.1'],
+      ['negative: var unset, non-git cwd -> cwd', () => [plainCwd, null], '1.0.0'],
+      ['guard: var names a missing dir -> cwd', () => [plainCwd, missingDir], '1.0.0'],
+    ] as Array<
+      [string, () => [string, string | null], string]
+    >)('%s', (_label, where, installed) => {
+      const text = updateNotice(...where());
+      expect(text).toContain('v9.9.9 is available');
+      expect(text).toContain(`(this project has v${installed})`);
     });
 
     it('subdirectory cwd, var unset, non-git -> project file NOT found (documents the defect shape)', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, fixtureSub, null, home());
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('oh-my-customcode not detected in this project');
-    });
-
-    it('negative: var unset, non-git cwd -> falls back to cwd .omcustomrc.json, no cd error', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, plainCwd, null, home());
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('v9.9.9 available (current: v1.0.0)');
-      expect(r.stderr).not.toContain('current: v0.0.1');
-      expect(r.stderr).not.toContain('No such file');
-    });
-
-    it('guard: CLAUDE_PROJECT_DIR points at a missing dir -> exit 0 under set -e, cwd fallback', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, plainCwd, missingDir, home());
-      expect(r.exitCode).toBe(0);
-      expect(r.stderr).toContain('current: v1.0.0');
-      // No error of the shell; the drift check quotes git on this folder.
-      expect(r.stderr).not.toMatch(/: line \d+: /);
-    });
-
-    it('guard: CLAUDE_PROJECT_DIR points at a mode-000 dir -> exit 0 under set -e', () => {
-      const r = runIsolated(SESSION_ENV_CHECK, plainCwd, lockedDir, home());
-      expect(r.exitCode).toBe(0);
-      // No error of the shell; the drift check quotes git on this folder.
-      expect(r.stderr).not.toMatch(/: line \d+: /);
+      expect(updateNotice(fixtureSub, null)).toBe('');
     });
   });
 
@@ -697,25 +634,25 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
       );
     });
 
-    it('subdirectory cwd + var=<fixture root> + skip flag -> exit 0, stdin passed through', () => {
+    it('subdirectory cwd + var=<fixture root> + skip flag -> exit 0, nothing on stdout', () => {
       const r = runIsolated(OMCUSTOM_AUTO_UPDATE, fixtureSub, fixtureRoot, skip);
       expect(r.exitCode).toBe(0);
-      expect(JSON.parse(r.stdout)).toEqual(PASS_THROUGH);
+      expect(r.stdout).toBe('');
       expect(r.stderr).not.toContain('No such file');
     });
 
     it('negative: var unset, non-git cwd + skip flag -> exit 0, no cd error', () => {
       const r = runIsolated(OMCUSTOM_AUTO_UPDATE, plainCwd, null, skip);
       expect(r.exitCode).toBe(0);
-      expect(JSON.parse(r.stdout)).toEqual(PASS_THROUGH);
+      expect(r.stdout).toBe('');
       expect(r.stderr).not.toContain('No such file');
     });
 
-    it('guard: missing dir and mode-000 dir as CLAUDE_PROJECT_DIR -> exit 0, pass-through', () => {
+    it('guard: missing dir and mode-000 dir as CLAUDE_PROJECT_DIR -> exit 0, nothing on stdout', () => {
       for (const dir of [missingDir, lockedDir]) {
         const r = runIsolated(OMCUSTOM_AUTO_UPDATE, plainCwd, dir, skip);
         expect(r.exitCode).toBe(0);
-        expect(JSON.parse(r.stdout)).toEqual(PASS_THROUGH);
+        expect(r.stdout).toBe('');
         expect(r.stderr).not.toContain('No such file');
         expect(r.stderr).not.toContain('Permission denied');
       }

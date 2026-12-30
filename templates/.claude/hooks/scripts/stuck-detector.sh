@@ -9,7 +9,7 @@ command -v jq >/dev/null 2>&1 || exit 0
 # Trigger: PostToolUse, tool matches "Edit|Write|Bash|Task|Agent"
 # Purpose: Detect repetitive failure loops and advise recovery
 # Protocol: stdin JSON -> process -> stdout pass-through
-#   - exit 0: advisory (normal cases, < HARD_BLOCK_THRESHOLD repetitions)
+#   - exit 0: pass-through, or one JSON object for the model when an error keeps coming back
 #   - exit 2: hard block (extreme stuck loops, >= HARD_BLOCK_THRESHOLD repetitions)
 
 # Hard block threshold: consecutive identical operations before blocking
@@ -23,10 +23,10 @@ HARD_BLOCK_THRESHOLD=${CLAUDE_STUCK_THRESHOLD:-3}
 # is read-only; one write segment (or one unparseable/empty segment) makes
 # the whole command a write.
 # Used to exclude read-only Bash polling from Hard Block Checks 1 and 3
-# (same-path / same-tool+target consecutive-repeat blocking) AND the Signal 3
-# tool-spam advisory below — Signal 1 (repeated-error advisory) and Hard
-# Block Check 2 (same error hash) are intentionally unaffected: repeated
-# errors are a genuine stuck signal regardless of read/write (issue #1625).
+# (same-path / same-tool+target consecutive-repeat blocking). Hard Block
+# Check 2 (same error hash) and the repeated-error advisory are intentionally
+# unaffected: repeated errors are a genuine stuck signal regardless of
+# read/write (issue #1625).
 
 # Classify a SINGLE (non-compound) command segment as read-only. Callers
 # (is_readonly_bash_command) are responsible for stripping ambiguous
@@ -537,13 +537,11 @@ input=$(cat)
 # carries no tool record, and the very first "jq -r" below died on it; with
 # "set -euo pipefail" that took the WHOLE hook down with rc=5 (#1650 B).
 # Swallow it instead: exit 0 with no stdout, exactly as if the hook had not
-# run. "jq -e" exits non-zero both for a parse error and for a false/null
-# result, so one guard covers every non-object shape.
+# run: such a payload has the extraction mode "none" below, or makes jq fail.
 # Common string fields can share one jq producer. Unusual types and embedded
 # NUL retain the original extraction path: command substitution has platform-
 # specific NUL handling, and independent jq failures are part of the contract.
-extraction_mode=$(printf '%s' "$input" | jq -er '
-  if type != "object" then false
+JQ_EXTRACTION_MODE='(if type != "object" then "none"
   elif any(.. | strings; contains("\u0000")) then "legacy"
   elif ((.tool_name // "unknown" | type) != "string") then "legacy"
   elif ((.tool_input != null) and ((.tool_input | type) != "object")) then "legacy"
@@ -552,8 +550,7 @@ extraction_mode=$(printf '%s' "$input" | jq -er '
   elif ((.tool_input.file_path // "" | type) != "string")
     or ((.tool_input.command // "" | type) != "string")
     or ((.tool_input.old_string // .tool_input.content // .tool_input.new_string // "" | type) != "string")
-  then "legacy" else "batched" end
-' 2>/dev/null) || exit 0
+  then "legacy" else "batched" end)'
 
 # NUL-delimited fields are safe only after the guard above excludes embedded
 # NUL. A final producer-status record makes jq failures observable; process
@@ -593,11 +590,14 @@ TARGET_KEY_CAP=1000
 # the "legacy" extraction path (see extraction_mode) and is used as text only
 # when it is a string.
 JQ_IS_ERROR='((.tool_response | if type == "object" then .is_error else null end) // .tool_output.is_error // false)'
-JQ_OUTPUT_PREVIEW='((.tool_response) as $r
+# The preview holds at most 200 bytes and ends on a character border: of 200 characters, those over the
+# limit go (a character has at most 4 bytes, so the number removed per round is never too high).
+JQ_OUTPUT_PREVIEW='(((.tool_response) as $r
   | if ($r | type) == "object" and (($r.stdout | type) == "string") then $r.stdout
     elif ($r | type) == "string" then $r
     else (.tool_output.output // "") end
-  | tostring)[0:200]'
+  | tostring)[0:200]
+  | until(utf8bytelength <= 200; .[0:length - ((utf8bytelength - 200) / 4 | ceil)]))'
 
 truncate_key() {
   local v="$1"
@@ -608,39 +608,56 @@ truncate_key() {
   fi
 }
 
-# Batched extraction changes no classifier or detector inputs. Preview retains
-# its original byte-cap pipeline, including broken-pipe tolerance.
-if [ "$extraction_mode" = "batched" ]; then
-  _read_stuck_fields '(.tool_name // "unknown"), "\u0000",
+# One jq call decides the mode and prints every field: the mode, then (batched only) tool name,
+# target, error flag, output preview, command and edit hash. Batched extraction changes no
+# classifier or detector inputs. JQ_OUTPUT_PREVIEW caps the preview at 200 bytes.
+extraction_mode=""
+if _read_stuck_fields "$JQ_EXTRACTION_MODE"' as $mode
+  | if $mode != "batched" then $mode, "\u0000" else
+    $mode, "\u0000",
+    (.tool_name // "unknown"), "\u0000",
     (if (.tool_name // "unknown") == "Bash"
       then (.tool_input.command // .tool_input.file_path // "")
       else (.tool_input.file_path // "") end), "\u0000",
-    '"$JQ_IS_ERROR"', "\u0000"'
-  [ "${#STUCK_FIELDS[@]}" -eq 3 ] || exit 1
-  tool_name="${STUCK_FIELDS[0]}"
-  if [ "$tool_name" = "Bash" ]; then
-    file_path=""
-    target_key=$(truncate_key "${STUCK_FIELDS[1]}")
-  else
-    file_path_full="${STUCK_FIELDS[1]}"
-    file_path=$(printf '%s' "$file_path_full" | head -c "$TARGET_KEY_CAP" || true)
-    target_key=$(truncate_key "$file_path_full")
-  fi
-  is_error="${STUCK_FIELDS[2]}"
-  output_preview=$(printf '%s' "$input" \
-    | jq -r "$JQ_OUTPUT_PREVIEW" \
-    | head -c 200 || true)
-  _read_stuck_fields '(.tool_input.command // ""), "\u0000",
+    '"$JQ_IS_ERROR"', "\u0000",
+    '"$JQ_OUTPUT_PREVIEW"', "\u0000",
+    (.tool_input.command // ""), "\u0000",
     (if (.tool_name == "Edit" or .tool_name == "Write")
      then ((.tool_input.old_string // .tool_input.content // .tool_input.new_string // "")
        | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ")
        | (length as $l | if $l <= 120 then "\($l)#\(.)"
           else ((explode | add // 0) as $sum
             | "\($l)#\($sum)#\(.[0:80])#\(.[-40:])") end))
-     else "" end), "\u0000"'
-  [ "${#STUCK_FIELDS[@]}" -eq 2 ] || exit 1
-  raw_command="${STUCK_FIELDS[0]}"
-  edit_hash="${STUCK_FIELDS[1]}"
+     else "" end), "\u0000" end' 2>/dev/null; then
+  case "${#STUCK_FIELDS[@]}:${STUCK_FIELDS[0]:-none}" in
+    7:batched) extraction_mode="batched" ;;
+    1:legacy) extraction_mode="legacy" ;;
+    0:none | 1:none) exit 0 ;;
+  esac
+fi
+if [ -z "$extraction_mode" ]; then
+  # jq failed, or stdin holds more than one JSON document. The guard alone tells a payload that is
+  # not a record (exit 0) from a jq that failed on a good one: the latter must not switch the
+  # detection off, so it goes through the separate calls, which stop the hook when they fail too.
+  printf '%s' "$input" \
+    | jq -er "$JQ_EXTRACTION_MODE"' | if . == "none" then false else . end' >/dev/null 2>&1 || exit 0
+  extraction_mode="legacy"
+fi
+
+if [ "$extraction_mode" = "batched" ]; then
+  tool_name="${STUCK_FIELDS[1]}"
+  if [ "$tool_name" = "Bash" ]; then
+    file_path=""
+    target_key=$(truncate_key "${STUCK_FIELDS[2]}")
+  else
+    file_path_full="${STUCK_FIELDS[2]}"
+    file_path=$(printf '%s' "$file_path_full" | head -c "$TARGET_KEY_CAP" || true)
+    target_key=$(truncate_key "$file_path_full")
+  fi
+  is_error="${STUCK_FIELDS[3]}"
+  output_preview="${STUCK_FIELDS[4]}"
+  raw_command="${STUCK_FIELDS[5]}"
+  edit_hash="${STUCK_FIELDS[6]}"
 else
 # Extract tool info
 tool_name=$(printf '%s' "$input" | jq -r '.tool_name // "unknown"')
@@ -680,9 +697,8 @@ is_error=$(printf '%s' "$input" | jq -r "$JQ_IS_ERROR")
 # the history entry was ever appended — a 300 KB tool output silently erased
 # the record it was supposed to create (#1647 M-6). Two independent guards:
 # (a) slice inside jq so nothing large is piped at all, and (b) "|| true" so a
-# broken pipe can never again take the hook down. The byte cap is still
-# enforced by head (jq slices by codepoint, head by byte, and 200 codepoints
-# are always >= 200 bytes, so the resulting bytes are unchanged).
+# broken pipe can never again take the hook down. jq already caps one
+# document at 200 bytes; head limits the sum when stdin holds several.
 output_preview=$(printf '%s' "$input" \
   | jq -r "$JQ_OUTPUT_PREVIEW" \
   | head -c 200 || true)
@@ -1014,74 +1030,11 @@ if [ "$recent_count" -lt 3 ]; then
   exit 0
 fi
 
-stuck_detected=false
-signal_type=""
-pattern_desc=""
-occurrence_count=0
-threshold=0
-recovery=""
-
-# Signal 1: Repeated error (same error_hash 3+ times in last 10 entries)
-if [ "$is_error" = "true" ] && [ -n "$error_hash" ]; then
-  error_repeat=$(tail -10 "$HISTORY_FILE" | grep -c "\"error_hash\":\"${error_hash}\"" 2>/dev/null || printf '%s\n' "0")
-  if [ "$error_repeat" -ge 3 ]; then
-    stuck_detected=true
-    signal_type="Repeated error"
-    pattern_desc="Same error appeared ${error_repeat} times in last 10 tool calls"
-    occurrence_count=$error_repeat
-    threshold=3
-    recovery="Rephrase the task or try a different approach"
-  fi
-fi
-
-# Signal 2: Edit loop (same file edited 3+ times in last 8 entries)
-if [ "$stuck_detected" = false ] && { [ "$tool_name" = "Edit" ] || [ "$tool_name" = "Write" ]; }; then
-  if [ -n "$file_path" ]; then
-    edit_repeat=$(tail -8 "$HISTORY_FILE" | grep -cF -e "$path_match" 2>/dev/null || true)
-    [ -n "$edit_repeat" ] || edit_repeat=0
-    if [ "$edit_repeat" -ge 3 ]; then
-      stuck_detected=true
-      signal_type="Edit loop"
-      pattern_desc="$(basename -- "$file_path") edited ${edit_repeat} times in last 8 calls"
-      occurrence_count=$edit_repeat
-      threshold=3
-      recovery="Try a different file or approach instead of re-editing"
-    fi
-  fi
-fi
-
-# Signal 3: Tool spam (same tool 5+ times in last 8 entries)
-# Read-only Bash polling is excluded from this count (issue #1629): skip
-# entirely when the CURRENT call is read-only, and exclude prior read-only
-# entries from the historical count so a mix of harmless read-only Bash
-# calls (git status / gh view / ls / ...) doesn't inflate the "same tool
-# called N times" advisory.
-if [ "$stuck_detected" = false ] && [ "$is_readonly" != "true" ]; then
-  tool_repeat=$(tail -8 "$HISTORY_FILE" | grep -v "\"readonly\":\"true\"" | grep -c "\"tool\":\"${tool_name}\"" 2>/dev/null || printf '%s\n' "0")
-  if [ "$tool_repeat" -ge 5 ]; then
-    stuck_detected=true
-    signal_type="Tool loop"
-    pattern_desc="${tool_name} called ${tool_repeat} times in last 8 calls"
-    occurrence_count=$tool_repeat
-    threshold=5
-    recovery="Step back and reconsider the approach"
-  fi
-fi
-
-# Output advisory if stuck detected
-if [ "$stuck_detected" = true ]; then
-  echo "" >&2
-  echo "--- [Stuck Detection] Loop detected ---" >&2
-  echo "  Signal: ${signal_type}" >&2
-  echo "  Pattern: ${pattern_desc}" >&2
-  echo "  Occurrences: ${occurrence_count}/${threshold}" >&2
-  echo "  💡 Recovery: ${recovery}" >&2
-  echo "----------------------------------------" >&2
-fi
-
 # --- Hard Block Detection (extreme stuck loops) ---
 # Check if the same operation has been repeated HARD_BLOCK_THRESHOLD+ times consecutively.
-# This catches cases where advisory warnings are being ignored.
+# The block text on stderr reaches the model because of exit 2. The former stderr advisories at exit 0
+# ("same file edited 3 of the last 8 calls", "same tool 5 of the last 8") reached nobody and also
+# fired in normal work: removed in v2.0.51.
 
 hard_block=false
 hard_block_reason=""
@@ -1168,8 +1121,36 @@ if [ "$hard_block" = true ]; then
   exit 2
 fi
 
-# Pass through
-printf '%s\n' "$input"
+# BEGIN omcustom-claim-dir
+# claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
+# uutils `mkdir` (Ubuntu 26.04) looks, calls mkdir(2), then accepts "exists" when PATH is a directory, so
+# concurrent callers all got rc 0 (#2115). perl returns the system call's own result; without perl, `mkdir`.
+claim_dir() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v perl >/dev/null 2>&1; then
+    PERL5OPT='' PERL5LIB='' command perl -e 'exit(mkdir($ARGV[0], 0700) ? 0 : 1)' -- "$1" >/dev/null 2>&1
+  else
+    command mkdir -m 700 "$1" >/dev/null 2>&1
+  fi
+}
+# END omcustom-claim-dir
+
+# Repeated error: the same error_hash 3+ times in the last 10 calls, but not in a row (that is the
+# block above). The model reads it from additionalContext, once per error and session: the marker sits
+# next to the history and has its PPID scope. When jq or the marker fails, the input passes as usual.
+advice=""
+if [ "$is_error" = "true" ] && [ -n "$error_hash" ]; then
+  error_repeat=$(tail -10 "$HISTORY_FILE" | grep -c "\"error_hash\":\"${error_hash}\"" 2>/dev/null) || error_repeat=0
+  error_marker="${HISTORY_FILE}-advised-${error_hash}"
+  if [ "$error_repeat" -ge 3 ] && _omc_parent_ok "$error_marker"; then
+    advice=$(jq -cn --arg text "[Stuck Detection] The same error appeared ${error_repeat} times in the last 10 tool calls. Rephrase the task or try a different approach." \
+      '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $text}}' 2>/dev/null) || advice=""
+    [ -z "$advice" ] || claim_dir "$error_marker" || advice=""
+  fi
+fi
+
+# Pass through, or the advisory: stdout holds one of them, so that it stays one JSON object
+printf '%s\n' "${advice:-$input}"
 HOOK_END=$(date +%s%N 2>/dev/null || echo 0)
 if [ "$HOOK_START" != "0" ] && [ "$HOOK_END" != "0" ]; then
   HOOK_MS=$(( (HOOK_END - HOOK_START) / 1000000 ))

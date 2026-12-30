@@ -48,6 +48,7 @@ const EXECUTABLES = [
   'hc-report.sh',
   'agy-allow.sh',
   'agy-answer.sh',
+  'hc-leftovers.sh',
 ] as const;
 const SHELL_SCRIPTS = [...EXECUTABLES, 'hc-lib.sh'] as const;
 const ALL_STALE_FILES = [...SHELL_SCRIPTS, 'agy-dialog.py'] as const;

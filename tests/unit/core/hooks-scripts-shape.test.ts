@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import {
   chmod,
@@ -10,7 +10,6 @@ import {
   readFile,
   rm,
   symlink,
-  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -49,7 +48,6 @@ import { envWithoutGit } from '../../helpers/git-env.js';
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const TASK_OUTCOME_RECORDER_SCRIPT = join(SCRIPTS_DIR, 'task-outcome-recorder.sh');
 const AUDIT_LOG_SCRIPT = join(SCRIPTS_DIR, 'audit-log.sh');
-const MODEL_ESCALATION_SCRIPT = join(SCRIPTS_DIR, 'model-escalation-advisor.sh');
 const GIT_DELEGATION_GUARD_SCRIPT = join(SCRIPTS_DIR, 'git-delegation-guard.sh');
 
 // #2048: every hook run here gets OMCUSTOM_STATE_DIR = this per-file sandbox (runHookScript), so no
@@ -64,14 +62,8 @@ afterAll(() => {
 const OUTCOME_FILE = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
 const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
 const R010_VIOLATION_FILE = `${STATE_DIR}/.claude-r010-violations-${process.pid}`;
-// #1885: model-escalation-advisor.sh shows each distinct advisory key once per session
-// (state keyed by $PPID = this bun process, shared by every test file in the run).
-// Atomic per-key marker DIRECTORY: one entry per shown key (cksum of the key).
 // #1885: count-line marker dir of git-delegation-guard.sh (claimed once per session).
 const R010_THRESHOLD_DIR = `${STATE_DIR}/.claude-r010-threshold-${process.pid}`;
-// Since #2040 the marker dir sits under the state directory (mode 0700, used only when
-// state_dir_ok accepts it).
-const MODEL_ADVISORY_SHOWN_DIR = `${STATE_DIR}/.claude-model-advisory-shown-${process.pid}.d`;
 
 // runHookScript resolves on child close, after audit-log's final performance write.
 afterEach(async () => {
@@ -304,9 +296,7 @@ describe('#1656 B: task-outcome-recorder.sh SubagentStop payload conformance', (
 //
 // eval-core's collector correlates a ledger record with a session through `session_id` and `cwd`
 // (SubagentStop payload `.session_id` / `.cwd`). The nine original keys keep their order; the two
-// new keys come last, so line-text readers (model-escalation-advisor.sh greps
-// `"agent_type":"X".*"outcome":"failure"`) and jq readers (feedback-collector.sh,
-// skill-extractor-analyzer.sh) keep working.
+// new keys come last. Its readers parse the JSON (eval-core, serve, the skill-extractor skill).
 describe('task-outcome-recorder.sh ledger record carries session_id and cwd last', () => {
   const ORIGINAL_KEYS = [
     'timestamp',
@@ -320,13 +310,8 @@ describe('task-outcome-recorder.sh ledger record carries session_id and cwd last
     'duration_seconds',
   ];
 
-  beforeEach(async () => {
-    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
-  });
-
   afterEach(async () => {
     await rm(OUTCOME_FILE, { force: true });
-    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
   });
 
   /** The last raw ledger line (serialized text, not parsed), or null when nothing was written. */
@@ -428,57 +413,13 @@ describe('task-outcome-recorder.sh ledger record carries session_id and cwd last
     expect(entry?.cwd).toBe(hostileCwd);
   });
 
-  // The escalation advisor's exact pattern (model-escalation-advisor.sh, `agent_failures=`).
-  const escalationPatternCount = (agent: string, ledgerPath: string): number => {
-    const r = spawnSync(
-      'grep',
-      ['-c', `"agent_type":"${agent}".*"outcome":"failure"`, ledgerPath],
-      { env: inheritedEnvWithoutGit(), encoding: 'utf-8' }
-    );
-    return Number.parseInt(r.stdout.trim() || '0', 10);
-  };
-
-  it('the model-escalation grep pattern still matches a new-format failure line', async () => {
-    await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput());
-    const written = JSON.parse((await lastOutcomeLine()) as string) as Record<string, unknown>;
-    // The recorder only writes outcome=success today; flip it on the real record so the key order
-    // and the trailing session_id/cwd are exactly what the recorder emitted.
-    await writeFile(OUTCOME_FILE, `${JSON.stringify({ ...written, outcome: 'failure' })}\n`);
-
-    expect(escalationPatternCount('lang-rust-expert', OUTCOME_FILE)).toBe(1);
-    expect(escalationPatternCount('some-other-agent', OUTCOME_FILE)).toBe(0);
-  });
-
-  it('a cwd spelling out the failure pattern cannot forge a failure match (JSON escapes the quotes)', async () => {
+  it('a cwd spelling out the failure pattern cannot forge a failure (JSON escapes the quotes)', async () => {
     const forgedCwd = '/x","outcome":"failure","y":"';
     await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput({ cwd: forgedCwd }));
 
     const entry = await lastOutcomeEntry();
     expect(entry?.cwd).toBe(forgedCwd);
     expect(entry?.outcome).toBe('success');
-    expect(escalationPatternCount('lang-rust-expert', OUTCOME_FILE)).toBe(0);
-  });
-
-  it('the advisor fires on two failures recorded in the new format end to end', async () => {
-    await runHookScript(
-      TASK_OUTCOME_RECORDER_SCRIPT,
-      makeSubagentStopInput({ agent_type: 'qa-engineer' })
-    );
-    const written = JSON.parse((await lastOutcomeLine()) as string) as Record<string, unknown>;
-    const failure = JSON.stringify({ ...written, outcome: 'failure' });
-    await writeFile(OUTCOME_FILE, `${failure}\n${failure}\n`);
-
-    const result = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      JSON.stringify({
-        hook_event_name: 'PreToolUse',
-        tool_name: 'Agent',
-        tool_input: { subagent_type: 'qa-engineer', model: 'sonnet', description: 'x' },
-      })
-    );
-    const context = preToolUseContext(result);
-    expect(context).toContain('Model Escalation Advisory');
-    expect(context).toContain('qa-engineer failed 2x with sonnet');
   });
 });
 
@@ -496,7 +437,7 @@ describe('#1656 C: audit-log.sh agent_type / model resolution', () => {
   /** Run audit-log.sh against a throwaway HOME so the real ~/.claude/audit.jsonl is untouched. */
   async function runAuditLog(input: string): Promise<ScriptResult> {
     auditHome = await mkdtemp(join(tmpdir(), 'sh-audit-'));
-    return runHookScript(AUDIT_LOG_SCRIPT, input, { HOME: auditHome });
+    return runHookScript(AUDIT_LOG_SCRIPT, input, { HOME: auditHome, OMCUSTOM_AUDIT_LOG: '1' });
   }
 
   /** Read the last entry audit-log.sh appended under the throwaway HOME. */
@@ -679,390 +620,6 @@ describe('#1656 D: task-outcome-recorder.sh pattern detection reads only the spa
 });
 
 // -------------------------------------------------------------------
-// #1656 E — model-escalation-advisor.sh `grep -c` count hygiene
-// -------------------------------------------------------------------
-//
-// `grep -c` prints `0` AND exits 1 when nothing matches, so `$(grep -c ... || echo "0")`
-// produced the two-line value "0\n0". Every later `[ "$count" -ge N ]` then emitted
-// "integer expression expected" to stderr — advisory noise indistinguishable from a
-// real hook failure.
-describe('#1656 E: model-escalation-advisor.sh emits no integer-expression noise', () => {
-  function makePreToolUseAgentInput(toolInput: Record<string, unknown>): string {
-    return JSON.stringify({
-      session_id: 'sess-shape-0003',
-      transcript_path: '/tmp/parent-transcript.jsonl',
-      cwd: '/Users/example/project',
-      hook_event_name: 'PreToolUse',
-      tool_name: 'Agent',
-      tool_input: toolInput,
-    });
-  }
-
-  async function seedLedger(entries: Array<Record<string, unknown>>): Promise<void> {
-    await writeFile(OUTCOME_FILE, `${entries.map((e) => JSON.stringify(e)).join('\n')}\n`);
-  }
-
-  // De-escalation is opt-in via OMCUSTOM_MODEL_DEESCALATION=on. A developer shell that already
-  // exports it would change the "default" cases, so it is scrubbed here and restored after.
-  let savedDeescalationEnv: string | undefined;
-  const DEESC_ON = { OMCUSTOM_MODEL_DEESCALATION: 'on' };
-
-  beforeEach(async () => {
-    savedDeescalationEnv = process.env.OMCUSTOM_MODEL_DEESCALATION;
-    delete process.env.OMCUSTOM_MODEL_DEESCALATION;
-    await rm(OUTCOME_FILE, { force: true });
-    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
-  });
-
-  afterEach(async () => {
-    if (savedDeescalationEnv === undefined) {
-      delete process.env.OMCUSTOM_MODEL_DEESCALATION;
-    } else {
-      process.env.OMCUSTOM_MODEL_DEESCALATION = savedDeescalationEnv;
-    }
-    await rm(OUTCOME_FILE, { force: true });
-    await rm(MODEL_ADVISORY_SHOWN_DIR, { recursive: true, force: true });
-  });
-
-  it('escalates on an all-failure ledger without integer-expression errors', async () => {
-    await seedLedger([
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-    ]);
-    const result = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' })
-    );
-
-    // #1885: the advisory travels as additionalContext JSON on stdout; stderr stays empty,
-    // which also proves no integer-expression noise leaks there.
-    expect(preToolUseContext(result)).toContain('Model Escalation Advisory');
-  });
-
-  it('stays silent, and error-free, on a ledger with no matching failures', async () => {
-    await seedLedger([{ agent_type: 'mgr-gitnerd', outcome: 'success' }]);
-    const result = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'haiku' })
-    );
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe('');
-  });
-
-  it('still de-escalates after a run of successes when OMCUSTOM_MODEL_DEESCALATION=on', async () => {
-    await seedLedger(
-      Array.from({ length: 5 }, () => ({ agent_type: 'qa-engineer', outcome: 'success' }))
-    );
-    const result = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' }),
-      DEESC_ON
-    );
-
-    expect(preToolUseContext(result)).toContain('De-escalation Advisory');
-  });
-
-  it('is silent about de-escalation by default (opt-in), even after a run of successes', async () => {
-    await seedLedger(
-      Array.from({ length: 5 }, () => ({ agent_type: 'qa-engineer', outcome: 'success' }))
-    );
-    const input = makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' });
-
-    const envs: Record<string, string>[] = [
-      {},
-      { OMCUSTOM_MODEL_DEESCALATION: '' },
-      { OMCUSTOM_MODEL_DEESCALATION: 'off' },
-    ];
-    for (const env of envs) {
-      const result = await runHookScript(MODEL_ESCALATION_SCRIPT, input, env);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe('');
-    }
-    // Nothing was claimed either.
-    expect(existsSync(MODEL_ADVISORY_SHOWN_DIR)).toBe(false);
-  });
-
-  it('stays silent (empty stdout and stderr, exit 0) when no outcome ledger exists', async () => {
-    const result = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' })
-    );
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toBe('');
-  });
-
-  // --- Once per session (#1885): each distinct key is shown at most once ---
-
-  const FAILURES_FOR_QA = [
-    { agent_type: 'qa-engineer', outcome: 'failure' },
-    { agent_type: 'qa-engineer', outcome: 'failure' },
-    { agent_type: 'qa-engineer', outcome: 'failure' },
-  ];
-
-  it('shows the escalation advisory once: the second identical run is silent', async () => {
-    await seedLedger(FAILURES_FOR_QA);
-    const input = makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' });
-
-    const first = await runHookScript(MODEL_ESCALATION_SCRIPT, input);
-    expect(preToolUseContext(first)).toContain('Model Escalation Advisory');
-    // One marker dir entry for the claimed key.
-    expect(readdirSync(MODEL_ADVISORY_SHOWN_DIR)).toHaveLength(1);
-
-    const second = await runHookScript(MODEL_ESCALATION_SCRIPT, input);
-    expect(second.exitCode).toBe(0);
-    expect(second.stdout).toBe('');
-    expect(second.stderr).toBe('');
-    expect(readdirSync(MODEL_ADVISORY_SHOWN_DIR)).toHaveLength(1);
-  });
-
-  it('still emits for a different escalation key (other model, other agent)', async () => {
-    await seedLedger([
-      ...FAILURES_FOR_QA,
-      ...FAILURES_FOR_QA.map((e) => ({ ...e, agent_type: 'be-fastapi-expert' })),
-    ]);
-
-    const sonnet = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' })
-    );
-    expect(preToolUseContext(sonnet)).toContain('Escalate to opus');
-
-    // Different `from`->`to` pair: esc:qa-engineer:haiku->sonnet
-    const haiku = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'haiku' })
-    );
-    expect(preToolUseContext(haiku)).toContain('Escalate to sonnet');
-
-    // Different agent: esc:be-fastapi-expert:sonnet->opus
-    const other = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'be-fastapi-expert', model: 'sonnet' })
-    );
-    expect(preToolUseContext(other)).toContain('be-fastapi-expert');
-
-    // Three distinct keys -> three marker entries; a repeat of the first stays silent.
-    expect(readdirSync(MODEL_ADVISORY_SHOWN_DIR)).toHaveLength(3);
-    const repeat = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' })
-    );
-    expect(repeat.stdout).toBe('');
-    expect(readdirSync(MODEL_ADVISORY_SHOWN_DIR)).toHaveLength(3);
-  });
-
-  it('shows the de-escalation advisory once, and emits again for a different from->to pair', async () => {
-    await seedLedger(
-      Array.from({ length: 5 }, () => ({ agent_type: 'qa-engineer', outcome: 'success' }))
-    );
-
-    const first = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' }),
-      DEESC_ON
-    );
-    expect(preToolUseContext(first)).toContain('De-escalation Advisory');
-
-    const again = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' }),
-      DEESC_ON
-    );
-    expect(again.exitCode).toBe(0);
-    expect(again.stdout).toBe('');
-    expect(again.stderr).toBe('');
-
-    // deesc:opus->sonnet is a different key
-    const opus = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'opus' }),
-      DEESC_ON
-    );
-    expect(preToolUseContext(opus)).toContain('opus → sonnet');
-
-    expect(readdirSync(MODEL_ADVISORY_SHOWN_DIR)).toHaveLength(2);
-  });
-
-  it('fails open: still emits (rc 0, empty stderr) when the marker dir cannot be created', async () => {
-    // A regular file at the marker-dir path makes `mkdir` fail and state_dir_ok refuse it (#2040).
-    await writeFile(MODEL_ADVISORY_SHOWN_DIR, 'not a directory');
-    await seedLedger(FAILURES_FOR_QA);
-    const input = makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' });
-
-    for (let i = 0; i < 2; i++) {
-      const result = await runHookScript(MODEL_ESCALATION_SCRIPT, input);
-      expect(preToolUseContext(result)).toContain('Model Escalation Advisory');
-    }
-  });
-
-  it('an agent_type with an embedded newline cannot suppress a later legitimate key', async () => {
-    // Under the old line-based shown file, a key containing "\ndeesc:sonnet->haiku\n" would
-    // have written a line that equals the legitimate de-escalation key and silenced it.
-    await seedLedger(FAILURES_FOR_QA);
-    const poisoned = makePreToolUseAgentInput({
-      subagent_type: 'x\ndeesc:sonnet->haiku\nz',
-      model: 'sonnet',
-    });
-    expect(preToolUseContext(await runHookScript(MODEL_ESCALATION_SCRIPT, poisoned))).toContain(
-      'Model Escalation Advisory'
-    );
-
-    await seedLedger(
-      Array.from({ length: 5 }, () => ({ agent_type: 'qa-engineer', outcome: 'success' }))
-    );
-    const legitimate = await runHookScript(
-      MODEL_ESCALATION_SCRIPT,
-      makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' }),
-      DEESC_ON
-    );
-    expect(preToolUseContext(legitimate)).toContain('De-escalation Advisory');
-  });
-
-  // --- Boundary pins for the hard-coded constants ---
-  //
-  // NOTE: in production the recorder (task-outcome-recorder.sh) only ever sees SubagentStop, which
-  // carries no error signal, so it NEVER writes outcome=failure. The escalation branch below is
-  // therefore currently unreachable from real sessions (the docs say so too); these tests pin the
-  // thresholds so they stay correct if a failure source is ever wired in.
-  //
-  // Ledger lines use the exact shape task-outcome-recorder.sh appends (`jq -cn`, insertion order:
-  // timestamp, agent_type, model, outcome, pattern_used, skill, description, error_summary,
-  // duration_seconds, session_id, cwd), because the advisor greps
-  // `"agent_type":"X".*"outcome":"failure"`.
-
-  function outcome(agent: string, result: 'success' | 'failure'): Record<string, unknown> {
-    return {
-      timestamp: '2026-10-26T00:00:00Z',
-      agent_type: agent,
-      model: 'sonnet',
-      outcome: result,
-      pattern_used: 'single',
-      skill: '',
-      description: 'boundary fixture',
-      error_summary: '',
-      duration_seconds: 1,
-      session_id: 'sess-escalation-fixture',
-      cwd: '/Users/example/project',
-    };
-  }
-  const sonnetInput = (agent: string) =>
-    makePreToolUseAgentInput({ subagent_type: agent, model: 'sonnet' });
-
-  async function runAdvisor(agent: string, env?: Record<string, string>) {
-    return runHookScript(MODEL_ESCALATION_SCRIPT, sonnetInput(agent), env);
-  }
-
-  describe('FAILURE_THRESHOLD = 2 (per agent type)', () => {
-    it('1 failure of the agent type is silent', async () => {
-      await seedLedger([
-        outcome('qa-engineer', 'failure'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-      ]);
-      const result = await runAdvisor('qa-engineer');
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe('');
-    });
-
-    it('2 failures of the agent type fire, with the per-type reason', async () => {
-      await seedLedger([
-        outcome('qa-engineer', 'failure'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'failure'),
-      ]);
-      const context = preToolUseContext(await runAdvisor('qa-engineer'));
-      expect(context).toContain('Model Escalation Advisory');
-      expect(context).toContain('Reason: qa-engineer failed 2x with sonnet');
-    });
-
-    it('failures of ANOTHER agent type do not count toward the per-type threshold', async () => {
-      // Two failures, but both belong to other agents, and they are not in the last 3 entries.
-      await seedLedger([
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-        outcome('qa-engineer', 'success'),
-      ]);
-      const result = await runAdvisor('qa-engineer');
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-    });
-  });
-
-  describe('CONSECUTIVE_THRESHOLD = 3 (last 3 entries, any agent)', () => {
-    it('2 failures in the last 3 entries (other agent, none for this type) are silent', async () => {
-      await seedLedger([
-        outcome('be-fastapi-expert', 'success'),
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('be-fastapi-expert', 'success'),
-      ]);
-      expect((await runAdvisor('qa-engineer')).stdout).toBe('');
-    });
-
-    it('3 failures in the last 3 entries fire, with the consecutive reason', async () => {
-      await seedLedger([
-        outcome('be-fastapi-expert', 'success'),
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('be-fastapi-expert', 'failure'),
-        outcome('be-fastapi-expert', 'failure'),
-      ]);
-      const context = preToolUseContext(await runAdvisor('qa-engineer'));
-      expect(context).toContain('Reason: 3 consecutive failures');
-    });
-  });
-
-  describe('COOLDOWN = 5 (de-escalation, opt-in)', () => {
-    it('4 successes in the last 5 entries are silent even with the opt-in on', async () => {
-      await seedLedger(Array.from({ length: 4 }, () => outcome('qa-engineer', 'success')));
-      const result = await runAdvisor('qa-engineer', DEESC_ON);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe('');
-    });
-
-    it('4 successes preceded by a failure (5 entries, 4 successes) are silent', async () => {
-      await seedLedger([
-        outcome('qa-engineer', 'failure'),
-        ...Array.from({ length: 4 }, () => outcome('qa-engineer', 'success')),
-      ]);
-      expect((await runAdvisor('qa-engineer', DEESC_ON)).stdout).toBe('');
-    });
-
-    it('5 successes fire with the opt-in on', async () => {
-      await seedLedger(Array.from({ length: 5 }, () => outcome('qa-engineer', 'success')));
-      const context = preToolUseContext(await runAdvisor('qa-engineer', DEESC_ON));
-      expect(context).toContain('De-escalation Advisory');
-      expect(context).toContain('5 consecutive successes');
-    });
-  });
-
-  it('does not echo the stdin payload to stdout when it advises', async () => {
-    await seedLedger([
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-      { agent_type: 'qa-engineer', outcome: 'failure' },
-    ]);
-    const input = makePreToolUseAgentInput({ subagent_type: 'qa-engineer', model: 'sonnet' });
-    const result = await runHookScript(MODEL_ESCALATION_SCRIPT, input);
-
-    preToolUseContext(result);
-    expect(result.stdout.trim()).not.toBe(input);
-  });
-});
-
-// -------------------------------------------------------------------
 // #1656 F — git-delegation-guard.sh non-object stdin guard
 // -------------------------------------------------------------------
 //
@@ -1146,10 +703,12 @@ describe('#1656 A: hook header comments state measured facts', () => {
     expect(source).toContain('#1656 G');
   });
 
-  it('task-outcome-recorder.sh states the measured pretty-printed line count', async () => {
+  // Its records are one line each (see "keeps one JSON object per line" above), so any count of
+  // pretty-printed lines would be a claim about output it does not write.
+  it('task-outcome-recorder.sh claims no pretty-printed line count', async () => {
     const source = await readFile(TASK_OUTCOME_RECORDER_SCRIPT, 'utf-8');
-    expect(source).not.toContain('spans 9 lines');
-    expect(source).toContain('spans 11 lines');
+    expect(source).not.toMatch(/spans \d+ lines/);
+    expect(source).toContain('one complete JSON object per line');
   });
 
   it('audit-log.sh does not label `interrupted` a measured failure signal', async () => {
@@ -1189,10 +748,12 @@ describe('#2009: no hook script rewrites state through a fixed <FILE>.tmp name',
     expect(FIXED_TMP_REDIRECT.test(short)).toBe(true);
   });
 
-  it('the pattern does not match cost-cap-advisor.sh mktemp writes (negative control)', async () => {
-    const source = await readFile(join(SCRIPTS_DIR, 'cost-cap-advisor.sh'), 'utf-8');
-    // The control is not vacuous: the file does write through a `.tmp.` mktemp sibling.
-    expect(source).toContain(mktempOf('ADVISORY_FILE', '.tmp.XXXXXX'));
+  it('the pattern does not match mktemp sibling writes (negative control)', () => {
+    const source = [
+      `tmp=$(mktemp "${shellVar('STATE_FILE')}.tmp.XXXXXX")`,
+      `printf '%s\\n' 1 > "$tmp" && mv -f "$tmp" "$STATE_FILE"`,
+    ].join('\n');
+    expect(source).toContain(mktempOf('STATE_FILE', '.tmp.XXXXXX'));
     expect(FIXED_TMP_REDIRECT.test(source)).toBe(false);
   });
 
@@ -1212,11 +773,6 @@ describe('#2009: no hook script rewrites state through a fixed <FILE>.tmp name',
   it('the converted ring buffers use a per-instance mktemp sibling and mv -f', async () => {
     const expected: Record<string, string[]> = {
       'stuck-detector.sh': ['HISTORY_FILE'],
-      'agent-start-recorder.sh': ['AGENT_START_FILE'],
-      'stall-detection-advisor.sh': ['AGENT_START_FILE', 'DURATION_FILE'],
-      'task-outcome-recorder.sh': ['OUTCOME_FILE'],
-      'context-budget-advisor.sh': ['BUDGET_FILE'],
-      'auto-continue-guard.sh': ['count_file'],
     };
     for (const [name, vars] of Object.entries(expected)) {
       const source = await readFile(join(SCRIPTS_DIR, name), 'utf-8');
@@ -1231,104 +787,35 @@ describe('#2009: no hook script rewrites state through a fixed <FILE>.tmp name',
     }
   });
 
+  /** The script without its comments and without the shared omcustom-state-io helpers. */
+  async function ownCode(name: string): Promise<string> {
+    const source = await readFile(join(SCRIPTS_DIR, name), 'utf-8');
+    const block = /^# BEGIN omcustom-state-io[\s\S]*?^# END omcustom-state-io$/m;
+    expect(source).toMatch(block);
+    return source.replace(block, '').replace(/^\s*#.*$/gm, '');
+  }
+
+  it('the recorders only append: no rewrite of the file can lose the row of another agent', async () => {
+    for (const [name, variable] of [
+      ['agent-start-recorder.sh', 'AGENT_START_FILE'],
+      ['task-outcome-recorder.sh', 'OUTCOME_FILE'],
+    ] as const) {
+      const code = await ownCode(name);
+      expect(code.match(new RegExp(`\\bstate_append "\\$${variable}"`, 'g'))).toHaveLength(1);
+      expect(code).not.toMatch(/\b(mktemp|mv|state_write|tail)\b/);
+    }
+  });
+
+  it('context-budget-advisor.sh replaces its state file only through state_write', async () => {
+    const code = await ownCode('context-budget-advisor.sh');
+    expect(code.match(/\bstate_write "\$BUDGET_FILE" "\$budget"/g)).toHaveLength(1);
+    expect(code).not.toMatch(/\b(mktemp|mv)\b/);
+  });
+
   it('context-budget-advisor.sh never sources its state file', async () => {
     const source = await readFile(join(SCRIPTS_DIR, 'context-budget-advisor.sh'), 'utf-8');
     expect(source).not.toMatch(/^\s*(source|\.)\s+"\$BUDGET_FILE"/m);
     expect(source).toContain('case "$v" in \'\'|*[!0-9]*|??????????*) v=0 ;; esac');
-  });
-});
-
-describe('#2009: auto-continue-guard.sh counter', () => {
-  const GUARD_SCRIPT = join(SCRIPTS_DIR, 'auto-continue-guard.sh');
-  const INPUT = JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'x' });
-  let counterDir: string;
-  let counter: string;
-
-  beforeEach(async () => {
-    counterDir = await mkdtemp(join(tmpdir(), 'omcc-loop-count-'));
-    counter = join(counterDir, 'count');
-  });
-  afterEach(async () => {
-    await rm(counterDir, { recursive: true, force: true });
-  });
-
-  const runGuard = () => runHookScript(GUARD_SCRIPT, INPUT, { OMCUSTOM_LOOP_COUNT_FILE: counter });
-
-  it('never evaluates counter text as arithmetic', async () => {
-    const marker = join(counterDir, 'marker');
-    await writeFile(counter, `a[$(touch ${marker})]\n`);
-    const r = await runGuard();
-    expect(r.exitCode).toBe(0);
-    expect(existsSync(marker)).toBe(false);
-    expect(await readFile(counter, 'utf-8')).toBe('1\n');
-  });
-
-  it('reads 08 as decimal 8 and writes 9', async () => {
-    await writeFile(counter, '08\n');
-    const r = await runGuard();
-    expect(r.exitCode).toBe(0);
-    expect(r.stderr).not.toContain('value too great');
-    expect(await readFile(counter, 'utf-8')).toBe('9\n');
-  });
-
-  it('treats non-digit, 10-digit and 20-digit counters as 0', async () => {
-    for (const bad of ['abc', '1234567890', '12345678901234567890', '']) {
-      await writeFile(counter, `${bad}\n`);
-      expect((await runGuard()).exitCode).toBe(0);
-      expect(await readFile(counter, 'utf-8')).toBe('1\n');
-    }
-  });
-
-  it('counts sequential completions, advises from the 4th, passes stdin through, leaves no temp', async () => {
-    const results: ScriptResult[] = [];
-    for (let i = 0; i < 4; i++) results.push(await runGuard());
-    expect(results.map((r) => r.exitCode)).toEqual([0, 0, 0, 0]);
-    expect(results.map((r) => r.stdout)).toEqual(Array(4).fill(`${INPUT}\n`));
-    expect(results[2].stderr).toBe('');
-    expect(results[3].stderr).toContain('[ConsecutiveCompletions] ADVISORY');
-    expect(await readFile(counter, 'utf-8')).toBe('4\n');
-    expect(readdirSync(counterDir)).toEqual(['count']);
-  });
-
-  it('never evaluates a value that survives 10# and set -u (BASH_VERSINFO subscript)', async () => {
-    const marker = join(counterDir, 'versinfo');
-    await writeFile(counter, `0+BASH_VERSINFO[$(touch ${marker})]\n`);
-    expect((await runGuard()).exitCode).toBe(0);
-    expect(existsSync(marker)).toBe(false);
-    expect(await readFile(counter, 'utf-8')).toBe('1\n');
-  });
-
-  it('does not read through a symlinked counter and replaces the link, not its target', async () => {
-    const target = join(counterDir, 'target');
-    await writeFile(target, '40\n');
-    await symlink(target, counter);
-    expect((await runGuard()).exitCode).toBe(0);
-    expect((await lstat(counter)).isSymbolicLink()).toBe(false);
-    expect(await readFile(counter, 'utf-8')).toBe('1\n');
-    expect(await readFile(target, 'utf-8')).toBe('40\n');
-  });
-
-  it('reads only the first 16 bytes of the counter file (r2 Low 3, r3 Low 5)', async () => {
-    // A valid value padded with newlines to exactly 16 bytes, then junk: the bounded read
-    // sees "7" and writes 8; an unbounded read would see the junk and reset to 1.
-    await writeFile(counter, `7${'\n'.repeat(15)}${'x'.repeat(64)}`);
-    expect((await runGuard()).exitCode).toBe(0);
-    expect(await readFile(counter, 'utf-8')).toBe('8\n');
-  });
-
-  it('skips the write when a directory sits at the counter path', async () => {
-    await mkdir(counter);
-    for (let i = 0; i < 3; i++) expect((await runGuard()).exitCode).toBe(0);
-    expect(readdirSync(counter)).toEqual([]);
-    expect(readdirSync(counterDir)).toEqual(['count']);
-  });
-
-  it('resets after more than 60s idle', async () => {
-    await writeFile(counter, '7\n');
-    const old = new Date(Date.now() - 120_000);
-    await utimes(counter, old, old);
-    expect((await runGuard()).exitCode).toBe(0);
-    expect(await readFile(counter, 'utf-8')).toBe('1\n');
   });
 });
 
@@ -1355,12 +842,9 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
     target: () => string;
     env: () => Record<string, string>;
     input: () => string;
-    /** Extra state the hook needs before it reaches the append. */
-    prepare?: () => Promise<void>;
   }
 
   const startsFile = () => join(stateDir, 'starts');
-  const durationsFile = () => join(stateDir, 'durations');
   const outcomesFile = () => join(stateDir, 'outcomes');
 
   const cases: Case[] = [
@@ -1375,27 +859,6 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
           model: 'sonnet',
           description: hostileDescription(),
         }),
-    },
-    {
-      script: 'stall-detection-advisor.sh',
-      target: durationsFile,
-      env: () => ({
-        OMCUSTOM_AGENT_STARTS_FILE: startsFile(),
-        OMCUSTOM_AGENT_DURATIONS_FILE: durationsFile(),
-      }),
-      input: () =>
-        JSON.stringify({
-          hook_event_name: 'SubagentStop',
-          agent_type: 'x',
-          description: hostileDescription(),
-        }),
-      prepare: async () => {
-        const start = Math.floor(Date.now() / 1000) - 5;
-        await writeFile(
-          startsFile(),
-          `${JSON.stringify({ start_epoch: String(start), agent_type: 'x', model: 'm', description: 'd' })}\n`
-        );
-      },
     },
     {
       script: 'task-outcome-recorder.sh',
@@ -1413,7 +876,6 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
 
   for (const c of cases) {
     it(`${c.script} does not write through a symlink to an rc file`, async () => {
-      await c.prepare?.();
       const victim = join(stateDir, 'victim_rc');
       await writeFile(victim, VICTIM_TEXT);
       await symlink(victim, c.target());
@@ -1425,7 +887,6 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
     });
 
     it(`${c.script} does not append through a hard link to an rc file (r2 H1)`, async () => {
-      await c.prepare?.();
       const victim = join(stateDir, 'victim_rc');
       await writeFile(victim, VICTIM_TEXT);
       await link(victim, c.target());
@@ -1436,7 +897,6 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
     });
 
     it(`${c.script} appends to a regular file (positive control)`, async () => {
-      await c.prepare?.();
       const seed = `${JSON.stringify({ seed: true, duration_seconds: 1 })}\n`;
       await writeFile(c.target(), seed);
       const r = await runHookScript(join(SCRIPTS_DIR, c.script), c.input(), c.env());
@@ -1447,7 +907,6 @@ describe('#2009 r1 H1: record appends refuse a planted symlink', () => {
     });
 
     it(`${c.script} fails a missing-parent path with exit 1 and creates nothing`, async () => {
-      await c.prepare?.();
       const parent = join(stateDir, 'missing-parent');
       const missing = join(parent, 'state');
       const env = c.env();
@@ -1558,26 +1017,9 @@ describe('#2021: a node planted inside the creation window (other JSONL appender
     /** File env pointing at the target, plus whatever else the hook needs. */
     env: (target: string) => Record<string, string>;
     input: string;
-    prepare?: () => Promise<void>;
   }
 
-  const startsFile = () => join(windowDir, 'own-starts');
   const cases: WindowCase[] = [
-    {
-      script: 'stall-detection-advisor.sh',
-      env: (target) => ({
-        OMCUSTOM_AGENT_STARTS_FILE: startsFile(),
-        OMCUSTOM_AGENT_DURATIONS_FILE: target,
-      }),
-      input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'x' }),
-      prepare: async () => {
-        const start = Math.floor(Date.now() / 1000) - 5;
-        await writeFile(
-          startsFile(),
-          `${JSON.stringify({ start_epoch: String(start), agent_type: 'x', model: 'm' })}\n`
-        );
-      },
-    },
     {
       script: 'stuck-detector.sh',
       env: (target) => ({ OMCUSTOM_STUCK_HISTORY_FILE: target }),
@@ -1624,7 +1066,6 @@ describe('#2021: a node planted inside the creation window (other JSONL appender
 
   for (const c of cases) {
     it(`${c.script}: exits 0 and leaves a FIFO planted in the window unopened`, async () => {
-      await c.prepare?.();
       const target = join(windowDir, 'state');
       await writeShim(`mkfifo "\${1%.XXXXXX}"`);
       expect(runWithShim(c, target)).toEqual({ code: 0, stderr: '', timedOut: false });
@@ -1632,7 +1073,6 @@ describe('#2021: a node planted inside the creation window (other JSONL appender
     });
 
     it(`${c.script}: exits 0 and does not write through a hard link planted in the window`, async () => {
-      await c.prepare?.();
       const target = join(windowDir, 'state');
       const victim = join(windowDir, 'victim_rc');
       await writeShim(`ln "${victim}" "\${1%.XXXXXX}"`);
@@ -1641,7 +1081,6 @@ describe('#2021: a node planted inside the creation window (other JSONL appender
     });
 
     it(`${c.script}: exits 0 and does not follow a symlink to a directory planted in the window`, async () => {
-      await c.prepare?.();
       const target = join(windowDir, 'state');
       await writeShim(`ln -s "${join(windowDir, 'realdir')}" "\${1%.XXXXXX}"`);
       expect(runWithShim(c, target)).toEqual({ code: 0, stderr: '', timedOut: false });

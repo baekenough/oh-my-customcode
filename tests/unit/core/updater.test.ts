@@ -1557,7 +1557,7 @@ afterEach(() => {
   expect(syncCommandCalls).toBe(0);
 });
 
-describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
+describe('update RTK retirement lifecycle (RTK is deleted, but for a script that a settings file still names)', () => {
   let project: string;
   const skillDir = '.claude/skills/rtk-exec';
   const skill = `${skillDir}/SKILL.md`;
@@ -1780,7 +1780,9 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
       const result = await update({ targetDir: project, components: ['agents'] });
 
       expect(result.success).toBe(true);
-      await expectAllGone();
+      await expect(lstat(join(project, skillDir))).rejects.toThrow();
+      // Commands of the user still run it (#2143)
+      expect(await readFile(join(project, hook), 'utf8')).toBe(owned);
       const next = JSON.parse(await readFile(join(project, '.claude/settings.json'), 'utf8'));
       expect(next.hooks.PreToolUse).toEqual([
         group('Bash', 'echo user-bash-hook'),
@@ -1790,24 +1792,24 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
         group('Bash', `${retired} --user`),
         group('Bash', `TOKEN=abc123 ${retired}`),
       ]);
-      expect(next.hooks.PostToolUse).toEqual([]);
+      expect(next.hooks.PostToolUse).toBeUndefined();
       expect(next.hooks.SessionStart).toEqual([group('', 'echo hello')]);
       expect(next.unrelated).toEqual({ preserve: true });
       const local = JSON.parse(
         await readFile(join(project, '.claude/settings.local.json'), 'utf8')
       );
-      expect(local).toEqual({ hooks: { PreToolUse: [] }, mine: 1 });
+      expect(local).toEqual({ hooks: {}, mine: 1 });
       expect(result.rtkRetirement?.settingsChanged.sort()).toEqual([
         '.claude/settings.json',
         '.claude/settings.local.json',
       ]);
       // Redacted warnings: event, matcher and script path only, split by whether the script is
-      // the deleted project one.
+      // the one of the project.
       const failing = result.warnings.filter((warning) =>
         warning.includes('RTK retirement kept 3 hook(s) in .claude/settings.json')
       );
       expect(failing).toHaveLength(1);
-      expect(failing[0]).toContain('they will fail once the script is deleted');
+      expect(failing[0]).toContain('the script stays as long as they do');
       expect(failing[0]).toContain('PreToolUse[Bash] .claude/hooks/scripts/rtk-intercept.sh');
       const elsewhere = result.warnings.filter((warning) =>
         warning.includes('use an rtk-intercept.sh at another path')
@@ -1815,7 +1817,7 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
       expect(elsewhere).toHaveLength(1);
       expect(elsewhere[0]).toContain('PreToolUse[Bash] /owned/user/rtk-intercept.sh');
       expect(elsewhere[0]).toContain('PreToolUse[Bash] $HOME/tools/hooks/scripts/rtk-intercept.sh');
-      expect(elsewhere[0]).not.toContain('will fail');
+      expect(elsewhere[0]).not.toContain('the script stays');
       expect(elsewhere[0]).toContain('that script is not deleted');
       expect(result.warnings.join('\n')).not.toContain('abc123');
       expect(result.warnings.join('\n')).not.toContain('TOKEN');
@@ -1824,7 +1826,7 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
       // A second run does not repeat the note about the other-path scripts.
       const repeat = await update({ targetDir: project, components: ['agents'], force: true });
       expect(repeat.warnings.some((w) => w.includes('at another path'))).toBe(false);
-      expect(repeat.warnings.some((w) => w.includes('they will fail'))).toBe(true);
+      expect(repeat.warnings.some((w) => w.includes('the script stays'))).toBe(true);
     }
   );
 
@@ -1871,7 +1873,7 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
         otherPath,
         otherProject,
       ]);
-      const failing = first.warnings.filter((warning) => warning.includes('will fail'));
+      const failing = first.warnings.filter((warning) => warning.includes('the script stays'));
       expect(failing).toHaveLength(1);
       expect(failing[0]).toContain('kept 2 hook(s)');
       expect(first.warnings.join('\n')).not.toContain('s3cr3t');
@@ -1880,7 +1882,9 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
       expect(first.warnings.filter((w) => w.includes('at another path'))).toHaveLength(1);
 
       const second = await update({ targetDir: project, components: ['agents'], force: true });
-      expect(second.warnings.filter((warning) => warning.includes('will fail'))).toHaveLength(1);
+      expect(
+        second.warnings.filter((warning) => warning.includes('the script stays'))
+      ).toHaveLength(1);
       expect(second.warnings.some((w) => w.includes('at another path'))).toBe(false);
       expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual(next);
     }
@@ -1924,14 +1928,14 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
       // Nothing is stripped: look-alikes are not the script, separated ones are not "only the script".
       expect(commands).toEqual([...lookAlikes, ...separated]);
       for (const result of [first, second]) {
-        const failing = result.warnings.filter((warning) => warning.includes('will fail'));
+        const failing = result.warnings.filter((warning) => warning.includes('the script stays'));
         expect(failing).toHaveLength(1);
         expect(failing[0]).toContain('kept 2 hook(s)');
       }
     }
   );
 
-  it('leaves a settings file that only mentions an rtk-intercept.sh elsewhere untouched and silent', async () => {
+  it('leaves a settings file that only mentions an rtk-intercept.sh elsewhere untouched, and the script in place', async () => {
     const settingsPath = join(project, '.claude/settings.json');
     const raw = JSON.stringify({
       hooks: {
@@ -1948,16 +1952,19 @@ describe('update RTK retirement lifecycle (RTK is deleted, never kept)', () => {
     const result = await update({ targetDir: project, components: ['agents'] });
 
     expect(await readFile(settingsPath, 'utf8')).toBe(raw);
-    expect(result.warnings.some((warning) => warning.includes('rtk-intercept.sh'))).toBe(false);
+    // The name is enough: a script that stays for nothing does no harm (#2143)
+    expect(await readFile(join(project, hook), 'utf8')).toBe(owned);
+    const said = result.warnings.filter((warning) => warning.includes('rtk-intercept.sh'));
+    expect(said).toEqual([expect.stringContaining('still named in .claude/settings.json')]);
   });
 
-  it('warns about a settings file it cannot parse, leaves it untouched and still deletes the RTK files', async () => {
+  it('warns about a settings file it cannot parse, leaves it untouched and still deletes the RTK files it does not name', async () => {
     await writeFile(join(project, '.claude/settings.local.json'), '{ bad json');
     const result = await update({ targetDir: project });
     expect(result.success).toBe(true);
     expect(await readFile(join(project, '.claude/settings.local.json'), 'utf8')).toBe('{ bad json');
     expect(result.warnings).toContain(
-      'RTK retirement could not safely migrate .claude/settings.local.json; its RTK files are deleted anyway'
+      'RTK retirement could not safely migrate .claude/settings.local.json'
     );
     await expectAllGone();
   });

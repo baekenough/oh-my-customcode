@@ -6,6 +6,11 @@
  * The conversion itself is the existing {@link mergeHooksIntoSettings}; this module only
  * orchestrates it per file pair, adds a no-write `check` mode, and guards inputs. Logic
  * lives here (not in `scripts/`) because `scripts/` is outside the tsconfig `include`.
+ *
+ * settings.local.json is not generated: it is the user's, and Claude Code loads it next to
+ * settings.json. With `local` it goes through {@link registerMissingHooks} like the one of any
+ * installed project (`omcustom update` leaves this repository alone), and omcustom hooks that the
+ * generated settings.json registers leave it.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -13,8 +18,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
 import { parseJson } from '../utils/parse.js';
+import { loadConfig } from './config.js';
+import { type HookChanges, isSameFile, registerMissingHooks } from './hook-registration.js';
 import { mergeHooksIntoSettings } from './hooks-settings.js';
 import { ReplaceGuard, RunBackup } from './replace-guard.js';
+import { hookOptionsOf } from './updater.js';
 
 export interface HookSyncTarget {
   /** Settings file to regenerate, relative to the root directory. */
@@ -30,17 +38,14 @@ export const HOOK_SYNC_TARGETS: readonly HookSyncTarget[] = [
 ];
 
 /** Gitignored local settings; only processed with `local: true` and only if it exists. */
-export const LOCAL_HOOK_SYNC_TARGET: HookSyncTarget = {
-  settings: '.claude/settings.local.json',
-  hooks: '.claude/hooks/hooks.json',
-};
+export const LOCAL_SETTINGS_FILE = '.claude/settings.local.json';
 
 export interface SyncHooksOptions {
   /** Project root all target paths are resolved against. */
   rootDir: string;
   /** Compute and report drift without writing anything. */
   check?: boolean;
-  /** Also regenerate `.claude/settings.local.json` if (and only if) it exists. */
+  /** Also bring `.claude/settings.local.json` in line if (and only if) it exists. */
   local?: boolean;
 }
 
@@ -61,6 +66,8 @@ export interface HookSyncResult {
   drifted: string[];
   /** Converter warnings; when non-empty nothing is written. */
   warnings: string[];
+  /** With `local`: hooks that settings.local.json lost (`check`: would lose) or got replaced */
+  localChanges?: HookChanges;
 }
 
 interface PlannedSync {
@@ -104,18 +111,28 @@ async function planTarget(
   try {
     const scratchPath = join(scratchDir, 'settings.json');
     await writeTextFile(scratchPath, original);
-    const merged = await mergeHooksIntoSettings(scratchPath, hooksPath, {
-      preserveUserHooks: target.settings === LOCAL_HOOK_SYNC_TARGET.settings,
-    });
-    const { failure } = merged;
-    for (const warning of failure === undefined ? merged.warnings : [...merged.warnings, failure]) {
-      warnings.push(`${target.settings}: ${warning}`);
-    }
+    const merged = await mergeHooksIntoSettings(scratchPath, hooksPath);
+    warnings.push(...merged.warnings.map((warning) => `${target.settings}: ${warning}`));
     const generated = await readTextFile(scratchPath);
     return { file: target.settings, settingsPath, original, generated };
   } finally {
     await rm(scratchDir, { recursive: true, force: true });
   }
+}
+
+/** Take omcustom's hooks out of the local settings; see the top of this file. */
+async function syncLocalSettings(
+  rootDir: string,
+  generatedShared: unknown,
+  dryRun: boolean
+): Promise<{ file: HookSyncFileResult; changes: HookChanges }> {
+  const { isPreserved } = await hookOptionsOf({ targetDir: rootDir }, await loadConfig(rootDir));
+  const outcome = await registerMissingHooks(rootDir, { dryRun, generatedShared, isPreserved });
+  const { changedFiles, problem } = outcome;
+  if (problem !== undefined) throw new Error(`${LOCAL_SETTINGS_FILE} was not synced: ${problem}`);
+  const isChanged = changedFiles.includes(LOCAL_SETTINGS_FILE);
+  const status = !isChanged ? 'unchanged' : dryRun ? 'drifted' : 'updated';
+  return { file: { file: LOCAL_SETTINGS_FILE, status }, changes: outcome };
 }
 
 /**
@@ -127,16 +144,22 @@ async function planTarget(
  */
 export async function syncHooksSettings(options: SyncHooksOptions): Promise<HookSyncResult> {
   const { rootDir, check = false, local = false } = options;
-  const targets: HookSyncTarget[] = [...HOOK_SYNC_TARGETS];
-  if (local && (await fileExists(join(rootDir, LOCAL_HOOK_SYNC_TARGET.settings)))) {
-    targets.push(LOCAL_HOOK_SYNC_TARGET);
-  }
-
+  const localPath = join(rootDir, LOCAL_SETTINGS_FILE);
+  // A link to the generated file has no hooks of its own
+  const withLocal =
+    local &&
+    (await fileExists(localPath)) &&
+    !(await isSameFile(localPath, join(rootDir, HOOK_SYNC_TARGETS[0]?.settings ?? '')));
   const warnings: string[] = [];
   const plans: PlannedSync[] = [];
-  for (const target of targets) {
+  for (const target of HOOK_SYNC_TARGETS) {
     plans.push(await planTarget(rootDir, target, warnings));
   }
+
+  // What settings.json will hold, written or not. Before the first write: a local file that cannot be
+  // used stops everything
+  const { hooks } = parseJson(plans[0]?.generated ?? '{}') as { hooks?: unknown };
+  if (withLocal) await syncLocalSettings(rootDir, hooks, true);
 
   // The new text carries every setting of the old one; its hooks block is generated from hooks.json
   const guard = new ReplaceGuard(rootDir, new RunBackup(rootDir, '.omcustom-backup-'));
@@ -152,10 +175,14 @@ export async function syncHooksSettings(options: SyncHooksOptions): Promise<Hook
       files.push({ file: plan.file, status: 'drifted' });
     }
   }
+  // Last: what it leaves out is in settings.json now
+  const synced = withLocal ? await syncLocalSettings(rootDir, hooks, !canWrite) : undefined;
+  if (synced) files.push(synced.file);
 
   return {
     files,
     drifted: files.filter((f) => f.status === 'drifted').map((f) => f.file),
     warnings,
+    ...(synced ? { localChanges: synced.changes } : {}),
   };
 }

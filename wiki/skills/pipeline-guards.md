@@ -1,7 +1,7 @@
 ---
 title: Pipeline Guards
 type: skill
-updated: 2026-06-26
+updated: 2026-12-31
 sources:
   - .claude/skills/pipeline-guards/SKILL.md
 related:
@@ -17,7 +17,9 @@ Safety constraints and quality gates for pipeline and workflow execution.
 
 ## Overview
 
-Defines system-wide safety limits for all pipeline execution: max iterations (3, hard cap 5), max DAG nodes (20, hard cap 30), max parallel agents (4, hard cap 5), timeouts (300s/node, 900s/pipeline), and retry counts (2, max 3). Includes a kill switch with state preservation for graceful termination. Limits can be overridden per pipeline within hard caps. Integrates with `stuck-recovery` and `model-escalation`.
+Defines system-wide safety limits for all pipeline execution: max iterations (3, hard cap 5), max DAG nodes (20, hard cap 30), max parallel agents (4, hard cap 5), timeouts (300s/node, 900s/pipeline), and retry counts (2, max 3). Includes a kill switch with state preservation for graceful termination. Limits can be overridden per pipeline within hard caps. Integrates with `stuck-recovery`; on repeated failures the `model-escalation` criteria are applied.
+
+No hook reads these limits; the orchestrator and the skills apply them. `stuck-detector.sh` (PostToolUse on Edit, Write, Bash, Task, Agent) looks only at repeated operations and errors: an identical edit, the same tool and target (read-only Bash excluded) or the same error 3 times in a row (`CLAUDE_STUCK_THRESHOLD`) exits 2 after the call ran; the same error 3 times within the last 10 calls gives one `additionalContext` per error and session. The error cases need `is_error: true` in the PostToolUse input, which did not occur in 391 recorded events. The hook counts no iterations and measures no time.
 
 ## Key Details
 
@@ -45,3 +47,5 @@ commit 전 결정론적 확인: `jq -e '.version and .components' templates/mani
 ## Sources
 
 - `.claude/skills/pipeline-guards/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.51): repeated failures apply the escalation criteria; no advisory hook.
+- Content-drift resync 2026-12-31 (v2.0.51, final sources): the limits are applied by the orchestrator, not by a hook; `stuck-detector.sh` checks repetition only.

@@ -11,26 +11,32 @@ import { join, resolve } from 'node:path';
 
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const RECORDER = join(SCRIPTS_DIR, 'task-outcome-recorder.sh');
-const STALL = join(SCRIPTS_DIR, 'stall-detection-advisor.sh');
 
-// Both scripts key their state by $PPID. runHookScript spawns bash directly from this bun
+// The recorder keys its state by $PPID. The test spawns bash directly from this bun
 // process, so $PPID is process.pid. #2048: every run gets OMCUSTOM_STATE_DIR = STATE_DIR, a
 // per-file sandbox, so the real per-user state directory is never touched.
 const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-start-epoch-state-'));
 const START_FILE = `${STATE_DIR}/.claude-agent-starts-${process.pid}`;
 const OUTCOME_FILE = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
-const DURATION_FILE = `${STATE_DIR}/.claude-agent-durations-${process.pid}`;
 const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
-const STATE_FILES = [START_FILE, OUTCOME_FILE, DURATION_FILE, TASK_COUNT_FILE];
+const STATE_FILES = [START_FILE, OUTCOME_FILE, TASK_COUNT_FILE];
 
-const INVALID_VALUES = ['', '0', 'null', 'abc', '1792939922.5', '09', '-5'];
+const INVALID_VALUES = [
+  '',
+  '0',
+  'null',
+  'abc',
+  '1792939922.5',
+  '09',
+  '-5',
+  '18446744073709551617',
+  '123\n',
+];
 
 let home: string;
 
 function cleanup(): void {
   for (const f of STATE_FILES) rmSync(f, { force: true });
-  rmSync(`${START_FILE}.tmp`, { force: true });
-  rmSync(`${DURATION_FILE}.tmp`, { force: true });
 }
 
 beforeEach(() => {
@@ -77,10 +83,19 @@ function run(script: string, stdin: string): Promise<ScriptResult> {
   });
 }
 
-const STOP_PAYLOAD = JSON.stringify({ agent_type: 'epoch-probe' });
+const STOP_PAYLOAD = JSON.stringify({
+  session_id: 'probe-session',
+  agent_id: 'id-epoch-probe',
+  agent_type: 'epoch-probe',
+});
 
-function startLine(agentType: string, startEpoch: string): string {
-  return `${JSON.stringify({ agent_type: agentType, start_epoch: startEpoch })}\n`;
+function startLine(agentType: string, startEpoch: string, id = agentType): string {
+  return `${JSON.stringify({
+    agent_type: agentType,
+    start_epoch: startEpoch,
+    session_id: 'probe-session',
+    agent_id: `id-${id}`,
+  })}\n`;
 }
 
 async function lastDuration(file: string): Promise<number | undefined> {
@@ -98,7 +113,11 @@ async function lastDuration(file: string): Promise<number | undefined> {
 describe('#1884: task-outcome-recorder.sh start_epoch validation', () => {
   it('records a positive duration for a valid epoch', async () => {
     const now = Math.floor(Date.now() / 1000);
-    await writeFile(START_FILE, startLine('epoch-probe', String(now - 100)));
+    await writeFile(
+      START_FILE,
+      startLine('epoch-probe', String(now - 100)) +
+        startLine('epoch-probe', String(now - 5), 'another-id')
+    );
     const result = await run(RECORDER, STOP_PAYLOAD);
     expect(result.exitCode).toBe(0);
     const duration = await lastDuration(OUTCOME_FILE);
@@ -108,7 +127,10 @@ describe('#1884: task-outcome-recorder.sh start_epoch validation', () => {
 
   for (const value of INVALID_VALUES) {
     it(`start_epoch ${JSON.stringify(value)} gives rc 0 and duration 0`, async () => {
-      await writeFile(START_FILE, startLine('epoch-probe', value));
+      await writeFile(
+        START_FILE,
+        startLine('epoch-probe', '1800') + startLine('epoch-probe', value)
+      );
       const result = await run(RECORDER, STOP_PAYLOAD);
       expect(result.exitCode).toBe(0);
       expect(await lastDuration(OUTCOME_FILE)).toBe(0);
@@ -116,57 +138,14 @@ describe('#1884: task-outcome-recorder.sh start_epoch validation', () => {
   }
 });
 
-describe('#1884: stall-detection-advisor.sh start_epoch validation', () => {
-  it('records a positive duration for a valid epoch', async () => {
-    const now = Math.floor(Date.now() / 1000);
-    await writeFile(START_FILE, startLine('epoch-probe', String(now - 100)));
-    const result = await run(STALL, STOP_PAYLOAD);
-    expect(result.exitCode).toBe(0);
-    const duration = await lastDuration(DURATION_FILE);
-    expect(duration).toBeGreaterThanOrEqual(95);
-    expect(duration).toBeLessThan(1000);
+it('ignores an old row without an agent ID even when its session and type match', async () => {
+  const row = JSON.stringify({
+    session_id: 'probe-session',
+    agent_type: 'epoch-probe',
+    start_epoch: '1000',
   });
-
-  for (const value of INVALID_VALUES) {
-    it(`start_epoch ${JSON.stringify(value)} gives rc 0 and no duration record`, async () => {
-      await writeFile(START_FILE, startLine('epoch-probe', value));
-      const result = await run(STALL, STOP_PAYLOAD);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(STOP_PAYLOAD);
-      expect(await lastDuration(DURATION_FILE)).toBeUndefined();
-    });
-  }
-
-  // running_start of OTHER still-running agents (loop around the stall check).
-  for (const value of ['', 'abc', '1792939922.5', '09', '-5']) {
-    it(`running agent with start_epoch ${JSON.stringify(value)} is skipped without advisory`, async () => {
-      const now = Math.floor(Date.now() / 1000);
-      await writeFile(
-        START_FILE,
-        startLine('epoch-probe', String(now - 10)) + startLine('running-other', value)
-      );
-      await writeFile(
-        DURATION_FILE,
-        `${JSON.stringify({ agent_type: 'peer', duration_seconds: 5 })}\n`
-      );
-      const result = await run(STALL, STOP_PAYLOAD);
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr).not.toContain('Stalled: running-other');
-    });
-  }
-
-  it('a valid but old running agent still triggers the advisory (positive control)', async () => {
-    const now = Math.floor(Date.now() / 1000);
-    await writeFile(
-      START_FILE,
-      startLine('epoch-probe', String(now - 10)) + startLine('running-other', String(now - 1000))
-    );
-    await writeFile(
-      DURATION_FILE,
-      `${JSON.stringify({ agent_type: 'peer', duration_seconds: 5 })}\n`
-    );
-    const result = await run(STALL, STOP_PAYLOAD);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('Stalled: running-other');
-  });
+  await writeFile(START_FILE, row);
+  expect((await run(RECORDER, STOP_PAYLOAD)).exitCode).toBe(0);
+  expect(await lastDuration(OUTCOME_FILE)).toBe(0);
+  expect(await readFile(START_FILE, 'utf8')).toBe(row);
 });

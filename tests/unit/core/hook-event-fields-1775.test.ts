@@ -1,16 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-// #1775: stdin-field assumptions of three hook scripts, checked against payloads
+// #1775: stdin-field assumptions of a hook script, checked against payloads
 // measured on CC 2.1.310 (`claude -p`, model haiku, one run).
 
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../.claude/hooks/scripts');
 const ADVISOR = join(SCRIPTS_DIR, 'subagent-failure-advisor.sh');
-const CWD_DETECTOR = join(SCRIPTS_DIR, 'cwd-change-detector.sh');
-const FILE_VALIDATOR = join(SCRIPTS_DIR, 'file-change-validator.sh');
 
 let tmp: string;
 beforeAll(() => {
@@ -101,73 +99,5 @@ describe('subagent-failure-advisor.sh (PostToolUseFailure)', () => {
     writeFileSync(mutant, src.replace('(.error // "")', '("")'));
     const r = run(mutant, failure());
     expect(r.stdout).toBe(''); // original emits advisory; mutant goes silent
-  });
-});
-
-describe('cwd-change-detector.sh (CwdChanged)', () => {
-  it('reads top-level new_cwd from a probe-shaped payload', () => {
-    const proj = join(tmp, 'proj');
-    mkdirSync(proj, { recursive: true });
-    writeFileSync(join(proj, 'go.mod'), 'module x\n');
-    const payload = JSON.stringify({
-      session_id: 's',
-      cwd: proj,
-      hook_event_name: 'CwdChanged',
-      old_cwd: tmp,
-      new_cwd: proj,
-    });
-    const r = run(CWD_DETECTOR, payload);
-    expect(r.rc).toBe(0);
-    expect(r.stderr).toContain('Go project detected');
-  });
-
-  it('is silent for a directory with no indicators', () => {
-    const empty = join(tmp, 'empty');
-    mkdirSync(empty, { recursive: true });
-    const r = run(CWD_DETECTOR, JSON.stringify({ old_cwd: tmp, new_cwd: empty }));
-    expect(r.stderr).toBe('');
-  });
-});
-
-describe('file-change-validator.sh (FileChanged)', () => {
-  it('reads top-level file_path and the documented `event` field', () => {
-    const r = run(
-      FILE_VALIDATOR,
-      JSON.stringify({
-        hook_event_name: 'FileChanged',
-        file_path: '/p/CLAUDE.md',
-        event: 'unlink',
-      })
-    );
-    expect(r.rc).toBe(0);
-    expect(r.stderr).toContain('unlink /p/CLAUDE.md');
-    expect(r.stderr).toContain('Configuration file changed');
-  });
-
-  it('also matches a relative CLAUDE.md path (defensive)', () => {
-    const r = run(
-      FILE_VALIDATOR,
-      JSON.stringify({ hook_event_name: 'FileChanged', file_path: 'CLAUDE.md', event: 'change' })
-    );
-    expect(r.rc).toBe(0);
-    expect(r.stderr).toContain('Configuration file changed');
-  });
-
-  it.each([
-    '/p/package-lock.json',
-    '/p/pnpm-lock.yaml',
-    '/p/bun.lock',
-    'package-lock.json',
-    'pnpm-lock.yaml',
-    'bun.lock',
-  ])('emits the lock-file message for %s', (file) => {
-    const r = run(
-      FILE_VALIDATOR,
-      JSON.stringify({ hook_event_name: 'FileChanged', file_path: file, event: 'change' })
-    );
-    expect(r.rc).toBe(0);
-    expect(r.stderr).toContain(`change ${file}`);
-    expect(r.stderr).toContain('Lock file changed');
-    expect(r.stderr).not.toContain('Configuration file changed');
   });
 });

@@ -202,7 +202,7 @@ if state_ok "$STAGE_FILE"; then
   case "$stage" in
     plan|verify-plan|verify-impl|compound|done)
       # PreToolUse exit 2 shows stderr to the model ("exit 2 + stderr: Block with message",
-      # R006; rule-deletion-guard.sh and cost-cap-advisor.sh print there too). The fix names the
+      # R006; rule-deletion-guard.sh prints there too). The fix names the
       # resolved stage file (#2048), shell-quoted with %q so an override path with spaces, `$` or
       # backticks stays one safe word; printf keeps it out of a redirect shape.
       printf "⛔ BLOCKED: Write/Edit disabled in '%s' stage. Only allowed during 'implement' stage. Use: echo implement > %q (then retry).\n" "$stage" "$STAGE_FILE" >&2

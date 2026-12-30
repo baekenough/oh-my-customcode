@@ -2,7 +2,7 @@
 name: omcustom:adaptive-harness
 description: Auto-detect project context and optimize harness — deactivate unused agents/skills, suggest missing experts, generate project profile
 scope: harness
-version: 1.0.0
+version: 1.1.0
 user-invocable: true
 argument-hint: "[--optimize|--scan|--learn|--export|--import|--dry-run] [target-dir]"
 effort: high
@@ -332,7 +332,7 @@ Reads the bundle and applies the `active_agents` list to the current project by 
 | Component | Interaction |
 |-----------|-------------|
 | `/omcustom:analysis` | Calls adaptive-harness `--scan` after initial tech stack detection to persist the profile |
-| `SessionStart` hook | Lightweight profile existence check only — no full scan at startup |
+| Session start | No hook checks the profile since v2.0.51; run `/omcustom:adaptive-harness --scan` yourself (first use, or after project manifests change) |
 | `mgr-creator` | Invoked when gaps are detected during `--optimize` to create missing agent files |
 | `R016` (Continuous Improvement) | Failure patterns from `--learn` may trigger rule updates |
 | `eval-core` | Primary data source for `--learn` invocation and usage pattern extraction |

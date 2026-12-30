@@ -3,7 +3,7 @@
  * that changes nothing writes and saves nothing.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { chmod, lstat, readFile, rm, symlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { type UpdateOptions, type UpdateResult, update } from '../../../src/core/updater.js';
@@ -11,10 +11,10 @@ import { i18n } from '../../../src/i18n/index.js';
 import {
   backupFolders,
   contentsBelow,
-  createLossLab,
   LOCKFILE,
-  type LossLab,
+  lab,
   put,
+  useLossLab,
 } from '../../helpers/loss-lab.js';
 
 const AGENT = '.claude/agents/lang-python-expert.md';
@@ -23,11 +23,7 @@ const INDEX = '.claude/rules/index.yaml';
 const SLOW_TEST_MS = 60_000;
 const asRoot = process.getuid?.() === 0;
 
-let lab: LossLab;
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 const text = (project: string, path: string): Promise<string> =>
   readFile(join(project, path), 'utf-8');

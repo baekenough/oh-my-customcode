@@ -73,7 +73,7 @@ export interface SelfUpdateCache {
  * On-disk envelope written by {@link writeCache}.
  *
  * It carries BOTH key sets so every current reader gets a hit:
- *   - this module and `session-env-check.sh` read `checkedAt` / `latestVersion`
+ *   - this module reads `checkedAt` / `latestVersion`
  *   - `omcustom-auto-update.sh` reads `version` / `timestamp` (epoch SECONDS)
  *
  * Writing only the CLI keys was the other half of #1575: the bash hook found no
@@ -307,8 +307,7 @@ function epochToIsoString(value: unknown): string | null {
  * Read the self-update cache, accepting BOTH on-disk schemas (see {@link SelfUpdateCache}).
  *
  * Precedence when a file carries both key sets: the CLI keys (`latestVersion`/`checkedAt`)
- * win — identical to the bash reader in `session-env-check.sh`, which tries `latestVersion`
- * first and falls back to `version` (#1570). Records that satisfy neither key set (missing
+ * win, then `version`/`timestamp` (#1570). Records that satisfy neither key set (missing
  * file, empty file, malformed JSON, non-object JSON, partial keys) are safely invalidated by
  * returning `null`, which makes the caller re-query npm rather than trust a half-read entry.
  */

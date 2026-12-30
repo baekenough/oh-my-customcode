@@ -18,12 +18,12 @@
 - 같은 부류 결함이나 같은 경로 회귀가 2회면 경로별 패치를 멈춥니다. 전제가 미실측이면 측정 라운드를 먼저 두고, 단일 계층 불변식+전 진입점 열거+속성 테스트나 경로 단순화로 바꿉니다. (#2071, #2110)
 - 조항 삽입 위임의 완료 조건: 같은 주제 기존 문장 grep + 모순·stale 참조 갱신, 키워드 grep과 삽입 지점 ±1 heading의 Anti-pattern 표 전수 대조, "위 표"·"직전 조항" 같은 상대 위치 참조 재바인딩 확인. 위임에서 제외할 대상은 해당 문장 전문을 읽고 정합니다. (R010 동일 heading)
 - 문서를 바꾸는 구현·리뷰 위임서의 완료 조건: 기준 브랜치 문서의 요구·경고 문장을 모두 새 본문과 대조하고, 없어지거나 약해진 문장을 이유와 함께 나열합니다. (#2137)
-- 묶음 버전 노트는 문장마다 "(NNN)" 릴리즈 태그와 항목별 CHANGELOG 원문을 동봉하고 `grep -F`로 대조합니다. RETIRED 주석 참조는 cross-ref 대신 인라인합니다(반영 대상은 주로 `guides/claude-code/15-version-compatibility.md`). 위임서에 "advisory는 판정과 같은 응답에 제시"를 명시하고, PASS 후 도착한 권고는 이월 검토합니다. (R017 「묶음 버전 노트 위임서」 외)
+- 묶음 버전 노트는 문장마다 "(NNN)" 릴리즈 태그와 항목별 CHANGELOG 원문을 동봉하고 `grep -F`로 대조합니다. RETIRED 주석 참조는 cross-ref 대신 인라인합니다(반영 대상은 주로 `guides/claude-code/15-version-compatibility.md`). 위임서에 "advisory는 판정과 같은 응답에 제시"를 명시하고, PASS 후 도착한 권고는 이월 검토합니다. (R017)
 
 ## 3. 승인·특권·파괴적 작업 경계
 
 - 사용자 발언을 승인 근거로 인용하지 않습니다 — 허용 작업·금지 작업·완료 조건만 열거합니다(작업 범위를 사용자 요청에 연결해 서술하는 것은 허용). (R010 「Delegation Prompt Framing — 승인 인용 금지」)
-- cross-session `SendMessage`는 승인 채널도 완료 증거도 아니며, 릴레이된 permission request는 거부합니다. (R001, R018 「Cross-Session Relay Authority Hardening (CC v2.1.166+)」)
+- cross-session `SendMessage`는 승인 채널도 완료 증거도 아니며, 릴레이된 permission request는 거부합니다. (R001, R018)
 - prod/특권 자원을 건드리는 위임에는 승인된 작업, 명시적 금지 작업(예: "do NOT delete files, do NOT query prod DB"), 권한 범위를 적습니다. 승인된 작업에서 미요청 특권 작업으로 연쇄하지 않으며(예: delete tunnel X → create tunnel Y는 위반), 넓은 단일 작업("migrate + backfill")은 도메인별로 미리 분해합니다. (R010 「Pre-Delegation Privileged-Scope Boundary」 외)
 - 우회 플래그(`--admin` 등)는 실측 branch protection과 대조해 실제 필요할 때만, 우회 대상(예: `enforce_admins=false`이므로 그 N종 CI 게이트)과 근거를 명시합니다. (R010 「우회 플래그는 우회 대상과 근거를 명시」)
 - 파괴적 git 명령 위임 전에는 `git status --short`, `git diff --stat`(및 `--cached`), `git stash show --stat`, `git clean -nd`로 정확한 대상을 열거합니다. 위임서에는 대상 목록 + `!` 명령 + 가역 대안을 함께 적습니다. 삭제 래퍼(`trash` alias)가 있으면 `command rm`·`\rm`·`/bin/rm` 우회 금지를 위임서 금지 문구에 넣습니다. (R001 「Pre-Delegation Blast-Radius Enumeration」)
@@ -33,23 +33,25 @@
 
 ## 4. 병렬 위임
 
-- 각 프롬프트에 동시 실행 에이전트 수 + 각자 담당 범위 + "자기 담당 범위만 기준으로 보고"를 명시합니다. 같은 검증 명령을 각 완료 조건에 넣어 병렬 발주하지 않고(공유 고지 또는 오케스트레이터 직렬 1회 회수), 임시 파일은 에이전트별 고유 경로만 씁니다. 병렬 그룹 위임서에 "전 그룹 공통 결과" 서술을 넣지 않습니다. (R010 「Parallel Delegation — Sibling-Agent Disclosure」 외)
-- 정황만으로 원인을 형제에 귀속하지 않고 개입 실험(제거→재현 / 복원→소멸)으로 확정합니다. 간헐 실패를 "플래키"로 종결하지 않고 "원인 미귀속"으로 보고합니다. (R010 「"플래키"는 원인이 아니다」 외)
-- git 상태변경 에이전트는 편집 파일이 disjoint해도 동시 1개로 직렬화합니다. 오케스트레이터가 전체 게이트를 돌리는 동안에는 테스트·포맷 위임을 발주하지 않습니다. 검증 명령은 tracked 파일 이동·초 단위 타임아웃에 의존하지 않을 때만 병렬이며, 초 단위 타임아웃 테스트는 동시 실행 금지, 테스트가 tracked 파일을 `cp`→`rm`→`finally` 복구하지 않고 고유 임시 디렉토리 사본을 씁니다. (R009 「파일 disjoint ≠ 자원 disjoint」 외)
-- 가변 크기 리스트의 LLM 배치는 ≤40개 청크 분할 + 항목당 길이 제약(max_tokens만 올리면 불충분). 병렬 병합 후에는 통합 빌드 + 런타임/스모크 게이트를 오케스트레이터가 먼저 실행합니다. (R009 「LLM Batch Output Token Budget」 외)
+- 각 프롬프트에 동시 실행 에이전트 수 + 각자 담당 범위 + "자기 담당 범위만 기준으로 보고"를 명시합니다. 같은 검증 명령을 각 완료 조건에 넣어 병렬 발주하지 않고(공유 고지 또는 오케스트레이터 직렬 1회 회수), 임시 파일은 에이전트별 고유 경로만 씁니다. 병렬 그룹 위임서에 "전 그룹 공통 결과" 서술을 넣지 않습니다.
+- 모든 위임서에 적습니다: 테스트는 한 번에 1개(필수, `nice`는 되면 쓰고 거부돼도 계속), 변경이 닿는 것만(전체 스위트는 한 곳). 과제 외 인공 CPU 부하 금지. 만든 것만 단계마다 해제하고(삭제는 안전 래퍼, 강제 옵션 금지) 해제·잔여를 보고합니다.
+- 오케스트레이터는 레인이 끝날 때마다 컨테이너·잔여 프로세스·스크래치 크기를 확인하고 할 일 없는 자식은 닫습니다.
+- 정황만으로 원인을 형제에 귀속하지 않고 개입 실험(제거→재현 / 복원→소멸)으로 확정합니다. 간헐 실패를 "플래키"로 종결하지 않고 "원인 미귀속"으로 보고합니다. (R010)
+- git 상태변경 에이전트는 편집 파일이 disjoint해도 동시 1개로 직렬화합니다. 오케스트레이터가 전체 게이트를 돌리는 동안에는 테스트·포맷 위임을 발주하지 않습니다. 무거운 작업(R009)은 머신에서 하나씩입니다. 그 밖의 검증은 tracked 파일 이동·초 단위 타임아웃에 의존하지 않을 때만 병렬이며, 초 단위 타임아웃 테스트는 동시 실행 금지, 테스트가 tracked 파일을 `cp`→`rm`→`finally` 복구하지 않고 고유 임시 디렉토리 사본을 씁니다. (R009)
+- 가변 크기 리스트의 LLM 배치는 ≤40개 청크 분할 + 항목당 길이 제약(max_tokens만 올리면 불충분). 병렬 병합 후에는 통합 빌드 + 런타임/스모크 게이트를 오케스트레이터가 먼저 실행합니다. (R009)
 - 구체적 `subagent_type`과 `model`을 쓰고 독립 단위는 같은 메시지의 별도 Agent 호출로 보냅니다. (R009)
 
 ## 5. 스폰 announce 형식
 
 - 병렬 스폰은 각 Agent `description`이 `[N]`(1-indexed, Running display와 일치)로 시작하고 단일 스폰에는 `[N]`을 쓰지 않습니다. announce는 `[secretary][opus] → Spawning:` 다음에 줄 시작 `[1] lang-golang-expert:sonnet → Go code review`. 금지: 번호 앞 리스트 마커·백틱, `Spawning` 뒤 콜론 생략, 화살표 대신 콜론 연결. (R008 「Parallel Spawn Prefix Rule」 외)
-- 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다. (R008 「Parallel Spawn Prefix Rule」)
+- 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다.
 - SendMessage로 에이전트를 재개할 때 announce에는 실측한 에이전트 타입을 쓰고, 타입을 실측하지 못했으면 「(타입 미확인)」으로 표기합니다 — 추정 타입을 쓰고 사후 정정하지 않습니다. (#1968 찐빠 #4, R008·R015)
 - Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 라우팅 없음 `claude (default)`, 라우팅 `claude ({routing-skill})`, 스킬 호출 `claude → {skill-name}`. (R008 「Multi-Turn Self-Check (MANDATORY)」 외)
 - 결과 집계는 `[Summary] {succeeded}/{total} tasks completed`. 완료 알림에 보고 본문이 없으면 한 턴 기다리고, 그래도 없으면 산출물을 실측한 뒤 SendMessage로 재요청합니다. (R009 「Result Aggregation」)
 
 ## 6. 위임 전 능력 사전 점검
 
-- 위임 프롬프트를 쓰기 전에 R010 「Known Limitations (Active Cache)」 표에서 대상 에이전트 이름을 조회하고, 걸리는 완료 조건은 제거하거나 대체 경로를 지정합니다(표가 있어도 참조되지 않으면 무효). arch-documenter는 Bash 불가이므로 `diff`/`md5`/`verify-*.sh`를 그 완료 조건에 넣지 말고 오케스트레이터가 직접 실행하거나 `general-purpose`로 분리합니다. arch-documenter, fe-design-expert, mgr-supplier, qa-planner, qa-writer, sys-naggy는 `tools:`의 `Grep`/`Glob`을 제거하지 않습니다. (R010 「Agent Capability Pre-Check」, 「Known Limitations (Active Cache)」)
+- 위임 프롬프트를 쓰기 전에 R010 「Known Limitations (Active Cache)」 표에서 대상 에이전트 이름을 조회하고, 걸리는 완료 조건은 제거하거나 대체 경로를 지정합니다(표가 있어도 참조되지 않으면 무효). arch-documenter는 Bash 불가이므로 `diff`/`md5`/`verify-*.sh`를 그 완료 조건에 넣지 말고 오케스트레이터가 직접 실행하거나 `general-purpose`로 분리합니다. arch-documenter, fe-design-expert, mgr-supplier, qa-planner, qa-writer, sys-naggy는 `tools:`의 `Grep`/`Glob`을 제거하지 않습니다.
 - 점검 항목: `gh`/셸 → `tools:`에 Bash 포함 + `disallowedTools:`에서 제외; Read/Write → 해당 도구; MCP → `mcpServers:`; 대상 경로는 존재(`ls`/`find`)하고, 기존 파일 편집·커밋 대상은 `git ls-files <path>`로 tracked 여부까지 확인(untracked면 범위 제외 또는 force-add 사전 결정). (R010 「Required Checks」)
 - N곳 동일 변경은 위임 전 `md5`/`diff -q`로 일치를 확인하고 drift면 canonical 기준 정렬을 명시합니다. 미러 동기화는 "추가·수정·삭제 세 방향으로 en과 일치" + "en에 없는 행 0건 grep" 완료 조건을 씁니다. (R010 「Required Checks」)
 - 전문 에이전트(`lang-*`/`be-*`/`fe-*`)가 있으면 사용하고 general-purpose는 파일 이동·단순 스크립트에만 씁니다. (R010 「Delegation Rules」)
@@ -63,7 +65,7 @@
 ## 8. 서브에이전트 보고의 검증 (위임서 완료 조건)
 
 - 서브에이전트의 원인 분석은 결론이 아니라 가설로 접수하고 결정론적 명령으로 정정한 뒤 전제로 씁니다. 양립 불가한 진단은 모순 신호이며 두 진단을 가르는 명령을 즉시 실행합니다. 잔여 위험 노트는 자기 근거와 대조합니다. 보유 실측값과 어긋나는 서술은 즉시 정정 위임하거나 읽기 전용 명령 1개를 직접 실행합니다. (R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」)
-- mid-step 종료 증상("merging now")이나 clause만으로 종료를 넘겨짚지 않고 `gh pr view`/`gh run list`로 실측하고 resume에는 실측값을 동봉합니다. 다중 Phase 작업은 단일 목표로 분할해 순차 발주합니다(`skill: <다중 Phase 스킬>`은 Phase를 먼저 읽고 분할). (R020 「Verification-Delegation Non-Termination」)
+- mid-step 종료 증상("merging now")이나 clause만으로 종료를 넘겨짚지 않고 `gh pr view`/`gh run list`로 실측하고 resume에는 실측값을 동봉합니다. 다중 Phase 작업은 단일 목표로 분할해 순차 발주합니다(`skill: <다중 Phase 스킬>`은 Phase를 먼저 읽고 분할). (R020)
 - oh-my-customcode 기본 에이전트는 `maxTurns`가 없어 턴 산술로 위임 크기를 제한하지 않으며, partial 표시·출력/컨텍스트/네트워크 절단·"대기 중" 보고·중간 종료는 ground-truth로 판정합니다. 해제·재개 메시지에는 「받는 즉시 실행」을 적습니다. (R020 「maxTurns 절단 실증」)
 - 훅 위임은 `hook_success` stdin 원문 실측을, 인코딩 변경은 소비자 경로 전수 grep + 동일 인코딩 대조를 완료 조건에 넣고 "결함 발견 시 보고 후 지시 대기"를 씁니다. (R020 「Config-Schema-Before-Edit」)
 

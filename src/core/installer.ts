@@ -3,7 +3,7 @@
  */
 
 import { readFile as fsReadFile, lstat, readdir, rename, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import {
   copyDirectory,
   ensureDirectory,
@@ -44,7 +44,7 @@ import {
 } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
 import { migrateHookCommands, NEW_STATUSLINE_COMMAND } from './hook-command-migration.js';
-import { mergeHooksIntoSettings } from './hooks-settings.js';
+import { type HookChanges, registerMissingHooks } from './hook-registration.js';
 import {
   getComponentPath,
   getEntryTemplateName,
@@ -59,6 +59,7 @@ import {
   readLockfile,
 } from './lockfile.js';
 import {
+  lstatOrNull,
   makeProjectFolder,
   outsideFolderReason,
   stricterMode,
@@ -73,6 +74,7 @@ import {
   shouldInstallSkill,
   withDeployedSkillCount,
 } from './scope-filter.js';
+import { hookOptionsOf } from './updater.js';
 
 /**
  * Options for installation
@@ -133,6 +135,8 @@ export interface InstallResult {
   notWritten?: string[];
   /** What was replaced file by file, besides `backedUpPaths`; also present after a failure */
   replacedFiles?: ReplacedFiles;
+  /** After an install over an existing one */
+  hookRetirement?: HookChanges;
   /** True when nothing was done because the config file cannot be read or written */
   configError?: true;
 }
@@ -543,11 +547,14 @@ async function installSettingsLocal(
  * every hook in `hooks.json` is copied to disk but never fires for end users running
  * `omcustom init`.
  *
- * Merge policy: opts into `preserveUserHooks` — the omcustom-owned hook groups (recognized
- * by group description or by standalone calls of shipped `.claude/hooks/*.sh` scripts, see
- * hook-group-merge.ts) are replaced by the freshly generated ones, while the user's own hook
- * groups/events and every other settings key survive. An existing settings.local.json that
- * cannot be parsed is left byte-identical and a warning is returned instead (#1768).
+ * Runs after the restore of `--backup`, on the user's own settings files, through the same
+ * {@link registerMissingHooks} as `update`: the user's hooks and edits stay, omcustom's outdated
+ * registrations go, and what is missing is added. A settings file that cannot be parsed is left
+ * byte-identical and a warning is returned instead (#1768).
+ *
+ * A file that a settings file still names, but this release does not ship, moved into the backup with
+ * everything else, the user's own scripts too: it is put back, so that no registration points at a
+ * missing file.
  *
  * Skipped when the hooks component was not installed (hooks.json absent at the
  * target path) — e.g. `--components` excludes `hooks`, or the hooks template is
@@ -555,32 +562,82 @@ async function installSettingsLocal(
  */
 async function installHooksSettings(
   targetDir: string,
-  _options: InstallOptions,
+  config: OmccConfig,
+  guard: ReplaceGuard,
   result: InstallResult
 ): Promise<void> {
-  const layout = getProviderLayout();
   const hooksJsonPath = join(targetDir, getComponentPath('hooks'), 'hooks.json');
-  const settingsPath = join(targetDir, layout.rootDir, 'settings.local.json');
 
   if (!(await fileExists(hooksJsonPath))) {
     debug('install.hooks_settings_skipped', { reason: 'hooks.json not installed' });
     return;
   }
 
+  const formerPlace = (path: string): string => join(guard.backup.dir, retiredBackupPath(path));
   try {
-    const mergeResult = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-      preserveUserHooks: true,
+    const { rootDir } = getProviderLayout();
+    const former = formerPlace(rootDir);
+    const outcome = await registerMissingHooks(targetDir, {
+      ...(await hookOptionsOf({ targetDir }, config)),
+      formerPlace,
+      formerFiles: (await listFiles(former)).map((path) => join(rootDir, relative(former, path))),
     });
-    if (mergeResult && Array.isArray(mergeResult.warnings) && mergeResult.warnings.length > 0) {
-      result.warnings.push(...mergeResult.warnings);
+    const { unregistered, replaced, kept, problem } = outcome;
+    result.hookRetirement = { unregistered, replaced, kept };
+    result.warnings.push(...outcome.warnings);
+    if (problem !== undefined) {
+      markNotWritten(
+        result,
+        settingsLocalName(),
+        `hooks: ${problem}; missing hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``
+      );
     }
-    if (mergeResult?.failure) markNotWritten(result, settingsLocalName(), mergeResult.failure);
+    for (const [path, files] of outcome.inUse) {
+      await putScriptBack(targetDir, path, files, formerPlace(path), guard, result);
+    }
     debug('install.hooks_settings_merged', {});
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const warning = `Failed to merge hooks into settings.local.json: ${message}`;
     markNotWritten(result, settingsLocalName(), warning);
     warn('install.hooks_settings_failed', { error: message });
+  }
+}
+
+/** The files below a folder; links are not followed, and a folder that cannot be read has none. */
+async function listFiles(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const nested = entries.map((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? listFiles(path) : [path];
+  });
+  return (await Promise.all(nested)).flat();
+}
+
+/** Put a file back from the backup while a settings file still names it. */
+async function putScriptBack(
+  targetDir: string,
+  path: string,
+  files: readonly string[],
+  original: string,
+  guard: ReplaceGuard,
+  result: InstallResult
+): Promise<void> {
+  const script = join(targetDir, path);
+  // A link is what the user has there, whatever it leads to
+  if ((await lstatOrNull(script)) !== null || (await lstatOrNull(original)) === null) return;
+  try {
+    await guard.copyFile(original, script);
+    result.warnings.push(
+      `${path} is not shipped, but was put back from the backup: still named in ${files.join(' and ')}, or that file cannot be read`
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    markNotWritten(
+      result,
+      path,
+      `Failed to put ${path} back: ${message}. The original is in ${original}`
+    );
   }
 }
 
@@ -608,7 +665,8 @@ async function installAgentTeamsEnv(
 
   const layout = getProviderLayout();
   const settingsPath = join(targetDir, layout.rootDir, 'settings.json');
-  // Made anew when the old one could not be restored
+  // The user has one that could not be restored: a new one would take its place
+  if (result.notWritten?.includes(`${layout.rootDir}/settings.json`)) return;
   const mode = formerSettingsMode(formerModes, `${layout.rootDir}/settings.json`);
   const outcome = await ensureAgentTeamsEnv(settingsPath, mode);
 
@@ -756,10 +814,24 @@ async function restorePreserved(
   for (const failure of [...preservation.failures, ...restoration.failures]) {
     const path = `${layout.rootDir}/${failure.path}`;
     const original = join(guard.backup.dir, retiredBackupPath(path));
+    // Not JSON or not readable, and nothing took its place: it stays as it was, like in an update
+    const place = join(targetDir, path);
+    let kept = original;
+    if ((await lstatOrNull(place)) === null) {
+      try {
+        await guard.copyFile(original, place);
+      } catch {
+        // It cannot be copied, but it can go back; else it stays in the backup
+        kept = await rename(original, place).then(
+          () => place,
+          () => original
+        );
+      }
+    }
     markNotWritten(
       result,
       path,
-      `Failed to restore ${failure.path}: ${failure.reason}. The original is in ${original}`
+      `Failed to restore ${failure.path}: ${failure.reason}. The original is in ${kept}`
     );
   }
 
@@ -843,7 +915,6 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
       await install(`${rootDir}/settings.local.json`, () =>
         installSettingsLocal(targetDir, formerModes, result)
       );
-      await installHooksSettings(targetDir, options, result);
       await install(entryFile, () =>
         installEntryDocWithTracking(targetDir, options, guard, result)
       );
@@ -852,6 +923,7 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
       if (preservation) {
         await restorePreserved(targetDir, preservation, guard, result);
       }
+      await installHooksSettings(targetDir, config, guard, result);
     }
 
     // Must stay after the restore block above (see installAgentTeamsEnv)

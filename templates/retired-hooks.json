@@ -1,0 +1,371 @@
+{
+  "description": "Hook registrations that a release of oh-my-customcode (v1.1.53 and later) wrote into project settings and that the current one no longer ships (#2143). Generated from the release tags by scripts/generate-retired-template-paths.ts; do not edit by hand. \"hashes\": SHA-256 of event, matcher and the whole hook. \"replacedBy\": the hash of the current registration that took over.",
+  "schemaVersion": 1,
+  "hooks": [
+    {
+      "event": "CwdChanged",
+      "description": "Auto-detect project type on working directory change (v2.1.83+)",
+      "script": ".claude/hooks/scripts/cwd-change-detector.sh",
+      "hashes": [
+        "5cc0e34b6cf48386db4ebc9685a98ae2e181c43e4fb14a9a6a99b8ed72bc2f79"
+      ]
+    },
+    {
+      "event": "FileChanged",
+      "description": "Validate externally modified files — advisory staleness warning (v2.1.83+)",
+      "script": ".claude/hooks/scripts/file-change-validator.sh",
+      "hashes": [
+        "ea8fac52a1537876e5b23c1b6d14ccf6e9a2d9b55590a3b4eed5ccb63a7f2444"
+      ]
+    },
+    {
+      "event": "FileChanged",
+      "description": "Warn on external changes to CLAUDE.md and the bun/yarn/Cargo/poetry/npm/pnpm lock files in the working directory — stderr shown to the user only, never blocks; the matcher lists literal filenames because CC registers each |-separated segment as a literal file to watch (v2.1.83+, #1775)",
+      "script": ".claude/hooks/scripts/file-change-validator.sh",
+      "hashes": [
+        "a4cf8a9d2d24b543044c0d30158fba97725ef5fcb1f7fee5023f1926283c60f8"
+      ]
+    },
+    {
+      "event": "Notification",
+      "description": "Display notifications for long-running operation completions",
+      "hashes": [
+        "c1e607cf9acee37d117a849689352511e93d69ba2a28a98aefb608105f8c25bb",
+        "fc36a14716d44a4d77f79acfd4d3a3483299b136874e8a201bfdfbbeaa7ba9c2"
+      ]
+    },
+    {
+      "event": "PostCompact",
+      "description": "Reinforce enforced rules after context compaction — prevents rule amnesia (v2.1.76+)",
+      "hashes": [
+        "089bf436aeb30e26eb837ce458b84ce2f36c6287f9c60f246c901f28110c7344",
+        "b9efae552746ccabf7051ebf5bddc8932048e7e3827ee1c152179de4eee64813"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Advisory cost cap monitoring — warn when session cost approaches configurable limit",
+      "script": ".claude/hooks/scripts/cost-cap-advisor.sh",
+      "hashes": [
+        "ad2c8dc699e6837c615b824697677a9f4644adc4f7e53bf9b9d6ab6d6beb3ba6"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Advisory reminder to sync skill counts in 6 locations when a SKILL.md is created/modified (R021)",
+      "script": ".claude/hooks/skill-count-reminder.sh",
+      "hashes": [
+        "845306a03ea49010ccfd4249e027d23df46a439256cd9c2e3751357a15fee833"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Auto-format Go files with gofmt after edits",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "31f86c56c1c88b96167306c86f886685453b1302fb180d64e6c59f86df1e0ac5",
+        "ab1dfd76a4d49cf041b457eae128362abd70fb74125d028f23292d3dee6b8c3c"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Auto-format JS/TS files with Prettier after edits",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "56bef0f19d15167c9a9d3b4c998e27f17912d739caa159365407afbf1b92f88d",
+        "ec88de7f5976e7f1d2255cf697a83f4c4551ee980b722d1d5b254c0b93c70322"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Auto-format and lint Python files with ruff after edits",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "4b7db9e5aed33653d167fa572d93b52d0f87f080d9734461d5053d1e61e6e90b",
+        "55034e18d63c99dea3d2edce1563f92007e2e8e9d8f419be0b40dcc7db49d32c"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Log PR URL and provide review command after PR creation",
+      "hashes": [
+        "965a84f4fbc63c8728c08eb25b42aa1d73980e1c4809f6346a1f1ad6785b27ef",
+        "d402115907131ef93cce107b2fd21eb2995da04734e11b2bde5b513ebddc06c1",
+        "ea597cdd30845ca67b24007b2bbd13e319e98a80275f6ecf833fd592cc109201"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Store content hashes for Read operations — enables Edit staleness detection",
+      "script": ".claude/hooks/scripts/content-hash-validator.sh",
+      "replacedBy": "febebd6dbd3f5fac82db74f697cc78383227ac7ac3675bb23066d161ffee7edd",
+      "hashes": [
+        "1384098dda0a3ffb7b2d2d92c14129f2f185686933ebbbd9fb6d46b00b377e30",
+        "2ced47dff7a6fdd8b2c3b18e7fc685c1f60b9d9f45b52fec4af69683c15b8f75"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Type check Python files with ty after edits",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "23ace23f993c14108a119e515695686408f0e5166fbeda0341c82b29ee64bed8",
+        "5eb20d5277654a7270f73776c127450d97c98c8ac177148c8952b71c59186d08"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "TypeScript check after editing .ts/.tsx files",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "1b8c95a230521181131c5f30eff42dc6c9aa075015a84c2a96b14a67f859b7d8",
+        "9a934fe98f3cf1e245712136415b9c0f50987c8449d13e8b83fb3ca9d3a78b2c"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "Warn about console.log statements after edits",
+      "replacedBy": "2065dd46e4895ecfaaae5de9ab5ed59a9803c33b9dc9184196c18583ebfab29e",
+      "hashes": [
+        "242ded14de46a08fa811444c72cceca55b51c21a5ba4cc5e6bf352c1c687da1c",
+        "671edd24e031098cc2a9c919585671f17709d7f77818feb61fcd5d313e905bcf"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "description": "auto-dev token spend tracker — records per-phase token estimates during /pipeline auto-dev (Issue #1057, advisory)",
+      "script": ".claude/hooks/scripts/auto-dev-token-tracker.sh",
+      "hashes": [
+        "7a02881211a4af2f95aacbc2c5f92c97f7578dc15d80aa477a8b2bfce5cacea1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Block creation of random .md files - keeps docs consolidated",
+      "replacedBy": "9368534b1aae355e610ba83bdae8194f6593fe7817105a1751428f299f736149",
+      "hashes": [
+        "09ee65de957e03e655dc87636c2ad685b7d181014f46498dc8a728a8404b2254",
+        "974dd3f2e3288ba46adb30d2e0e8814caca7e1142424b5d220d6c36700551fd8"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Block dev servers outside tmux - ensures you can access logs",
+      "replacedBy": "915e46a33489d9da48f640d14e5265fb8e82cc74095f460131b02aa5751d676a",
+      "hashes": [
+        "0deb9c08ea2cc8732cf5b9471b224ea70e7ba2129f56c8a96fb89a81c610d05c",
+        "81b0a7ba92d0ce09222f62f756dd54b0e5fd97f10ceb68651d00798d44edf875"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "HUD statusline + R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn",
+      "script": ".claude/hooks/scripts/model-escalation-advisor.sh",
+      "hashes": [
+        "31fa23e49f41250bbcdf2377778278b9e0f14ff424cbe8d54dc12bdbb26b34a8"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "HUD statusline + R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn",
+      "hashes": [
+        "9f3529819f8c244ebf48854e3be93217a169fe8013639550d7046552ccd563c1",
+        "f171934d71f9354654aa89cb7288eb49e298414bfa136f79ac049a33401b44cc"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated",
+      "replacedBy": "9368534b1aae355e610ba83bdae8194f6593fe7817105a1751428f299f736149",
+      "hashes": [
+        "ec44c077436859709057e64ff71c3d2a3c255b170e2cdf3759d2241034c8be3d"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated",
+      "replacedBy": "9368534b1aae355e610ba83bdae8194f6593fe7817105a1751428f299f736149",
+      "hashes": [
+        "2f0568be2a125d92bd71b5a21bb09a61eb6e3edd1db7ea1d32414da9c67c7ffd"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Pause before git push to review changes",
+      "hashes": [
+        "c3ac48a4e73fe0ca3f740cf0cc5d102dab87877f053f62a257786777c6e8558d"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "RTK auto-intercept — transparently rewrites CLI commands through RTK proxy when available (R013 advisory)",
+      "script": ".claude/hooks/scripts/rtk-intercept.sh",
+      "hashes": [
+        "97d85268b43f5798ce7f02b7e908076d44a3cd3afe8efce89067a2aa872a6467"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Reminder to use tmux for long-running commands",
+      "hashes": [
+        "42f9cd78bced10208ba89078a4860a7eab793e63a093a841d85e38ada7bd7847",
+        "bcdc0e7e96d5ae7df038ad1b861f3a1cb200d25e5ae10be567496c193d6a9dc2"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "description": "Suggest manual compaction at logical intervals",
+      "replacedBy": "0d75f7a184ca6707378c12b616e03db8395590c2b7a518dd2daebadf7d76fceb",
+      "hashes": [
+        "1e4b157e9f1a15afc1ad920b19238d4c663d4566a690a291e900941977ae0a17",
+        "9e86f6b45bcf379c43e6c473cdcddcd589a3b276ba93da276533500ccf12a1d2"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Auto-detect and fix previous session issues at start (#838)",
+      "script": ".claude/hooks/scripts/session-autofix.sh",
+      "replacedBy": "47d7df5f5d64ee916dd4db886984f15ef28c1dd3d15ea310ef0bf251a81b79f5",
+      "hashes": [
+        "0b27ad1aac3df6258dc479d0a8ded7975f3f943fdf8b05893181eb859b504cc2"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Check codex CLI and Agent Teams availability at session start",
+      "script": ".claude/hooks/scripts/session-env-check.sh",
+      "replacedBy": "970e87690eeb7bb5ea24918d8bc3d65ff3c49302e912832163f63706cb9cca5b",
+      "hashes": [
+        "a1f28043b7b434d606c3aa7451d767c450120f3e281bac183368f56aea760ae5"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Interactive oh-my-customcode update check at session start (#752)",
+      "replacedBy": "dbcb73b1fc262465e0f192c20137a3bc2a14fbd7db6e9e012866069e4ab0d3b0",
+      "hashes": [
+        "e7829c8dc2edf2affa0677d563fd4176a4b75bdccb721a9b1a4bae12ae558c23"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Lightweight project profile staleness check for adaptive harness (#831)",
+      "script": ".claude/hooks/scripts/adaptive-harness-scan.sh",
+      "hashes": [
+        "769f296f6e5ec55eb165a13efe8ac45ba64b6be8eab6fbd77886f83644936ae1"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Re-inject project CLAUDE.md into model context on session start/resume/clear and compact re-entry — matcher \"*\" covers all SessionStart sources including \"compact\" (#1617)",
+      "script": ".claude/hooks/scripts/claude-md-reinject.sh",
+      "replacedBy": "1ae3db99a9b27b940d7b103cbbded4b403b8fbfcac2b5ff56b2e22de0dde9d72",
+      "hashes": [
+        "112480779eaad53efdfb1198c1f945ff917ef1ef18e67b38cccc93f6fc7cb315"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Scan TODO.md files for stale items at session start",
+      "script": ".claude/hooks/scripts/stale-todo-scanner.sh",
+      "hashes": [
+        "26afca7824a0a931ba44414c32f1b75b1c8d42508cedabace32f1ab0ab30c4e1"
+      ]
+    },
+    {
+      "event": "Stop",
+      "description": "Auto-extract failure patterns from session outcomes (advisory, exit 0)",
+      "script": ".claude/hooks/scripts/feedback-collector.sh",
+      "hashes": [
+        "a9cdd72de81fb7535af426d696081bb9fc15ada1fd71906227b063fe547c9531"
+      ]
+    },
+    {
+      "event": "Stop",
+      "description": "Detect reusable skill candidates from session task outcomes (advisory, exit 0)",
+      "script": ".claude/hooks/scripts/skill-extractor-analyzer.sh",
+      "hashes": [
+        "fdffd80f1619ef1cd3d896c320ce46fde30cd093c48f9868c8f43daea521611c"
+      ]
+    },
+    {
+      "event": "Stop",
+      "description": "Final console.log audit and session diagnostics before session ends",
+      "script": ".claude/hooks/scripts/stop-console-audit.sh",
+      "hashes": [
+        "47b01a233e2c58099185a6c39d2aca187560272dca70d340cb0c797593fad366"
+      ]
+    },
+    {
+      "event": "Stop",
+      "description": "Print auto-dev token spend summary on session end (Issue #1057, advisory)",
+      "script": ".claude/hooks/scripts/auto-dev-token-summary.sh",
+      "hashes": [
+        "5781522b173eafcd8731633708cb5a52c4ec746cabe9595cdbcef6a71e6f75d3"
+      ]
+    },
+    {
+      "event": "SubagentStart",
+      "description": "HUD display + agent start time recording for stall detection (R009)",
+      "hashes": [
+        "02a5c10a50e8562bad1192b83939736ac6f9a1243177041a4445bc74014cee87",
+        "bec7881b15f43ef8c8879eb05fe6572df84098dd2d572327f52c5ee5a72f5d6b"
+      ]
+    },
+    {
+      "event": "SubagentStop",
+      "description": "Record agent outcomes + auto-continue workflow + R007/R008 drift advisory + failure advisory on subagent completion (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook)",
+      "script": ".claude/hooks/scripts/subagent-failure-advisor.sh",
+      "hashes": [
+        "bd419a19b7649b807a8045b19fafe941a138adf7b5f497d7e9241837d8ebc9ef"
+      ]
+    },
+    {
+      "event": "SubagentStop",
+      "description": "Record agent outcomes + auto-continue workflow + R007/R008 drift advisory on subagent completion (autonomous-loop re-entry, #1545)",
+      "hashes": [
+        "f3fa25597ae79d93e06d969aee18b66327cd1797f1a91a8bcc6464e6edaa8dd5"
+      ]
+    },
+    {
+      "event": "SubagentStop",
+      "description": "Record agent outcomes + stall and consecutive-completion advisories + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)",
+      "script": ".claude/hooks/scripts/auto-continue-guard.sh",
+      "hashes": [
+        "5004ac00a76fe5c120965b8694d600e34e4af6055539c75292116a07889a9e53"
+      ]
+    },
+    {
+      "event": "SubagentStop",
+      "description": "Record agent outcomes + stall and consecutive-completion advisories + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)",
+      "script": ".claude/hooks/scripts/stall-detection-advisor.sh",
+      "hashes": [
+        "f5597d1068a414e3623f8ed19c3e71cc6d16f4889b24d716cb2efed4569be915"
+      ]
+    },
+    {
+      "event": "TaskCompleted",
+      "description": "Log task completion events for Agent Teams coordination",
+      "hashes": [
+        "7819a92e9b4686a216fbce99bcc70cfcea139c5440f8f078011320d5ba569851",
+        "f3ab76856f4730ae7e4a8af9a80da3f4342cd873e27ac003e1a3fe55b2bcc8e1"
+      ]
+    },
+    {
+      "event": "TaskCreated",
+      "description": "Log task creation events for Agent Teams coordination",
+      "hashes": [
+        "250a004de03235d598451aa86d29ab03bd84357828f9e8762c826a7a2fedc028",
+        "92aa6e6014dd1015bfb0960f483e1d614a3626f4741b54bc1650da316aa49a3d"
+      ]
+    },
+    {
+      "event": "TeammateIdle",
+      "description": "Track idle Agent Teams members for work reassignment",
+      "hashes": [
+        "63715ecdac0a5357a0f60272752c09b315fed16be6364be073c5aae9f07cd30b",
+        "bd08bcce58c36da7c71909690dabd959386411318d03048e42636d18f42c46f4"
+      ]
+    }
+  ]
+}

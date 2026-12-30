@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -103,7 +104,9 @@ beforeEach(async () => {
   total = countHooks(generated);
   await configure();
   // The reported state: scripts and hooks.json on disk, nothing registered anywhere.
-  await put(HOOKS_JSON, template);
+  await cp(resolveTemplatePath('.claude/hooks'), join(project, '.claude/hooks'), {
+    recursive: true,
+  });
   await put(LOCAL, pretty({ statusLine: { type: 'command', command: 'x', refreshInterval: 10 } }));
 });
 
@@ -257,20 +260,24 @@ describe('update() registers missing hooks (#2117)', () => {
   });
 
   it('registers only the hooks settings.json lacks, so none is registered twice', async () => {
-    // Half of the four-hook SubagentStop group and all of Stop are in settings.json.
-    const subagentStop = structuredClone(generated.SubagentStop?.[0]) as unknown as Group;
-    const shared = { ...subagentStop, hooks: subagentStop.hooks.slice(0, 2) };
-    await put(SHARED, pretty({ hooks: { SubagentStop: [shared], Stop: generated.Stop } }));
+    // The first hook of one group, and every hook of another event
+    const groups = Object.entries(generated).flatMap(([event, list]) =>
+      list.map((group) => ({ event, group: group as unknown as Group }))
+    );
+    const split = groups.find(({ group }) => group.hooks.length > 1);
+    const whole = groups.find(({ event }) => event !== split?.event)?.event;
+    if (!split || !whole) throw new Error('hooks.json has no group for this test');
+    const { event, group } = split;
+    const all = generated[whole] as unknown as Group[];
+    const shared = { ...group, hooks: group.hooks.slice(0, 1) };
+    await put(SHARED, pretty({ hooks: { [event]: [shared], [whole]: all } }));
 
     const result = await runUpdate({ components: ['hooks'] });
 
     const local = await readSettings();
-    const stop = countHooks({ Stop: (generated.Stop ?? []) as Group[] });
-    expect(result.hookRegistration?.registered).toBe(total - 2 - stop);
-    expect(local.hooks.Stop).toBeUndefined();
-    expect(local.hooks.SubagentStop).toEqual([
-      { ...subagentStop, hooks: subagentStop.hooks.slice(2) },
-    ]);
+    expect(result.hookRegistration?.registered).toBe(total - 1 - countHooks({ [whole]: all }));
+    expect(local.hooks[whole]).toBeUndefined();
+    expect(local.hooks[event]).toContainEqual({ ...group, hooks: group.hooks.slice(1) });
   });
 
   it('leaves a malformed settings.local.json alone and warns without quoting it', async () => {
@@ -281,7 +288,9 @@ describe('update() registers missing hooks (#2117)', () => {
 
     expect(result.success).toBe(true);
     expect(await read(LOCAL)).toBe(malformed);
-    const warning = result.warnings.find((w) => w.startsWith('Missing hooks were not registered'));
+    const warning = result.warnings.find((w) =>
+      w.startsWith('Hook registrations could not be updated')
+    );
     expect(result.hookRegistration).toEqual({ registered: 0, wouldRegister: 0, problem: warning });
     expect(warning).toContain('.claude/settings.local.json is not valid JSON');
     expect(result.warnings.join('\n')).not.toContain('s3cret-value');
@@ -404,9 +413,9 @@ describe('update() registers missing hooks (#2117)', () => {
 
       printed.length = 0;
       printUpdateResults(result);
-      expect(printed.filter((l) => l.startsWith('Missing hooks were not registered'))).toHaveLength(
-        1
-      );
+      expect(
+        printed.filter((l) => l.startsWith('Hook registrations could not be updated'))
+      ).toHaveLength(1);
     } finally {
       spy.mockRestore();
     }
@@ -473,11 +482,9 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
     else await put(HOOKS_JSON, content);
     const before = await read(LOCAL);
 
-    expect(await registerMissingHooks(project)).toEqual({
-      expected: 0,
-      missing: [],
-      registered: 0,
-    });
+    const result = await registerMissingHooks(project);
+    expect(result).toMatchObject({ expected: 0, missing: [], registered: 0, changedFiles: [] });
+    expect(result.problem).toBeUndefined();
     expect(await read(LOCAL)).toBe(before);
   });
 
@@ -529,8 +536,7 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
   it('refuses a .claude directory that resolves outside the project', async () => {
     const outside = await mkdtemp(join(tmpdir(), 'omcustom-hook-registration-outside-'));
     try {
-      await mkdir(join(outside, 'hooks'));
-      await writeFile(join(outside, 'hooks', 'hooks.json'), await read(HOOKS_JSON));
+      await cp(resolveTemplatePath('.claude/hooks'), join(outside, 'hooks'), { recursive: true });
       await rm(join(project, '.claude'), { recursive: true });
       await symlink(outside, join(project, '.claude'));
 
@@ -553,6 +559,7 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
       HOOKS_JSON,
       pretty({ hooks: { PreToolUse: [entry('rtk-intercept.sh'), entry('a.sh')] } })
     );
+    await put('.claude/hooks/scripts/a.sh', 'cat\n');
 
     expect((await registerMissingHooks(project)).registered).toBe(1);
     expect((await readSettings()).hooks).toEqual({

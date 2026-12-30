@@ -1,7 +1,7 @@
 ---
 title: Skill Extractor
 type: skill
-updated: 2026-12-14
+updated: 2026-12-31
 sources:
   - .claude/skills/skill-extractor/SKILL.md
 related:
@@ -15,7 +15,7 @@ Analyze task trajectories to propose reusable SKILL.md candidates from successfu
 
 ## Overview
 
-Reads task outcome data (`.claude-task-outcomes-$PPID` in `<state-dir>`, resolved with the `omcustom-state-dir.sh` helper; if the helper fails it reports the failure and stops), groups by `(agent_type, skill)` pattern, and proposes new SKILL.md candidates for patterns with ≥3 successes and ≥80% success rate. Presents confidence-ranked proposals (low/medium/high) and delegates approved skill creation to `mgr-creator`. Never auto-creates without user approval. A Stop hook (`skill-extractor-analyzer.sh`) provides lightweight pre-analysis.
+Reads task outcome data (`.claude-task-outcomes-$PPID` in `<state-dir>`, resolved with the `omcustom-state-dir.sh` helper; if the helper fails it reports the failure and stops), groups by `(agent_type, skill)` pattern, and proposes new SKILL.md candidates for patterns with ≥3 successes and ≥80% success rate. Presents confidence-ranked proposals (low/medium/high) and delegates approved skill creation to `mgr-creator`. Never auto-creates without user approval. No hook analyzes outcomes automatically since v2.0.51; run this skill to analyze the outcomes file.
 
 ## Key Details
 
@@ -34,3 +34,4 @@ Reads task outcome data (`.claude-task-outcomes-$PPID` in `<state-dir>`, resolve
 ## Sources
 
 - `.claude/skills/skill-extractor/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.51): the Stop hook `skill-extractor-analyzer.sh` was removed (SKILL 1.1.0).

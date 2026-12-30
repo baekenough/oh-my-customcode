@@ -1,5 +1,6 @@
 /**
- * Regenerate templates/retired-template-paths.json from git history (#1935).
+ * Regenerate templates/retired-template-paths.json (#1935) and templates/retired-hooks.json (#2143)
+ * from git history.
  *
  *   bun run scripts/generate-retired-template-paths.ts           # write the file
  *   bun run scripts/generate-retired-template-paths.ts --check   # exit 1 when it is stale
@@ -10,6 +11,12 @@
  * a deletion and is listed; `-m` also reads merge commits against each parent. For every path,
  * the SHA-256 of each regular-file blob it ever had (both sides of every change) is recorded.
  *
+ * A hook registration is retired when a release (a `v*` tag that has the converter, so v1.1.53 and
+ * later: older ones wrote no hooks into settings) wrote it and the working tree no longer does. Only
+ * what a release really wrote is recorded, in the exact form it wrote.
+ *
+ * Runs without installed packages in CI: it and what it imports use Node's own modules only.
+ *
  * Requires a git checkout with full history: a shallow clone would silently drop paths retired
  * before its cut-off, so generation refuses to run there.
  */
@@ -18,6 +25,23 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { rewriteRelativeHookCommand } from '../src/core/hook-command-migration.js';
+import { LEGACY_SUCCESSORS } from '../src/core/hook-group-merge.js';
+import {
+  type ClassificationEntry,
+  convertHooksJson,
+  type RawHooksJson,
+  type SettingsHookCommand,
+} from '../src/core/hooks-settings.js';
+import {
+  hookIdentity,
+  parseRetiredHooks,
+  RETIRED_HOOKS_FILE,
+  RETIRED_HOOKS_SCHEMA_VERSION,
+  type RetiredHook,
+  type RetiredHookEntry,
+  type RetiredHooksFile,
+} from '../src/core/retired-hooks.js';
 import {
   isRetirablePath,
   RETIRED_TEMPLATE_PATHS_DESCRIPTION,
@@ -188,51 +212,234 @@ export function generateRetiredTemplatePaths(repoRoot: string): RetiredTemplateP
   };
 }
 
+const HOOKS_JSON = 'templates/.claude/hooks/hooks.json';
+const CONVERTER = 'src/core/hooks-settings.ts';
+/** The first release that wrote hooks into settings; without this tag the tags are not there. */
+const FIRST_RELEASE_WITH_HOOKS = 'v1.1.53';
+
+const RETIRED_HOOKS_DESCRIPTION =
+  'Hook registrations that a release of oh-my-customcode (v1.1.53 and later) wrote into project ' +
+  'settings and that the current one no longer ships (#2143). Generated from the release tags by ' +
+  'scripts/generate-retired-template-paths.ts; do not edit by hand. "hashes": SHA-256 of event, ' +
+  'matcher and the whole hook. "replacedBy": the hash of the current registration that took over.';
+
+/** One hook of a converted hooks.json. */
+interface Registration {
+  event: string;
+  description?: string;
+  script?: string;
+  identity: string;
+  /** What tells hooks apart: script and arguments, else the hook type */
+  key: string;
+  /** Keys of what stood next to it: its group, and every script call of the event */
+  siblings: string[];
+}
+
+function keyOf(hook: SettingsHookCommand): { script?: string; key: string } {
+  const command = hook.command ?? '';
+  const call = rewriteRelativeHookCommand(command) ?? command;
+  const match = /^bash "\$\{CLAUDE_PROJECT_DIR:-\.\}\/(\.claude\/hooks\/[\w./-]+\.sh)"(.*)$/.exec(
+    call
+  );
+  if (match === null) return { key: `inline ${hook.type}` };
+  return { script: match[1], key: `${match[1]}${match[2]}` };
+}
+
+/** What converting `hooksJson` with the decisions of `table` writes into settings. */
+export function listRegistrations(
+  hooksJson: RawHooksJson,
+  table?: readonly ClassificationEntry[]
+): Registration[] {
+  return Object.entries(convertHooksJson(hooksJson, table).hooks).flatMap(([event, groups]) => {
+    const calls = groups.flatMap(({ hooks }) => hooks.map(keyOf)).filter(({ script }) => script);
+    return groups.flatMap(({ matcher, description, hooks }) => {
+      const siblings = [...hooks.map(keyOf), ...calls].map(({ key }) => key);
+      return hooks.map((hook) => ({
+        event,
+        description,
+        ...keyOf(hook),
+        identity: hookIdentity(event, matcher, hook),
+        siblings,
+      }));
+    });
+  });
+}
+
+/**
+ * The CLASSIFICATION_TABLE in the converter source of a release. The old code is not run.
+ * @throws when an entry is not understood
+ */
+export function parseClassification(source: string): ClassificationEntry[] {
+  const start = source.indexOf('export const CLASSIFICATION_TABLE');
+  const table = source.slice(start, source.indexOf('\n];', start));
+  const text = "'((?:[^'\\\\]|\\\\.)*)'";
+  const entry = new RegExp(`event: ${text},\\s*description:\\s*${text},\\s*decision: ${text}`, 'g');
+  const entries = [...table.matchAll(entry)].map(([, event, description, decision]) => ({
+    event,
+    description: description.replace(/\\(.)/g, '$1'),
+    decision: decision as ClassificationEntry['decision'],
+    reason: '',
+  }));
+  const expected = table.match(/^\s*decision:/gm)?.length ?? 0;
+  if (start === -1 || entries.length !== expected || expected === 0) {
+    throw new Error(`understood ${entries.length} of ${expected} classification entries`);
+  }
+  return entries;
+}
+
+/** Every distinct pair of hooks.json and converter that a release shipped, oldest first. */
+function readReleases(repoRoot: string): Array<{ hooksJson: string; converter: string }> {
+  const tags = runGit(repoRoot, ['tag', '-l', 'v*', '--sort=version:refname'])
+    .toString('utf-8')
+    .split('\n')
+    .filter(Boolean);
+  if (!tags.includes(FIRST_RELEASE_WITH_HOOKS)) {
+    throw new Error(`${repoRoot} lacks the release tags (git fetch --tags)`);
+  }
+  const names = tags.flatMap((tag) => [`${tag}:${HOOKS_JSON}`, `${tag}:${CONVERTER}`]);
+  const ids = runGit(repoRoot, ['cat-file', '--batch-check=%(objectname)'], `${names.join('\n')}\n`)
+    .toString('utf-8')
+    .split('\n');
+  const pairs = new Set<string>();
+  for (let index = 0; index < names.length; index += 2) {
+    const pair = ids.slice(index, index + 2);
+    if (pair.every((id) => /^[0-9a-f]+$/.test(id))) pairs.add(pair.join(' '));
+  }
+  const read = (id = ''): string => runGit(repoRoot, ['cat-file', 'blob', id]).toString('utf-8');
+  return [...pairs].map((pair) => {
+    const [hooksJson, converter] = pair.split(' ');
+    return { hooksJson: read(hooksJson), converter: read(converter) };
+  });
+}
+
+/**
+ * The current registration that took the place of an old one. First in the group with the same
+ * description, or the one {@link LEGACY_SUCCESSORS} names; then among the calls of the same script.
+ * In both, the hook with the same script and arguments goes before a new one, and a hook that already
+ * stood next to the old one did not replace it.
+ * @throws when several hooks qualify: which one it is has to be stated
+ */
+function findSuccessor(old: Registration, current: readonly Registration[]): string | undefined {
+  const { description = '' } = old;
+  const successor = Object.hasOwn(LEGACY_SUCCESSORS, description)
+    ? LEGACY_SUCCESSORS[description]
+    : description;
+  const inEvent = current.filter(({ event }) => event === old.event);
+  const groups = [
+    inEvent.filter((now) => successor !== '' && now.description === successor),
+    inEvent.filter((now) => old.script !== undefined && now.script === old.script),
+  ];
+  for (const group of groups) {
+    const same = group.filter(({ key }) => key === old.key);
+    const found = same.length > 0 ? same : group.filter(({ key }) => !old.siblings.includes(key));
+    if (found.length > 1) {
+      throw new Error(
+        `${old.event} hook "${old.description}" (${old.key}) has ${found.length} possible successors: ` +
+          'give the one that replaces it a group of its own and name that in LEGACY_SUCCESSORS'
+      );
+    }
+    if (found[0]) return found[0].identity;
+  }
+  return undefined;
+}
+
+/**
+ * Compute the retired hook registrations of the checkout at `repoRoot`.
+ * @throws when git fails, the release tags are missing or a release is not understood
+ */
+export function generateRetiredHooks(repoRoot: string): RetiredHooksFile {
+  const current = listRegistrations(
+    JSON.parse(readFileSync(join(repoRoot, HOOKS_JSON), 'utf-8')) as RawHooksJson
+  );
+  const shipped = new Set(current.map(({ identity }) => identity));
+  // Later releases win: their groups say what stood next to a hook when it was last shipped
+  const retired = new Map<string, RetiredHook>();
+  for (const { hooksJson, converter } of readReleases(repoRoot)) {
+    const registrations = listRegistrations(
+      JSON.parse(hooksJson) as RawHooksJson,
+      parseClassification(converter)
+    );
+    for (const old of registrations.filter(({ identity }) => !shipped.has(identity))) {
+      const { event, description, script, identity } = old;
+      const replacedBy = findSuccessor(old, current);
+      retired.set(identity, { event, description, script, replacedBy });
+    }
+  }
+  const entries = new Map<string, RetiredHookEntry>();
+  for (const hash of sortCodeUnits(retired.keys())) {
+    const hook = retired.get(hash) as RetiredHook;
+    const key = JSON.stringify([hook.event, hook.description, hook.script, hook.replacedBy]);
+    const entry = entries.get(key) ?? { ...hook, hashes: [] };
+    entry.hashes.push(hash);
+    entries.set(key, entry);
+  }
+  const file: RetiredHooksFile = {
+    description: RETIRED_HOOKS_DESCRIPTION,
+    schemaVersion: RETIRED_HOOKS_SCHEMA_VERSION,
+    hooks: sortCodeUnits(entries.keys()).map((key) => entries.get(key) as RetiredHookEntry),
+  };
+  parseRetiredHooks(file);
+  return file;
+}
+
 /** Serialize exactly as committed: 2-space JSON with a trailing newline. */
-export function serializeRetiredTemplatePaths(file: RetiredTemplatePathsFile): string {
+export function serializeRetiredTemplatePaths(
+  file: RetiredTemplatePathsFile | RetiredHooksFile
+): string {
   return `${JSON.stringify(file, null, 2)}\n`;
 }
 
 /**
- * CLI entry point. Writes the file, or with `--check` compares it.
+ * CLI entry point. Writes the files, or with `--check` compares them.
  * @returns process exit code
  */
 export function main(argv: readonly string[], repoRoot: string = process.cwd()): number {
-  const target = join(repoRoot, 'templates', RETIRED_TEMPLATE_PATHS_FILE);
-  let expected: string;
-  let count: number;
+  let files: Array<{ name: string; expected: string; count: string }>;
   try {
-    const file = generateRetiredTemplatePaths(repoRoot);
-    expected = serializeRetiredTemplatePaths(file);
-    count = file.paths.length;
+    const paths = generateRetiredTemplatePaths(repoRoot);
+    const hooks = generateRetiredHooks(repoRoot);
+    files = [
+      {
+        name: RETIRED_TEMPLATE_PATHS_FILE,
+        expected: serializeRetiredTemplatePaths(paths),
+        count: `${paths.paths.length} paths`,
+      },
+      {
+        name: RETIRED_HOOKS_FILE,
+        expected: serializeRetiredTemplatePaths(hooks),
+        count: `${hooks.hooks.flatMap(({ hashes }) => hashes).length} hooks`,
+      },
+    ];
   } catch (err) {
     console.error(`generate-retired-template-paths: ${(err as Error).message}`);
     return 1;
   }
 
-  if (argv.includes('--check')) {
+  let status = 0;
+  for (const { name, expected, count } of files) {
+    const target = join(repoRoot, 'templates', name);
+    if (!argv.includes('--check')) {
+      writeFileSync(target, expected, 'utf-8');
+      console.log(`generate-retired-template-paths: wrote templates/${name} (${count})`);
+      continue;
+    }
     let actual: string | null = null;
     try {
       actual = readFileSync(target, 'utf-8');
     } catch {
       // A missing file is reported as stale below.
     }
-    if (actual !== expected) {
-      console.error(
-        `generate-retired-template-paths: templates/${RETIRED_TEMPLATE_PATHS_FILE} is stale; ` +
-          'run bun run scripts/generate-retired-template-paths.ts'
-      );
-      return 1;
+    if (actual === expected) {
+      console.log(`generate-retired-template-paths: ${name} is up to date (${count})`);
+      continue;
     }
-    console.log(`generate-retired-template-paths: up to date (${count} paths)`);
-    return 0;
+    console.error(
+      `generate-retired-template-paths: templates/${name} is stale; ` +
+        'run bun run scripts/generate-retired-template-paths.ts'
+    );
+    status = 1;
   }
-
-  writeFileSync(target, expected, 'utf-8');
-  console.log(
-    `generate-retired-template-paths: wrote templates/${RETIRED_TEMPLATE_PATHS_FILE} (${count} paths)`
-  );
-  return 0;
+  return status;
 }
 
 if (import.meta.main) {

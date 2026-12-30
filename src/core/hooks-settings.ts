@@ -421,7 +421,7 @@ function analyzeMixedAndExpr(ast: MatcherAstNode, raw: string): MatcherAnalysis 
 /** Matches a bare single-word matcher value (no `==`/`matches`/boolean operators) — see
  * the literal-matcher branch in {@link analyzeMatcher} below for why this needs a
  * dedicated fast path rather than falling through to the boolean-expression parser. */
-const BARE_LITERAL_MATCHER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const BARE_LITERAL_MATCHER = /^[A-Za-z_][A-Za-z0-9_-]*(\|[A-Za-z_][A-Za-z0-9_-]*)*$/;
 
 /**
  * Analyzes a hooks.json matcher DSL string into the CC-compatible tool regex plus any
@@ -603,20 +603,6 @@ export const CLASSIFICATION_TABLE: ClassificationEntry[] = [
   },
   {
     event: 'PreToolUse',
-    description: 'Reminder to use tmux for long-running commands',
-    decision: 'wrap-guard',
-    reason:
-      'inline script only checks `[ -z "$TMUX" ]`; it never re-checks tool_input.command against the npm/pnpm/yarn/bun/cargo/docker/pytest/vitest/playwright pattern, so widening the matcher would nag on every Bash call',
-  },
-  {
-    event: 'PreToolUse',
-    description: 'Pause before git push to review changes',
-    decision: 'wrap-guard',
-    reason:
-      'inline script unconditionally prints the pause prompt once invoked; it never re-checks tool_input.command for "git push", so widening the matcher would pause on every Bash call',
-  },
-  {
-    event: 'PreToolUse',
     description:
       'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated',
     decision: 'drop-condition',
@@ -638,56 +624,15 @@ export const CLASSIFICATION_TABLE: ClassificationEntry[] = [
     reason:
       'rule-deletion-guard.sh explicitly re-checks `tool != "Bash"` (passthrough) and itself decides whether to block: it blocks destructive operations (rm/mv/unlink/find -delete/xargs rm/truncate/git rm|mv|clean/`>` redirect) whose resolved target is inside or an ancestor of the project .claude/rules or templates/.claude/rules, falling back to pattern matching for opaque commands (use the Write/Edit tools to modify rule files) — matcher condition is redundant',
   },
-  {
-    event: 'PostToolUse',
-    description: 'Auto-format JS/TS files with Prettier after edits',
-    decision: 'wrap-guard',
-    reason:
-      'inline script only checks file existence (`[ -f "$file_path" ]`); it never re-checks the .ts/.tsx/.js/.jsx extension, so widening the matcher to bare "Edit" would run prettier on every edited file regardless of type',
-  },
-  {
-    event: 'PostToolUse',
-    description: 'TypeScript check after editing .ts/.tsx files',
-    decision: 'wrap-guard',
-    reason:
-      'inline script never re-checks the .ts/.tsx extension before walking up for tsconfig.json and invoking tsc — widening the matcher would run a TS project check after editing non-TS files',
-  },
-  {
-    event: 'PostToolUse',
-    description: 'Warn about console.log statements after edits',
-    decision: 'wrap-guard',
-    reason:
-      'inline script greps the edited file for `console\\.log` unconditionally on file existence; it never re-checks the .ts/.tsx/.js/.jsx extension, so widening the matcher would run this grep on every edited file type',
-  },
-  {
-    event: 'PostToolUse',
-    description: 'Auto-format Go files with gofmt after edits',
-    decision: 'wrap-guard',
-    reason:
-      'inline script never re-checks the .go extension before invoking gofmt -w; running gofmt on a non-Go file would error/corrupt output',
-  },
-  {
-    event: 'PostToolUse',
-    description: 'Auto-format and lint Python files with ruff after edits',
-    decision: 'wrap-guard',
-    reason:
-      'inline script never re-checks the .py extension before invoking ruff format/check --fix; running ruff on a non-Python file would error',
-  },
-  {
-    event: 'PostToolUse',
-    description: 'Type check Python files with ty after edits',
-    decision: 'wrap-guard',
-    reason:
-      'inline script never re-checks the .py extension before invoking `ty check`; running a Python type checker on a non-Python file would error',
-  },
 ];
 
 function findClassification(
   event: string,
-  description: string | undefined
+  description: string | undefined,
+  table: readonly ClassificationEntry[]
 ): ClassificationEntry | undefined {
   if (description === undefined) return undefined;
-  return CLASSIFICATION_TABLE.find((c) => c.event === event && c.description === description);
+  return table.find((c) => c.event === event && c.description === description);
 }
 
 /** Heuristic: does this command body itself act as a hard block (`exit 1`/`exit 2`)? */
@@ -773,7 +718,8 @@ function warnNonLiteralFileChangedMatcher(
 export function convertHooksEntry(
   event: string,
   entry: RawHookEntry,
-  warnCollector: { push: (msg: string) => void }
+  warnCollector: { push: (msg: string) => void },
+  table: readonly ClassificationEntry[] = CLASSIFICATION_TABLE
 ): SettingsHookEntry | null {
   const context = `${event} / "${entry.description ?? '(no description)'}"`;
 
@@ -794,7 +740,7 @@ export function convertHooksEntry(
 
   let decision: HookDecision | 'auto' = 'auto';
   if (analysis.fieldNode !== null) {
-    const classification = findClassification(event, entry.description);
+    const classification = findClassification(event, entry.description, table);
     if (classification) {
       decision = classification.decision;
     } else {
@@ -834,7 +780,11 @@ export interface ConvertHooksJsonResult {
   warnings: string[];
 }
 
-export function convertHooksJson(hooksJson: RawHooksJson): ConvertHooksJsonResult {
+/** `table`: the decisions of the release the hooks.json is from; its own hooks need no other. */
+export function convertHooksJson(
+  hooksJson: RawHooksJson,
+  table: readonly ClassificationEntry[] = CLASSIFICATION_TABLE
+): ConvertHooksJsonResult {
   const warnings: string[] = [];
   const warnCollector = { push: (msg: string) => warnings.push(msg) };
   const result: SettingsHooksBlock = {};
@@ -842,7 +792,7 @@ export function convertHooksJson(hooksJson: RawHooksJson): ConvertHooksJsonResul
   for (const [event, entries] of Object.entries(hooksJson.hooks ?? {})) {
     const convertedEntries: SettingsHookEntry[] = [];
     for (const entry of entries) {
-      const converted = convertHooksEntry(event, entry, warnCollector);
+      const converted = convertHooksEntry(event, entry, warnCollector, table);
       if (converted) convertedEntries.push(converted);
     }
     if (convertedEntries.length > 0) {
