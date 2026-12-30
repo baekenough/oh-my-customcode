@@ -27,19 +27,22 @@
 # This is boundary-DETECTION only. It is NOT the advisor's pass/fail logic — that stays
 # entirely inside the advisor and is never duplicated here.
 #
-# Advisor input mechanism used: synthetic hook stdin JSON — `{session_id: "count-<N>",
+# Advisor input mechanism used: synthetic hook stdin JSON — `{session_id: "count",
 # hook_event_name: "UserPromptSubmit"}` — with OMCUSTOM_TRANSCRIPT_BASE set to this script's own
-# folder for that one call, so the advisor reads `<folder>/count-<N>.jsonl` and no path has to pass
+# folder for that one call, so the advisor reads `<folder>/count.jsonl` and no path has to pass
 # through JSON (#2137: a TMPDIR with a backslash, tab or newline). `agent_id` is deliberately
 # OMITTED: an absent agent_id keeps the advisor's orchestrator-scope gate (`case "$hook_event_name"`) open;
 # setting it would make the advisor silently exit 0 on every turn (#1650 D subagent-session
 # gate), producing a false "0 violations" count.
 #
-# Each turn gets a CUMULATIVE prefix (lines[0 .. end-of-turn]), matching how the advisor sees a
-# transcript in production (it always tails the last 200 lines of the file it is given, and the
-# file only ever grows) — so per-turn results here are what the hook would actually have fired.
-# The prefix is cut from the transcript itself, broken and blank lines included, because the
-# advisor counts the lines of its 200-line window before it parses them.
+# `count.jsonl` holds one window: the last 200 lines of the transcript up to the end of the turn
+# (fewer when the turn ends before line 200). That is what the hook reads at that point, because it
+# tails the last 200 lines of the file it is given — so per-turn results here are what the hook would
+# actually have fired. The window is copied from the transcript itself, broken and blank lines
+# included, because the advisor counts the lines of its 200-line window before it parses them.
+# One pass over the transcript (`grep -b`) gives the byte offset of every line; each window is then
+# cut out by its offsets, and the next turn overwrites it (#2143: the work folder and the run time no
+# longer grow with the number of turns times the size of the transcript).
 #
 # The numbers come from the advisor's counts mode (OMCUSTOM_R007_COUNTS=on, one line of four
 # numbers), never from its advisory text: that text quotes tool names, which are transcript data
@@ -96,7 +99,7 @@
 #
 # SEPARATE metric (#2137): `r008_unverifiable` — tool calls the advisor could not check, because their
 # response (assistant records with one `.message.id`) has no text block. It is the advisor's own count
-# and never added into `r008_missing`. A turn whose prefixes cover all its calls counts 0.
+# and never added into `r008_missing`. A turn whose announced prefixes cover all its calls counts 0.
 #
 # Location: ships with the homework skill, so it reaches installed projects. The advisor is resolved
 # from this file's own path (`<project>/.claude/hooks/scripts/`), whatever the current directory is.
@@ -167,16 +170,22 @@ CANONICAL="${WORK_DIR}/canonical.jsonl"
 META="${WORK_DIR}/meta.tsv"
 CUTPOINTS_FILE="${WORK_DIR}/cutpoints.txt"
 NOTIF_FILE="${WORK_DIR}/notification_boundaries.txt"
+WINDOWS_FILE="${WORK_DIR}/windows.tsv"
+WINDOW="${WORK_DIR}/count.jsonl"
 
 # ── Canonicalize: one output line per line of the transcript, so that the index of a record is its
 # line number in the file. A line that is not a JSON object (broken, blank, another JSON value)
 # becomes `null`: the passes below see no role in it, as the advisor skips it. --rawfile and not -R, which
 # breaks a character on the border of its 4,095-byte blocks. The newline at the end of the file gives one
 # more `null`, which no pass counts.
-jq -n -c --rawfile raw "$TRANSCRIPT" '
+# A jq that fails (out of memory, for example) may have written part of the lines: no counts then.
+if ! jq -n -c --rawfile raw "$TRANSCRIPT" '
   $raw | split("\n")[]
   | (fromjson? // null) | if type == "object" then . else null end
-' > "$CANONICAL" 2>/dev/null || true
+' > "$CANONICAL" 2>/dev/null; then
+  echo "count-r007-r008: jq could not read the transcript: $TRANSCRIPT" >&2
+  exit 1
+fi
 
 if ! grep -qv '^null$' "$CANONICAL"; then
   echo "count-r007-r008: no parseable JSON records in $TRANSCRIPT" >&2
@@ -262,6 +271,43 @@ tool_use_no_text_total=$(
   ' "$CANONICAL"
 )
 
+# ── Windows: per cut point, where the last 200 lines up to it lie in the transcript. ──
+# `grep -b` prints the byte offset of every line; `cut` keeps the offset only. Line E of the cut point
+# ends where line E+1 starts, the last line at the end of the file. A file that ends with a newline
+# gives the canonical file one line more than it has, so the cut point of its trailing turn may lie
+# one past the last line: the window is then the last 200 lines of the file. `head -c` limits the pass
+# to the size measured here, so a transcript that grows meanwhile does not move the end of the file.
+# Output per turn: boundary line index, byte offset of the window, its length in bytes.
+# awk reads the cut points through ENVIRON, not -v, which would interpret backslashes in the path.
+SIZE=$(wc -c < "$TRANSCRIPT" | tr -d '[:space:]')
+if ! head -c "$SIZE" "$TRANSCRIPT" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -d: -f1 \
+  | CUTPOINTS="$CUTPOINTS_FILE" SIZE="$SIZE" LC_ALL=C awk '
+    function emit(e, end,    first) {
+      first = e > 199 ? e - 199 : 1
+      printf "%s\t%d\t%d\n", boundary[k], start[first % 201], end - start[first % 201]
+      k++
+    }
+    BEGIN {
+      while ((getline row < ENVIRON["CUTPOINTS"]) > 0) {
+        split(row, f, "\t")
+        n++
+        at[n] = f[1] + 1
+        boundary[n] = f[2]
+      }
+      k = 1
+    }
+    { start[NR % 201] = $1 }
+    k <= n && at[k] == NR - 1 { emit(NR - 1, $1) }
+    END {
+      while (k <= n && (at[k] == NR || at[k] == NR + 1)) emit(NR, ENVIRON["SIZE"] + 0)
+      if (k <= n) exit 1
+    }
+  ' > "$WINDOWS_FILE" \
+  || [ "$(wc -l < "$WINDOWS_FILE")" -ne "$(wc -l < "$CUTPOINTS_FILE")" ]; then
+  echo "count-r007-r008: could not find the lines of every turn in $TRANSCRIPT" >&2
+  exit 1
+fi
+
 turns_scanned=0
 r007_missing_total=0
 r008_missing_total=0
@@ -272,16 +318,23 @@ turns_not_judged=0
 counts_re=$'^([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)$'
 
 turn_no=0
-while IFS=$'\t' read -r cutpoint boundary_idx; do
-  [ -n "$cutpoint" ] || continue
+while IFS=$'\t' read -r boundary_idx window_start window_len; do
+  [ -n "$window_len" ] || continue
   turn_no=$((turn_no + 1))
-  head -n "$((cutpoint + 1))" "$TRANSCRIPT" > "${WORK_DIR}/count-${turn_no}.jsonl"
+  # `head` leaves before `tail` reaches the end of the transcript, hence `|| true`; the size test
+  # below is what catches a short or failed copy.
+  { tail -c "+$((window_start + 1))" "$TRANSCRIPT" 2>/dev/null || true; } \
+    | head -c "$window_len" > "$WINDOW"
+  if [ "$(($(wc -c < "$WINDOW")))" -ne "$window_len" ]; then
+    echo "count-r007-r008: could not copy the lines of turn ${turn_no} from $TRANSCRIPT" >&2
+    exit 1
+  fi
 
   # Every OMCUSTOM_* variable the advisor reads is unset or set here: an inherited one would make it
   # read another file, stay silent, or use the marker folder of the session.
   counts=$(
     unset OMCUSTOM_R007_ADVISOR OMCUSTOM_R007_MARKER_DIR OMCUSTOM_R008_REVERSE
-    printf '{"session_id":"count-%s","hook_event_name":"UserPromptSubmit"}' "$turn_no" \
+    printf '{"session_id":"count","hook_event_name":"UserPromptSubmit"}' \
       | OMCUSTOM_R007_COUNTS=on OMCUSTOM_TRANSCRIPT_BASE="$WORK_DIR" bash "$ADVISOR" 2>/dev/null
   ) || counts=""
 
@@ -307,7 +360,7 @@ while IFS=$'\t' read -r cutpoint boundary_idx; do
   if [ "$textless_n" -gt 0 ] && [ "$boundary_idx" != "-1" ] && grep -qx "$boundary_idx" "$NOTIF_FILE"; then
     r007_textless_after_notification_total=$((r007_textless_after_notification_total + textless_n))
   fi
-done < "$CUTPOINTS_FILE"
+done < "$WINDOWS_FILE"
 
 if [ "$JSON_OUT" = "1" ]; then
   jq -cn \

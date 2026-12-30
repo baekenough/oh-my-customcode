@@ -236,7 +236,7 @@ Reference documentation covering best practices, architecture decisions, and int
 
 ## Safety
 
-oh-my-customcode ships 46 lifecycle hook scripts covering security, drift detection, and rule reinforcement. A few examples:
+oh-my-customcode ships 47 lifecycle hook scripts covering security, drift detection, and rule reinforcement. A few examples:
 
 | Hook | Trigger | Action |
 |------|---------|--------|
@@ -247,6 +247,7 @@ oh-my-customcode ships 46 lifecycle hook scripts covering security, drift detect
 | stuck-detector | PostToolUse, repeated edits | Flags an agent looping on the same file/edit without progress |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | Advisory check that the last turn carried the required agent/tool identification headers |
 | herdr-idle-advisor | PreToolUse (Agent, Task), only inside herdr | Advisory naming idle Codex/agy/claude-code terminals in the same directory before a subagent spawn; off with `OMCUSTOM_HERDR_ORCHESTRATION=off` |
+| herdr-finished-children-advisor | PreToolUse (Agent, Task), only inside herdr | Before a commit/push delegation to mgr-gitnerd, advisory naming this session's herdr children that finished a turn and are still open; closes nothing; off with `OMCUSTOM_HERDR_ORCHESTRATION=off` |
 
 When omcustom starts a Codex or Antigravity (agy) child in herdr, it answers that program's folder-trust dialog automatically, so nobody has to press a key for a folder the session itself chose; the program remembers the folder (Codex: its repository). Sign-in, update and command dialogs are never answered, and `/` and your home folder are never trusted automatically. If omcustom cannot be sure that the screen is exactly that dialog, it presses nothing and leaves it to a person (details: herdr-delegate `SKILL.md`, "Known limits of the automatic trust answer"). Set `OMCUSTOM_HERDR_TRUST=0` to turn this off.
 
@@ -302,7 +303,7 @@ your-project/
 │   ├── agents/                 # 49 agent definitions
 │   ├── skills/                 # 115 skill modules
 │   ├── rules/                  # 23 governance rules (R000-R023)
-│   ├── hooks/                  # 46 lifecycle hook scripts (hooks.json source; compiled into settings.json)
+│   ├── hooks/                  # 47 lifecycle hook scripts (hooks.json source; compiled into settings.json)
 │   ├── schemas/                # Tool input validation schemas
 │   ├── specs/                  # Extracted canonical specs
 │   └── contexts/               # 5 shared context files
