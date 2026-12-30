@@ -9,7 +9,26 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { loadConfig, saveConfig } from '../../../src/core/config.js';
 import { syncHooksSettings } from '../../../src/core/hooks-settings-sync.js';
+import {
+  allNew,
+  brokenScripts,
+  HOOKS_JSON,
+  type HookLab,
+  identityOf,
+  type LabHook,
+  listHooks,
+  NEW_HOOKS,
+  namesOf,
+  OLD,
+  OLD_HOOKS,
+  openHookLab,
+  SCRIPT,
+  scriptBody,
+  toHooks,
+  toHooksJson,
+} from '../../helpers/hook-lab.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
@@ -189,17 +208,27 @@ describe('syncHooksSettings — local option', () => {
     expect(result.files.map((f) => f.file)).toEqual([ROOT_SETTINGS, TEMPLATE_SETTINGS]);
   });
 
-  it('regenerates only the hooks block of an existing settings.local.json', async () => {
-    await writeJson(LOCAL_SETTINGS, localFixture());
+  it('takes hooks that settings.json registers as well out of settings.local.json', async () => {
+    const { hooks } = await readJson(ROOT_SETTINGS);
+    await writeJson(LOCAL_SETTINGS, { ...localFixture(), hooks });
+
     const result = await syncHooksSettings({ rootDir: root, local: true });
 
     expect(result.files.find((f) => f.file === LOCAL_SETTINGS)?.status).toBe('updated');
     const local = await readJson(LOCAL_SETTINGS);
-    const root_ = await readJson(ROOT_SETTINGS);
-    expect(local.hooks).toEqual(root_.hooks);
+    expect(Object.values(local.hooks as Json).flat()).toEqual([]);
     expect(local.userKey).toBe('keep-me');
     expect(local.permissions).toEqual({ defaultMode: 'bypassPermissions' });
     expect(local.statusLine).toEqual({ type: 'command', command: '.claude/statusline.sh' });
+    expect((await readJson(ROOT_SETTINGS)).hooks).toEqual(hooks);
+  });
+
+  it('leaves settings.local.json as it is when it has nothing of omcustom', async () => {
+    await writeJson(LOCAL_SETTINGS, localFixture());
+    const before = await readText(LOCAL_SETTINGS);
+    const result = await syncHooksSettings({ rootDir: root, local: true });
+    expect(result.files.find((f) => f.file === LOCAL_SETTINGS)?.status).toBe('unchanged');
+    expect(await readText(LOCAL_SETTINGS)).toBe(before);
   });
 
   it('leaves settings.local.json alone when the local option is off', async () => {
@@ -210,7 +239,8 @@ describe('syncHooksSettings — local option', () => {
   });
 
   it('check + local reports a stale local file as drifted without writing', async () => {
-    await writeJson(LOCAL_SETTINGS, localFixture());
+    const { hooks } = await readJson(ROOT_SETTINGS);
+    await writeJson(LOCAL_SETTINGS, { ...localFixture(), hooks });
     const before = await readText(LOCAL_SETTINGS);
     const result = await syncHooksSettings({ rootDir: root, local: true, check: true });
     expect(result.drifted).toEqual([LOCAL_SETTINGS]);
@@ -285,11 +315,11 @@ describe('syncHooksSettings — local preservation and exact retirement', () => 
     expect(local.customKey).toEqual(localBefore.customKey);
     expect(local.permissions).toEqual(localBefore.permissions);
     expect(local.statusLine).toEqual(localBefore.statusLine);
+    // The RTK script is gone, so its call goes under every matcher; settings.json has the rest
     expect(local.hooks).toEqual({
       PreToolUse: [
-        generatedGroup,
         { matcher: 'Bash', description: retiredDescription, hooks: [sibling] },
-        ...localBefore.hooks.PreToolUse.slice(1),
+        ...localBefore.hooks.PreToolUse.slice(2),
       ],
       UserEvent: localBefore.hooks.UserEvent,
     });
@@ -340,21 +370,108 @@ describe('syncHooksSettings — local preservation and exact retirement', () => 
     '{ not json',
     '[]',
     'null',
-    '\uFEFF{"user":true}',
-  ])('malformed local %j cannot cause tracked half-writes', async (text) => {
+    '{"hooks":[]}',
+  ])('unusable local %j cannot cause tracked half-writes', async (text) => {
     await seed();
     await writeFile(join(root, LOCAL_SETTINGS), text, 'utf8');
     const targets = [ROOT_SETTINGS, TEMPLATE_SETTINGS, LOCAL_SETTINGS];
     const before = await Promise.all(targets.map(readText));
-    if (text.startsWith('{') || text.startsWith('\uFEFF')) {
-      await expect(syncHooksSettings({ rootDir: root, local: true })).rejects.toThrow(
-        'invalid JSON'
-      );
-    } else {
-      const result = await syncHooksSettings({ rootDir: root, local: true });
-      expect(result.warnings.length).toBeGreaterThan(0);
-      expect(result.files.every((file) => file.status !== 'updated')).toBe(true);
-    }
+    await expect(syncHooksSettings({ rootDir: root, local: true })).rejects.toThrow(LOCAL_SETTINGS);
     expect(await Promise.all(targets.map(readText))).toEqual(before);
+  });
+});
+
+// The settings.local.json of a maintainer: written by older releases, next to a generated settings.json
+describe('syncHooksSettings — hooks that omcustom no longer ships, in settings.local.json', () => {
+  let lab: HookLab;
+  beforeEach(async () => {
+    lab = await openHookLab();
+  });
+  afterEach(async () => {
+    await lab.close();
+  });
+
+  /** The project gets the layout of this repository: hooks.json and settings.json twice. */
+  async function seedRepository(local: readonly LabHook[]): Promise<void> {
+    await lab.seed({ version: 'current', shared: toHooks(OLD_HOOKS), local: toHooks(local) });
+    for (const path of Object.values(SCRIPT)) await rm(join(lab.project, path));
+    await lab.put(`templates/${HOOKS_JSON}`, await lab.text(HOOKS_JSON));
+    await lab.put(`templates/${ROOT_SETTINGS}`, '{}\n');
+  }
+
+  it('leaves no reference to a missing script, no duplicate, and every hook of the user', async () => {
+    const own: LabHook[] = [
+      { ...OLD.notify, hook: { type: 'command', command: 'bash mine.sh' } },
+      { ...OLD.collector, description: 'mine', hook: { type: 'command', command: 'echo mine' } },
+      { ...OLD.alpha, hook: { ...OLD.alpha.hook, command: `${OLD.alpha.hook.command}\n# mine` } },
+    ];
+    await seedRepository([...OLD_HOOKS, ...NEW_HOOKS, ...own]);
+
+    const result = await syncHooksSettings({ rootDir: lab.project, local: true });
+
+    expect(result.files.map(({ status }) => status)).toEqual(['updated', 'updated', 'updated']);
+    expect(await brokenScripts(lab)).toEqual([]);
+    const [shared, local] = [await lab.hooks(ROOT_SETTINGS), await lab.hooks(LOCAL_SETTINGS)];
+    expect(namesOf(shared)).toEqual(allNew());
+    expect(listHooks(local).map(identityOf).sort()).toEqual(own.map(identityOf).sort());
+
+    const again = await syncHooksSettings({ rootDir: lab.project, local: true });
+    expect(again.files.map(({ status }) => status)).toEqual([
+      'unchanged',
+      'unchanged',
+      'unchanged',
+    ]);
+    expect(await lab.hooks(LOCAL_SETTINGS)).toEqual(local);
+  });
+
+  it('--check foretells what the run does, also with a settings.json that is out of date', async () => {
+    const audit = OLD_HOOKS.filter(({ hook }) => hook.command?.includes('lab-audit.sh'));
+    expect(audit).toHaveLength(1);
+    for (const local of [audit, []]) {
+      await seedRepository(local);
+      const statuses = async (check: boolean) => {
+        const { files, localChanges } = await syncHooksSettings({
+          rootDir: lab.project,
+          local: true,
+          check,
+        });
+        return {
+          changed: files.filter(({ status }) => status !== 'unchanged').length,
+          localChanges,
+        };
+      };
+
+      const planned = await statuses(true);
+
+      expect(planned.changed).toBe(local.length === 0 ? 2 : 3);
+      expect(await statuses(false)).toEqual(planned);
+    }
+  });
+
+  it('writes settings.json only as generated, though the list of retired hooks is not up to date', async () => {
+    await seedRepository([]);
+    // Brought back in hooks.json, and the generator of the list was not run yet
+    const again = JSON.stringify(toHooksJson([...NEW_HOOKS, OLD.collector]));
+    for (const path of [HOOKS_JSON, `templates/${HOOKS_JSON}`]) await lab.put(path, again);
+
+    const run = () => syncHooksSettings({ rootDir: lab.project, local: true });
+    await run();
+
+    expect(namesOf(await lab.hooks(ROOT_SETTINGS))).toEqual(allNew('old collector'));
+    const { files } = await run();
+    expect(files.map(({ status }) => status)).toEqual(['unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('names what it took out, and keeps the call of a script that is preserved', async () => {
+    await seedRepository([OLD.pause, OLD.collector]);
+    const config = await loadConfig(lab.project);
+    config.preserveFiles = [SCRIPT.collector];
+    await saveConfig(lab.project, config);
+    await lab.put(SCRIPT.collector, scriptBody(SCRIPT.collector));
+
+    const { localChanges } = await syncHooksSettings({ rootDir: lab.project, local: true });
+
+    expect(namesOf(await lab.hooks(LOCAL_SETTINGS))).toEqual(['old collector']);
+    expect(localChanges?.unregistered.map(({ label }) => label)).toEqual([OLD.pause.description]);
   });
 });

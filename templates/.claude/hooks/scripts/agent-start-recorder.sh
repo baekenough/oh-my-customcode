@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Agent Start Recorder
 # Trigger: SubagentStart
-# Purpose: Record agent spawn time for stall detection duration calculations
-# Protocol: stdin JSON -> record start time -> stdout pass-through, exit 0 always (R021 advisory)
+# Purpose: Record the session and agent IDs with the start time for SubagentStop.
+# Protocol: Append one JSON line and pass the event through on stdout.
 
 command -v jq >/dev/null 2>&1 || { cat; exit 0; }
 
@@ -13,10 +13,6 @@ input=$(cat)
 # Guard: non-object stdin (non-JSON / JSON array / empty) — swallow and exit 0.
 # Hooks must never crash (R021); jq parse errors would otherwise abort under `set -e`. (#1650)
 printf '%s' "$input" | jq -e 'type=="object"' >/dev/null 2>&1 || exit 0
-
-agent_type=$(printf '%s\n' "$input" | jq -r '.agent_type // "unknown"')
-model=$(printf '%s\n' "$input" | jq -r '.model // "inherit"')
-description=$(printf '%s\n' "$input" | jq -r '.description // ""' | head -c 80)
 
 # BEGIN omcustom-state-dir (#2048)
 # Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
@@ -107,17 +103,18 @@ description=$(printf '%s\n' "$input" | jq -r '.description // ""' | head -c 80)
 # END omcustom-state-dir
 
 # Path precedence (#2021): OMCUSTOM_AGENT_STARTS_FILE (tests; precedent #1800), else the per-user
-# state directory (OMC_STATE_DIR, #2048). The readers use the same expression.
+# state directory (OMC_STATE_DIR, #2048). The outcome recorder uses the same expression.
 AGENT_START_FILE="${OMCUSTOM_AGENT_STARTS_FILE:-${OMC_STATE_DIR}/.claude-agent-starts-${PPID}}"
 
 timestamp=$(date +%s)
 
-entry=$(jq -cn \
-  --arg ts "$timestamp" \
-  --arg agent "$agent_type" \
-  --arg model "$model" \
-  --arg desc "$description" \
-  '{start_epoch: $ts, agent_type: $agent, model: $model, description: $desc}')
+entry=$(printf '%s\n' "$input" | jq -c --arg ts "$timestamp" '
+  {start_epoch: $ts,
+   agent_type: ((.agent_type // "unknown") | tostring),
+   model: ((.model // "inherit") | tostring),
+   description: ((.description // "") | tostring | .[:80] | until(utf8bytelength <= 80; .[:-1])),
+   session_id: ((.session_id | strings) // ""),
+   agent_id: ((.agent_id | strings) // "")}')
 
 # BEGIN omcustom-state-io (#2021)
 # Predictable state-file I/O, identical in every caller (pinned by
@@ -217,24 +214,19 @@ state_count_lines() {
 }
 # END omcustom-state-io
 
-# Append the record (#2009 H1, #2021): a planted symlink, hard link, FIFO or directory is
-# skipped silently; a missing parent directory fails the hook as an unguarded append did (#1800).
-state_append "$AGENT_START_FILE" "$entry"
-
-# Ring buffer: 50 max. Per-instance mktemp sibling + mv -f (#2009), never a shared
-# fixed `.tmp` name; failures are benign (own temp removed). A refused file counts 0
-# lines (#2021), so it is never trimmed (tail never opens it).
-if [ -f "$AGENT_START_FILE" ]; then
-  line_count=$(state_count_lines "$AGENT_START_FILE")
-  if [ "$line_count" -gt 50 ]; then
-    ring_tmp=$(mktemp "${AGENT_START_FILE}.XXXXXX" 2>/dev/null) || ring_tmp=""
-    if [ -n "$ring_tmp" ]; then
-      if ! { tail -50 "$AGENT_START_FILE" > "$ring_tmp" && mv -f "$ring_tmp" "$AGENT_START_FILE"; } 2>/dev/null; then
-        rm -f "$ring_tmp" 2>/dev/null || true
-      fi
-    fi
+# state_create links a temporary name, so a new file has two links until its creator removes that
+# name, and state_ok refuses it. Remove the name here instead of waiting for the creator: only when
+# our empty file has exactly two links, and only a name of the same inode. -ef opens nothing.
+if [ ! -s "$AGENT_START_FILE" ]; then
+  state_create "$AGENT_START_FILE"
+  if _omc_parent_ok "$AGENT_START_FILE" && [ -n "$(command find "$AGENT_START_FILE" -prune -type f \
+    -user "$_omc_uid" -size 0 -links 2 2>/dev/null)" ]; then
+    for name in "$AGENT_START_FILE".??????; do
+      [ -L "$name" ] || [ ! "$name" -ef "$AGENT_START_FILE" ] || command rm -f -- "$name" 2>/dev/null || true
+    done
   fi
 fi
+state_append "$AGENT_START_FILE" "$entry"
 
 printf '%s\n' "$input"
 exit 0

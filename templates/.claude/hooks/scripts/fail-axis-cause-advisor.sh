@@ -228,7 +228,7 @@ fail_tools=$(tail -n 300 "$LEDGER" 2>/dev/null \
 advisory_text=$(printf '[FAIL Advisory] 이 세션에 도구 실패 %s건이 기록되어 있습니다 (%s). 방금 입력은 원인 언급이 없는 진행 지시입니다. 곧바로 재시도하지 말고, 먼저 직전 실패의 원인 가설을 한 줄로 명시하십시오. 사용자가 묻지 말고 진행하라고 지시하지 않은 경우에만 "이 진단이 맞는지" 짧게 한 번 확인하고, 그런 지시가 있었다면 확인 없이 가설만 기록하고 진행하십시오.' \
   "$fail_count" "${fail_tools:-unknown}")
 
-# 사람이 보는 감사 추적용 (exit 0에서 stderr는 모델에 전달되지 않음)
+# 디버그용 사본 (exit 0의 stderr는 모델에도 화면에도 나오지 않음, CC 2.1.358 대화형 실측)
 printf '%s\n' "$advisory_text" >&2
 
 # 실제 전달 경로: additionalContext. decision 필드는 절대 포함하지 않는다.

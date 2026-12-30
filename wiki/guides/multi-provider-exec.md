@@ -1,7 +1,7 @@
 ---
 title: "Multi-Provider Exec Guide"
 type: guide
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - guides/multi-provider-exec/README.md
 related:
@@ -21,7 +21,7 @@ In v1.1.107, project RTK integration and the public `/rtk-exec` skill are retire
 
 ## Availability and Provider Selection
 
-The SessionStart `session-env-check.sh` hook retains its existing CLI availability checks for Codex and Gemini; RTK availability checks and status output are retired. Availability detection does not establish a replacement public execution skill. Select providers using the available skill's actual contract and CLI configuration.
+No hook reports which provider CLIs are installed: since v2.0.51 `session-env-check.sh` no longer detects them. Check before use with `command -v codex` or `command -v gemini`; for a Codex, agy or claude-code terminal inside herdr, run `.claude/skills/herdr-delegate/scripts/hc-detect.sh`. RTK availability checks and status output are retired. Select providers using the available skill's actual contract and CLI configuration.
 
 ## Integration
 
@@ -41,3 +41,4 @@ Cross-provider results are advisory — Claude remains the primary execution eng
 ## Sources
 
 - `guides/multi-provider-exec/README.md` — provider matrix, availability detection, usage patterns, configuration
+- Content-drift resync 2026-12-31 (v2.0.51): CLI detection moved from the SessionStart hook to an explicit check.

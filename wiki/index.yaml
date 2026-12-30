@@ -338,7 +338,7 @@ pages:
       summary: "Show all available commands and slash commands in the system."
     - file: skills/model-escalation.md
       title: "Model Escalation"
-      summary: "Advisory model escalation based on task outcome tracking."
+      summary: "Criteria for moving an agent to a higher model after failures; the orchestrator applies them."
     - file: skills/monitoring-setup.md
       title: "Monitoring Setup"
       summary: "Enable/disable OpenTelemetry console monitoring for Claude Code usage tracking."
@@ -365,7 +365,7 @@ pages:
       summary: "Read-only report of improvement status based on eval-core findings."
     - file: skills/omcustom-loop.md
       title: "Omcustom Loop"
-      summary: "Prevent session idle during background agent execution by keeping the session active"
+      summary: "What runs on SubagentStop: an outcome record and the R007/R008 drift advisory"
     - file: skills/omcustom-release-notes.md
       title: "Omcustom Release Notes"
       summary: "Generate structured release notes from git history and closed issues."
@@ -571,7 +571,7 @@ pages:
       summary: "Defines when and how agents persist knowledge across sessions using native auto-memory"
     - file: rules/r012.md
       title: "R012: HUD Statusline Rules"
-      summary: "Defines the two-system architecture for real-time status display: hook-based HUD"
+      summary: "Real-time status display through the statusline API; the [Spawn] HUD event hook was removed in v2.0.51"
     - file: rules/r013.md
       title: "R013: Ecomode Rules"
       summary: "Defines automatic token efficiency mode for batch, parallel, and high-context operations"
@@ -681,7 +681,7 @@ pages:
       summary: "Agent behavior control and infrastructure isolation — 3-layer hierarchy (Coordinator/Planner/Supervisor/Executor), context engineering, and harness skill stack"
     - file: guides/hook-data-flow.md
       title: "Hook Data Flow Guide"
-      summary: "Reference documentation for the stall detection pipeline that detects stalled parallel"
+      summary: "Subagent start and outcome records, shared state files and who sees hook output"
     - file: guides/iceberg.md
       title: "Apache Iceberg Guide"
       summary: "Reference documentation for Apache Iceberg open table format for large-scale analytics"

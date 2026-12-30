@@ -49,9 +49,19 @@ No link in a snapshot leads out of it: a link below `.claude/` or `guides/` gets
 
 ## Hook registration
 
-Claude Code runs only the hooks that a settings file registers. A full update (or `--hooks`) and `omcustom doctor --fix` register in `.claude/settings.local.json` the hooks of `.claude/hooks/hooks.json` that no project settings file registers. They only add; your own hooks and settings stay as they are. A settings file that is not valid JSON is left unchanged and counts as a failed repair (exit code `1`).
+Claude Code runs only the hooks that a settings file registers. A full update (or `--hooks`) and `omcustom doctor --fix` register in `.claude/settings.local.json` the hooks of `.claude/hooks/hooks.json` that no project settings file registers. They also replace, in both settings files, what an older version registered and this one no longer ships in that form; `init`, `update` and `doctor --fix` name each hook.
 
-To turn this off, set `{ "preferences": { "autoRegisterHooks": false } }` in `.omcustomrc.json`.
+- A hook is replaced or removed only when it is exactly what a release wrote. Your own hooks, hooks you edited and other settings keys stay.
+- A plain call of a hook script that is no longer shipped is removed, and `update` moves the script to its backup; an edited script, or one your preserve settings name, stays with its call. The session cost cap and RTK hooks are always removed.
+- A script that a settings file still names is not moved; when a settings file cannot be read, no hook script is moved. A hook whose script is missing is not registered, and the hook it would replace stays; the output names the script.
+- When one hook replaced several and you had edited one of those, yours stays next to the new one and `update` names it. With a preserved `hooks.json`, the hooks it declares stay in its version; only hooks without a successor go. A hook you replaced inside an omcustom hook group (one that keeps its omcustom `description`) leaves the group yours; delete the group and run `update` again to get the omcustom hook back.
+- `init` over an existing `.claude/` puts back every file that a settings file still names.
+- `--dry-run` prints what would be registered, replaced and removed. A settings file that is not valid JSON or cannot be read or written is left unchanged and counts as a failed repair (exit code `1`).
+- `doctor` also warns about outdated omcustom hooks and hooks that call a missing script.
+
+With `{ "preferences": { "autoRegisterHooks": false } }` in `.omcustomrc.json` nothing is registered or replaced; hooks without a successor are still removed, because their scripts are gone.
+
+The audit log (`~/.claude/audit.jsonl`) is off by default since v2.0.51; `OMCUSTOM_AUDIT_LOG=1` (or `on`) keeps recording. An `update` that moves a project from an older version to 2.0.51 or later says so once per run when the log file exists and the variable is not set; existing log files are left as they are.
 
 `omcustom doctor` exits with `1` when at least one check still fails at the end; a check that `--fix` repaired and a warning do not count. `--fix` does not remove a broken link in a folder that is really outside the project (for example behind a linked `.claude/skills`); the check fails and names it.
 

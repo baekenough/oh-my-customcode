@@ -4,7 +4,7 @@ description: On explicit /homework, analyze current/linked sessions, extract mis
 scope: harness
 user-invocable: true
 argument-hint: "[--dry-run] [--days <n>] [--severity <critical|high|medium|low>]"
-version: 0.1.0
+version: 0.2.0
 effort: medium
 ---
 
@@ -195,7 +195,7 @@ If `--dry-run` is active, skip this phase and output the draft directly to the c
 └── 다음 액션: {harness 제안 있으면 표시, 없으면 "없음"}
 ```
 
-After the summary, print the session's scratch cleanup list (#2044): every exact path outside the project that this session's delegation prompts or hand-backs named as a scratch, probe or verdict location (e.g. a `mktemp -d` directory) and that still exists (`command ls -d <path>`), plus one command for the user to run with `!` that names each path explicitly, without wildcards (when `command -v trash` succeeds, e.g. `! trash <path-1> <path-2>` with no options, because `trash` rejects `-r` and `-f` and `rm` may be an alias for it; otherwise e.g. `! rm -r -- <path-1> <path-2>`; never suggest `command rm`, `\rm` or `/bin/rm`, R001 #1947). The orchestrator and its subagents do not delete these paths (R001 Prohibited Actions: "delete outside project"); delegated deletion is only a user-chosen alternative, as in fsd 「Safety and Discipline」 (#1919 P3), and then follows R001 「Pre-Delegation Blast-Radius Enumeration」 (#1947): the exact targets, the `!` command and a reversible alternative such as moving them to the Trash. Leave out a verdict directory until the push delegation that cites it has read it (sauron-watch 「Output Format」). Print the list even when no 찐빠 was found or `--dry-run` is active; when no such path was named, say the list is empty.
+Each maker releases its own scratch during the work (R009); after the summary, print the session's scratch cleanup list of what is left (#2044): every exact path outside the project that this session's delegation prompts or hand-backs named as a scratch, probe or verdict location (e.g. a `mktemp -d` directory) and that still exists (`command ls -d <path>`), plus one command for the user to run with `!` that names each path explicitly, without wildcards (when `command -v trash` succeeds, e.g. `! trash <path-1> <path-2>` with no options, because `trash` rejects `-r` and `-f` and `rm` may be an alias for it; otherwise e.g. `! rm -r -- <path-1> <path-2>`; never suggest `command rm`, `\rm` or `/bin/rm`, R001 #1947). Each maker removes what it made itself (R002 「File Access」, R009); what is left over, or of uncertain origin, is only listed for the user, who runs the `!` command. A verdict directory stays until the push that cites it has read it, then its maker removes it (sauron-watch 「Output Format」); leave it out of the list until then. Print the list even when no 찐빠 was found or `--dry-run` is active; when no such path was named, say the list is empty.
 
 ## Cross-Project Import Compatibility
 

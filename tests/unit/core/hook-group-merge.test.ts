@@ -689,7 +689,7 @@ describe('stripRtkInterceptHooks quote pairing (#1949)', () => {
     `bash "/opt/project/${tail}"`,
     `bash "/opt/project"/${tail}`,
   ])('removes %s', (command) => {
-    expect(strip(command).PreToolUse).toEqual([]);
+    expect(strip(command).PreToolUse).toBeUndefined();
   });
 
   // Negative fixtures: an unpaired quote is a broken user command and stays

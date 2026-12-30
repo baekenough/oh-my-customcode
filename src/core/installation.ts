@@ -89,7 +89,7 @@ function versionOf(value: unknown): string | null {
  * Compare two semver strings numerically.
  * Returns a positive number if a > b, negative if a < b, 0 if equal.
  */
-function compareSemver(a: string, b: string): number {
+export function compareSemver(a: string, b: string): number {
   const pa = a.split('.').map(Number);
   const pb = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) {

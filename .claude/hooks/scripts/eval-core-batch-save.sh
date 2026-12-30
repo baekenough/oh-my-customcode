@@ -4,12 +4,12 @@ set -euo pipefail
 # Eval-Core Batch Save on Session End (Advisory Only)
 # Trigger: Stop hook
 # Purpose: Auto-collect eval metrics on session end via eval-core CLI
-# Protocol: stdin JSON -> process -> stdout pass-through, exit 0 always
+# Protocol: stdin JSON -> process -> no output, exit 0 always
 #
 # This hook is advisory-only and never blocks session termination.
 # If eval-core is unavailable or collection fails, the session continues normally.
 
-input=$(cat)
+cat >/dev/null
 # BEGIN omcustom-state-dir (#2048)
 # Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
 # tests/unit/core/hooks-state-dir-2048.test.ts). A non-empty OMCUSTOM_STATE_DIR is used verbatim:
@@ -202,7 +202,6 @@ state_count_lines() {
 
 # Only attempt collection if the outcome file is this uid's own regular file (#2021)
 if ! state_ok "$PPID_FILE"; then
-  printf '%s\n' "$input"
   exit 0
 fi
 
@@ -225,10 +224,8 @@ if [ -z "$EVAL_CORE" ]; then
 fi
 
 if [ -n "$EVAL_CORE" ]; then
-  echo "[Hook] Collecting eval metrics via eval-core..." >&2
-  $EVAL_CORE collect --ppid "$PPID" 2>/dev/null || true
+  $EVAL_CORE collect --ppid "$PPID" >/dev/null 2>&1 || true
 fi
 
-# Always pass through input and exit 0 (advisory only)
-printf '%s\n' "$input"
+# Always exit 0 (advisory only)
 exit 0

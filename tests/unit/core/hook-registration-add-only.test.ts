@@ -266,7 +266,6 @@ describe('addUnregisteredHooks only adds', () => {
 
   it('leaves a legacy group alone and does not add its successor next to it', () => {
     for (const [legacy, successor] of Object.entries(LEGACY_SUCCESSORS)) {
-      expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(legacy);
       const [event, group] =
         Object.entries(generated)
           .flatMap(([name, groups]) => groups.map((g) => [name, g] as const))
@@ -415,10 +414,13 @@ describe('findUnregisteredHooks', () => {
     const legacy = {
       matcher: '*',
       description: 'Validate externally modified files — advisory staleness warning (v2.1.83+)',
-      hooks: generated.FileChanged?.[0]?.hooks,
+      hooks: [script('file-change-validator.sh')],
     };
     expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(legacy.description);
-    const now = { FileChanged: generated.FileChanged ?? [] };
+    // As v2.0.8 to v2.0.50 shipped it; a protected hooks.json may still hold it.
+    const now = {
+      FileChanged: [{ ...legacy, matcher: 'CLAUDE.md|bun.lock', description: 'Warn on changes' }],
+    };
 
     expect(addUnregisteredHooks({ FileChanged: [legacy] }, now, undefined)).toEqual({
       FileChanged: [legacy, ...now.FileChanged],

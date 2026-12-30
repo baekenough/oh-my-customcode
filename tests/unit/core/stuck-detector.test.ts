@@ -132,7 +132,7 @@ async function runNTimes(
 
 /**
  * Run the stuck-detector N times and collect all results.
- * Useful for verifying that advisory appears at a specific call index.
+ * Useful for verifying what happens at a specific call index.
  */
 async function runNTimesAll(
   input: string,
@@ -405,13 +405,13 @@ describe('stuck-detector.sh', () => {
       }
     });
 
-    it('should pass stdin through to stdout even when advisory is emitted', async () => {
-      // Trigger an edit loop advisory (3 repeats of same file in last 8)
+    it('should pass stdin through to stdout even when a call is blocked', async () => {
+      // Three identical edits of one file
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/loop.ts' });
       // Need 3+ entries to pass the recent_count check, and 3+ of same file to trigger
       const results = await runNTimesAll(input, 4);
       const last = results[results.length - 1];
-      // Regardless of advisory, stdout must always contain the original input
+      // Regardless of the block, stdout must always contain the original input
       expect(last.stdout.trim()).toBe(input);
     });
   });
@@ -432,7 +432,7 @@ describe('stuck-detector.sh', () => {
       });
     }
 
-    it('should NOT emit advisory on first 2 error occurrences', async () => {
+    it('should say nothing on the first 2 error occurrences', async () => {
       const input = makeErrorInput();
       const results = await runNTimesAll(input, 2);
       for (const r of results) {
@@ -440,28 +440,22 @@ describe('stuck-detector.sh', () => {
       }
     });
 
-    it('should emit advisory and hard-block when same error appears 3 times', async () => {
+    it('should hard-block when same error appears 3 times', async () => {
       const input = makeErrorInput();
       const results = await runNTimesAll(input, 3);
       const third = results[2];
-      // At threshold=3, hard-block fires (exit 2). Advisory fires first (in stderr), then hard-block.
+      // At threshold=3, hard-block fires (exit 2).
       expect(third.exitCode).toBe(2);
       expect(third.stderr).toContain('[Stuck Detection] HARD BLOCK');
     });
 
-    it('should report "Repeated error" signal type in advisory', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Repeated error');
-    });
-
-    it('should include occurrence count in advisory', async () => {
+    it('should include occurrence count in hard-block message (error)', async () => {
       const input = makeErrorInput();
       const result = await runNTimes(input, 3);
       expect(result.stderr).toContain('3');
     });
 
-    it('should include recovery suggestion in advisory', async () => {
+    it('should include recovery suggestion in hard-block message (error)', async () => {
       const input = makeErrorInput();
       const result = await runNTimes(input, 3);
       expect(result.stderr).toContain('Recovery');
@@ -527,25 +521,23 @@ describe('stuck-detector.sh', () => {
           output: 'Error A occurrence final',
         })
       );
-      // "Error A occurrence" hash appears 4 times in last 10 (>= 3 advisory threshold)
-      // but only 1 time consecutively at the end (not >= 3 for hard-block)
-      // However note: advisory exits 0 even when it fires
+      // Every output is different: no error repeats, and no block
       expect(last.exitCode).toBe(0);
     });
   });
 
   // -----------------------------------------------------------------
-  // Signal 2: Edit loop — same file edited multiple times
+  // Same file edited multiple times
   // -----------------------------------------------------------------
 
-  describe('Signal 2: Same file edit loop detection', () => {
+  describe('Same file edit loop detection', () => {
     const TARGET_FILE = '/src/components/Button.tsx';
 
     function makeEditInput(filePath = TARGET_FILE): string {
       return makeInput({ tool_name: 'Edit', file_path: filePath });
     }
 
-    it('should NOT emit advisory for 2 edits of the same file', async () => {
+    it('should say nothing for 2 edits of the same file', async () => {
       const input = makeEditInput();
       const results = await runNTimesAll(input, 2);
       for (const r of results) {
@@ -562,20 +554,25 @@ describe('stuck-detector.sh', () => {
       expect(third.stderr).toContain('[Stuck Detection] HARD BLOCK');
     });
 
-    it('should report "Edit loop" signal type in advisory', async () => {
-      const input = makeEditInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Edit loop');
+    it('should say nothing about different edits of one file (normal work)', async () => {
+      for (let i = 0; i < 6; i++) {
+        const input = makeInput({ tool_name: 'Edit', file_path: TARGET_FILE, old_string: `v${i}` });
+        expect(await runStuckDetector(input)).toEqual({
+          stdout: `${input}\n`,
+          stderr: '',
+          exitCode: 0,
+        });
+      }
     });
 
-    it('should include the filename (not full path) in the advisory pattern description', async () => {
+    it('should include the filename (not full path) in the hard-block message', async () => {
       const input = makeEditInput();
       const result = await runNTimes(input, 3);
       // basename of TARGET_FILE is "Button.tsx"
       expect(result.stderr).toContain('Button.tsx');
     });
 
-    it('should include edit count in advisory', async () => {
+    it('should include edit count in hard-block message', async () => {
       const input = makeEditInput();
       const result = await runNTimes(input, 3);
       // occurrence count is 3
@@ -607,27 +604,28 @@ describe('stuck-detector.sh', () => {
       expect(result.exitCode).toBe(2);
     });
 
-    it('should also trigger advisory for Write tool on same file', async () => {
+    it('should also hard-block the third identical Write of one file', async () => {
       const input = makeInput({ tool_name: 'Write', file_path: TARGET_FILE });
       const results = await runNTimesAll(input, 3);
       const third = results[2];
-      expect(third.stderr).toContain('[Stuck Detection] Loop detected');
+      expect(third.exitCode).toBe(2);
+      expect(third.stderr).toContain('[Stuck Detection] HARD BLOCK');
     });
 
-    it('should NOT trigger edit-loop advisory when different files are edited', async () => {
+    it('should say nothing when different files are edited', async () => {
       // Edit 3 different files — no single file reaches the threshold
       await runStuckDetector(makeEditInput('/src/a.ts'));
       await runStuckDetector(makeEditInput('/src/b.ts'));
       const last = await runStuckDetector(makeEditInput('/src/c.ts'));
-      expect(last.stderr).not.toContain('Edit loop');
+      expect([last.exitCode, last.stderr]).toEqual([0, '']);
     });
   });
 
   // -----------------------------------------------------------------
-  // Signal 3: Tool spam — same tool+target (hard-block check)
+  // Same tool+target (hard-block check)
   // -----------------------------------------------------------------
 
-  describe('Signal 3: Same tool+target combination detection', () => {
+  describe('Same tool+target combination detection', () => {
     const TARGET_FILE = '/scripts/build.sh';
 
     function makeBashInput(filePath = TARGET_FILE): string {
@@ -673,7 +671,7 @@ describe('stuck-detector.sh', () => {
     });
 
     it('should NOT hard-block when same tool is used on different targets', async () => {
-      // 5 Bash calls on different files — tool spam advisory may trigger but not per-file hard block
+      // 5 Bash calls on different files
       for (let i = 0; i < 5; i++) {
         await runStuckDetector(makeBashInput(`/scripts/script-${i}.sh`));
       }
@@ -684,45 +682,19 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Tool spam (Signal 3 advisory): same tool 5+ times in last 8
+  // One tool used many times is normal work: no text, no block
   // -----------------------------------------------------------------
 
-  describe('Signal 3 advisory: tool spam detection', () => {
-    it('should emit tool loop advisory when same tool called 5 times in last 8', async () => {
-      // Use a non-Edit/Write tool so edit-loop signal doesn't trigger first
-      // Use different file_path values so per-file signals don't trigger
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: `cmd-${i}` }));
+  describe('one tool used many times', () => {
+    it('should pass 8 different commands of one tool through and say nothing', async () => {
+      for (let i = 0; i < 8; i++) {
+        const input = makeInput({ tool_name: 'Bash', command: `run-${i}` });
+        expect(await runStuckDetector(input)).toEqual({
+          stdout: `${input}\n`,
+          stderr: '',
+          exitCode: 0,
+        });
       }
-      const result = await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'cmd-4' }));
-      expect(result.stderr).toContain('Tool loop');
-    });
-
-    it('should include tool name in tool loop advisory', async () => {
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: `build-${i}` }));
-      }
-      const result = await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'build-4' }));
-      expect(result.stderr).toContain('Bash');
-    });
-
-    it('should include call count in tool loop advisory', async () => {
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: `step-${i}` }));
-      }
-      const result = await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'step-4' }));
-      expect(result.stderr).toContain('5');
-    });
-
-    it('should exit 0 (advisory only) when tool spam threshold is met', async () => {
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: `run-${i}` }));
-      }
-      const result = await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'run-4' }));
-      // Tool spam at count=5 triggers advisory but not hard-block unless same target
-      // (hard-block requires same tool+target or same file or same error)
-      // exit 0 expected since no single target was hit 5 times consecutively
-      expect(result.exitCode).toBe(0);
     });
   });
 
@@ -739,11 +711,8 @@ describe('stuck-detector.sh', () => {
       // Switch to a different file — this breaks any consecutive run for hard-block
       await runStuckDetector(makeInput({ tool_name: 'Edit', file_path: '/src/other.ts' }));
       // Now edit the original file again — consecutive count for hard-block is broken
-      // But we need to check advisory in last 8 entries
       const last = await runStuckDetector(makeInput({ tool_name: 'Edit', file_path: sameFile }));
-      // Only 3 of last 8 are target.ts (count=3 >= advisory threshold=3 for edit loop)
-      // Advisory may still appear due to Signal 2 (last 8 window), but hard-block requires
-      // 3 CONSECUTIVE, which was broken by the /src/other.ts entry.
+      // Hard-block requires 3 CONSECUTIVE, which was broken by the /src/other.ts entry.
       expect(last.exitCode).toBe(0);
     });
 
@@ -791,7 +760,7 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Below threshold: advisory only (exit 0), no hard-block
+  // Below threshold: exit 0, no hard-block
   // -----------------------------------------------------------------
 
   describe('below threshold behavior (counts < 3)', () => {
@@ -819,7 +788,7 @@ describe('stuck-detector.sh', () => {
       expect(result.exitCode).toBe(2);
     });
 
-    it('should emit HARD BLOCK (not just advisory) at count=3', async () => {
+    it('should emit HARD BLOCK at count=3 (last of three calls)', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/app.ts' });
       const results = await runNTimesAll(input, 3);
       const third = results[2];
@@ -922,40 +891,84 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Advisory output format validation
+  // Repeated error, not in a row: advisory to the model (additionalContext)
   // -----------------------------------------------------------------
 
-  describe('advisory output format', () => {
-    it('should emit advisory to stderr (not stdout)', async () => {
-      const input = makeInput({ tool_name: 'Edit', file_path: '/src/check.ts' });
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('[Stuck Detection] Loop detected');
-      // stdout should only contain the original input
-      expect(result.stdout.trim()).toBe(input);
+  describe('repeated-error advisory for the model', () => {
+    let seq = 0;
+    /** A failed call with its own command, so that only the error can repeat. */
+    function failed(output: string): string {
+      seq += 1;
+      return makeInput({ tool_name: 'Bash', command: `make t${seq}`, is_error: true, output });
+    }
+    const other = (): string => makeInput({ tool_name: 'Bash', command: `make ok${++seq}` });
+    const text = (count: number): string =>
+      `[Stuck Detection] The same error appeared ${count} times in the last 10 tool calls. Rephrase the task or try a different approach.`;
+
+    /** Third occurrence of `output`, never two in a row. */
+    async function third(
+      output: string,
+      env?: Record<string, string>
+    ): Promise<{ input: string; result: ScriptResult }> {
+      for (let i = 0; i < 2; i++) {
+        const input = failed(output);
+        expect((await runStuckDetector(input)).stdout).toBe(`${input}\n`);
+        await runStuckDetector(other());
+      }
+      const input = failed(output);
+      return { input, result: await runStuckDetector(input, env) };
+    }
+
+    it('gives it once per error, as the only JSON object on stdout', async () => {
+      const { result } = await third('Error: "가"\nline 2');
+      expect([result.exitCode, result.stderr]).toEqual([0, '']);
+      expect(JSON.parse(result.stdout)).toEqual({
+        hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text(3) },
+      });
+
+      await runStuckDetector(other());
+      const again = failed('Error: "가"\nline 2');
+      expect((await runStuckDetector(again)).stdout).toBe(`${again}\n`);
+
+      // Another error has its own advisory.
+      await runStuckDetector(other());
+      expect((await third('another error')).result.stdout).toContain(text(3));
     });
 
-    it('should include Signal field in advisory', async () => {
-      const input = makeInput({ tool_name: 'Edit', file_path: '/src/format.ts' });
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Signal:');
+    it('is given to one of several calls that end at the same time', async () => {
+      for (let i = 0; i < 2; i++) {
+        await runStuckDetector(failed('E'));
+        await runStuckDetector(other());
+      }
+      // Threshold 20: the parallel failures are "in a row" and must not become a block here.
+      const env = { CLAUDE_STUCK_THRESHOLD: '20' };
+      const results = await Promise.all([1, 2, 3, 4].map(() => runStuckDetector(failed('E'), env)));
+      expect(results.map((r) => r.exitCode)).toEqual([0, 0, 0, 0]);
+      expect(results.filter((r) => r.stdout.includes('additionalContext'))).toHaveLength(1);
     });
 
-    it('should include Pattern field in advisory', async () => {
-      const input = makeInput({ tool_name: 'Edit', file_path: '/src/format.ts' });
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Pattern:');
+    it('leaves the block to exit 2: the third error in a row gives no advisory', async () => {
+      const results: ScriptResult[] = [];
+      const input = failed('E');
+      for (let i = 0; i < 3; i++) results.push(await runStuckDetector(input));
+      expect(results.map((r) => r.exitCode)).toEqual([0, 0, 2]);
+      expect(results[2].stdout).toBe(`${input}\n`);
+      expect(results[2].stderr).toStartWith('\n=== [Stuck Detection] HARD BLOCK ===\n');
+      expect(readdirSync(testRuntime).filter((name) => name.includes('-advised-'))).toEqual([]);
     });
 
-    it('should include Occurrences field with threshold in advisory', async () => {
-      const input = makeInput({ tool_name: 'Edit', file_path: '/src/format.ts' });
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Occurrences:');
-    });
-
-    it('should include Recovery field in advisory', async () => {
-      const input = makeInput({ tool_name: 'Edit', file_path: '/src/format.ts' });
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Recovery:');
+    it('passes the input through and keeps the advisory for later when jq cannot write it', async () => {
+      const bin = join(testRuntime, 'bin');
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, 'jq'),
+        `#!/bin/bash\ncase "$*" in *hookSpecificOutput*) exit 5 ;; esac\nexec '${Bun.which('jq')}' "$@"\n`,
+        { mode: 0o755 }
+      );
+      const { input, result } = await third('E', { PATH: `${bin}:${process.env.PATH}` });
+      expect(result).toEqual({ stdout: `${input}\n`, stderr: '', exitCode: 0 });
+      await runStuckDetector(other());
+      expect((await runStuckDetector(failed('E'))).stdout).toContain(text(4));
     });
   });
 
@@ -1226,45 +1239,6 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Signal 3 advisory read-only exemption (#1629)
-  // -----------------------------------------------------------------
-
-  describe('Signal 3 advisory read-only exemption (#1629)', () => {
-    it('NEGATIVE: should NOT emit Tool loop advisory for 5 consecutive read-only Bash calls', async () => {
-      const input = makeInput({ tool_name: 'Bash', command: 'git status' });
-      const results = await runNTimesAll(input, 5);
-      for (const r of results) {
-        expect(r.stderr).not.toContain('Tool loop');
-      }
-      const last = results[results.length - 1];
-      expect(last.exitCode).toBe(0);
-    });
-
-    it('NEGATIVE: should NOT emit Tool loop advisory when read-only calls are mixed with a non-triggering write call', async () => {
-      // 4 read-only calls + a 5th write call on a distinct target: the read-only
-      // entries are excluded from the historical count, so the tool-spam
-      // threshold (5) is never reached for either read-only or write history.
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'git log' }));
-      }
-      const result = await runStuckDetector(
-        makeInput({ tool_name: 'Bash', command: 'npm run build' })
-      );
-      expect(result.stderr).not.toContain('Tool loop');
-    });
-
-    it('POSITIVE CONTROL: should still emit Tool loop advisory for 5 consecutive non-read-only Bash calls', async () => {
-      for (let i = 0; i < 4; i++) {
-        await runStuckDetector(makeInput({ tool_name: 'Bash', command: `npm run task-${i}` }));
-      }
-      const result = await runStuckDetector(
-        makeInput({ tool_name: 'Bash', command: 'npm run task-4' })
-      );
-      expect(result.stderr).toContain('Tool loop');
-    });
-  });
-
-  // -----------------------------------------------------------------
   // Edge cases
   // -----------------------------------------------------------------
 
@@ -1297,7 +1271,7 @@ describe('stuck-detector.sh', () => {
       });
       const result = await runNTimes(input, 4);
       // No error hash generated, so error repetition signal cannot trigger
-      expect(result.stderr).not.toContain('Repeated error');
+      expect(result).toEqual({ stdout: `${input}\n`, stderr: '', exitCode: 0 });
     });
 
     it('should NOT generate error_hash when is_error is false', async () => {
@@ -1308,9 +1282,10 @@ describe('stuck-detector.sh', () => {
         is_error: false,
         output: 'same output text repeated',
       });
-      // Run 5 times — no error detection should trigger since is_error=false
-      const result = await runNTimes(successInput, 5);
-      expect(result.stderr).not.toContain('Repeated error');
+      // No error detection should trigger since is_error=false
+      await runNTimes(successInput, 2);
+      const entries = readFileSync(historyFilePath(), 'utf8').trim().split('\n');
+      expect(entries.map((line) => JSON.parse(line).error_hash)).toEqual(['', '']);
     });
 
     it('should create history file after first call', async () => {
@@ -2409,6 +2384,135 @@ describe('stuck-detector.sh', () => {
       expect(result.stdout).toContain('KEPT');
       expect(result.stdout).toContain('DONE');
       expect(result.stderr).toBe('');
+    });
+  });
+
+  // -----------------------------------------------------------------
+  // One jq call for all fields of a record (v2.0.51)
+  // -----------------------------------------------------------------
+  describe('one jq call for all fields (v2.0.51)', () => {
+    /** A `jq` on PATH that counts its starts and fails with exit 5 on start number `failAt`. */
+    function jqStub(failAt = 0): { env: Record<string, string>; starts: () => number } {
+      const bin = join(testRuntime, `bin-${failAt}`);
+      const count = join(bin, 'count');
+      mkdirSync(bin);
+      writeFileSync(count, '');
+      writeFileSync(
+        join(bin, 'jq'),
+        `#!/bin/bash\nprintf x >> '${count}'\n[ "$(wc -c < '${count}')" -ne ${failAt} ] || exit 5\nexec '${Bun.which('jq')}' "$@"\n`,
+        { mode: 0o755 }
+      );
+      return {
+        env: { PATH: `${bin}:${process.env.PATH}` },
+        starts: () => readFileSync(count, 'utf8').length,
+      };
+    }
+
+    function history(): Array<Record<string, string>> {
+      if (!existsSync(historyFilePath())) return [];
+      const lines = readFileSync(historyFilePath(), 'utf8').split('\n').filter(Boolean);
+      return lines.map((line) => JSON.parse(line));
+    }
+
+    for (const [name, input] of [
+      ['Bash', makeInput({ tool_name: 'Bash', command: 'make', output: 'x'.repeat(90_000) })],
+      ['Edit', makeInput({ tool_name: 'Edit', file_path: '/a.ts', old_string: 'x' })],
+    ] as const) {
+      it(`starts jq three times for a ${name} record: fields, encoding, history entry`, async () => {
+        const stub = jqStub();
+        expect((await runStuckDetector(input, stub.env)).exitCode).toBe(0);
+        expect(stub.starts()).toBe(3);
+        expect(history()).toHaveLength(1);
+      });
+    }
+
+    it('still blocks the third identical edit when the call that reads the fields fails', async () => {
+      const input = makeInput({ tool_name: 'Edit', file_path: '/a.ts', old_string: 'x' });
+      await runNTimes(input, 2);
+      const stub = jqStub(1);
+      const result = await runStuckDetector(input, stub.env);
+      expect(stub.starts()).toBeGreaterThan(3);
+      expect(result.exitCode).toBe(2);
+      expect(history()).toHaveLength(3);
+    });
+
+    it('stops with the exit code of jq when a later call fails', async () => {
+      const input = makeInput({ tool_name: 'Edit', file_path: '/a.ts', old_string: 'x' });
+      for (const call of [2, 3]) {
+        const result = await runStuckDetector(input, jqStub(call).env);
+        expect([call, result.exitCode, result.stdout]).toEqual([call, 5, '']);
+      }
+      expect(history()).toEqual([]);
+    });
+
+    it('passes a payload of two JSON documents through and records it', async () => {
+      const record = makeInput({ tool_name: 'Edit', file_path: '/a.ts', old_string: 'x' });
+      const result = await runStuckDetector(`${record}\n${record}`);
+      expect(result).toMatchObject({ exitCode: 0, stdout: `${record}\n${record}\n` });
+      expect(history().map((entry) => entry.tool)).toEqual(['Edit\nEdit']);
+    });
+
+    it('cuts the preview at 200 bytes, before a character that does not fit and before newlines', async () => {
+      const cases: ReadonlyArray<readonly [string, string]> = [
+        ['x'.repeat(90_000), 'x'.repeat(200)],
+        [`${'x'.repeat(197)}가나`, `${'x'.repeat(197)}가`],
+        [`${'x'.repeat(198)}가나`, 'x'.repeat(198)],
+        ['가'.repeat(90_000), '가'.repeat(66)],
+        ['é'.repeat(300), 'é'.repeat(100)],
+        [`a${'👍'.repeat(300)}`, `a${'👍'.repeat(49)}`],
+        [`${'x'.repeat(199)}\n\n가`, 'x'.repeat(199)],
+        [`${'x'.repeat(199)}\n\n`, 'x'.repeat(199)],
+        [`${'\n'.repeat(250)}tail`, ''],
+        ['a\n\n', 'a'],
+      ];
+      for (const [stdout, preview] of cases) {
+        cleanHistory();
+        const record = {
+          tool_name: 'Bash',
+          tool_input: { command: 'c' },
+          tool_response: { stdout },
+        };
+        await runStuckDetector(JSON.stringify(record));
+        expect(history().map((entry) => entry.preview)).toEqual([preview]);
+        expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(200);
+        // The separate extraction calls (a NUL elsewhere in the record) give the same preview.
+        cleanHistory();
+        await runStuckDetector(JSON.stringify({ ...record, note: '\0' }));
+        expect(history().map((entry) => entry.preview)).toEqual([preview]);
+      }
+    });
+
+    it('keeps characters on the border of a 4,095-byte block in command and edit hash', async () => {
+      for (const offset of [4092, 4093, 4094, 4095]) {
+        for (const build of [
+          (pad: string) => makeInput({ tool_name: 'Edit', file_path: '/b', old_string: pad }),
+          (pad: string) => makeInput({ tool_name: 'Edit', file_path: pad, old_string: 'o' }),
+        ]) {
+          cleanHistory();
+          const pad = 'x'.repeat(offset - build('MARK').indexOf('MARK'));
+          const result = await runNTimes(build(`${pad}가나다`), 3);
+          expect([offset, result.exitCode]).toEqual([offset, 2]);
+          expect(readFileSync(historyFilePath(), 'utf8')).not.toContain('\uFFFD');
+        }
+      }
+    });
+
+    it('records fields of an unusual type or with a NUL as separate calls did', async () => {
+      // bash 5 warns about a NUL on stderr, so only exit code and record are compared.
+      const cases: ReadonlyArray<readonly [string, string, string]> = [
+        ['{"tool_name":7,"tool_input":{"file_path":"/x"}}', '7', '/x'],
+        ['{"tool_name":"Bash","tool_input":{"command":12}}', 'Bash', '12'],
+        ['{"tool_name":"Bash","tool_input":{"command":"a\\u0000b"}}', 'Bash', 'ab'],
+      ];
+      for (const [input, tool, path] of cases) {
+        cleanHistory();
+        expect((await runStuckDetector(input)).exitCode).toBe(0);
+        expect(history()).toMatchObject([{ tool, path }]);
+      }
+      cleanHistory();
+      const result = await runStuckDetector('{"tool_name":"Bash","tool_input":"text"}');
+      expect(result.exitCode).toBe(5);
+      expect(history()).toEqual([]);
     });
   });
 });

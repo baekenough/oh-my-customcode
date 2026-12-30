@@ -62,29 +62,4 @@ describe.each(SOURCES)('v2.0.8 hook wiring in %s', (_name, rel) => {
       expect(g.description ?? '').not.toContain('failure advisory');
     }
   });
-
-  it('FileChanged matcher contains no glob characters', () => {
-    for (const g of blocks.FileChanged) {
-      expect(g.matcher ?? '').not.toMatch(/[?[\]{}]/);
-    }
-  });
-});
-
-describe.each(SOURCES)('FileChanged matcher in %s', (_name, rel) => {
-  // CC docs: the FileChanged matcher is split on "|" and each segment is registered as a
-  // literal filename in the working directory, so "*" would watch a file literally named "*".
-  const groups = load(rel).FileChanged;
-
-  it('is not "*" and lists only literal filenames', () => {
-    expect(groups.length).toBeGreaterThan(0);
-    for (const g of groups) {
-      expect(g.matcher).toBeDefined();
-      expect(g.matcher).not.toBe('*');
-      const segments = (g.matcher ?? '').split('|');
-      expect(segments.length).toBeGreaterThan(0);
-      for (const segment of segments) {
-        expect(segment).toMatch(/^[A-Za-z0-9._-]+$/);
-      }
-    }
-  });
 });

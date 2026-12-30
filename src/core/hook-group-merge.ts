@@ -1,5 +1,12 @@
 /**
- * User-hook-preserving merge of generated omcustom hook blocks (#1768).
+ * What omcustom changes in the `hooks` of a settings file, as pure functions.
+ *
+ * `init`, `update`, `doctor --fix` and `sync:hooks --local`: {@link refreshHooks} takes out omcustom's own outdated registrations and puts
+ * in their successors, {@link addUnregisteredHooks} adds what is missing. Everything the user wrote
+ * stays, also inside a group of omcustom's.
+ *
+ * {@link mergeHookBlocks}, described below (#1768), is only used by the `preserveUserHooks` option of
+ * `mergeHooksIntoSettings`, which no command sets any more.
  *
  * `mergeHooksIntoSettings` used to replace the whole `hooks` value, which deleted hooks the
  * user had added to settings. {@link mergeHookBlocks} instead rebuilds the block as
@@ -28,6 +35,12 @@
  */
 
 import { isDeepStrictEqual } from 'node:util';
+import {
+  type HookRetirement,
+  hookIdentity,
+  normalizeMatcher,
+  type RetiredHook,
+} from './retired-hooks.js';
 
 /**
  * Descriptions of omcustom groups that were generated in past releases and no longer are.
@@ -213,7 +226,7 @@ export function retireRtkHookBlocks(existing: unknown): unknown {
   return Object.keys(updates).length === 0 ? existing : { ...existing, ...updates };
 }
 
-const RTK_SCRIPT_TAIL = '.claude/hooks/scripts/rtk-intercept.sh';
+export const RTK_SCRIPT = '.claude/hooks/scripts/rtk-intercept.sh';
 const PROJECT_DIR_VARIABLE = '\\$\\{CLAUDE_PROJECT_DIR(?::-\\.)?\\}|\\$CLAUDE_PROJECT_DIR';
 
 function escapeRegExp(value: string): string {
@@ -221,12 +234,12 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * The regex source of a path to the project RTK script: the project-relative path, optionally
- * behind `./`, `$CLAUDE_PROJECT_DIR` (also braced, `:-.`, quoted) or one of the absolute project
+ * The regex source of a path to a project script: the project-relative path, optionally behind
+ * `./`, `$CLAUDE_PROJECT_DIR` (also braced, `:-.`, quoted) or one of the absolute project
  * directories. Quotes around the variable and the path are tolerated.
  */
-function projectScriptSource(projectDirs: readonly string[]): string {
-  return `(?:(?:${projectPrefixes(projectDirs)})"?\\/|\\.\\/)?${escapeRegExp(RTK_SCRIPT_TAIL)}`;
+function projectScriptSource(script: string, projectDirs: readonly string[]): string {
+  return `(?:(?:${projectPrefixes(projectDirs)})"?\\/|\\.\\/)?${escapeRegExp(script)}`;
 }
 
 function projectPrefixes(projectDirs: readonly string[]): string {
@@ -237,46 +250,46 @@ function projectPrefixes(projectDirs: readonly string[]): string {
 }
 
 /**
- * The regex source of a whole command that runs only the project RTK script. Quotes must pair:
+ * The regex source of a whole command that runs only the project script. Quotes must pair:
  * unquoted, the whole path quoted (`"$DIR/x"`), or only the directory part quoted (`"$DIR"/x`).
  * A lone quote is a broken command and is not the script's wiring.
  */
-function projectRtkCommandSource(projectDirs: readonly string[]): string {
+function projectCommandSource(script: string, projectDirs: readonly string[]): string {
   const prefixes = projectPrefixes(projectDirs);
-  const tail = escapeRegExp(RTK_SCRIPT_TAIL);
+  const tail = escapeRegExp(script);
   const bare = `(?:(?:${prefixes})\\/|\\.\\/)?${tail}`;
   return `(?:"${bare}"|"(?:${prefixes})"\\/${tail}|${bare})`;
 }
 
 /**
- * Whether a hook runs only the project RTK script (optionally `bash `-prefixed, quoted, behind
+ * Whether a hook runs only the project script (optionally `bash `-prefixed, quoted, behind
  * `./`, `$CLAUDE_PROJECT_DIR` or the absolute project directory): no other command, argument,
  * pipe or assignment.
  */
-function isProjectRtkCommand(hook: unknown, projectDirs: readonly string[]): boolean {
+function isProjectScriptCommand(
+  hook: unknown,
+  script: string,
+  projectDirs: readonly string[]
+): boolean {
   if (!isRecord(hook) || hook.type !== 'command' || typeof hook.command !== 'string') {
     return false;
   }
-  return new RegExp(`^(?:bash )?${projectRtkCommandSource(projectDirs)}$`).test(hook.command);
+  return new RegExp(`^(?:bash )?${projectCommandSource(script, projectDirs)}$`).test(hook.command);
 }
 
 /**
- * Removes every command hook that runs only the project RTK script (see
- * {@link isProjectRtkCommand}; the forms omcustom wrote plus the `$CLAUDE_PROJECT_DIR` and
- * absolute-path spellings), whatever its event or matcher: the script is deleted, so such a hook
- * would fail on every call. Commands that do anything else as well, and scripts elsewhere
- * (`$HOME/tools/hooks/scripts/rtk-intercept.sh`), are the user's and stay; see
- * {@link findRtkInterceptMentions}. Pure and idempotent; unknown shapes and untouched values
- * keep their references.
+ * A `hooks` value without the hooks `keep` refuses; a group that loses its last one goes too, and so
+ * does an event that loses its last group. Pure and idempotent; unknown shapes and untouched values keep their references.
  */
-export function stripRtkInterceptHooks(
+function filterHooks(
   existing: unknown,
-  projectDirs: readonly string[] = []
+  keep: (event: string, group: Record<string, unknown>, hook: unknown) => boolean
 ): unknown {
   if (!isRecord(existing)) {
     return existing;
   }
-  const updates: Record<string, unknown> = {};
+  const result: Record<string, unknown> = { ...existing };
+  let isChanged = false;
   for (const [event, value] of Object.entries(existing)) {
     if (!Array.isArray(value)) {
       continue;
@@ -285,53 +298,377 @@ export function stripRtkInterceptHooks(
       if (!isRecord(group) || !Array.isArray(group.hooks)) {
         return [group];
       }
-      const remaining = group.hooks.filter((hook) => !isProjectRtkCommand(hook, projectDirs));
+      const remaining = group.hooks.filter((hook) => keep(event, group, hook));
       if (remaining.length === group.hooks.length) {
         return [group];
       }
       return remaining.length === 0 ? [] : [{ ...group, hooks: remaining }];
     });
     if (residual.length !== value.length || residual.some((g, i) => g !== value[i])) {
-      updates[event] = residual;
+      isChanged = true;
+      if (residual.length > 0) result[event] = residual;
+      else delete result[event];
     }
   }
-  return Object.keys(updates).length === 0 ? existing : { ...existing, ...updates };
+  return isChanged ? result : existing;
 }
 
-/** One hook that still mentions the RTK script after stripping; the command itself is not kept. */
-export interface RtkInterceptMention {
+/**
+ * Removes every command hook that runs only the retired RTK script (see
+ * {@link isProjectScriptCommand}), whatever its event or matcher. Commands that do anything else as
+ * well, and scripts elsewhere, are the user's and stay; see {@link findRtkInterceptMentions}.
+ * `onRemoved` is told the event of each.
+ */
+export function stripRtkInterceptHooks(
+  existing: unknown,
+  projectDirs: readonly string[] = [],
+  onRemoved?: (event: string) => void
+): unknown {
+  return filterHooks(existing, (event, _group, hook) => {
+    const isRtk = isProjectScriptCommand(hook, RTK_SCRIPT, projectDirs);
+    if (isRtk) onRemoved?.(event);
+    return !isRtk;
+  });
+}
+
+/** Whether the hook's command runs one of the project scripts in any form. */
+function runsScript(
+  hook: unknown,
+  scripts: readonly string[],
+  projectDirs: readonly string[]
+): boolean {
+  if (!isRecord(hook) || typeof hook.command !== 'string') {
+    return false;
+  }
+  const { command } = hook;
+  return scripts.some((script) => mentionOf(command, script, projectDirs)?.projectScript === true);
+}
+
+/** Names a hook in messages; never its command, which can carry secrets. */
+export interface HookLabel {
+  file: keyof SettingsHooks;
+  event: string;
+  /** Path of the script the hook runs, else the group description. */
+  label: string;
+}
+
+/** The hooks a settings refresh is about, by settings file. */
+export interface SettingsHooks {
+  shared: unknown;
+  local: unknown;
+}
+
+export interface RefreshedHooks extends SettingsHooks {
+  /** Outdated hooks that were taken out and have no successor. */
+  unregistered: HookLabel[];
+  /** Outdated hooks that gave way to the current one. */
+  replaced: HookLabel[];
+  /** Hooks that stayed although there is a newer version, or their script is retired. */
+  kept: KeptHook[];
+}
+
+/**
+ * Why a hook stayed: `edited-script`, the user edited or pinned its script; `outdated`, there is a
+ * newer version but `replace` is off; `own`, a hook of the user's in a group omcustom no longer
+ * ships, `beside` naming the current hook of that group when it runs as well.
+ */
+export interface KeptHook extends HookLabel {
+  reason: 'edited-script' | 'outdated' | 'own';
+  beside?: string;
+}
+
+const labelOf = ({ description }: Record<string, unknown>, shippedWith?: string): string =>
+  typeof description === 'string' && description.trim() !== ''
+    ? description
+    : (shippedWith ?? 'inline hook without a description');
+
+/** One registered or generated hook with the group it is in. */
+interface PlacedHook {
+  event: string;
+  group: Record<string, unknown>;
+  hook: Record<string, unknown>;
+}
+
+/** The hooks of a `hooks` value by identity; anything that is not in the shape of one is left out. */
+function indexHooks(hooks: unknown): Map<string, PlacedHook> {
+  const found = new Map<string, PlacedHook>();
+  for (const [event, groups] of isRecord(hooks) ? Object.entries(hooks) : []) {
+    for (const group of Array.isArray(groups) ? groups.filter(isRecord) : []) {
+      for (const hook of Array.isArray(group.hooks) ? group.hooks.filter(isRecord) : []) {
+        found.set(hookIdentity(event, group.matcher, hook), { event, group, hook });
+      }
+    }
+  }
+  return found;
+}
+
+/** What happens to one registered hook. */
+type Verdict = 'stay' | 'unregister' | 'replace' | 'edited-script' | 'outdated';
+
+function judge(
+  script: string | undefined,
+  retired: RetiredHook | undefined,
+  hasSuccessor: boolean,
+  { keptScripts, goneScripts }: HookRetirement
+): Verdict {
+  if (script !== undefined && keptScripts.has(script)) return 'edited-script';
+  if (retired?.replacedBy !== undefined) return hasSuccessor ? 'replace' : 'outdated';
+  if (retired !== undefined) return 'unregister';
+  // Another spelling or matcher is the user's wiring of a script that has a successor
+  return script !== undefined && goneScripts.includes(script) ? 'unregister' : 'stay';
+}
+
+/**
+ * Takes omcustom's own outdated registrations out of both settings files, and puts what they were
+ * replaced by into the file the old one was in, unless one of the files has it already. Without
+ * `replace` (registration is off, or a file or hooks.json cannot be read) only hooks without a
+ * successor go. `generated` decides what a successor is: a hooks.json the user keeps may lack it.
+ */
+export function refreshHooks(
+  existing: SettingsHooks,
+  generated: GeneratedHooks,
+  retirement: HookRetirement,
+  { replace }: { replace: boolean }
+): RefreshedHooks {
+  const { hooks: retiredHooks, scripts, projectDirs } = retirement;
+  const current = indexHooks(generated);
+  const result: RefreshedHooks = { ...existing, unregistered: [], replaced: [], kept: [] };
+  const wanted = { shared: new Set<string>(), local: new Set<string>() };
+
+  const isKept = (
+    file: keyof SettingsHooks,
+    event: string,
+    group: Record<string, unknown>,
+    hook: Record<string, unknown>
+  ): boolean => {
+    const retired = retiredHooks.get(hookIdentity(event, group.matcher, hook));
+    const script =
+      retired?.script ?? scripts.find((path) => isProjectScriptCommand(hook, path, projectDirs));
+    const successor = retired?.replacedBy ?? '';
+    const verdict = judge(script, retired, replace && current.has(successor), retirement);
+    const label = { file, event, label: script ?? labelOf(group, retired?.description) };
+    if (verdict === 'unregister') {
+      result.unregistered.push(label);
+      return false;
+    }
+    if (verdict === 'replace') {
+      result.replaced.push(label);
+      wanted[file].add(successor);
+      return false;
+    }
+    if (verdict !== 'stay') result.kept.push({ ...label, reason: verdict });
+    return true;
+  };
+  for (const file of ['shared', 'local'] as const) {
+    result[file] = filterHooks(
+      existing[file],
+      (event, group, hook) => !isRecord(hook) || isKept(file, event, group, hook)
+    );
+  }
+
+  const registered = new Set(
+    [...indexHooks(result.shared), ...indexHooks(result.local)].map(first)
+  );
+  for (const file of ['shared', 'local'] as const) {
+    for (const identity of wanted[file]) {
+      const successor = current.get(identity);
+      if (successor === undefined || registered.has(identity)) continue;
+      const { event, group, hook } = successor;
+      result[file] = appendHooks(result[file], event, group, [hook]);
+      registered.add(identity);
+    }
+  }
+  return result;
+}
+
+const first = ([key]: [string, PlacedHook]): string => key;
+
+/**
+ * `local` without the generated hooks that `shared` registers as well: Claude Code loads both files.
+ * For the settings of this repository, whose settings.json is generated.
+ */
+export function dropSharedHooks(
+  { shared, local }: SettingsHooks,
+  generated: GeneratedHooks
+): unknown {
+  const [current, registered] = [indexHooks(generated), indexHooks(shared)];
+  return filterHooks(local, (event, group, hook) => {
+    if (!isRecord(hook)) return true;
+    const identity = hookIdentity(event, group.matcher, hook);
+    return !(current.has(identity) && registered.has(identity));
+  });
+}
+
+/**
+ * Hooks of the user's in groups whose description omcustom shipped once for that event and no longer
+ * does. `shipped` is what the package has, whatever hooks.json the project keeps; `settings` is what
+ * the files hold, so that `beside` names only a hook that is registered.
+ */
+export function findOwnHooks(
+  settings: SettingsHooks,
+  shipped: GeneratedHooks,
+  { hooks, scripts, projectDirs }: HookRetirement
+): KeptHook[] {
+  const current = indexHooks(shipped);
+  const keyOf = (event: string, description: unknown): string => `${event}\n${description}`;
+  const former = new Map<string, string | undefined>();
+  for (const { event, description, replacedBy } of hooks.values()) {
+    if (description === undefined) continue;
+    const key = keyOf(event, description);
+    former.set(key, former.get(key) ?? replacedBy);
+  }
+  for (const { event, group } of current.values()) former.delete(keyOf(event, group.description));
+  const placed = (['shared', 'local'] as const).flatMap((file) =>
+    [...indexHooks(settings[file])].map(([identity, found]) => ({ file, identity, ...found }))
+  );
+  const active = new Set(placed.map(({ identity }) => identity));
+  // One that calls a retired script is named with that script instead
+  const isOwn = ({ identity, event, group, hook }: (typeof placed)[number]): boolean =>
+    typeof group.description === 'string' &&
+    former.has(keyOf(event, group.description)) &&
+    !current.has(identity) &&
+    !hooks.has(identity) &&
+    !runsScript(hook, scripts, projectDirs);
+
+  return placed.filter(isOwn).map(({ file, event, group }) => {
+    const successor = former.get(keyOf(event, group.description)) ?? '';
+    const beside = active.has(successor) ? current.get(successor)?.group : undefined;
+    return {
+      file,
+      event,
+      label: labelOf(group),
+      reason: 'own',
+      ...(beside ? { beside: labelOf(beside) } : {}),
+    };
+  });
+}
+
+/**
+ * The hooks of a hooks.json without those that must not be registered from it: retired ones, and
+ * whatever runs a retired script. A replaced one stays, unless its successor is declared as well: the
+ * file is what the user keeps.
+ */
+export function dropRetiredDeclarations(declared: unknown, retirement: HookRetirement): unknown {
+  const { hooks, keptScripts, goneScripts, projectDirs } = retirement;
+  const present = indexHooks(declared);
+  return filterHooks(declared, (event, group, hook) => {
+    const retired = isRecord(hook)
+      ? hooks.get(hookIdentity(event, group.matcher, hook))
+      : undefined;
+    if (retired?.script !== undefined && keptScripts.has(retired.script)) return true;
+    const isRetired =
+      retired !== undefined &&
+      (retired.replacedBy === undefined || present.has(retired.replacedBy));
+    return !isRetired && !runsScript(hook, goneScripts, projectDirs);
+  });
+}
+
+/** What is known about the content of a settings file after a run. */
+export type SettingsContent =
+  | { path: string; settings: unknown }
+  /** Not usable as JSON: the text, or null when it cannot be read at all */
+  | { path: string; text: string | null };
+
+/**
+ * The files that a settings file still names, with the settings files: such a file must not be moved
+ * away. Looks at every text in there, not only at hooks. Settings that are not JSON name what their
+ * text contains; ones that cannot be read may name every hook script. A hook script is recognized by
+ * its file name, whatever path is before it: a file that stays for nothing does no harm. Another file
+ * only by its whole path.
+ */
+export function findScriptsInUse(
+  files: readonly SettingsContent[],
+  scripts: readonly string[]
+): Map<string, string[]> {
+  const inUse = new Map<string, string[]>();
+  for (const file of files) {
+    const isNamed = namesIn(file);
+    for (const script of scripts.filter(isNamed)) {
+      inUse.set(script, [...(inUse.get(script) ?? []), file.path]);
+    }
+  }
+  return inUse;
+}
+
+/** Tells which paths a settings file names, see {@link findScriptsInUse}. */
+function namesIn(file: SettingsContent): (path: string) => boolean {
+  const isHookFile = (path: string): boolean => path.startsWith('.claude/hooks/');
+  if ('text' in file && file.text === null) return isHookFile;
+  const texts =
+    'text' in file ? [(file.text ?? '').replace(/\\[nrt]/g, ' ')] : textsOf(file.settings);
+  return (path) => {
+    const name = isHookFile(path) ? path.slice(path.lastIndexOf('/') + 1) : path;
+    const word = new RegExp(`(?<![A-Za-z0-9._-])${escapeRegExp(name)}${WORD_END}`);
+    return texts.some((text) => word.test(text));
+  };
+}
+
+/**
+ * Project hook scripts that a registered command calls first, with or without arguments; not a path
+ * that `..` leads away from.
+ */
+export function findCalledScripts(
+  { shared, local }: SettingsHooks,
+  projectDirs: readonly string[]
+): string[] {
+  const path = '\\.claude\\/hooks\\/[A-Za-z0-9._/-]+\\.sh';
+  const call = new RegExp(
+    `^(?:bash )?"?(?:(?:${projectPrefixes(projectDirs)})"?\\/|\\.\\/)?(${path})(?=["\\s]|$)`
+  );
+  const found = [...indexHooks(shared).values(), ...indexHooks(local).values()].flatMap(
+    ({ hook }) => (typeof hook.command === 'string' ? (call.exec(hook.command)?.[1] ?? []) : [])
+  );
+  return [...new Set(found)].filter((script) => !script.split('/').includes('..'));
+}
+
+function textsOf(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.values(value).flatMap(textsOf);
+}
+
+/** One hook that still mentions a retired script after stripping; the command is not kept. */
+export interface ScriptMention {
   event: string;
   matcher: string;
   /** A script path as written (no arguments, no inline `NAME=value` assignments). */
   script: string;
-  /** Whether the command runs the project script update deletes (in any spelling). */
+  /** Whether the command runs the project script update retires (in any spelling). */
   projectScript: boolean;
 }
 
-/** The script path of a command that mentions the RTK script, or null; classifies every match. */
+/** The name of a script ends here: `x.sh.local` and `x.sh-v2` are other files. */
+const WORD_END = '(?![A-Za-z0-9._/-])';
+
+/** The script path of a command that mentions the script, or null; classifies every match. */
 function mentionOf(
   command: string,
+  script: string,
   projectDirs: readonly string[]
 ): { script: string; projectScript: boolean } | null {
   // The path must start a word or follow a shell separator (`;|&(`): `/opt/x/.claude/hooks/...`
   // is another project's script.
-  const project = new RegExp(`(?<![^\\s"';|&(])${projectScriptSource(projectDirs)}`).exec(command);
+  const project = new RegExp(
+    `(?<![^\\s"';|&(])${projectScriptSource(script, projectDirs)}${WORD_END}`
+  ).exec(command);
   if (project) {
     return { script: project[0], projectScript: true };
   }
-  const other = /[^\s"';|&()=]*rtk-intercept\.sh/.exec(command);
+  const name = escapeRegExp(script.slice(script.lastIndexOf('/') + 1));
+  const other = new RegExp(`[^\\s"';|&()=]*${name}${WORD_END}`).exec(command);
   return other ? { script: other[0], projectScript: false } : null;
 }
 
 /**
- * Hooks that still mention the RTK script after stripping (user-owned wiring). A command that
+ * Hooks that still mention the script after stripping (user-owned wiring). A command that
  * contains the project script anywhere counts as running it. Only a script path is returned,
  * never the rest of the command: it can carry inline secrets.
  */
-export function findRtkInterceptMentions(
+function findScriptMentions(
   hooks: unknown,
-  projectDirs: readonly string[] = []
-): RtkInterceptMention[] {
+  script: string,
+  projectDirs: readonly string[]
+): ScriptMention[] {
   if (!isRecord(hooks)) {
     return [];
   }
@@ -339,11 +676,19 @@ export function findRtkInterceptMentions(
     (Array.isArray(value) ? value : []).flatMap((group) =>
       (isRecord(group) && Array.isArray(group.hooks) ? group.hooks : []).flatMap((hook) => {
         const command = isRecord(hook) && typeof hook.command === 'string' ? hook.command : '';
-        const found = mentionOf(command, projectDirs);
+        const found = mentionOf(command, script, projectDirs);
         return found ? [{ event, matcher: matcherKey(group), ...found }] : [];
       })
     )
   );
+}
+
+/** {@link findScriptMentions} for the retired RTK script. */
+export function findRtkInterceptMentions(
+  hooks: unknown,
+  projectDirs: readonly string[] = []
+): ScriptMention[] {
+  return findScriptMentions(hooks, RTK_SCRIPT, projectDirs);
 }
 
 /** Returns the part of one existing group that the user owns (0 or 1 group). */
@@ -454,6 +799,12 @@ export const LEGACY_SUCCESSORS: Readonly<Record<string, string>> = {
     'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated',
   'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated':
     'Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated',
+  'Auto-format JS/TS files with Prettier after edits': 'Format and check the edited file',
+  'TypeScript check after editing .ts/.tsx files': 'Format and check the edited file',
+  'Warn about console.log statements after edits': 'Format and check the edited file',
+  'Auto-format Go files with gofmt after edits': 'Format and check the edited file',
+  'Auto-format and lint Python files with ruff after edits': 'Format and check the edited file',
+  'Type check Python files with ty after edits': 'Format and check the edited file',
 };
 
 /** The legacy FileChanged group: with matcher `*` it only watched a file named `*` (#1775). */
@@ -509,16 +860,9 @@ function hookRecords(event: string, groups: unknown): HookRecord[] {
   });
 }
 
-/** Whether two matchers select the same tools: `a|b` is a set; absent, `''` and `'*'` mean all. */
+/** Whether two matchers select the same tools. */
 function isEquivalentMatcher(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const normalize = (group: Record<string, unknown>): string => {
-    const names = matcherKey(group)
-      .split('|')
-      .map((name) => name.trim());
-    const set = [...new Set(names)].sort().join('|');
-    return set === '*' ? '' : set;
-  };
-  return normalize(a) === normalize(b);
+  return normalizeMatcher(a.matcher) === normalizeMatcher(b.matcher);
 }
 
 /** Whether a registered group has the description of a generated one, or of its predecessor. */
@@ -621,6 +965,9 @@ function findMissing(wanted: HookRecord[], registered: HookRecord[]): Set<HookRe
   return open;
 }
 
+type RetiredScripts = Pick<HookRetirement, 'goneScripts' | 'projectDirs'>;
+const NOTHING_RETIRED: RetiredScripts = { goneScripts: [], projectDirs: [] };
+
 interface IncompleteGroup {
   event: string;
   group: Record<string, unknown>;
@@ -631,14 +978,17 @@ interface IncompleteGroup {
 function findIncompleteGroups(
   generated: GeneratedHooks,
   existing: unknown,
-  elsewhere: unknown
+  elsewhere: unknown,
+  { goneScripts, projectDirs }: RetiredScripts
 ): IncompleteGroup[] {
   const eventOf = (hooks: unknown, event: string): unknown =>
     isRecord(hooks) && Object.hasOwn(hooks, event) ? hooks[event] : undefined;
   return Object.entries(generated).flatMap(([event, groups]) => {
-    const registered = [existing, elsewhere].flatMap((hooks) =>
-      hookRecords(event, eventOf(hooks, event))
-    );
+    // A registration of a retired script stands for nothing: matching ignores the directory
+    // a script sits in, so it would otherwise pass for a user's command of the same file name
+    const registered = [existing, elsewhere]
+      .flatMap((hooks) => hookRecords(event, eventOf(hooks, event)))
+      .filter(({ hook }) => !runsScript(hook, goneScripts, projectDirs));
     const byGroup = new Map<Record<string, unknown>, HookRecord[]>();
     for (const want of findMissing(hookRecords(event, groups), registered)) {
       byGroup.set(want.group, [...(byGroup.get(want.group) ?? []), want]);
@@ -654,9 +1004,10 @@ function findIncompleteGroups(
 export function findUnregisteredHooks(
   generated: GeneratedHooks,
   existing: unknown,
-  elsewhere: unknown
+  elsewhere: unknown,
+  retired: RetiredScripts = NOTHING_RETIRED
 ): UnregisteredHook[] {
-  return findIncompleteGroups(generated, existing, elsewhere).flatMap(
+  return findIncompleteGroups(generated, existing, elsewhere, retired).flatMap(
     ({ event, group, missing }) => {
       const fallback =
         typeof group.description === 'string'
@@ -681,33 +1032,48 @@ export function findUnregisteredHooks(
 export function addUnregisteredHooks(
   existing: unknown,
   generated: GeneratedHooks,
-  elsewhere: unknown
+  elsewhere: unknown,
+  retired: RetiredScripts = NOTHING_RETIRED
 ): unknown {
-  const incomplete = findIncompleteGroups(generated, existing, elsewhere);
+  const incomplete = findIncompleteGroups(generated, existing, elsewhere, retired);
   if (incomplete.length === 0 || (existing !== undefined && !isRecord(existing))) {
     return existing;
   }
-  const result: Record<string, unknown> = { ...existing };
-  for (const { event, group, missing } of incomplete) {
-    const current = Object.hasOwn(result, event) ? result[event] : [];
-    if (!Array.isArray(current)) {
-      continue;
-    }
-    const hooks = missing.map(({ hook }) => hook);
-    const index = current.findIndex(
-      (other) =>
-        isRecord(other) &&
-        Array.isArray(other.hooks) &&
-        typeof other.description === 'string' &&
-        other.description === group.description &&
-        isEquivalentMatcher(other, group)
-    );
-    result[event] =
-      index === -1
-        ? [...current, { ...group, hooks }]
-        : current.map((other, i) =>
-            i === index ? { ...other, hooks: [...other.hooks, ...hooks] } : other
-          );
-  }
+  return incomplete.reduce<unknown>(
+    (hooks, { event, group, missing }) =>
+      appendHooks(
+        hooks,
+        event,
+        group,
+        missing.map(({ hook }) => hook)
+      ),
+    existing
+  );
+}
+
+/** Add hooks to the group with the same description and an equivalent matcher, else as a new one. */
+function appendHooks(
+  existing: unknown,
+  event: string,
+  group: Record<string, unknown>,
+  hooks: readonly unknown[]
+): unknown {
+  const result: Record<string, unknown> = isRecord(existing) ? { ...existing } : {};
+  const current = Object.hasOwn(result, event) ? result[event] : [];
+  if (!Array.isArray(current)) return existing;
+  const index = current.findIndex(
+    (other) =>
+      isRecord(other) &&
+      Array.isArray(other.hooks) &&
+      typeof other.description === 'string' &&
+      other.description === group.description &&
+      isEquivalentMatcher(other, group)
+  );
+  result[event] =
+    index === -1
+      ? [...current, { ...group, hooks: [...hooks] }]
+      : current.map((other, i) =>
+          i === index ? { ...other, hooks: [...other.hooks, ...hooks] } : other
+        );
   return result;
 }

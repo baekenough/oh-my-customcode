@@ -31,13 +31,7 @@ interface HooksStructure {
     UserPromptSubmit?: HookEntry[];
     SubagentStart?: HookEntry[];
     SubagentStop?: HookEntry[];
-    CwdChanged?: HookEntry[];
-    FileChanged?: HookEntry[];
-    Notification?: HookEntry[];
-    TeammateIdle?: HookEntry[];
-    TaskCreated?: HookEntry[];
-    TaskCompleted?: HookEntry[];
-    PostCompact?: HookEntry[];
+    PreCompact?: HookEntry[];
     PostToolUse?: HookEntry[];
     PostToolUseFailure?: HookEntry[];
     Stop?: HookEntry[];
@@ -58,13 +52,7 @@ function getAllEntries(data: HooksStructure): HookEntry[] {
     'UserPromptSubmit',
     'SubagentStart',
     'SubagentStop',
-    'CwdChanged',
-    'FileChanged',
-    'Notification',
-    'TeammateIdle',
-    'TaskCreated',
-    'TaskCompleted',
-    'PostCompact',
+    'PreCompact',
     'PostToolUse',
     // Must stay in sync with the interface above: an event missing from this list is
     // silently excluded from every entry-level assertion below (false-green).
@@ -90,6 +78,14 @@ describe('Hooks Validation', () => {
   });
 
   describe('Schema structure', () => {
+    // An event that is not in the list would be left out of every check below without a word.
+    it('should have exactly the events that these tests know', async () => {
+      const { parsed } = await loadHooksJson();
+      const { hooks } = parsed as HooksStructure;
+      expect(getAllEntries({ hooks })).toHaveLength(Object.values(hooks).flat().length);
+      expect(Object.keys(hooks)).toHaveLength(9);
+    });
+
     it('should have a $schema field', async () => {
       const { parsed } = await loadHooksJson();
       const data = parsed as Record<string, unknown>;
@@ -213,38 +209,6 @@ describe('Hooks Validation', () => {
       expect(data.hooks.SubagentStop).toBeDefined();
       expect((data.hooks.SubagentStop ?? []).length).toBeGreaterThan(0);
     });
-
-    it('should have non-empty PostCompact category', async () => {
-      const { parsed } = await loadHooksJson();
-      const data = parsed as HooksStructure;
-
-      expect(data.hooks.PostCompact).toBeDefined();
-      expect((data.hooks.PostCompact ?? []).length).toBeGreaterThan(0);
-    });
-
-    it('should have non-empty CwdChanged category', async () => {
-      const { parsed } = await loadHooksJson();
-      const data = parsed as HooksStructure;
-
-      expect(data.hooks.CwdChanged).toBeDefined();
-      expect((data.hooks.CwdChanged ?? []).length).toBeGreaterThan(0);
-    });
-
-    it('should have non-empty FileChanged category', async () => {
-      const { parsed } = await loadHooksJson();
-      const data = parsed as HooksStructure;
-
-      expect(data.hooks.FileChanged).toBeDefined();
-      expect((data.hooks.FileChanged ?? []).length).toBeGreaterThan(0);
-    });
-
-    it('should have non-empty Notification category', async () => {
-      const { parsed } = await loadHooksJson();
-      const data = parsed as HooksStructure;
-
-      expect(data.hooks.Notification).toBeDefined();
-      expect((data.hooks.Notification ?? []).length).toBeGreaterThan(0);
-    });
   });
 
   describe('Hook entry format', () => {
@@ -318,14 +282,9 @@ describe('Hooks Validation', () => {
         ...(data.hooks.UserPromptSubmit ?? []),
         ...(data.hooks.SubagentStart ?? []),
         ...(data.hooks.SubagentStop ?? []),
-        ...(data.hooks.CwdChanged ?? []),
-        ...(data.hooks.FileChanged ?? []),
-        ...(data.hooks.Notification ?? []),
-        ...(data.hooks.TeammateIdle ?? []),
-        ...(data.hooks.TaskCreated ?? []),
-        ...(data.hooks.TaskCompleted ?? []),
-        ...(data.hooks.PostCompact ?? []),
+        ...(data.hooks.PreCompact ?? []),
         ...(data.hooks.PostToolUse ?? []),
+        ...(data.hooks.PostToolUseFailure ?? []),
         ...(data.hooks.Stop ?? []),
       ];
       return allEntries.flatMap((entry) => entry.hooks);
@@ -478,40 +437,6 @@ describe('Hooks Validation', () => {
       );
 
       expect(stageBlockingHook?.description.trim().length).toBeGreaterThan(0);
-    });
-  });
-
-  describe('Stop hook', () => {
-    it('should reference stop-console-audit.sh script', async () => {
-      const { parsed } = await loadHooksJson();
-      const data = parsed as HooksStructure;
-      const entries = data.hooks.Stop ?? [];
-
-      const stopHook = entries.find((entry) => entry.matcher === '*');
-      expect(stopHook).toBeDefined();
-      const hookCmd = stopHook?.hooks[0];
-      const command = hookCmd?.type === 'command' ? hookCmd.command : '';
-      expect(command).toContain('stop-console-audit.sh');
-    });
-
-    it('should have the stop-console-audit script file', async () => {
-      const scriptPath = resolve(
-        import.meta.dir,
-        '../../../templates/.claude/hooks/scripts/stop-console-audit.sh'
-      );
-      const scriptContent = await readFile(scriptPath, 'utf-8');
-      expect(scriptContent).toContain('console');
-      expect(scriptContent).toContain('exit 0');
-    });
-
-    it('should have session diagnostics in stop script', async () => {
-      const scriptPath = resolve(
-        import.meta.dir,
-        '../../../templates/.claude/hooks/scripts/stop-console-audit.sh'
-      );
-      const scriptContent = await readFile(scriptPath, 'utf-8');
-      expect(scriptContent).toContain('Session safe to terminate');
-      expect(scriptContent).toContain('audit');
     });
   });
 });

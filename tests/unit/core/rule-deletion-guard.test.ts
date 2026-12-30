@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -20,6 +21,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { silentUtf8Locale } from '../../helpers/silent-locale.js';
 
 const ROOT = resolve(import.meta.dir, '../../..');
 const GUARD = resolve(ROOT, '.claude/hooks/scripts/rule-deletion-guard.sh');
@@ -35,6 +37,7 @@ const RULE = '.claude/rules/MUST-x.md';
 
 interface GuardResult {
   code: number;
+  stdout: string;
   stderr: string;
 }
 
@@ -83,7 +86,8 @@ function runRaw(stdin: string, project: string, opts: RunOptions = {}): GuardRes
     stdin: new TextEncoder().encode(stdin),
     timeout: 20000,
   });
-  return { code: r.exitCode ?? -1, stderr: new TextDecoder().decode(r.stderr) };
+  const text = new TextDecoder();
+  return { code: r.exitCode ?? -1, stdout: text.decode(r.stdout), stderr: text.decode(r.stderr) };
 }
 
 function runBash(
@@ -338,12 +342,9 @@ describe('rule-deletion-guard: hermetic no-python3 fallback (legacy regex)', () 
   const haveJq = Bun.which('jq') !== null;
 
   /** PATH dir with symlinks to just the tools the guard needs; python3 is deliberately absent. */
-  function hermeticBin(withJq: boolean): string {
+  function hermeticBin(): string {
     const bin = makeTemp('rdg-bin-');
-    const names = ['bash', 'cat', 'grep', 'tr', 'sed', 'wc', 'basename', 'echo', 'printf'];
-    if (withJq) {
-      names.push('jq');
-    }
+    const names = ['bash', 'cat', 'grep', 'tr', 'sed', 'wc', 'basename', 'echo', 'printf', 'jq'];
     for (const name of names) {
       const src = Bun.which(name);
       if (src) {
@@ -356,7 +357,7 @@ describe('rule-deletion-guard: hermetic no-python3 fallback (legacy regex)', () 
   const it_ = bashPath && haveJq ? it : it.skip;
 
   it_('uses the legacy regex check: blocks a plain rule deletion', () => {
-    const bin = hermeticBin(true);
+    const bin = hermeticBin();
     const r = runBash(
       `${RM} .claude/rules/MUST-x.md`,
       project,
@@ -368,7 +369,7 @@ describe('rule-deletion-guard: hermetic no-python3 fallback (legacy regex)', () 
   });
 
   it_('legacy regex is coarser: blocks an unrelated delete that mentions the rules path', () => {
-    const bin = hermeticBin(true);
+    const bin = hermeticBin();
     const r = runBash(
       `${RM} foo.txt; cat .claude/rules/MUST-x.md`,
       project,
@@ -376,17 +377,6 @@ describe('rule-deletion-guard: hermetic no-python3 fallback (legacy regex)', () 
       { env: { PATH: bin }, bash: join(bin, 'bash') }
     );
     expect(r.code).toBe(2);
-  });
-
-  it_('fails open when neither python3 nor jq is available', () => {
-    const bin = hermeticBin(false);
-    const r = runBash(
-      `${RM} .claude/rules/MUST-x.md`,
-      project,
-      {},
-      { env: { PATH: bin }, bash: join(bin, 'bash') }
-    );
-    expect(r.code).toBe(0);
   });
 });
 
@@ -661,6 +651,404 @@ describe('rule-deletion-guard: opaque markers inside quoted text (#1859)', () =>
       command: `cat <<EOF\nit's\nEOF\necho 'a b' ; bash -c '${RM} ${RULE}' ; echo 'c`,
     },
   ]);
+});
+
+describe('rule-deletion-guard: interpreter must prove that the analyzer ran', () => {
+  const DELETE_RULE = `${RM} ${RULE}`;
+  // Contains `>`, so it passes the pre-filter and reaches the interpreter.
+  const HARMLESS = 'echo hi > out.txt';
+  // The analyzer allows it, the legacy regex check blocks it: tells which of the two decided.
+  const ANALYZER_ONLY = `${RM} foo.txt; cat ${RULE}`;
+
+  /** Env whose PATH finds the `python3` of `bin` first. */
+  function withPython(bin: string): RunOptions {
+    return { env: { PATH: `${bin}:${process.env.PATH}` } };
+  }
+
+  function linkedPython(target: string): RunOptions {
+    const bin = makeTemp('rdg-py-');
+    symlinkSync(target, join(bin, 'python3'));
+    return withPython(bin);
+  }
+
+  function stubPython(body: string): RunOptions {
+    const bin = makeTemp('rdg-stub-');
+    writeFileSync(join(bin, 'python3'), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    return withPython(bin);
+  }
+
+  const interpreters = new Set(
+    ['/usr/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3'].concat(
+      Bun.which('python3') ?? []
+    )
+  );
+  for (const python of interpreters) {
+    // `/usr/bin/python3` without the Xcode command line tools exists but cannot run.
+    const usable =
+      existsSync(python) && Bun.spawnSync([python, '-c', 'raise SystemExit(7)']).exitCode === 7;
+    const reason = usable ? '' : ' (skipped: absent or not runnable on this machine)';
+    it.skipIf(!usable)(`analyzes with ${python}${reason}`, () => {
+      const opts = linkedPython(python);
+      const blocked = runBash(DELETE_RULE, project, {}, opts);
+      expect(blocked.code).toBe(2);
+      expect(blocked.stderr).toContain(BLOCKED);
+      expect(runBash(HARMLESS, project, {}, opts).code).toBe(0);
+      expect(runBash(ANALYZER_ONLY, project, {}, opts).code).toBe(0);
+    });
+  }
+
+  const drain = 'cat >/dev/null';
+  const stubs: Array<{ name: string; body: string }> = [
+    { name: 'prints nothing and exits 0', body: `${drain}; exit 0` },
+    { name: 'exits 0 without reading stdin', body: 'exit 0' },
+    { name: 'prints something else and exits 0', body: `${drain}; echo ok; exit 0` },
+    { name: 'prints nothing and exits 3 (the fallback code)', body: `${drain}; exit 3` },
+    { name: 'exits 1', body: `${drain}; exit 1` },
+    { name: 'is killed', body: 'kill -9 $$' },
+  ];
+  for (const { name, body } of stubs) {
+    it.skipIf(Bun.which('jq') === null)(
+      `falls back to the legacy check when python3 ${name}`,
+      () => {
+        const opts = stubPython(body);
+        const blocked = runBash(DELETE_RULE, project, {}, opts);
+        expect(blocked.code).toBe(2);
+        expect(blocked.stderr).toContain(BLOCKED);
+        expect(runBash(HARMLESS, project, {}, opts).code).toBe(0);
+      }
+    );
+  }
+
+  it('is not switched off by modules in the working directory or on PYTHONPATH', () => {
+    const shadowed = makeProject();
+    writeFileSync(join(shadowed, 'json.py'), 'raise SystemExit(0)\n');
+    const opts = { env: { PYTHONPATH: shadowed } };
+    expect(runBash(DELETE_RULE, shadowed, {}, opts).code).toBe(2);
+    expect(runBash(ANALYZER_ONLY, shadowed, {}, opts).code).toBe(0);
+  });
+
+  it('falls back to the legacy check when the analyzer source is missing from the script', () => {
+    const script = join(makeTemp('rdg-script-'), 'guard.sh');
+    const marker = '# >>> analyzer source\n';
+    const source = readFileSync(GUARD, 'utf8');
+    expect(source.split(marker)).toHaveLength(2);
+    writeFileSync(script, source.replace(marker, ''));
+    expect(runBash(DELETE_RULE, project, {}, { script }).code).toBe(2);
+    expect(runBash(HARMLESS, project, {}, { script }).code).toBe(0);
+  });
+});
+
+describe('rule-deletion-guard: large commands (a match must never read as "no match")', () => {
+  const PIPE_BUFFER = 64 * 1024;
+  const sizes = [
+    { label: '1 KB below 64 KB', bytes: PIPE_BUFFER - 1024 },
+    { label: '1 KB above 64 KB', bytes: PIPE_BUFFER + 1024 },
+    { label: '340 KB', bytes: 340 * 1024 },
+  ];
+
+  /** `first` as the first line, then harmless lines up to `bytes`. */
+  function padded(first: string, bytes: number): string {
+    const line = 'echo filler line\n';
+    return `${first}\n${line.repeat(Math.ceil((bytes - first.length) / line.length))}`.slice(
+      0,
+      bytes
+    );
+  }
+
+  /** PATH whose python3 fails, so that the legacy check decides. */
+  function brokenPython(): RunOptions {
+    const bin = makeTemp('rdg-broken-');
+    writeFileSync(join(bin, 'python3'), '#!/bin/bash\ncat >/dev/null\nexit 1\n', { mode: 0o755 });
+    return { env: { PATH: `${bin}:${process.env.PATH}` } };
+  }
+
+  const haveJq = Bun.which('jq') !== null;
+  for (const { label, bytes } of sizes) {
+    // `$(x)` is opaque to the analyzer, so the legacy check decides although python3 works.
+    it(`opaque command of ${label}`, () => {
+      expect(runBash(padded(`echo $(x); ${RM} ${RULE}`, bytes), project).code).toBe(2);
+      expect(runBash(padded('echo $(x); echo hi > out.txt', bytes), project).code).toBe(0);
+    });
+
+    it.skipIf(!haveJq)(`command of ${label} with a broken python3`, () => {
+      const opts = brokenPython();
+      expect(runBash(padded(`${RM} ${RULE}`, bytes), project, {}, opts).code).toBe(2);
+      expect(runBash(padded('echo hi > out.txt', bytes), project, {}, opts).code).toBe(0);
+    });
+  }
+
+  it('multi-line JSON with 900 KB after the command', () => {
+    const payload = (command: string) =>
+      JSON.stringify(
+        { tool_name: 'Bash', tool_input: { command }, padding: Array(75_000).fill('padding') },
+        null,
+        1
+      );
+    expect(payload('').length).toBeGreaterThan(900_000);
+    expect(runRaw(payload(`${RM} ${RULE}`), project).code).toBe(2);
+    expect(runRaw(payload('echo hi > out.txt'), project).code).toBe(0);
+  });
+
+  it('stops a slow analyzer and lets the legacy check decide', () => {
+    const script = join(makeTemp('rdg-script-'), 'guard.sh');
+    const limit = 'signal.alarm(10)';
+    const source = readFileSync(GUARD, 'utf8');
+    expect(source.split(limit)).toHaveLength(2);
+    writeFileSync(script, source.replace(limit, 'signal.alarm(1)'));
+    // Quadratic for the analyzer's `sh ... -c` pattern: minutes without the limit.
+    const slow = 'sh '.repeat(100_000);
+    expect(runBash(`${RM} ${RULE}\necho ${slow}`, project, {}, { script }).code).toBe(2);
+    expect(runBash(`echo hi > out.txt\necho ${slow}`, project, {}, { script }).code).toBe(0);
+  });
+});
+
+describe('rule-deletion-guard: says so when nothing could check the command', () => {
+  const NOTICE = 'rule files are NOT protected in this session';
+  const FAILS = 'cat >/dev/null; exit 1';
+  const SILENT = 'cat >/dev/null; exit 0';
+
+  /** PATH dir with the basic tools; python3, jq and grep as given (stub body, or absent). */
+  function machine(stubs: Record<string, string>): RunOptions {
+    const bin = makeTemp('rdg-machine-');
+    for (const name of ['bash', 'cat', 'grep', 'tr', 'sed', 'wc', 'basename']) {
+      const src = Bun.which(name);
+      if (src && !(name in stubs)) {
+        symlinkSync(src, join(bin, name));
+      }
+    }
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    }
+    return { env: { PATH: bin }, bash: join(bin, 'bash') };
+  }
+
+  const machines: Array<{ name: string; stubs: Record<string, string> }> = [
+    { name: 'neither python3 nor jq', stubs: {} },
+    { name: 'python3 broken, jq missing', stubs: { python3: SILENT } },
+    { name: 'python3 broken, jq failing', stubs: { python3: FAILS, jq: FAILS } },
+    { name: 'python3 broken, jq printing nothing', stubs: { python3: FAILS, jq: SILENT } },
+    { name: 'python3 missing, jq failing', stubs: { jq: FAILS } },
+  ];
+  for (const { name, stubs } of machines) {
+    it(`${name}: passes a destructive command with a notice, a harmless one silently`, () => {
+      const opts = machine(stubs);
+      for (const command of [`${RM} ${RULE}`, `echo hi > ${RULE}`]) {
+        const r = runBash(command, project, {}, opts);
+        expect(r.code).toBe(0);
+        expect(r.stderr.trim().split('\n')).toHaveLength(1);
+        expect(r.stderr).toContain(NOTICE);
+        const { hookSpecificOutput } = JSON.parse(r.stdout);
+        expect(hookSpecificOutput.hookEventName).toBe('PreToolUse');
+        expect(hookSpecificOutput.additionalContext).toContain(NOTICE);
+      }
+      for (const command of ['ls', 'echo hi > out.txt']) {
+        const r = runBash(command, project, {}, opts);
+        expect(r.code).toBe(0);
+        expect(r.stderr).toBe('');
+        expect(r.stdout).not.toContain(NOTICE);
+      }
+    });
+  }
+
+  it('a crashing grep is no answer: the analyzer still blocks, the legacy check gives the notice', () => {
+    const python = Bun.which('python3');
+    const CRASHES = 'cat >/dev/null; kill -SEGV $$';
+    if (python) {
+      const opts = machine({ grep: CRASHES });
+      symlinkSync(python, join(opts.env?.PATH ?? '', 'python3'));
+      expect(runBash(`${RM} ${RULE}`, project, {}, opts).code).toBe(2);
+    }
+    const r = runBash(`${RM} ${RULE}`, project, {}, machine({ grep: CRASHES, python3: FAILS }));
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain(NOTICE);
+  });
+});
+
+describe('rule-deletion-guard: search commands take their words as data', () => {
+  expectAllows([
+    { name: 'grep -nw <verb>', command: `grep -nw ${RM} ${RULE}` },
+    { name: 'grep -n unlink', command: `grep -n unlink ${RULE}` },
+    { name: 'git grep -e <verb>', command: `git grep -n -e ${RM} -- ${RULE}` },
+    { name: 'git -C . grep <verb>', command: `git -C . grep ${RM} -- ${RULE}` },
+    { name: 'egrep, fgrep', command: `egrep ${RM} ${RULE}; fgrep ${MV} ${RULE}` },
+    { name: 'rg <verb>', command: `rg -n ${RM} .claude/rules` },
+    { name: 'a search piped to a filter', command: `grep -n ${RM} ${RULE} | head -5` },
+    { name: 'a search piped to a search for sh', command: `grep -n ${RM} ${RULE} | grep sh` },
+    { name: 'find -exec grep <verb>', command: `find .claude/rules -exec grep -n ${RM} {} +` },
+    { name: 'xargs grep <verb>', command: `ls .claude/rules/*.md | xargs grep -l ${RM}` },
+  ]);
+  expectBlocks([
+    { name: 'files found by grep and deleted', command: `grep -l x .claude/rules/* | xargs ${RM}` },
+    { name: 'a <verb> search and a deletion', command: `grep ${RM} ${RULE} && ${RM} ${RULE}` },
+    { name: 'rg --pre <verb>', command: `rg --pre ${RM} x ${RULE}` },
+    { name: 'rg --pre=<verb>', command: `rg --pre=${RM} ${RM} ${RULE}` },
+    { name: 'git grep -O<verb>', command: `git grep -O${RM} ${RM} -- ${RULE}` },
+    { name: 'git grep --open-files-in-pager', command: `git grep --open-files ${RM} -- ${RULE}` },
+    { name: 'an unknown option value', command: `rg $OPT ${RM} ${RULE}` },
+    { name: 'find -exec <verb>', command: `find .claude/rules -name '*.md' -exec ${RM} {} +` },
+    { name: 'a redirect of a search onto a rule', command: `grep ${RM} notes.txt > ${RULE}` },
+    { name: 'a search with $(...)', command: `grep x $(${RM} ${RULE})` },
+    { name: 'a search result fed to a shell', command: `grep -h ${RM} ${RULE} | bash` },
+    { name: 'a search result fed to sudo sh', command: `grep -h ${RM} ${RULE} | sudo sh` },
+  ]);
+});
+
+describe('rule-deletion-guard: stderr is the reason or the notice, nothing else', () => {
+  const NOTICE = 'rule files are NOT protected in this session';
+  const HARMLESS = 'echo hi > out.txt';
+
+  /** PATH with the given python3 stub first; jq fails unless `jq` is true. */
+  function stubbed(python: string, jq: boolean): RunOptions {
+    const bin = makeTemp('rdg-noise-');
+    const stubs = { python3: python, ...(jq ? {} : { jq: 'cat >/dev/null; exit 5' }) };
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    }
+    return { env: { PATH: `${bin}:${process.env.PATH}` } };
+  }
+
+  // Arguments of the interpreter: -I -c <loader> <script> ...
+  const failures: Array<{ name: string; python: string }> = [
+    { name: 'exits 2 without a proof', python: 'cat >/dev/null; exit 2' },
+    { name: 'is terminated', python: 'cat >/dev/null; kill -TERM $$' },
+    { name: 'hits the alarm', python: 'cat >/dev/null; kill -ALRM $$' },
+    {
+      name: 'cannot open the script',
+      python: `mv "$4" "$4.gone"; exec ${Bun.which('python3') ?? 'false'} "$@"`,
+    },
+  ];
+  for (const { name, python } of failures) {
+    const run = (command: string, jq: boolean) => {
+      const script = join(makeTemp('rdg-script-'), 'guard.sh');
+      writeFileSync(script, readFileSync(GUARD, 'utf8'));
+      return runBash(command, project, {}, { ...stubbed(python, jq), script });
+    };
+
+    it.skipIf(Bun.which('jq') === null)(`python3 ${name}: the legacy check decides`, () => {
+      const blocked = run(`${RM} ${RULE}`, true);
+      expect(blocked.code).toBe(2);
+      expect(blocked.stderr).toStartWith('[Hook]');
+      for (const command of [HARMLESS, `cat ${RULE} > trace.txt`]) {
+        const r = run(command, true);
+        expect(r.code).toBe(0);
+        expect(r.stderr).toBe('');
+      }
+    });
+
+    it(`python3 ${name}, jq fails: one line, and only where it is due`, () => {
+      const due = run(`${RM} ${RULE}`, false);
+      expect(due.code).toBe(0);
+      expect(due.stderr.trim().split('\n')).toHaveLength(1);
+      expect(due.stderr).toContain(NOTICE);
+      const r = run(HARMLESS, false);
+      expect(r.code).toBe(0);
+      expect(r.stderr).toBe('');
+    });
+  }
+
+  /**
+   * The first name that `locale -a` lists and bash takes without a word: where a locale is missing,
+   * bash itself writes a setlocale warning to stderr (not every version does).
+   */
+  function installedLocale(names: string[]): string | undefined {
+    const installed = Bun.spawnSync(['locale', '-a']).stdout.toString().split('\n');
+    return names.find((name) => {
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: name };
+      return (
+        installed.includes(name) &&
+        Bun.spawnSync(['bash', '-c', 'bash -c :'], { env }).stderr.length === 0
+      );
+    });
+  }
+
+  const LATIN1 = ['en_US.ISO8859-1', 'en_US.ISO-8859-1', 'en_US.iso88591'];
+  const latin1 = installedLocale(LATIN1);
+  // No UTF-8 locale is a failure, not a skip; ISO8859-1 is not installed everywhere (CI images).
+  const locales = [
+    { label: 'C', locale: 'C', skip: false },
+    { label: 'UTF-8', locale: silentUtf8Locale(), skip: false },
+    { label: 'ISO8859-1', locale: latin1, skip: latin1 === undefined },
+  ];
+  for (const { label, locale, skip } of locales) {
+    const name = `gives the whole reason under a ${label} locale`;
+    it.skipIf(skip)(skip ? `${name} (skipped: not installed)` : name, () => {
+      expect(locale).toBeDefined();
+      const command = `${RM} '.claude/rules/한글.md'`;
+      const r = runBash(command, project, {}, { env: { LC_ALL: locale } });
+      expect(r.code).toBe(2);
+      expect(r.stderr).toStartWith('[Hook] ⛔');
+      expect(r.stderr).toContain('정말 한글.md을(를) 삭제하시겠습니까?');
+    });
+  }
+
+  it('does not pick a locale that is not installed', () => {
+    expect(installedLocale(['xx_XX.ISO8859-1'])).toBeUndefined();
+    expect(installedLocale(['xx_XX.ISO8859-1', 'C'])).toBe('C');
+  });
+
+  it('checks a command with a lone surrogate instead of losing it', () => {
+    const command = `${RM} \\ud800 \`x\` ${RULE}`;
+    const payload = `{"tool_name":"Bash","tool_input":{"command":"${command}"}}`;
+    expect(runRaw(payload, project).code).toBe(2);
+  });
+});
+
+describe('rule-deletion-guard: the message claims no more than is known', () => {
+  const UNCERTAIN = 'named in this command (the real target is not certain): ';
+  const CLAIM = /^\[Hook\] Targets?: |정말 MUST-x/m;
+
+  // The closing characters around the path must not become part of the file name.
+  const wrapped = [
+    `grep -n -e "$(unlink ${RULE})" docs/wip.md`,
+    `rg -F "$(${RM} -f -- templates/${RULE})" docs/history.md`,
+    `echo \`${RM} ${RULE}\``,
+    `bash -c '${RM} ${RULE}'`,
+    `(echo $(x); ${RM} ${RULE});`,
+  ];
+  for (const command of wrapped) {
+    it(`names the file without closing characters: ${command}`, () => {
+      const r = runBash(command, project);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain(`${UNCERTAIN}MUST-x.md\n`);
+      expect(r.stderr).toContain('"룰 파일 MUST-x.md이(가) 언급된 이 명령을 실행하시겠습니까?"\n');
+      expect(r.stderr).not.toMatch(CLAIM);
+    });
+  }
+
+  const piped = [
+    `grep -h -F ${RM} ${RULE} | sh`,
+    `grep -h -F ${RM} ${RULE} | cat | sh`,
+    `cat ${RULE} | xargs ${RM}`,
+  ];
+  for (const command of piped) {
+    it(`does not call the file that is read the target: ${command}`, () => {
+      const r = runBash(command, project);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain(UNCERTAIN);
+      expect(r.stderr).toContain('MUST-x.md');
+      expect(r.stderr).not.toMatch(CLAIM);
+    });
+  }
+
+  it('several names: lists them without claiming targets', () => {
+    for (const command of [
+      `echo "$(${RM} ${RULE} .claude/rules/b.md)"`,
+      `cat ${RULE} .claude/rules/b.md | xargs ${RM}`,
+    ]) {
+      const r = runBash(command, project);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain(MULTIPLE);
+      expect(r.stderr).toContain(UNCERTAIN);
+      expect(r.stderr).toContain('.claude/rules/b.md\n');
+      expect(r.stderr).not.toMatch(CLAIM);
+    }
+  });
+
+  it('still names the target where the analyzer knows it', () => {
+    const r = runBash(`${RM} ${RULE}`, project);
+    expect(r.stderr).toContain(`[Hook] Target: ${project}/${RULE}\n`);
+    expect(r.stderr).toContain('"정말 MUST-x.md을(를) 삭제하시겠습니까?"\n');
+  });
 });
 
 describe('rule-deletion-guard: scope limits', () => {

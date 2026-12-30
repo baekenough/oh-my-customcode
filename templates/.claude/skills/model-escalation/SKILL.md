@@ -1,13 +1,13 @@
 ---
 name: model-escalation
-description: Advisory model escalation based on task outcome tracking
+description: Criteria for moving an agent to a higher model after failures; the orchestrator applies them and decides
 scope: core
 user-invocable: false
 ---
 
 # Model Escalation Skill
 
-Tracks task outcomes and advises model upgrades when failures are detected. **Advisory-only** — the orchestrator makes the final decision (R010).
+Criteria for moving an agent to a higher model after failures. No hook advises this since v2.0.51; the orchestrator applies the criteria and decides (R010).
 
 ## Escalation Path
 
@@ -19,50 +19,28 @@ haiku → sonnet → opus
 
 | Condition | Action |
 |-----------|--------|
-| 2+ recorded failures for the same agent type (any model; evaluated only for haiku/sonnet spawns) | Advise escalation |
-| 3+ consecutive failures across any agent type | Advise escalation (per spawn, not global; only when the spawn's `model` parameter is haiku or sonnet) |
-| Sustained consecutive successes (ledger rows carry model `inherit`, so "after escalation" cannot be distinguished) | Advise de-escalation (opt-in: `OMCUSTOM_MODEL_DEESCALATION=on`) |
+| 2+ recorded failures for the same agent type (any model; applies when the next spawn would use haiku or sonnet) | Escalate |
+| 3+ consecutive failures across any agent type | Escalate (applies when the next spawn would use haiku or sonnet) |
+| Sustained consecutive successes on an escalated model | Consider de-escalation |
 
 ## Thresholds
 
-Hard-coded in `model-escalation-advisor.sh` (not configurable via frontmatter or settings):
+Criteria the orchestrator applies:
 
-| Constant | Value | Description |
+| Criterion | Value | Description |
 |----------|-------|-------------|
-| `FAILURE_THRESHOLD` | 2 | Failures before escalation advisory |
-| `CONSECUTIVE_THRESHOLD` | 3 | Consecutive failures for the per-spawn advisory |
-| `COOLDOWN` | 5 | Successes before de-escalation advisory (opt-in only) |
+| `FAILURE_THRESHOLD` | 2 | Failures of one agent type before escalation |
+| `CONSECUTIVE_THRESHOLD` | 3 | Consecutive failures before escalation |
+| `COOLDOWN` | 5 | Successes before considering de-escalation |
 
-Each distinct advisory is shown at most once per session (atomic per-key marker dir `<state dir>/.claude-model-advisory-shown-${PPID}.d/`). De-escalation is off by default because, as wired (SubagentStop carries no failure signal), the ledger writer (`task-outcome-recorder.sh`) records success only, so consecutive successes carry no signal. The writer still contains an `outcome="failure"` branch (`is_error == true`) that this wiring never reaches.
-
-## Cost Guard
-
-- Advisory includes estimated cost multiplier
-- De-escalation (opt-in via `OMCUSTOM_MODEL_DEESCALATION=on`) suggested after `COOLDOWN` consecutive success rows while the spawn `model` parameter is `opus` or `sonnet` (`model-escalation-advisor.sh` de-escalation block: the outer gate only excludes haiku, inherit and empty, but its `case` yields a lower model solely for opus→sonnet and sonnet→haiku, so any other value such as `fable` passes the gate and still gets no advisory)
-- The cost multiplier in the advisory is derived from the model tier by `model-escalation-advisor.sh`; ledger rows (PPID-scoped temp file) have no cost field
+The outcome ledger records success only (SubagentStop carries no failure signal) and its rows carry model `inherit`, so count failures from the results you observe; consecutive ledger successes are no evidence for de-escalation.
 
 ## Architecture
 
 ```
 SubagentStop → task-outcome-recorder.sh (the only wiring; not PostToolUse)
-  Records: agent_type, model ("inherit"), outcome (as wired, the ledger writer records success only, so the escalation advisory is unreachable)
-  Storage: <state dir>/.claude-task-outcomes-$PPID (JSON lines, max 50)
-
-PreToolUse (Task) → model-escalation-advisor.sh
-  Reads outcomes → counts failures → advises escalation via additionalContext
-  Advisory only — never blocks, never modifies tool input
-```
-
-## Advisory Format
-
-```
---- [Model Escalation Advisory] ---
-  Agent type: {agent_type}
-  Current model: {current_model}
-  ⚡ Recommended: Escalate to {next_model}
-  Cost impact: {multiplier} per task
-  Reason: {reason}
-------------------------------------
+  Records: agent_type, model ("inherit"), outcome (as wired, always success)
+  Storage: <state dir>/.claude-task-outcomes-$PPID (JSON lines, append-only for the session)
 ```
 
 ## Probe Record (#1912)

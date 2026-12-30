@@ -6,6 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   chmodSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +21,7 @@ import { join, resolve } from 'node:path';
 const HOOK = '.claude/hooks/scripts/claude-md-reinject.sh';
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPT = join(REPO_ROOT, 'templates', HOOK);
+const PRECOMPACT = join(REPO_ROOT, 'templates/.claude/hooks/scripts/task-state-precompact.sh');
 
 const CLAUDE_MD = '# Rules\n\n<!-- hidden -->\n\nR2133-BODY\n';
 const BODY =
@@ -225,5 +228,142 @@ describe('claude-md-reinject.sh — CLAUDE.md problems do not suppress the note 
     const gone = { CLAUDE_PROJECT_DIR: join(root, 'gone') };
     expect(run(undefined, gone)).toEqual(emits(note(), NOTE_LOG));
     expect(run('1', gone)).toEqual(emits(note(), NOTE_LOG));
+  });
+});
+
+describe('PreCompact → SessionStart(compact)', () => {
+  const stage = () => join(stateDir, `.claude-dev-stage-${process.pid}`);
+  const pipeline = (name: string) => join(stateDir, `.claude-pipeline-${name}-${process.pid}.json`);
+
+  function compact(input = '{"trigger":"auto"}'): string {
+    const result = Bun.spawnSync(['bash', PRECOMPACT], {
+      cwd: project,
+      env: { PATH: process.env.PATH, OMCUSTOM_STATE_DIR: stateDir, HOME: root },
+      stdin: new TextEncoder().encode(input),
+    });
+    expect(result.exitCode).toBe(0);
+    // Claude Code takes the stdout of a PreCompact hook as instructions for the summary.
+    expect(result.stdout.toString()).toBe('');
+    return result.stderr.toString();
+  }
+
+  for (const [label, input] of [
+    ['normal', '{"trigger":"manual","custom_instructions":"keep the plan"}'],
+    ['empty', ''],
+    ['broken', '{"trigger":'],
+  ] as const) {
+    it(`prints nothing and saves the state with ${label} input`, () => {
+      writeFileSync(stage(), 'review');
+      expect(compact(input)).toBe('');
+      expect(JSON.parse(readFileSync(stateFile, 'utf8')).dev_stage).toBe('review');
+    });
+  }
+
+  it('prints nothing and exits 0 without jq and cat, and with stdin closed', () => {
+    const bash = Bun.which('bash') ?? '/bin/bash';
+    for (const [path, command] of [
+      [root, '"$0" "$1"'],
+      [process.env.PATH ?? '', '"$0" "$1" <&-'],
+    ]) {
+      const result = Bun.spawnSync([bash, '-c', command, bash, PRECOMPACT], {
+        cwd: project,
+        env: { PATH: path, OMCUSTOM_STATE_DIR: stateDir, HOME: root },
+      });
+      expect([result.exitCode, result.stdout.toString()]).toEqual([0, '']);
+    }
+  });
+
+  it('reads an input larger than the pipe buffer to its end', () => {
+    // pipefail also reports the writer: a hook that leaves early kills it (141).
+    const command = 'set -o pipefail; head -c 1000000 /dev/zero | "$0" "$1"';
+    const bash = Bun.which('bash') ?? '/bin/bash';
+    const result = Bun.spawnSync([bash, '-c', command, bash, PRECOMPACT], {
+      cwd: project,
+      env: { PATH: process.env.PATH, OMCUSTOM_STATE_DIR: stateDir, HOME: root },
+    });
+    expect([result.exitCode, result.stdout.length]).toEqual([0, 0]);
+  });
+
+  for (const [label, arrange] of [
+    ['no state', () => {}],
+    [
+      'tool count only',
+      () => writeFileSync(join(stateDir, `claude-tool-count-${process.pid}`), '4'),
+    ],
+    [
+      'blank dev stage',
+      () => {
+        writeState();
+        writeFileSync(stage(), '  \t\r\n  ');
+      },
+    ],
+    ['empty pipeline', () => writeFileSync(pipeline('a'), '{}')],
+    ['non-object pipeline', () => writeFileSync(pipeline('a'), '[1]')],
+  ] as const) {
+    it(`${label} leaves no snapshot or restore note`, () => {
+      arrange();
+      compact();
+      expect(existsSync(stateFile)).toBe(false);
+      expect(run()).toEqual(SILENT);
+    });
+  }
+
+  it('restores only the first nonempty pipeline object and includes only the tool count', () => {
+    writeFileSync(pipeline('a'), '{}');
+    writeFileSync(pipeline('b'), '{"step":"review"}');
+    writeFileSync(pipeline('c'), '{"step":"later"}');
+    writeFileSync(join(stateDir, `claude-tool-count-${process.pid}`), '8');
+    writeFileSync(stage(), '  \t  ');
+    compact();
+    expect(JSON.parse(readFileSync(stateFile, 'utf8'))).toEqual({
+      captured_at: expect.any(String),
+      autonomous_mode: false,
+      pipeline: { step: 'review' },
+      tool_calls: 8,
+    });
+    const restored = run();
+    expect(restored.stderr).toBe(NOTE_LOG);
+    expect(JSON.parse(restored.stdout).hookSpecificOutput.additionalContext).toContain(
+      'pipeline: {"step":"review"}'
+    );
+  });
+
+  it('ignores a stale loop counter while saving an active task', () => {
+    writeFileSync(stage(), 'review');
+    writeFileSync(join(stateDir, `.claude-loop-count-${process.pid}`), '3');
+    compact();
+    expect(JSON.parse(readFileSync(stateFile, 'utf8'))).not.toHaveProperty('loop_count');
+  });
+
+  it('saves the snapshot without announcing its path on stderr', () => {
+    writeFileSync(stage(), 'review');
+    expect(compact()).toBe('');
+    expect(existsSync(stateFile)).toBe(true);
+  });
+
+  it('restores autonomous mode alone', () => {
+    writeFileSync(join(stateDir, `.claude-autonomous-${process.pid}`), '');
+    compact();
+    expect(run().stdout).toContain('autonomous mode: on');
+  });
+
+  it('restores a stage alone and drops the snapshot after the stage ends', () => {
+    writeFileSync(stage(), 'implement\n');
+    compact();
+    expect(run().stdout).toContain('dev stage: implement');
+    rmSync(stage());
+    compact();
+    expect(existsSync(stateFile)).toBe(false);
+    expect(run()).toEqual(SILENT);
+  });
+
+  it('leaves a refused snapshot path alone when inactive', () => {
+    const victim = join(root, 'victim');
+    writeFileSync(victim, 'untouched');
+    symlinkSync(victim, stateFile);
+    compact();
+    expect(lstatSync(stateFile).isSymbolicLink()).toBe(true);
+    expect(readFileSync(victim, 'utf8')).toBe('untouched');
+    expect(run()).toEqual(SILENT);
   });
 });

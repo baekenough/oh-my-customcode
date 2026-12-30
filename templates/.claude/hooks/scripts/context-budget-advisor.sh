@@ -1,13 +1,13 @@
 #!/bin/bash
 set -euo pipefail
-HOOK_START=$(date +%s%N 2>/dev/null || echo 0)
+HOOK_START=$(date +%s%N 2>/dev/null) || HOOK_START=""
 
 # Dependency check: exit silently if jq not available
 command -v jq >/dev/null 2>&1 || exit 0
 
 # Context Budget Advisor Hook
 # Trigger: PostToolUse (Edit/Write/Agent/Task/Read/Glob/Grep/Bash)
-# Purpose: Monitor context usage and advise ecomode activation based on task type
+# Purpose: Count tool calls and advise ecomode activation based on task type
 # Protocol: stdin JSON -> stdout pass-through; exit 2 once per session when the
 #           task-type threshold is first reached (continueOnBlock feedback), else exit 0
 
@@ -101,8 +101,6 @@ input=$(cat)
 }
 # END omcustom-state-dir
 
-# Read context info from status file if available
-STATUS_FILE="${OMC_STATE_DIR}/.claude-env-status-${PPID}"
 # OMCUSTOM_CONTEXT_BUDGET_FILE overrides the state path (tests; precedent #1800
 # OMCUSTOM_STUCK_HISTORY_FILE). Under the override the block marker and the perf log
 # live next to it, so nothing in the state directory is touched.
@@ -265,23 +263,10 @@ else
   task_type="general"
 fi
 
-# Update budget file atomically (#2009): a per-instance mktemp sibling, then mv -f, so
-# concurrent PostToolUse instances never interleave bytes in one file. A concurrent
-# instance may still lose an increment (last rename wins) — acceptable for an advisory
-# counter. A directory at the path is left alone (mv would move the temp INTO it).
-# Write failures are benign: remove our own temp and continue.
-if [ ! -d "$BUDGET_FILE" ]; then
-  budget_tmp=$(mktemp "${BUDGET_FILE}.XXXXXX" 2>/dev/null) || budget_tmp=""
-  if [ -n "$budget_tmp" ]; then
-    if ! {
-      printf 'task_type=%s\ntool_count=%s\nwrite_count=%s\nread_count=%s\nagent_count=%s\n' \
-        "$task_type" "$tool_count" "$write_count" "$read_count" "$agent_count" > "$budget_tmp" &&
-        mv -f "$budget_tmp" "$BUDGET_FILE"
-    } 2>/dev/null; then
-      rm -f "$budget_tmp" 2>/dev/null || true
-    fi
-  fi
-fi
+# A complete counter snapshot replaces the previous one. Concurrent increments can coalesce.
+printf -v budget 'task_type=%s\ntool_count=%s\nwrite_count=%s\nread_count=%s\nagent_count=%s' \
+  "$task_type" "$tool_count" "$write_count" "$read_count" "$agent_count"
+state_write "$BUDGET_FILE" "$budget"
 
 # Determine threshold for current task type
 case "$task_type" in
@@ -291,14 +276,6 @@ case "$task_type" in
   management)    THRESHOLD=70 ;;
   *)             THRESHOLD=80 ;;
 esac
-
-# Emit advisory at milestones (every 25 tool calls)
-if [ "$tool_count" -gt 0 ] && [ $((tool_count % 25)) -eq 0 ]; then
-  echo "[Context Budget] Task: ${task_type} | Threshold: ${THRESHOLD}% | Tools used: ${tool_count}" >&2
-  if [ "$tool_count" -ge 75 ]; then
-    echo "[Context Budget] ⚠ High tool usage — consider /compact or ecomode" >&2
-  fi
-fi
 
 # BEGIN omcustom-claim-dir
 # claim_dir PATH: rc 0 only for the caller whose mkdir(2) created PATH (identical in every marker claim).
@@ -318,34 +295,17 @@ claim_dir() {
 # The marker is claimed with claim_dir, so only one concurrent instance exits 2. mkdir(2) never
 # opens or follows an existing node: a planted FIFO, /dev/null symlink or dangling symlink just
 # fails the claim (#2009 r1 M1; a noclobber redirect opened a FIFO and hung).
+rc=0
 if [ "$tool_count" -ge "$THRESHOLD" ] && claim_dir "$BLOCK_FILE"; then
-  echo "[Context Budget] Threshold ${THRESHOLD}% reached for ${task_type} task — activate ecomode (R013)" >&2
-  HOOK_END=$(date +%s%N 2>/dev/null || echo 0)
-  if [ "$HOOK_START" != "0" ] && [ "$HOOK_END" != "0" ]; then
-    HOOK_MS=$(( (HOOK_END - HOOK_START) / 1000000 ))
-    state_append "$PERF_LOG" "[Hook Perf] $(basename "$0"): ${HOOK_MS}ms" || true
-  fi
-  printf '%s\n' "$input"
-  exit 2
+  echo "[Context Budget] ${tool_count} tool calls in this session reached the ${task_type} advisory limit of ${THRESHOLD} calls — activate ecomode (R013). This counts tool calls, not the context window percentage." >&2
+  rc=2
 fi
 
-# R010 compliance heartbeat (every 50 tool calls)
-if [ "$tool_count" -gt 0 ] && [ $((tool_count % 50)) -eq 0 ]; then
-  echo "[Compliance] R007: Agent ID required | R008: Tool ID required | R010: Delegate writes" >&2
-  VIOLATION_FILE="${OMC_STATE_DIR}/.claude-r010-violations-${PPID}"
-  if [ -f "$VIOLATION_FILE" ]; then
-    v_count=$(state_count_lines "$VIOLATION_FILE")
-    if [ "$v_count" -gt 0 ]; then
-      echo "[Compliance] R010 violations this session: ${v_count}" >&2
-    fi
-  fi
-fi
-
-# Pass through
-printf '%s\n' "$input"
-HOOK_END=$(date +%s%N 2>/dev/null || echo 0)
-if [ "$HOOK_START" != "0" ] && [ "$HOOK_END" != "0" ]; then
+# Some date implementations print a literal N or %N for nanoseconds.
+HOOK_END=$(date +%s%N 2>/dev/null) || HOOK_END=""
+if [[ "$HOOK_START" =~ ^[1-9][0-9]{18}$ && "$HOOK_END" =~ ^[1-9][0-9]{18}$ ]]; then
   HOOK_MS=$(( (HOOK_END - HOOK_START) / 1000000 ))
   state_append "$PERF_LOG" "[Hook Perf] $(basename "$0"): ${HOOK_MS}ms" || true
 fi
-exit 0
+printf '%s\n' "$input"
+exit "$rc"

@@ -1,16 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { envWithoutGit } from '../../helpers/git-env.js';
@@ -63,16 +53,6 @@ function bash(args: string[], input: string, env: Record<string, string> = {}): 
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-function executable(path: string, body: string): void {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
-
-function daysAgo(path: string, days: number): void {
-  const at = new Date(Date.now() - days * 86_400_000);
-  utimesSync(path, at, at);
-}
-
 describe('stuck-detector.sh with a command substitution (bash 4.4-5.2)', () => {
   const run = (root: string, command: string): Result[] =>
     [1, 2, 3].map(() =>
@@ -109,81 +89,6 @@ describe('stuck-detector.sh with a command substitution (bash 4.4-5.2)', () => {
       expect(results[2]?.stdout).toContain('"tool_name":"Bash"');
       expect(results[2]?.stderr).not.toContain('unexpected EOF');
     });
-  }
-});
-
-describe('skill-extractor-analyzer.sh candidate count (jq 1.7)', () => {
-  // The jq on PATH, plus the system jq (1.7.x on macOS and Ubuntu 24.04) where one exists.
-  const jqs = ['PATH', ...(existsSync('/usr/bin/jq') ? ['/usr/bin/jq'] : [])];
-
-  for (const root of ROOTS) {
-    for (const jq of jqs) {
-      test(`3 successes make 1 candidate with jq from ${jq} (${root})`, () => {
-        if (jq !== 'PATH') {
-          symlinkSync(jq, join(box, 'bin', 'jq'));
-        }
-        const outcomes = join(box, 'state', 'outcomes');
-        const line = JSON.stringify({ agent_type: 'a', skill: 's', outcome: 'success' });
-        writeFileSync(outcomes, `${line}\n${line}\n${line}\n`);
-
-        const r = bash([join(REPO, root, 'hooks/scripts/skill-extractor-analyzer.sh')], '{}', {
-          OMCUSTOM_TASK_OUTCOMES_FILE: outcomes,
-          PATH: `${join(box, 'bin')}:${process.env.PATH}`,
-        });
-
-        expect(r.status).toBe(0);
-        expect(r.stderr).toContain('[skill-extractor] 1 skill candidate(s) detected');
-      });
-    }
-  }
-});
-
-describe('adaptive-harness-scan.sh staleness (GNU and BSD stat)', () => {
-  // GNU `stat -f` treats the format as a file name: it prints file system data for the real
-  // file on stdout and exits non-zero. Emulated so that macOS covers the Linux behaviour.
-  const gnuStat = [
-    '#!/bin/bash',
-    'if [ "$1" = "-c" ]; then exec perl -e \'print((stat shift)[9], "\\n")\' "$3"; fi',
-    'printf \'  File: "%s"\\n    ID: 0 Namelen: 255 Type: ext2/ext3\\n\' "$3"',
-    'exit 1',
-    '',
-  ].join('\n');
-
-  const scan = (root: string, profileAge: number, manifestAge: number): Result => {
-    const proj = join(box, 'proj');
-    mkdirSync(join(proj, '.claude'), { recursive: true });
-    writeFileSync(join(proj, '.claude', 'project-profile.yaml'), 'profile: x\n');
-    writeFileSync(join(proj, 'package.json'), '{}\n');
-    daysAgo(join(proj, '.claude', 'project-profile.yaml'), profileAge);
-    daysAgo(join(proj, 'package.json'), manifestAge);
-    return bash([join(REPO, root, 'hooks/scripts/adaptive-harness-scan.sh')], '', {
-      CLAUDE_PROJECT_DIR: proj,
-      PATH: `${join(box, 'bin')}:${process.env.PATH}`,
-    });
-  };
-
-  for (const root of ROOTS) {
-    for (const flavour of ['system', 'GNU-style'] as const) {
-      const install = (): void => {
-        if (flavour === 'GNU-style') {
-          executable(join(box, 'bin', 'stat'), gnuStat);
-        }
-      };
-
-      test(`an older profile is reported stale with ${flavour} stat (${root})`, () => {
-        install();
-        const r = scan(root, 10, 1);
-        expect(r.status).toBe(0);
-        expect(r.stderr).toContain('Project profile may be stale');
-      });
-
-      test(`a newer profile is not reported with ${flavour} stat (${root})`, () => {
-        install();
-        const r = scan(root, 1, 10);
-        expect(r.status).toBe(0);
-        expect(r.stderr).not.toContain('may be stale');
-      });
-    }
   }
 });
 

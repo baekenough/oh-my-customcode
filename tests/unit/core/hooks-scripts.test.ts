@@ -4,22 +4,18 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
-  renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isPathWithin } from '../../../src/utils/home.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
@@ -29,7 +25,6 @@ const HOOKS_JSON_PATH = resolve(import.meta.dir, '../../../templates/.claude/hoo
 const STAGE_BLOCKER_SCRIPT = join(SCRIPTS_DIR, 'stage-blocker.sh');
 const GIT_DELEGATION_GUARD_SCRIPT = join(SCRIPTS_DIR, 'git-delegation-guard.sh');
 const DESTRUCTIVE_GIT_GUARD_SCRIPT = join(SCRIPTS_DIR, 'destructive-git-guard.sh');
-const STOP_CONSOLE_AUDIT_SCRIPT = join(SCRIPTS_DIR, 'stop-console-audit.sh');
 const AGENT_TEAMS_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'agent-teams-advisor.sh');
 const SESSION_ENV_CHECK_SCRIPT = join(SCRIPTS_DIR, 'session-env-check.sh');
 const SUBAGENT_FAILURE_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'subagent-failure-advisor.sh');
@@ -39,11 +34,6 @@ const SUBAGENT_FAILURE_ADVISOR_SCRIPT = join(SCRIPTS_DIR, 'subagent-failure-advi
 // real state directory (or the legacy names under the shared /tmp). A test that needs another state
 // directory still passes OMCUSTOM_STATE_DIR explicitly via `env`.
 const STATE_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-state-'));
-
-// #2130: stop-console-audit.sh runs `find` over its scan folder (default the shared /tmp/) under
-// `set -euo pipefail`, so a failing find ends the hook early. Every script spawned by runHookScript
-// gets this private, existing folder instead; a test that needs another one passes it via `env`.
-const STOP_SCAN_DIR = mkdtempSync(join(tmpdir(), 'omcc-hooks-scripts-scan-'));
 
 // stage-blocker.sh reads <state dir>/.claude-dev-stage-$PPID (PPID-scoped, per project convention).
 // runHookScript spawns `bash <script>` directly from this bun test process (no intermediate
@@ -66,7 +56,6 @@ const TASK_COUNT_FILE = `${STATE_DIR}/.claude-task-count-${process.pid}`;
 const ENV_STATUS_FILE = `${STATE_DIR}/.claude-env-status-${process.pid}`;
 
 // Marker-dir paths: since #2040 they sit under the state directory (STATE_DIR here, #2048).
-const MODEL_SHOWN_DIR = `${STATE_DIR}/.claude-model-advisory-shown-${process.pid}.d`;
 const TEAMS_SHOWN_DIR = `${STATE_DIR}/.claude-teams-advisory-shown-${process.pid}.d`;
 const HASH_STORE_DIR = `${STATE_DIR}/.claude-content-hashes-${process.pid}.d`;
 const DESTRUCTIVE_THRESHOLD_DIR = `${STATE_DIR}/.claude-destructive-git-threshold-${process.pid}`;
@@ -87,7 +76,6 @@ const ADVISORY_STATE_FILES = [
   ENV_STATUS_FILE,
   `${STATE_DIR}/.claude-task-outcomes-${process.pid}`,
   // Atomic per-key marker DIRECTORIES (one entry per shown advisory key).
-  MODEL_SHOWN_DIR,
   TEAMS_SHOWN_DIR,
   `${STATE_DIR}/.claude-destructive-git-guard-${process.pid}`,
   DESTRUCTIVE_THRESHOLD_DIR,
@@ -106,11 +94,10 @@ function removeAdvisoryStateFiles(): void {
 afterAll(() => {
   rmSync(HOOK_HOME, { recursive: true, force: true });
   rmSync(STATE_DIR, { recursive: true, force: true });
-  rmSync(STOP_SCAN_DIR, { recursive: true, force: true });
 });
 
 /**
- * #1795: env for every git process this file starts: the fixture `runGit` calls and, through
+ * #1795: env for every git process this file starts: the fixture's git calls and, through
  * runHookScript, the git calls inside the hook scripts. It is read from process.env at call time.
  * Every inherited GIT_* variable is dropped, then two are set.
  *
@@ -135,43 +122,6 @@ function gitFixtureEnv(): NodeJS.ProcessEnv {
   return envWithoutGit({ pinConfig: true });
 }
 
-/**
- * #1795: plant in process.env the git variables a parent git context can export, run `body`, then
- * restore process.env. GIT_INDEX_FILE points at a file that must never be created, and config
- * injected both ways (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT/KEY/VALUE) turns on commit
- * signing with a signer that always fails (`false`), so a commit that inherits it fails fast.
- */
-async function withInheritedGitBait<T>(body: (baitIndex: string) => Promise<T>): Promise<T> {
-  const baitDir = mkdtempSync(join(tmpdir(), 'omcc-git-bait-'));
-  const baitIndex = join(baitDir, 'index');
-  const bait: Record<string, string> = {
-    GIT_INDEX_FILE: baitIndex,
-    GIT_CONFIG_PARAMETERS: "'commit.gpgsign=true' 'gpg.program=false'",
-    GIT_CONFIG_COUNT: '2',
-    GIT_CONFIG_KEY_0: 'commit.gpgsign',
-    GIT_CONFIG_VALUE_0: 'true',
-    GIT_CONFIG_KEY_1: 'gpg.program',
-    GIT_CONFIG_VALUE_1: 'false',
-  };
-  const saved = new Map<string, string | undefined>();
-  for (const [key, value] of Object.entries(bait)) {
-    saved.set(key, process.env[key]);
-    process.env[key] = value;
-  }
-  try {
-    return await body(baitIndex);
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    rmSync(baitDir, { recursive: true, force: true });
-  }
-}
-
 // -------------------------------------------------------------------
 // Helpers
 // -------------------------------------------------------------------
@@ -188,7 +138,7 @@ function hookEnv(env?: Record<string, string>): NodeJS.ProcessEnv {
   // Under a Claude Code session (or CI) the parent exports CLAUDE_PROJECT_DIR = the real repo,
   // which would make fixture-cwd tests read the repo instead. Scrub the inherited value; a
   // test that wants it passes it explicitly via `env`.
-  // #1795: the hooks' own git calls get the same GIT_* isolation as runGit (gitFixtureEnv), so an
+  // #1795: the hooks' own git calls get the same GIT_* isolation as the fixtures (gitFixtureEnv), so an
   // inherited GIT_INDEX_FILE or env-injected config never reaches them.
   // An inherited reinject setting would change what claude-md-reinject.sh prints.
   const {
@@ -200,8 +150,8 @@ function hookEnv(env?: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...inheritedEnv,
     HOME: HOOK_HOME,
+    OMCUSTOM_AUDIT_LOG: '1', // audit-log.sh is opt-in; its off state: audit-log-opt-in.test.ts
     OMCUSTOM_STATE_DIR: STATE_DIR,
-    OMCUSTOM_STOP_AUDIT_TMPDIR: `${STOP_SCAN_DIR}/`,
     ...env,
   };
 }
@@ -273,11 +223,6 @@ function runThroughBash(
   };
 }
 
-/** Runs a hook without a stdin (`<&-`), where reading it fails instead of returning nothing. */
-function runWithClosedStdin(script: string, cwd: string, env?: Record<string, string>) {
-  return runThroughBash('exec bash "$0" <&-', script, { cwd, env });
-}
-
 /** Two ways an environment changes `grep`; GNU grep ignores the first, every bash has the second. */
 const ALTERED_GREP: Array<[string, string]> = [
   ['GREP_OPTIONS', 'GREP_OPTIONS="--color=always -n" exec bash "$0"'],
@@ -320,11 +265,6 @@ function makeTaskInput(subagentType: string, prompt: string): string {
   });
 }
 
-/** Build a minimal Stop hook payload. */
-function makeStopInput(extra?: Record<string, unknown>): string {
-  return JSON.stringify({ tool: 'Stop', ...extra });
-}
-
 interface PreToolUseAdvisory {
   hookSpecificOutput: { hookEventName: string; additionalContext: string };
 }
@@ -350,6 +290,22 @@ function expectSilentPreToolUse(result: ScriptResult): void {
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toBe('');
   expect(result.stderr).toBe('');
+}
+
+/**
+ * secret-filter.sh with a finding: stdout is ONE JSON object for the model that names the kind and
+ * leaves out `value`, stderr repeats the kind. More of it: secret-filter-model-channel.test.ts.
+ */
+function expectSecretNotice(result: ScriptResult, kind: string, value: string): void {
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.trimEnd().split('\n')).toHaveLength(1);
+  const { hookSpecificOutput } = JSON.parse(result.stdout) as PreToolUseAdvisory;
+  expect(hookSpecificOutput.hookEventName).toBe('PostToolUse');
+  expect(hookSpecificOutput.additionalContext).toContain('[Secret-Filter]');
+  expect(hookSpecificOutput.additionalContext).toContain(kind);
+  expect(result.stderr).toContain('[Security]');
+  expect(result.stderr).toContain(kind);
+  expect(result.stdout + result.stderr).not.toContain(value);
 }
 
 // -------------------------------------------------------------------
@@ -388,8 +344,7 @@ describe('runHookScript HOME isolation (#1795)', () => {
 /**
  * Variables known to hold a JSON payload (raw stdin input, or a jq-extracted JSON
  * fragment/array/object), scoped per-file since the same identifier (e.g. `summary`)
- * holds plain text in one script (playwright-compress.sh) and a JSON array in another
- * (auto-dev-token-summary.sh) — see #1632 fix report.
+ * may hold plain text in one script and a JSON array in another — see #1632 fix report.
  */
 const JSON_VARS_BY_FILE: Record<string, ReadonlySet<string>> = {
   'session-reflection.sh': new Set([
@@ -400,15 +355,11 @@ const JSON_VARS_BY_FILE: Record<string, ReadonlySet<string>> = {
     'SESSION_CRONS_JSON',
   ]),
   'schema-validator.sh': new Set(['input', 'tool_input']),
-  'stall-detection-advisor.sh': new Set(['input', 'duration_entry', 'line']),
-  'auto-dev-token-tracker.sh': new Set(['input', 'entry']),
-  'auto-dev-token-summary.sh': new Set(['summary', 'totals']),
   'task-state-precompact.sh': new Set(['state']),
   'session-autofix-prompt.sh': new Set(['FINDINGS']),
   'agent-start-recorder.sh': new Set(['input', 'entry']),
   'stuck-detector.sh': new Set(['input', 'entry']),
   'task-outcome-recorder.sh': new Set(['input', 'entry']),
-  'feedback-collector.sh': new Set(['input', 'line']),
 };
 const DEFAULT_JSON_VARS = new Set(['input']);
 
@@ -431,742 +382,6 @@ function findJsonVarEchoOffenders(scriptName: string, content: string): string[]
     .filter((line) => isJsonVarEchoOffense(scriptName, line))
     .map((line) => `${scriptName}: ${line.trim()}`);
 }
-
-// -------------------------------------------------------------------
-// stop-console-audit.sh
-// -------------------------------------------------------------------
-
-describe('stop-console-audit.sh', () => {
-  let tmpGitDir: string;
-  let nonGitDir: string;
-
-  // Every git call this block makes (setup and per-test staging) runs with gitFixtureEnv() (see
-  // there). #1795, measured: with commit.gpgsign=true in the user's global config, the setup
-  // commit failed and the whole block errored.
-  function runGit(args: string[], cwd: string = tmpGitDir): void {
-    execFileSync('git', args, { cwd, stdio: 'pipe', env: gitFixtureEnv() });
-  }
-
-  beforeAll(async () => {
-    // Create a temporary git repository for git-context tests.
-    tmpGitDir = join(tmpdir(), `omcc-test-git-${Date.now()}`);
-    await mkdir(tmpGitDir, { recursive: true });
-
-    runGit(['init']);
-    runGit(['config', 'user.email', 'test@test.com']);
-    runGit(['config', 'user.name', 'Test User']);
-    // Disable hooks in the temp repo to prevent inheriting the project's core.hooksPath
-    runGit(['config', 'core.hooksPath', '/dev/null']);
-
-    // Create an initial commit so HEAD is defined.
-    const initFile = join(tmpGitDir, 'initial.txt');
-    await writeFile(initFile, 'init\n');
-    runGit(['add', '.']);
-    runGit(['commit', '-m', 'init']);
-
-    // Create a non-git directory.
-    nonGitDir = join(tmpdir(), `omcc-test-nongit-${Date.now()}`);
-    await mkdir(nonGitDir, { recursive: true });
-  });
-
-  afterAll(async () => {
-    // Either may be unset when beforeAll failed part-way.
-    if (tmpGitDir) {
-      await rm(tmpGitDir, { recursive: true, force: true });
-    }
-    if (nonGitDir) {
-      await rm(nonGitDir, { recursive: true, force: true });
-    }
-  });
-
-  // --- #1795: inherited git env never reaches the fixture repo or the hook ---
-
-  it('runGit ignores an inherited GIT_INDEX_FILE and env-injected git config', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'omcc-git-bait-repo-'));
-    try {
-      await withInheritedGitBait(async (baitIndex) => {
-        runGit(['init'], repo);
-        runGit(['config', 'user.email', 'test@test.com'], repo);
-        runGit(['config', 'user.name', 'Test User'], repo);
-        await writeFile(join(repo, 'bait.txt'), 'bait\n');
-        runGit(['add', 'bait.txt'], repo);
-        // Throws if the injected commit.gpgsign + gpg.program=false reached git.
-        runGit(['commit', '-m', 'bait'], repo);
-        // Created if git honoured the inherited GIT_INDEX_FILE.
-        expect(existsSync(baitIndex)).toBe(false);
-      });
-      const commits = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
-        cwd: repo,
-        env: gitFixtureEnv(),
-      });
-      expect(commits.toString().trim()).toBe('1');
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it('hook git calls ignore an inherited GIT_INDEX_FILE', async () => {
-    // With an inherited GIT_INDEX_FILE, the hook's `git diff --name-only HEAD` would read that
-    // (here: missing, hence empty) index instead of the repo's, and miss the staged file.
-    const tsFile = join(tmpGitDir, 'bait-warn.ts');
-    await writeFile(tsFile, 'console.log("bait");\nexport const bait = 1;\n');
-    runGit(['add', 'bait-warn.ts']);
-    try {
-      const { result, baitCreated } = await withInheritedGitBait(async (baitIndex) => {
-        const hookResult = await runHookScript(
-          STOP_CONSOLE_AUDIT_SCRIPT,
-          makeStopInput(),
-          {},
-          tmpGitDir
-        );
-        return { result: hookResult, baitCreated: existsSync(baitIndex) };
-      });
-      expect(result.stderr).toContain('bait-warn.ts');
-      expect(baitCreated).toBe(false);
-    } finally {
-      runGit(['reset', 'HEAD', 'bait-warn.ts']);
-      await unlink(tsFile);
-    }
-  });
-
-  // --- Basic behavior ---
-
-  it('should always exit with code 0', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should pass through stdin input unchanged to stdout', async () => {
-    const input = makeStopInput({ session_id: 'abc123' });
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, input, {}, nonGitDir);
-    expect(result.stdout).toBe(input);
-  });
-
-  it.each(RAW_INPUTS)('passes %s through byte for byte', async (_label, input) => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, input, {}, nonGitDir);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: input,
-    });
-  });
-
-  it('finishes when stdin is closed', () => {
-    const result = runWithClosedStdin(STOP_CONSOLE_AUDIT_SCRIPT, nonGitDir);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('Session safe to terminate');
-  });
-
-  it('should output audit messages to stderr', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.stderr).toContain('[Stop]');
-  });
-
-  it('should output "Session safe to terminate" to stderr', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.stderr).toContain('Session safe to terminate');
-  });
-
-  it('should output audit start message to stderr', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.stderr).toContain('Session termination audit starting');
-  });
-
-  // --- Console.log detection in git-tracked JS/TS files ---
-
-  it('should warn about console.log in modified .ts files', async () => {
-    const tsFile = join(tmpGitDir, 'test-warn.ts');
-    await writeFile(tsFile, 'console.log("debug");\nexport const x = 1;\n');
-    runGit(['add', 'test-warn.ts']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'test-warn.ts']);
-    await unlink(tsFile);
-
-    expect(result.stderr).toContain('console.log');
-    expect(result.stderr).toContain('test-warn.ts');
-  });
-
-  it('should warn about console.log in modified .tsx files', async () => {
-    const tsxFile = join(tmpGitDir, 'component.tsx');
-    await writeFile(
-      tsxFile,
-      'console.log("render");\nexport default function C() { return null; }\n'
-    );
-    runGit(['add', 'component.tsx']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'component.tsx']);
-    await unlink(tsxFile);
-
-    expect(result.stderr).toContain('console.log');
-    expect(result.stderr).toContain('component.tsx');
-  });
-
-  it('should warn about console.log in modified .js files', async () => {
-    const jsFile = join(tmpGitDir, 'util.js');
-    await writeFile(jsFile, 'console.log("js log");\nmodule.exports = {};\n');
-    runGit(['add', 'util.js']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'util.js']);
-    await unlink(jsFile);
-
-    expect(result.stderr).toContain('console.log');
-    expect(result.stderr).toContain('util.js');
-  });
-
-  it('should warn about console.log in modified .jsx files', async () => {
-    const jsxFile = join(tmpGitDir, 'app.jsx');
-    await writeFile(jsxFile, 'console.log("jsx");\nfunction App() { return null; }\n');
-    runGit(['add', 'app.jsx']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'app.jsx']);
-    await unlink(jsxFile);
-
-    expect(result.stderr).toContain('console.log');
-    expect(result.stderr).toContain('app.jsx');
-  });
-
-  it('should NOT warn when no console.log exists in modified files', async () => {
-    const cleanFile = join(tmpGitDir, 'clean.ts');
-    await writeFile(cleanFile, 'export const greeting = "hello";\n');
-    runGit(['add', 'clean.ts']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'clean.ts']);
-    await unlink(cleanFile);
-
-    expect(result.stderr).not.toContain('WARNING: console.log');
-  });
-
-  it('should NOT warn when only non-JS/TS files are modified', async () => {
-    const mdFile = join(tmpGitDir, 'NOTES.md');
-    await writeFile(mdFile, '# console.log\nThis is docs.\n');
-    runGit(['add', 'NOTES.md']);
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    runGit(['reset', 'HEAD', 'NOTES.md']);
-    await unlink(mdFile);
-
-    // "console.log" appears in the file but .md is excluded from the grep filter
-    expect(result.stderr).not.toContain('WARNING: console.log');
-  });
-
-  it('should NOT warn when no files are modified', async () => {
-    // Clean repo with no staged files
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-    expect(result.stderr).not.toContain('WARNING: console.log');
-    expect(result.exitCode).toBe(0);
-  });
-
-  // --- Any file name, from any folder ---
-
-  const WARNED = '[Stop] WARNING: console.log found in ';
-  const LAST_LINE = 'Session safe to terminate';
-
-  /** A repository with a committed file under each name, all changed since; `sub/` is a folder. */
-  function changedRepo(names: string[], content = 'console.log(1);\n'): string {
-    const repo = mkdtempSync(join(tmpdir(), 'omcc-stop-names-'));
-    runGit(['init', '-q'], repo);
-    mkdirSync(join(repo, 'sub', 'deeper'), { recursive: true });
-    for (const name of names) writeFileSync(join(repo, name), 'before\n');
-    runGit(['add', '-A'], repo);
-    const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false'];
-    runGit([...identity, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'c'], repo);
-    for (const name of names) writeFileSync(join(repo, name), content);
-    return repo;
-  }
-
-  const warnedNames = (stderr: string): string[] =>
-    stderr
-      .split('\n')
-      .filter((line) => line.startsWith(WARNED))
-      .map((line) => line.slice(WARNED.length))
-      .sort();
-
-  // [name, how the warning shows it]
-  const NAMES: Array<[string, string]> = [
-    ['plain.ts', 'plain.ts'],
-    ['한글.ts', '한글.ts'],
-    ['two  spaces .tsx', 'two  spaces .tsx'],
-    ['quote"s\'.js', 'quote"s\'.js'],
-    ['back\\slash.jsx', 'back\\slash.jsx'],
-    ['new\nline.ts', 'new?line.ts'],
-    ['esc\u001b[31m.ts', 'esc?[31m.ts'],
-    ['-n.ts', '-n.ts'],
-    ['$(id) *.ts', '$(id) *.ts'],
-    ['sub/한 글.ts', 'sub/한 글.ts'],
-  ];
-
-  it.each(['.', 'sub', 'sub/deeper'])('finds every file name from %s', async (folder) => {
-    const repo = changedRepo([...NAMES.map(([name]) => name), 'new\nline.md', 'ts']);
-    try {
-      const cwd = join(repo, folder);
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, cwd);
-      expect(result.exitCode).toBe(0);
-      expect(warnedNames(result.stderr)).toEqual(NAMES.map(([, shown]) => shown).sort());
-      expect(result.stderr).toContain('Remove console.log statements before committing');
-
-      // `git config diff.relative true` would hide what lies outside the folder.
-      runGit(['config', 'diff.relative', 'true'], repo);
-      const again = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, cwd);
-      expect(again.stderr).toBe(result.stderr);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it('says nothing about odd names without console.log', async () => {
-    const repo = changedRepo(
-      NAMES.map(([name]) => name),
-      'after\n'
-    );
-    try {
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, join(repo, 'sub'));
-      expect(result.stderr).not.toContain('console.log');
-      expect(result.stderr).toContain(LAST_LINE);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    ['GREP_OPTIONS', 'GREP_OPTIONS=-v exec bash "$0"'],
-    ['an exported function', 'grep() { command grep -v "$@"; }; export -f grep; exec bash "$0"'],
-  ])('is not misled by %s that inverts grep', (_label, program) => {
-    const repo = changedRepo(['a.ts'], 'console.log(1);\n');
-    try {
-      const run = () =>
-        warnedNames(
-          runThroughBash(program, STOP_CONSOLE_AUDIT_SCRIPT, { cwd: repo, input: '{}' }).stderr
-        );
-      expect(run()).toEqual(['a.ts']);
-      writeFileSync(join(repo, 'a.ts'), 'after\n');
-      expect(run()).toEqual([]);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  // [what fails, stub program, its body]
-  const FAILURES: Array<[string, string, string]> = [
-    ['git', 'git', 'exit 128'],
-    [
-      'git diff, half-way',
-      'git',
-      `case "$*" in *diff*) printf 'a.ts\\0b.t'; exit 128 ;; esac\nexec ${Bun.which('git')} "$@"`,
-    ],
-    ['wc', 'wc', 'exit 1'],
-    ['tr', 'tr', 'exit 1'],
-    ['find', 'find', 'echo half; exit 1'],
-    ['grep', 'grep', 'exit 2'],
-  ];
-
-  it.each(FAILURES)('ends normally when %s fails', async (_label, tool, body) => {
-    const repo = changedRepo(['a.ts']);
-    try {
-      const env = stubPath(repo, tool, body);
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{"a":1}', env, repo);
-      expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-        exitCode: 0,
-        stdout: '{"a":1}',
-      });
-      expect(result.stderr).toContain(LAST_LINE);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  const GIT_FAILED = 'git could not list the changed files';
-
-  it('says so when git fails, and only then', async () => {
-    const repo = changedRepo(['a.ts']);
-    try {
-      const real = Bun.which('git');
-      const failing = `case "$1" in diff) printf 'a.ts\\0b.t'; exit 128 ;; esac\nexec ${real} "$@"`;
-      const env = stubPath(repo, 'git', failing);
-      const partial = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', env, repo);
-      expect(partial.stderr).toContain(GIT_FAILED);
-      expect(warnedNames(partial.stderr)).toEqual(['a.ts']);
-      const sound = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, repo);
-      expect(sound.stderr).not.toContain(GIT_FAILED);
-      const outside = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, nonGitDir);
-      expect(outside.stderr).not.toContain(GIT_FAILED);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it.each(['.', 'sub'])('audits the staged files before the first commit, from %s', async (dir) => {
-    const repo = mkdtempSync(join(tmpdir(), 'omcc-stop-unborn-'));
-    try {
-      runGit(['init', '-q'], repo);
-      mkdirSync(join(repo, 'sub'));
-      const run = () => runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, join(repo, dir));
-      const empty = await run();
-      expect(empty.stderr).not.toContain('console.log');
-      expect(empty.stderr).not.toContain(GIT_FAILED);
-
-      for (const name of ['main.ts', 'sub/한글.ts', 'untracked.ts']) {
-        writeFileSync(join(repo, name), 'console.log(1);\n');
-      }
-      writeFileSync(join(repo, 'clean.ts'), 'x\n');
-      runGit(['add', 'main.ts', 'sub', 'clean.ts'], repo);
-      const staged = await run();
-      expect(warnedNames(staged.stderr)).toEqual(['main.ts', 'sub/한글.ts']);
-      expect(staged.stderr).not.toContain(GIT_FAILED);
-
-      // A damaged branch is not a missing first commit.
-      const branch = execFileSync('git', ['symbolic-ref', 'HEAD'], {
-        cwd: repo,
-        env: gitFixtureEnv(),
-      });
-      writeFileSync(join(repo, '.git', branch.toString().trim()), 'zzz\n');
-      const damaged = await run();
-      expect(damaged.stderr).toContain(GIT_FAILED);
-      expect(warnedNames(damaged.stderr)).toEqual([]);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  // The copy in the working folder counts, not the one in the index.
-  it('audits the working copy of the listed files', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'omcc-stop-copy-'));
-    try {
-      runGit(['init', '-q'], repo);
-      const files = { 'kept.ts': 1, 'cleaned.ts': 1, 'gone.ts': 1, 'later.ts': 0 };
-      for (const [name, log] of Object.entries(files)) {
-        writeFileSync(join(repo, name), log ? 'console.log(1);\n' : 'x\n');
-      }
-      runGit(['add', '-A'], repo);
-      writeFileSync(join(repo, 'cleaned.ts'), 'x\n');
-      writeFileSync(join(repo, 'later.ts'), 'console.log(1);\n');
-      rmSync(join(repo, 'gone.ts'));
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, repo);
-      expect(warnedNames(result.stderr)).toEqual(['kept.ts', 'later.ts']);
-      expect(result.stderr).not.toContain(GIT_FAILED);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    ['both', { GIT_DIR: '../.git', GIT_WORK_TREE: '..' }],
-    ['GIT_WORK_TREE', { GIT_WORK_TREE: '..' }],
-  ])('reads %s as relative to the folder it starts in', async (_label, env) => {
-    const outer = changedRepo(['change.ts', 'outer.ts']);
-    try {
-      const inner = join(outer, 'inner');
-      renameSync(changedRepo(['change.ts', 'sub/deep.ts']), inner);
-      // As committed in the inner repository, so that taking this folder for its work tree shows.
-      writeFileSync(join(outer, 'change.ts'), 'before\n');
-      const cwd = join(inner, 'sub');
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', env, cwd);
-      expect(warnedNames(result.stderr)).toEqual(['change.ts', 'sub/deep.ts']);
-      expect(result.stderr).not.toContain(GIT_FAILED);
-    } finally {
-      rmSync(outer, { recursive: true, force: true });
-    }
-  });
-
-  // `..` of git counts from the real folder; `cd` without -P would count from the link.
-  it.each([
-    ['in another repository', 'outer/d1/link', 'inner/sub1/sub2', {}],
-    ['outside', 'link', 'inner/sub1/sub2', {}],
-    [
-      'outside, relative GIT_DIR',
-      'link',
-      'inner/sub1/sub2',
-      { GIT_DIR: '../../.git', GIT_WORK_TREE: '../..' },
-    ],
-    ['higher up in the same repository', 'inner/link', 'inner/sub1/sub2', {}],
-  ])('audits the right repository from a link %s', async (_label, link, target, env) => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-stop-link-')));
-    try {
-      renameSync(changedRepo(['outer.ts']), join(base, 'outer'));
-      mkdirSync(join(base, 'outer', 'd1'));
-      renameSync(changedRepo(['top.ts']), join(base, 'inner'));
-      mkdirSync(join(base, 'inner', 'sub1', 'sub2'), { recursive: true });
-      writeFileSync(join(base, 'inner', 'sub1', 'sub2', 'inner.ts'), 'console.log(1);\n');
-      runGit(['add', 'sub1'], join(base, 'inner'));
-      symlinkSync(join(base, target), join(base, link));
-      const program = 'cd "$FOLDER" && exec bash "$0"';
-      const all = { FOLDER: join(base, link), ...env };
-      const result = runThroughBash(program, STOP_CONSOLE_AUDIT_SCRIPT, { cwd: base, env: all });
-      expect(warnedNames(result.stderr)).toEqual(['sub1/sub2/inner.ts', 'top.ts']);
-      expect(result.stderr).not.toContain(GIT_FAILED);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  it('says so when the work tree ends in a line break, without a shell error', async () => {
-    const plain = changedRepo(['app.ts']);
-    const odd = `${plain}\n`;
-    renameSync(plain, odd);
-    try {
-      const env = { GIT_DIR: join(odd, '.git'), GIT_WORK_TREE: odd };
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', env, nonGitDir);
-      expect(result.stderr).toContain(GIT_FAILED);
-      expect(result.stderr).not.toMatch(/line \d+: /);
-    } finally {
-      rmSync(odd, { recursive: true, force: true });
-    }
-  });
-
-  // `../../…/file` can be longer than a path may be, although both ends are fine.
-  it('finds files from a deep folder when both paths together are too long', async () => {
-    const limit = process.platform === 'darwin' ? 1024 : 4096;
-    const repo = realpathSync(changedRepo(['ok.ts']));
-    try {
-      const room = limit - Buffer.byteLength(repo);
-      const down = 's/'.repeat(Math.ceil(room / 8));
-      let long = 'd'.repeat(95);
-      while (Buffer.byteLength(join(repo, long)) < limit - 120) long = join(long, 'd'.repeat(95));
-      const file = join(long, 'a.js');
-      expect('../'.repeat(down.length / 2).length + file.length).toBeGreaterThan(limit);
-      mkdirSync(join(repo, down), { recursive: true });
-      mkdirSync(join(repo, long), { recursive: true });
-      writeFileSync(join(repo, file), 'console.log(1);\n');
-      runGit(['add', '-A'], repo);
-
-      for (const cwd of [repo, join(repo, down)]) {
-        const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', {}, cwd);
-        expect(warnedNames(result.stderr)).toEqual([file, 'ok.ts']);
-      }
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    'a first commit to come',
-    'a git that fails',
-    'a wc that fails',
-  ])('ends normally under an exported errexit with %s', (label) => {
-    const repo = changedRepo(['a.ts']);
-    try {
-      let env: Record<string, string> = {};
-      if (label === 'a wc that fails') {
-        env = stubPath(repo, 'wc', 'exit 1');
-      } else if (label === 'a git that fails') {
-        const real = Bun.which('git');
-        env = stubPath(repo, 'git', `case "$1" in diff) exit 128 ;; esac\nexec ${real} "$@"`);
-      } else {
-        rmSync(join(repo, '.git'), { recursive: true });
-        runGit(['init', '-q'], repo);
-      }
-      const program = 'set -e; export SHELLOPTS; exec bash "$0"';
-      const options = { cwd: repo, env, input: '{"a":1}' };
-      const result = runThroughBash(program, STOP_CONSOLE_AUDIT_SCRIPT, options);
-      expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-        exitCode: 0,
-        stdout: '{"a":1}',
-      });
-      expect(result.stderr).toContain(LAST_LINE);
-    } finally {
-      rmSync(repo, { recursive: true, force: true });
-    }
-  });
-
-  it('reports a failed copy of its input', async () => {
-    const env = stubPath(nonGitDir, 'cat', 'echo "cat: broken" >&2; exit 1');
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '{}', env, nonGitDir);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: '',
-    });
-    expect(result.stderr).toEndWith('cat: broken\n');
-  });
-
-  it('ends normally without a stderr', () => {
-    const program = 'exec bash "$0" 2>&-';
-    const input = '{"a":1}';
-    const result = runThroughBash(program, STOP_CONSOLE_AUDIT_SCRIPT, { cwd: nonGitDir, input });
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: input,
-    });
-  });
-
-  // --- Edge cases ---
-
-  it('should handle non-git directory gracefully (exit 0)', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should handle empty stdin gracefully', async () => {
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, '', {}, nonGitDir);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should handle malformed JSON stdin (still exit 0)', async () => {
-    const result = await runHookScript(
-      STOP_CONSOLE_AUDIT_SCRIPT,
-      '{not valid json}',
-      {},
-      nonGitDir
-    );
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should handle missing (deleted) files referenced in git diff', async () => {
-    // Create, commit, modify+stage, then physically delete without unstaging.
-    const deletedFile = join(tmpGitDir, 'deleted.ts');
-    await writeFile(deletedFile, 'console.log("exists");\n');
-    runGit(['add', 'deleted.ts']);
-    runGit(['commit', '-m', 'add deleted.ts']);
-
-    await writeFile(deletedFile, 'console.log("modified");\n');
-    runGit(['add', 'deleted.ts']);
-    await unlink(deletedFile); // file no longer on disk but staged
-
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, tmpGitDir);
-
-    // Cleanup
-    runGit(['reset', 'HEAD', 'deleted.ts']);
-    runGit(['rm', '-f', '--cached', 'deleted.ts']);
-    runGit(['commit', '-m', 'remove deleted.ts']);
-
-    expect(result.exitCode).toBe(0);
-  });
-
-  // --- Background task diagnostics ---
-
-  it('should report background task output files count to stderr when they exist', async () => {
-    // Written to the runner's default scan folder, never to the shared /tmp (#2130).
-    const fakeBgFile = join(STOP_SCAN_DIR, 'claude-omcc-test.output');
-    await writeFile(fakeBgFile, 'task output\n');
-    try {
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr).toContain('Background task output files found: 1');
-    } finally {
-      await rm(fakeBgFile, { force: true });
-    }
-  });
-
-  // #1929 F3: `find /tmp` counts 0 on macOS (/tmp is a symlink); the script uses `/tmp/`. The scan dir is
-  // overridable (OMCUSTOM_STOP_AUDIT_TMPDIR) so the fixture lives in a private dir, never in real /tmp.
-  it('counts claude-*.output files in the scan dir (positive) and stays silent without them (negative)', async () => {
-    const scanDir = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-'));
-    try {
-      const env = { OMCUSTOM_STOP_AUDIT_TMPDIR: `${scanDir}/` };
-      const empty = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), env, nonGitDir);
-      expect(empty.exitCode).toBe(0);
-      expect(empty.stderr).not.toContain('Background task output files found');
-
-      await writeFile(join(scanDir, 'claude-x.output'), 'task output\n');
-      await writeFile(join(scanDir, 'claude-y.output'), 'task output\n');
-      await writeFile(join(scanDir, 'other.txt'), 'not counted\n');
-      const filled = await runHookScript(
-        STOP_CONSOLE_AUDIT_SCRIPT,
-        makeStopInput(),
-        env,
-        nonGitDir
-      );
-      expect(filled.exitCode).toBe(0);
-      expect(filled.stderr).toContain('Background task output files found: 2');
-    } finally {
-      await rm(scanDir, { recursive: true, force: true });
-    }
-  });
-
-  it('follows a symlinked scan dir when given the trailing-slash form (the macOS /tmp case)', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-link-'));
-    try {
-      const real = join(base, 'real');
-      await mkdir(real);
-      await writeFile(join(real, 'claude-z.output'), 'task output\n');
-      const link = join(base, 'link');
-      symlinkSync(real, link);
-      const result = await runHookScript(
-        STOP_CONSOLE_AUDIT_SCRIPT,
-        makeStopInput(),
-        { OMCUSTOM_STOP_AUDIT_TMPDIR: `${link}/` },
-        nonGitDir
-      );
-      expect(result.stderr).toContain('Background task output files found: 1');
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  // --- #2130: a failing scan never ends the hook ---
-
-  async function expectFullAudit(env: Record<string, string>): Promise<string> {
-    const file = join(tmpGitDir, 'scan-fail.ts');
-    await writeFile(file, 'console.log("x");\n');
-    runGit(['add', 'scan-fail.ts']);
-    try {
-      const input = makeStopInput({ session_id: 'scan-fail' });
-      const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, input, env, tmpGitDir);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe(input);
-      expect(result.stderr).toContain('console.log found in scan-fail.ts');
-      expect(result.stderr).toContain('Session safe to terminate');
-      return result.stderr;
-    } finally {
-      runGit(['reset', 'HEAD', 'scan-fail.ts']);
-      await unlink(file);
-    }
-  }
-
-  it('#2130: completes the audit when the scan folder is missing', async () => {
-    const stderr = await expectFullAudit({
-      OMCUSTOM_STOP_AUDIT_TMPDIR: `${join(STOP_SCAN_DIR, 'missing')}/`,
-    });
-    expect(stderr).not.toContain('Background task output files found');
-  });
-
-  // root reads a mode-000 directory, so the failure cannot be produced there
-  it.skipIf(process.getuid?.() === 0)(
-    '#2130: completes the audit when the scan folder is unreadable',
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-noread-'));
-      chmodSync(dir, 0o000);
-      try {
-        await expectFullAudit({ OMCUSTOM_STOP_AUDIT_TMPDIR: `${dir}/` });
-      } finally {
-        chmodSync(dir, 0o700);
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  );
-
-  // A stub `find` stands in for an entry vanishing mid-scan: it lists two files, then fails.
-  it('#2130: keeps the files find listed before it failed', async () => {
-    const bin = mkdtempSync(join(tmpdir(), 'omcc-stop-audit-find-'));
-    try {
-      await writeFile(
-        join(bin, 'find'),
-        '#!/bin/sh\nprintf "%s\\n" claude-a.output claude-b.output\nexit 1\n',
-        { mode: 0o755 }
-      );
-      const stderr = await expectFullAudit({ PATH: `${bin}:${process.env.PATH}` });
-      expect(stderr).toContain('Background task output files found: 2');
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-    }
-  });
-
-  it('should exit 0 and write to stderr regardless of background task file count', async () => {
-    // Scenario: no background task files
-    const result = await runHookScript(STOP_CONSOLE_AUDIT_SCRIPT, makeStopInput(), {}, nonGitDir);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr.length).toBeGreaterThan(0);
-  });
-});
 
 // -------------------------------------------------------------------
 // stage-blocker.sh
@@ -2262,6 +1477,8 @@ describe('agent-teams-advisor.sh', () => {
     // #1885: this also clears the "advisory shown" keys, which would otherwise silence a
     // repeat advisory that an earlier test already consumed.
     removeAdvisoryStateFiles();
+    // Only a confirmed state gets past the gate; the other states are the negative controls below.
+    writeFileSync(ENV_STATUS_FILE, 'agent_teams=enabled\n');
   });
 
   afterEach(() => {
@@ -2291,12 +1508,21 @@ describe('agent-teams-advisor.sh', () => {
     expect(result.stdout.trim()).not.toBe(input);
   });
 
-  it('should stay silent on every call when Agent Teams is not confirmed active (env-set)', async () => {
-    await writeFile(ENV_STATUS_FILE, 'agent_teams=env-set\n');
-    const input = makeAdvisorInput('lang-typescript-expert', 'Env-set skip');
+  it.each([
+    ['no state file', undefined],
+    ['an empty state file', ''],
+    ['disabled', 'agent_teams=disabled\n'],
+    ['env-set', 'agent_teams=env-set\n'],
+    ['a value that only starts with enabled', 'agent_teams=enabled-later\n'],
+  ])('should stay silent and count nothing when Agent Teams is not confirmed active: %s', async (_label, status) => {
+    if (status === undefined) await unlink(ENV_STATUS_FILE);
+    else await writeFile(ENV_STATUS_FILE, status);
+    const input = makeAdvisorInput('lang-typescript-expert', 'Not confirmed');
     for (let i = 0; i < 3; i++) {
       expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
     }
+    expect(existsSync(TASK_COUNT_FILE)).toBe(false);
+    expect(existsSync(TEAMS_SHOWN_DIR)).toBe(false);
   });
 
   // --- Counter and warning behavior ---
@@ -2400,9 +1626,9 @@ describe('agent-teams-advisor.sh', () => {
     expect((await readFile(TASK_COUNT_FILE, 'utf-8')).trim()).toBe('8');
   });
 
-  // Counterpart of the env-set skip above: only `enabled` lets the advisor proceed.
+  // Counterpart of the silent states above, with the other lines a state file of v2.0.50 has.
   it('should proceed when the env status says agent_teams=enabled', async () => {
-    await writeFile(ENV_STATUS_FILE, 'agent_teams=enabled\n');
+    await writeFile(ENV_STATUS_FILE, 'codex=unavailable\nagent_teams=enabled\ngit_branch=x\n');
     const input = makeAdvisorInput('lang-typescript-expert', 'Enabled');
     expectSilentPreToolUse(await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input));
     const second = await runHookScript(AGENT_TEAMS_ADVISOR_SCRIPT, input);
@@ -2808,1200 +2034,70 @@ describe('subagent-failure-advisor.sh', () => {
 // session-env-check.sh
 // -------------------------------------------------------------------
 
-describe('session-env-check.sh drift check (#2130, #2134)', () => {
-  const input = JSON.stringify({ event: 'session_start' });
-  const isRoot = process.getuid?.() === 0;
-  const NOT_SAVED = 'Could not save the current HEAD';
-  const UNREADABLE = 'could not be read or verified';
+// The notices, the silence of a usual start and the Agent Teams states are covered by
+// session-env-check-notice.test.ts. Here: what the environment of the hook must not change.
+describe('session-env-check.sh', () => {
   let base: string;
-  let home: string;
-  let repo: string;
-
-  function gitIn(folder: string, ...args: string[]): string {
-    return execFileSync('git', args, { cwd: folder, env: gitFixtureEnv() }).toString().trim();
-  }
-
-  /** Adds a commit in `folder` and returns its id. */
-  function commitIn(folder: string): string {
-    writeFileSync(join(folder, 'file'), `${Math.random()}\n`);
-    gitIn(folder, 'add', 'file');
-    const settings = ['user.name=t', 'user.email=t@t', 'core.hooksPath=/dev/null'];
-    // Background maintenance still changes .git after the commit has returned; a test that removes
-    // .git then fails with ENOENT.
-    const options = [...settings, 'maintenance.auto=false'].flatMap((s) => ['-c', s]);
-    gitIn(folder, ...options, 'commit', '-q', '-m', 'c');
-    return gitIn(folder, 'rev-parse', 'HEAD');
-  }
-
-  /** A new repository with one commit; `init` are more options of `git init`. */
-  function repository(folder: string, ...init: string[]): string {
-    gitIn(base, 'init', '-q', ...init, folder);
-    commitIn(folder);
-    return folder;
-  }
+  let oldClaude: Record<string, string>;
 
   beforeEach(() => {
-    base = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-env-drift-')));
-    home = join(base, 'home');
-    mkdirSync(home);
-    repo = repository(join(base, 'repo'));
+    base = mkdtempSync(join(tmpdir(), 'omcc-env-check-'));
+    oldClaude = stubPath(base, 'claude', 'echo "2.1.62 (Claude Code)"');
   });
 
   afterEach(() => {
     removeSessionStateFiles(ENV_STATUS_FILE, base);
   });
 
-  const stub = (tool: string, body: string) => stubPath(base, tool, body);
-  const recordDir = () => join(home, '.claude', 'session-state');
+  const state = () => readFileSync(ENV_STATUS_FILE, 'utf-8');
 
-  /** The records by file name; none when the folder is missing. */
-  function records(): Record<string, string> {
-    if (!existsSync(recordDir())) return {};
-    return Object.fromEntries(
-      readdirSync(recordDir())
-        .sort()
-        .map((name) => [name, readFileSync(join(recordDir(), name), 'utf-8')])
+  it.each(RAW_INPUTS)('never echoes its input: %s', async (_label, raw) => {
+    const env = stubPath(base, 'claude', 'echo "3.0.0 (Claude Code)"');
+    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, raw, env, base);
+    expect(result).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+  });
+
+  it.each(ALTERED_GREP)('judges the version unchanged by %s', (_label, program) => {
+    const options = { cwd: base, env: oldClaude, input: '{}' };
+    const result = runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, options);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).systemMessage).toContain('Claude Code v2.1.62 is older');
+    expect(state()).toMatch(/^agent_teams=[a-z-]+\n$/);
+  });
+
+  // A writer of more than a pipe buffer is killed by SIGPIPE when the hook does not read to the end.
+  it('reads its input to the end when it prints the state folder notice', () => {
+    const program = 'set -o pipefail; head -c 300000 /dev/zero | bash "$0"; echo "rc $?" >&2';
+    const env = { OMCUSTOM_STATE_DIR: '', ...stubPath(base, 'id', 'exit 1') };
+    const result = runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, { cwd: base, env });
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain(
+      'The per-user state directory was refused'
     );
-  }
-
-  const recordName = (gitDir: string) =>
-    `${createHash('md5').update(`git-dir ${gitDir}\n`).digest('hex')}.last-head`;
-
-  interface Report {
-    status: string;
-    /** The line below `[Drift Detection]`. */
-    text: string;
-    stderr: string;
-  }
-
-  /** One session start in `cwd`; checks what holds for every run. */
-  async function start(cwd = repo, env: Record<string, string> = {}): Promise<Report> {
-    rmSync(ENV_STATUS_FILE, { force: true });
-    const all = { HOME: home, LC_ALL: 'C', ...env };
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, input, all, cwd);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: input,
-    });
-    expect(result.stderr).toContain('[Update Check]');
-    const lines = result.stderr.split('\n');
-    const text = lines[lines.indexOf('  [Drift Detection]') + 1] ?? '';
-    const file = existsSync(ENV_STATUS_FILE) ? readFileSync(ENV_STATUS_FILE, 'utf-8') : '';
-    return {
-      status: /^drift_status=(.*)$/m.exec(file)?.[1] ?? '',
-      text: text.trim(),
-      stderr: result.stderr,
-    };
-  }
-
-  const same = (name: string) => ({
-    status: 'same',
-    text: `HEAD of ${name} is the same as at the last recorded session`,
-  });
-  const changed = (name: string, commits?: number) => ({
-    status: 'changed',
-    text: `HEAD of ${name} changed since the last recorded session${
-      commits === undefined ? '' : ` (new commits: ${commits})`
-    }`,
-  });
-  const noRecord = (name: string) => ({
-    status: 'no-record',
-    text: `No recorded HEAD for ${name}`,
-  });
-
-  // -- What git answers
-
-  interface Layout {
-    /** The name in the report. */
-    name: string;
-    gitDir: string;
-    /** Where the commits are made. */
-    commits: string;
-    cwd: string;
-    env?: Record<string, string>;
-  }
-
-  /** A repository at `folder`, started there. */
-  const plain = (folder: string, more: Partial<Layout> = {}): Layout => ({
-    name: folder,
-    gitDir: join(folder, '.git'),
-    commits: folder,
-    cwd: folder,
-    ...more,
-  });
-
-  function subfolder(folder: string): string {
-    mkdirSync(join(folder, 'a', 'b'), { recursive: true });
-    return join(folder, 'a', 'b');
-  }
-
-  const LAYOUTS: Array<[string, () => Layout]> = [
-    ['a repository', () => plain(repo)],
-    ['a folder below', () => plain(repo, { cwd: subfolder(repo) })],
-    ['a repository in another one', () => plain(repository(join(repo, 'inner')))],
-    [
-      'the project folder of the session, started elsewhere',
-      () => plain(repo, { cwd: base, env: { CLAUDE_PROJECT_DIR: subfolder(repo) } }),
-    ],
-    [
-      'a linked worktree',
-      () => {
-        const tree = join(repo, 'tree');
-        gitIn(repo, 'worktree', 'add', '-q', '-b', 'other', tree);
-        return plain(tree, { gitDir: join(repo, '.git', 'worktrees', 'tree') });
-      },
-    ],
-    [
-      'a submodule',
-      () => {
-        const source = repository(join(base, 'source'));
-        const allow = ['-c', 'protocol.file.allow=always'];
-        gitIn(repo, ...allow, 'submodule', '--quiet', 'add', source, 'module');
-        return plain(join(repo, 'module'), { gitDir: join(repo, '.git', 'modules', 'module') });
-      },
-    ],
-    [
-      'a .git file',
-      () => {
-        const gitDir = join(base, 'separate.git');
-        return plain(repository(join(repo, 'inner'), '--separate-git-dir', gitDir), { gitDir });
-      },
-    ],
-    [
-      'a bare repository',
-      () => {
-        const bare = join(base, 'bare.git');
-        gitIn(repo, 'clone', '-q', '--bare', '.', bare);
-        gitIn(repo, 'remote', 'add', 'bare', bare);
-        gitIn(repo, 'config', 'push.default', 'current');
-        return { name: bare, gitDir: bare, commits: repo, cwd: bare };
-      },
-    ],
-    [
-      'relative GIT_DIR and GIT_WORK_TREE',
-      () => {
-        const inner = repository(join(repo, 'inner'));
-        const env = { GIT_DIR: '../../.git', GIT_WORK_TREE: '../..' };
-        return plain(inner, { cwd: subfolder(inner), env });
-      },
-    ],
-    [
-      'a linked project folder',
-      () => {
-        symlinkSync(repo, join(base, 'link'));
-        return plain(repo, { cwd: base, env: { CLAUDE_PROJECT_DIR: join(base, 'link') } });
-      },
-    ],
-  ];
-
-  async function expectCompared(layout: Layout): Promise<void> {
-    const { name, gitDir, commits, cwd, env } = layout;
-    expect(await start(cwd, env)).toMatchObject(noRecord(name));
-    expect(await start(cwd, env)).toMatchObject(same(name));
-    commitIn(commits);
-    const head = commitIn(commits);
-    if (commits !== name) gitIn(commits, 'push', '-q', 'bare');
-    expect(await start(cwd, env)).toMatchObject(changed(name, 2));
-    expect(records()).toEqual({ [recordName(gitDir)]: `${head}\n` });
-  }
-
-  it.each(LAYOUTS)('compares in %s', async (_label, arrange) => {
-    await expectCompared(arrange());
-  });
-
-  // Reason for the skip: where letter case matters, the other spelling is another folder.
-  const caseMatters = !existsSync(import.meta.dir.toUpperCase());
-
-  it.skipIf(caseMatters).each(['GIT_DIR', 'a .git file'])(
-    'uses one record when %s spells the repository in another letter case',
-    async (by) => {
-      expect(await start()).toMatchObject(noRecord(repo));
-      const recorded = records();
-      const gitDir = join(base, 'REPO', '.git');
-      const other = join(base, 'other');
-      mkdirSync(other);
-      if (by === 'a .git file') writeFileSync(join(other, '.git'), `gitdir: ${gitDir}\n`);
-      const env: Record<string, string> = by === 'GIT_DIR' ? { GIT_DIR: gitDir } : {};
-      expect(await start(other, env)).toMatchObject(same(other));
-      expect(records()).toEqual(recorded);
-      expect(Object.keys(recorded)).toEqual([recordName(join(repo, '.git'))]);
-    }
-  );
-
-  it.skipIf(caseMatters)(
-    'compares in a project folder written in another letter case',
-    async () => {
-      const env = { CLAUDE_PROJECT_DIR: join(base, 'REPO') };
-      await expectCompared(plain(repo, { cwd: base, env }));
-    }
-  );
-
-  it('survives a recorded commit that no longer exists', async () => {
-    await start();
-    const [file = ''] = Object.keys(records());
-    writeFileSync(join(recordDir(), file), `${'0'.repeat(40)}\n`);
-    expect(await start()).toMatchObject(changed(repo));
-    expect(await start()).toMatchObject(same(repo));
-  });
-
-  it('shows control characters of a path as ? and keeps line breaks in the name', async () => {
-    const odd = repository(join(base, 'a\u001b[31m\n'), '--separate-git-dir', join(base, 'x.git'));
-    const report = await start(odd);
-    expect(report).toMatchObject(noRecord(join(base, 'a?[31m?')));
-  });
-
-  /** [where, opened path in the report, git's reason or the check's] */
-  const NO_COMMIT: Array<[string, () => string, string]> = [
-    ['before the first commit', () => join(repo, '.git'), 'fatal: ambiguous argument'],
-    [
-      'a branch that names a file object',
-      () => join(repo, '.git'),
-      'error: HEAD^{commit}: expected',
-    ],
-  ];
-
-  it.each(NO_COMMIT)('compares nothing and keeps the record: %s', async (label, opened, why) => {
-    await start();
-    const before = records();
-    const branch = join(repo, '.git', gitIn(repo, 'symbolic-ref', 'HEAD'));
-    if (label === 'before the first commit') rmSync(branch);
-    else writeFileSync(branch, `${gitIn(repo, 'rev-parse', 'HEAD:file')}\n`);
-
-    const report = await start();
-    expect(report.status).toBe('not-compared');
-    expect(report.text).toStartWith(`HEAD of ${opened()} not compared: ${why}`);
-    expect(report.stderr).not.toContain(NOT_SAVED);
-    expect(records()).toEqual(before);
-  });
-
-  it.each([
-    ['at the end', 'inner\n'],
-    ['in the middle', 'line1\nline2'],
-    ['of a bare repository', 'ba\nre.git'],
-  ])('compares nothing with a line break in the path, %s', async (_label, name) => {
-    const odd = join(base, name);
-    if (name.endsWith('.git')) gitIn(repo, 'clone', '-q', '--bare', '.', odd);
-    else repository(odd);
-    const shown = odd.replace('\n', '?');
-    expect(await start(odd)).toMatchObject({
-      status: 'not-compared',
-      text: `HEAD of ${shown} not compared: the repository path contains a line break`,
-    });
-    expect(records()).toEqual({});
-  });
-
-  const NOTHING_OPENED: Array<
-    [string, string, () => { cwd?: string; env?: Record<string, string>; from?: string }]
-  > = [
-    ['no repository', 'fatal: not a git repository', () => ({ cwd: base })],
-    [
-      'a missing project folder',
-      'fatal: cannot change to',
-      () => {
-        const from = join(repo, 'gone');
-        return { env: { CLAUDE_PROJECT_DIR: from }, from };
-      },
-    ],
-    [
-      'a damaged repository',
-      'fatal: not a git repository',
-      () => {
-        rmSync(join(repo, '.git', 'HEAD'));
-        return {};
-      },
-    ],
-    [
-      'a damaged GIT_DIR',
-      "fatal: not a git repository: '.git'",
-      () => {
-        rmSync(join(repo, '.git', 'HEAD'));
-        return { env: { GIT_DIR: '.git' } };
-      },
-    ],
-    ['no git', '', () => ({ env: stub('git', 'echo "git: gone" >&2; exit 127') })],
-  ];
-
-  it.each(NOTHING_OPENED)('says that git opened nothing: %s', async (_label, why, arrange) => {
-    await start();
-    const before = records();
-    const { cwd = repo, env, from = cwd } = arrange();
-    const report = await start(cwd, env);
-    expect(report.status).toBe('not-compared');
-    expect(report.text).toStartWith(`git opened no repository from ${from}: ${why || 'git: gone'}`);
-    expect(records()).toEqual(before);
-  });
-
-  it.skipIf(isRoot)('does not fall back from a project folder it cannot enter', async () => {
-    const inner = repository(join(repo, 'inner'));
-    const env = { CLAUDE_PROJECT_DIR: inner };
-    await start(repo, env);
-    const before = records();
-    chmodSync(inner, 0o000);
-    try {
-      const report = await start(repo, env);
-      expect(report.status).toBe('not-compared');
-      expect(report.text).toStartWith(
-        `git opened no repository from ${inner}: fatal: cannot change to`
-      );
-      expect(records()).toEqual(before);
-    } finally {
-      chmodSync(inner, 0o755);
-    }
-  });
-
-  // git goes on to the outer repository when it cannot read the inner one. That is what the report
-  // names, and each repository has its own record.
-  it.each([
-    'a work tree',
-    'a bare repository',
-  ])('never mixes a damaged repository with %s around it', async (around) => {
-    let outer = repo;
-    let gitDir = join(repo, '.git');
-    if (around === 'a bare repository') {
-      outer = join(base, 'bare.git');
-      gitDir = outer;
-      gitIn(repo, 'clone', '-q', '--bare', '.', outer);
-    }
-    const inner = repository(join(outer, 'inner'));
-    const env = { CLAUDE_PROJECT_DIR: inner };
-    expect(await start(base, env)).toMatchObject(noRecord(inner));
-    const own = records();
-    expect(Object.keys(own)).toEqual([recordName(join(inner, '.git'))]);
-
-    renameSync(join(inner, '.git', 'HEAD'), join(inner, '.git', 'HEAD.saved'));
-    expect(await start(base, env)).toMatchObject(noRecord(outer));
-    expect(await start(base, env)).toMatchObject(same(outer));
-    const outerHead = gitIn(outer, 'rev-parse', 'HEAD');
-    expect(records()).toEqual({ ...own, [recordName(gitDir)]: `${outerHead}\n` });
-
-    renameSync(join(inner, '.git', 'HEAD.saved'), join(inner, '.git', 'HEAD'));
-    expect(await start(base, env)).toMatchObject(same(inner));
-  });
-
-  // -- What the record shows
-
-  interface Paths {
-    file: string;
-    dir: string;
-    claude: string;
-    older: string;
-    head: string;
-  }
-
-  interface Arranged {
-    env?: Record<string, string>;
-    /** Must hold the same content afterwards; `undefined` means it must still not exist. */
-    target?: string;
-    restore?: () => void;
-  }
-
-  interface Row {
-    name: string;
-    says: 'same' | 'changed' | 'no-record' | 'not-compared';
-    saved: boolean;
-    arrange: (p: Paths) => Arranged | undefined;
-  }
-
-  function contentOf(path: string): string | undefined {
-    if (!existsSync(path)) return undefined;
-    return statSync(path).isDirectory() ? readdirSync(path).join() : readFileSync(path, 'utf-8');
-  }
-
-  /** Replaces the record by a link (at `at`) to a file with `content`, or to nothing. */
-  function linkTo(content: string | undefined, at = (p: Paths) => p.file): Row['arrange'] {
-    return (p) => {
-      const target = join(base, 'target');
-      const text = content === 'head' ? `${p.head}\n` : content;
-      if (text !== undefined) writeFileSync(target, text);
-      rmSync(p.file);
-      symlinkSync(target, at(p));
-      return { target };
-    };
-  }
-
-  const upperCase = (p: Paths) => join(p.dir, basename(p.file).toUpperCase());
-
-  const holds =
-    (text: (p: Paths) => string): Row['arrange'] =>
-    (p) =>
-      void writeFileSync(p.file, text(p));
-
-  const locked =
-    (path: (p: Paths) => string, mode: number): Row['arrange'] =>
-    (p) => {
-      const target = path(p);
-      chmodSync(target, mode);
-      return { restore: () => chmodSync(target, 0o700) };
-    };
-
-  /** Mode bits do not stop root, which sees the older HEAD and saves as usual. */
-  const unlessRoot = (says: Row['says'], saved: boolean) =>
-    isRoot ? { says: 'changed' as const, saved: true } : { says, saved };
-
-  const replacedByFile =
-    (path: (p: Paths) => string): Row['arrange'] =>
-    (p) => {
-      rmSync(path(p), { recursive: true });
-      writeFileSync(path(p), 'not a directory\n');
-      return { target: path(p) };
-    };
-
-  const movedAndLinked =
-    (path: (p: Paths) => string): Row['arrange'] =>
-    (p) => {
-      renameSync(path(p), join(base, 'dotfiles'));
-      symlinkSync(join(base, 'dotfiles'), path(p));
-      return undefined;
-    };
-
-  const FORCED_COLOUR = {
-    TERM: 'xterm-256color',
-    CLICOLOR: '1',
-    CLICOLOR_FORCE: '1',
-    LS_COLORS: 'ln=01;36:or=31:fi=32',
-    GREP_OPTIONS: '--color=always',
-  };
-
-  const row = (name: string, says: Row['says'], arrange: Row['arrange'], saved = true): Row => ({
-    name,
-    says,
-    arrange,
-    saved,
-  });
-
-  const ROWS: Row[] = [
-    row('an older id', 'changed', () => undefined),
-    row(
-      'an older id in upper case',
-      'changed',
-      holds((p) => `${p.older.toUpperCase()}\n`)
-    ),
-    row(
-      'the current id',
-      'same',
-      holds((p) => `${p.head}\n`)
-    ),
-    row(
-      'the current id in upper case',
-      'same',
-      holds((p) => `${p.head.toUpperCase()}\n`)
-    ),
-    row(
-      'a 64-hex id',
-      'changed',
-      holds(() => `${'a'.repeat(64)}\n`)
-    ),
-    row('no entry', 'no-record', (p) => void rmSync(p.file)),
-    row(
-      'no entry, but a name that holds it as a line',
-      'no-record',
-      (p) => void renameSync(p.file, join(p.dir, `a\n${basename(p.file)}\nb`))
-    ),
-    row(
-      'no entry, but a left-over temporary file',
-      'no-record',
-      (p) => void renameSync(p.file, `${p.file}.abc123`)
-    ),
-    row('no entry, colours forced', 'no-record', (p) => {
-      rmSync(p.file);
-      return { env: FORCED_COLOUR };
-    }),
-    row(
-      'an empty file',
-      'not-compared',
-      holds(() => '')
-    ),
-    row(
-      'two ids',
-      'not-compared',
-      holds((p) => `${p.head}\n${p.older}\n`)
-    ),
-    row(
-      'a short id',
-      'not-compared',
-      holds((p) => `${p.head.slice(0, 12)}\n`)
-    ),
-    row(
-      'an option instead of an id',
-      'not-compared',
-      holds(() => '--all\n')
-    ),
-    row(
-      'an id with a NUL byte in it',
-      'not-compared',
-      holds((p) => `\0${p.head}\n`)
-    ),
-    row('a link to task state', 'not-compared', linkTo('{"dev_stage":"implement"}\n')),
-    row('a link to the current id', 'not-compared', linkTo('head')),
-    row('a dangling link', 'not-compared', linkTo(undefined)),
-    row('a link, colours forced', 'not-compared', (p) => ({
-      ...linkTo('head')(p),
-      env: FORCED_COLOUR,
-    })),
-    // Where letter case matters this is another name; it is not taken for a missing record either.
-    row('a link whose name differs in letter case', 'not-compared', linkTo('head', upperCase)),
-    row('a dangling link in other letter case', 'not-compared', linkTo(undefined, upperCase)),
-    row(
-      'a link to a directory',
-      'not-compared',
-      (p) => {
-        const target = join(base, 'target-dir');
-        mkdirSync(target);
-        rmSync(p.file);
-        symlinkSync(target, p.file);
-        return { target };
-      },
-      false
-    ),
-    row(
-      'a directory',
-      'not-compared',
-      (p) => {
-        rmSync(p.file);
-        mkdirSync(p.file);
-        return { target: p.file };
-      },
-      false
-    ),
-    row('a FIFO', 'not-compared', (p) => {
-      rmSync(p.file);
-      execFileSync('mkfifo', [p.file]);
-      return undefined;
-    }),
-    row('a hard link', 'not-compared', (p) => {
-      linkSync(p.file, join(base, 'target'));
-      return { target: join(base, 'target') };
-    }),
-    row('a read that fails after partial output', 'not-compared', (p) => ({
-      env: stub(
-        'cat',
-        `case "$1" in *.last-head) echo ${p.head}; exit 1 ;; esac\nexec /bin/cat "$@"`
-      ),
-    })),
-    { ...unlessRoot('not-compared', true), name: 'mode 000', arrange: locked((p) => p.file, 0) },
-    {
-      ...unlessRoot('not-compared', false),
-      name: 'HOME without search permission',
-      arrange: locked(() => home, 0o600),
-    },
-    {
-      ...unlessRoot('not-compared', false),
-      name: '~/.claude mode 000',
-      arrange: locked((p) => p.claude, 0),
-    },
-    {
-      ...unlessRoot('not-compared', false),
-      name: 'the folder of the records mode 000',
-      arrange: locked((p) => p.dir, 0),
-    },
-    {
-      ...unlessRoot('changed', false),
-      name: 'a read-only folder',
-      arrange: locked((p) => p.dir, 0o500),
-    },
-    row(
-      'a read-only folder without an entry',
-      'no-record',
-      (p) => {
-        rmSync(p.file);
-        return locked((q) => q.dir, 0o500)(p);
-      },
-      isRoot
-    ),
-    row(
-      '~/.claude as a file',
-      'not-compared',
-      replacedByFile((p) => p.claude),
-      false
-    ),
-    row(
-      'the folder as a file',
-      'not-compared',
-      replacedByFile((p) => p.dir),
-      false
-    ),
-    row(
-      'a linked folder',
-      'changed',
-      movedAndLinked((p) => p.dir)
-    ),
-    row(
-      'a linked ~/.claude',
-      'changed',
-      movedAndLinked((p) => p.claude)
-    ),
-    // The entry is there but looking it up fails (ENAMETOOLONG): only the path of the file, not of
-    // its folder, is over the limit. The folder is renamed back before the checks.
-    row(
-      'a path too long to look up',
-      'not-compared',
-      (p) => {
-        // The limit counts bytes: a Korean letter in TMPDIR takes three.
-        const limit = process.platform === 'darwin' ? 1024 : 4096;
-        const length = limit - 10 - Buffer.byteLength(p.dir.slice(home.length));
-        let long = base;
-        const left = () => length - Buffer.byteLength(long);
-        while (left() > 201) long = join(long, 'd'.repeat(100));
-        mkdirSync(long, { recursive: true });
-        long = join(long, 'h'.repeat(left() - 1));
-        renameSync(home, long);
-        return { env: { HOME: long }, restore: () => renameSync(long, home) };
-      },
-      false
-    ),
-  ];
-
-  /** A recorded older HEAD plus one newer commit: the state every row starts from. */
-  async function recordedOlderHead(): Promise<Paths> {
-    await start();
-    const older = gitIn(repo, 'rev-parse', 'HEAD');
-    const head = commitIn(repo);
-    const claude = join(home, '.claude');
-    const dir = recordDir();
-    return { file: join(dir, recordName(join(repo, '.git'))), dir, claude, older, head };
-  }
-
-  function expectRecord(row: Row, paths: Paths): void {
-    if (row.saved) {
-      expect(lstatSync(paths.file).isFile()).toBe(true);
-      expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.head}\n`);
-    }
-    if (existsSync(paths.dir) && statSync(paths.dir).isDirectory()) {
-      const temporary = /\.last-head\.(?!abc123$)/;
-      expect(readdirSync(paths.dir).filter((name) => temporary.test(name))).toEqual([]);
-    }
-  }
-
-  function expectReport(says: Row['says'], report: Report, homeOfRun: string): void {
-    if (says === 'not-compared') {
-      expect(report.status).toBe(says);
-      expect(report.text).toStartWith(`HEAD of ${repo} not compared: the record ${homeOfRun}/`);
-      expect(report.text).toEndWith(UNREADABLE);
-      return;
-    }
-    const { status, text } = { same, changed, 'no-record': noRecord }[says](repo);
-    expect(report.status).toBe(status);
-    expect(report.text).toStartWith(text);
-  }
-
-  it.each(ROWS.map((r) => [r.name, r] as const))('record: %s', async (_name, row) => {
-    const paths = await recordedOlderHead();
-    const { env = {}, target, restore } = row.arrange(paths) ?? {};
-    const before = target === undefined ? undefined : contentOf(target);
-
-    let report: Report;
-    try {
-      report = await start(repo, env);
-    } finally {
-      restore?.();
-    }
-
-    expectReport(row.says, report, env.HOME ?? home);
-    const complaints = report.stderr.split('\n').filter((line) => line.includes(NOT_SAVED));
-    expect(complaints).toHaveLength(row.saved ? 0 : 1);
-    expectRecord(row, paths);
-    if (target !== undefined) expect(contentOf(target)).toBe(before);
-  });
-
-  // A stub `id` names another uid, so the file counts as foreign for every user running this. The
-  // hook then refuses its own status file too.
-  it("does not read another user's record", async () => {
-    await recordedOlderHead();
-    const report = await start(repo, stub('id', 'echo 4242'));
-    expect(report.text).toEndWith(UNREADABLE);
-  });
-
-  // macOS only (`chmod +a`): an ACL denying readattr makes `lstat` on the file fail although the
-  // folder lists it. The rename still replaces it.
-  it.skipIf(process.platform !== 'darwin')(
-    'does not call a file it cannot look up absent',
-    async () => {
-      const paths = await recordedOlderHead();
-      execFileSync('/bin/chmod', ['+a', 'everyone deny readattr', paths.file]);
-      try {
-        const report = await start();
-        expect(report.status).toBe('not-compared');
-        expect(report.stderr).not.toContain(NOT_SAVED);
-        expect(readFileSync(paths.file, 'utf-8')).toBe(`${paths.head}\n`);
-      } finally {
-        // A no-op once the file has been replaced.
-        execFileSync('/bin/chmod', ['-N', paths.file]);
-      }
-    }
-  );
-
-  it('finds no entry among thousands', async () => {
-    const paths = await recordedOlderHead();
-    rmSync(paths.file);
-    for (let i = 0; i < 3000; i++) {
-      writeFileSync(join(paths.dir, `${String(i).padStart(4, '0')}-${'n'.repeat(100)}`), '');
-    }
-    expect(await start()).toMatchObject(noRecord(repo));
+    expect(result.stderr).toEndWith('rc 0\n');
   });
 
   // A file size limit of 0 fails every write, as a full disk does, for root too.
-  it('a full disk leaves the record as it was and no temporary file', async () => {
-    const paths = await recordedOlderHead();
+  it('a full disk leaves the state file as it was and no temporary file', () => {
+    writeFileSync(ENV_STATUS_FILE, 'agent_teams=enabled\n');
+    const before = readdirSync(STATE_DIR).sort();
     const program = 'trap "" XFSZ; ulimit -f 0; exec bash "$0"';
-    const options = { cwd: repo, env: { HOME: home }, input };
+    const env = { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '0' };
+    const options = { cwd: base, env, input: '{}' };
     const result = runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, options);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: input,
-    });
-    expect(result.stderr).toContain(NOT_SAVED);
-    expect(records()).toEqual({ [basename(paths.file)]: `${paths.older}\n` });
+    expect(result.exitCode).toBe(0);
+    expect(state()).toBe('agent_teams=enabled\n');
+    expect(readdirSync(STATE_DIR).sort()).toEqual(before);
+    // Control: the same run without the limit replaces it.
+    runThroughBash('exec bash "$0"', SESSION_ENV_CHECK_SCRIPT, options);
+    expect(state()).toBe('agent_teams=disabled\n');
   });
 
-  it('keeps the record private to the user (mode 0600), whatever the umask', () => {
-    const program = 'umask 000; exec bash "$0"';
+  it('keeps the state file private to the user (mode 0600), whatever the umask', () => {
     for (let i = 0; i < 2; i++) {
-      runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, { cwd: repo, env: { HOME: home } });
-      const file = join(recordDir(), recordName(join(repo, '.git')));
-      expect(lstatSync(file).mode & 0o777).toBe(0o600);
-      chmodSync(file, 0o644);
+      runThroughBash('umask 000; exec bash "$0"', SESSION_ENV_CHECK_SCRIPT, { cwd: base });
+      expect(lstatSync(ENV_STATUS_FILE).mode & 0o777).toBe(0o600);
+      chmodSync(ENV_STATUS_FILE, 0o644);
     }
-  });
-
-  it('leaves the records of earlier versions alone', async () => {
-    mkdirSync(recordDir(), { recursive: true });
-    const digest = createHash('md5').update(`${repo}\n`).digest('hex');
-    const old = { '.last-head': 'old\n', [`${digest.slice(0, 8)}.last-head`]: 'old\n' };
-    for (const [name, text] of Object.entries(old)) writeFileSync(join(recordDir(), name), text);
-    expect(await start()).toMatchObject(noRecord(repo));
-    expect(records()).toMatchObject(old);
-  });
-
-  it('says why nothing is recorded under a HOME that is not absolute', async () => {
-    const report = await start(repo, { HOME: 'relative' });
-    expect(report.status).toBe('not-compared');
-    expect(report.text).toBe(`HEAD of ${repo} not compared: HOME is not an absolute path`);
-    expect(existsSync(join(repo, 'relative'))).toBe(false);
-  });
-
-  // The names of the hook's own variables in the environment change nothing.
-  it('ignores variables of the same name in the environment', async () => {
-    await start(base, { RECORD: join(base, 'x'), REPO_DIR: base, CURRENT_HEAD: 'x', digest: 'x' });
-    expect(readdirSync(base).sort()).toEqual(['home', 'repo']);
-    expect(records()).toEqual({});
-  });
-
-  // -- The md5 tool of the platform
-
-  /** PATH with `md5` and `md5sum` replaced; exit 127 is what a missing tool gives. */
-  function hashTools(md5: string, md5sum: string): Record<string, string> {
-    const first = stub('md5', md5);
-    const second = stub('md5sum', md5sum);
-    return { PATH: `${second.PATH?.split(':')[0]}:${first.PATH}` };
-  }
-
-  it('works with md5sum only', async () => {
-    // Stands in for Linux's md5sum: 32 hex characters that differ per input, then `  -`.
-    const fake = 'h=$(git hash-object --stdin) && printf "%.32s  -\\n" "$h"';
-    const env = hashTools('exit 127', fake);
-    const other = repository(join(base, 'other'));
-    for (const folder of [repo, other]) {
-      expect(await start(folder, env)).toMatchObject(noRecord(folder));
-    }
-    for (const folder of [repo, other]) {
-      expect(await start(folder, env)).toMatchObject(same(folder));
-    }
-    expect(Object.keys(records())).toHaveLength(2);
-  });
-
-  it.each([
-    ['neither tool exists', 'exit 127', 'exit 127'],
-    ['both tools fail after printing', 'printf "%032d\\n" 0; exit 1', 'echo junk; exit 1'],
-    ['the tool prints no hash', 'echo junk', 'echo junk'],
-  ])('records nothing when %s', async (_label, md5, md5sum) => {
-    const report = await start(repo, hashTools(md5, md5sum));
-    expect(report.status).toBe('not-compared');
-    expect(report.text).toBe(
-      `HEAD of ${repo} not compared: neither md5 nor md5sum gave a name for its record`
-    );
-    expect(records()).toEqual({});
-  });
-
-  // -- stdin
-
-  it.each(RAW_INPUTS)('passes %s through byte for byte', async (_label, raw) => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, raw, { HOME: home }, repo);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: raw,
-    });
-  });
-
-  it('finishes when stdin is closed', () => {
-    const result = runWithClosedStdin(SESSION_ENV_CHECK_SCRIPT, repo, { HOME: home });
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Update Check]');
-  });
-
-  it('reports a failed copy of its input', async () => {
-    const env = { HOME: home, ...stub('cat', 'echo "cat: broken" >&2; exit 1') };
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, input, env, repo);
-    expect({ exitCode: result.exitCode, stdout: result.stdout }).toEqual({
-      exitCode: 0,
-      stdout: '',
-    });
-    expect(result.stderr).toEndWith('cat: broken\n');
-  });
-
-  // Without the state folder the hook prints a notice instead of its input. It still reads the
-  // input: a writer of more than a pipe buffer would be killed by SIGPIPE.
-  it('reads its input to the end when it prints the state folder notice', () => {
-    const program = 'set -o pipefail; head -c 300000 /dev/zero | bash "$0"; echo "rc $?" >&2';
-    const env = { HOME: home, OMCUSTOM_STATE_DIR: '', ...stub('id', 'exit 1') };
-    const result = runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, { cwd: repo, env });
-    expect(result.stdout).toContain('The per-user state directory was refused');
-    expect(result.stderr).toEndWith('rc 0\n');
-  });
-});
-
-describe('session-env-check.sh', () => {
-  const sessionInput = JSON.stringify({ event: 'session_start' });
-
-  // Tip: only from 2.1.88 on. 2.1.100 is newer than both limits, although it sorts before as text.
-  it.each([
-    ['2.1.62', 'outdated', false],
-    ['2.1.63', 'compatible', false],
-    ['2.1.87', 'compatible', false],
-    ['2.1.88', 'compatible', true],
-    ['2.1.100', 'compatible', true],
-    ['1.9.99', 'outdated', false],
-    ['3.0.0', 'compatible', true],
-    ['no version', 'unknown', false],
-  ] as const)('judges Claude Code %s as %s', async (version, status, tip) => {
-    const base = mkdtempSync(join(tmpdir(), 'omcc-env-version-'));
-    try {
-      const env = {
-        ...stubPath(base, 'claude', `echo "${version} (Claude Code)"`),
-        CLAUDE_CODE_NO_FLICKER: '',
-      };
-      const { stderr } = await runHookScript(SESSION_ENV_CHECK_SCRIPT, '{}', env, base);
-      const shown = status === 'unknown' ? 'unknown' : version;
-      expect(stderr).toContain(`  Claude Code: v${shown} (${status})\n`);
-      expect(stderr.includes('v2.1.63+ recommended')).toBe(status === 'outdated');
-      expect(stderr.includes('[v2.1.88] Tip')).toBe(tip);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  it.each(ALTERED_GREP)('reads versions unchanged by %s', async (_label, program) => {
-    const base = mkdtempSync(join(tmpdir(), 'omcc-env-grep-'));
-    try {
-      writeFileSync(join(base, '.omcustomrc.json'), '{ "version": "1.2.3" }\n');
-      const env = stubPath(base, 'claude', 'echo "9.8.7 (Claude Code)"');
-      const { stderr } = runThroughBash(program, SESSION_ENV_CHECK_SCRIPT, { cwd: base, env });
-      expect(stderr).toContain('  Claude Code: v9.8.7 (compatible)\n');
-      expect(stderr).toContain('oh-my-customcode v1.2.3 ');
-      expect(await readFile(ENV_STATUS_FILE, 'utf-8')).toContain('claude_version=9.8.7\n');
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  afterEach(() => {
-    // Clean up the status file this process's hook runs created.
-    removeSessionStateFiles(ENV_STATUS_FILE);
-  });
-
-  // --- Basic pass-through behavior ---
-
-  it('should always exit with code 0', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should pass stdin through to stdout', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    expect(result.stdout.trim()).toBe(sessionInput);
-  });
-
-  // --- Environment check output ---
-
-  it('should output environment check header to stderr', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    expect(result.stderr).toContain('Session Environment Check');
-  });
-
-  it('should report codex CLI status in stderr', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    expect(result.stderr).toContain('codex CLI:');
-  });
-
-  it('should report Agent Teams status in stderr', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    expect(result.stderr).toContain('Agent Teams:');
-  });
-
-  it('should show Agent Teams disabled when env var is not set to 1', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, {
-      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '0',
-    });
-    expect(result.stderr).toContain('Agent Teams: disabled');
-    expect(result.stderr).not.toContain('env-set');
-  });
-
-  // #1588: the env var expresses INTENT. R018 Detection additionally requires TeamCreate in
-  // the tool list, which a SessionStart hook cannot observe — MEASURED against claude-code
-  // 2.1.233: SessionStart stdin carries no tool inventory, and availability additionally
-  // depends on a remote gate plus plan entitlement. So this hook must never claim activation
-  // from the env var alone.
-  it('reports env-set (NOT enabled) when only the env var is 1', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, {
-      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
-      OMCUSTOM_AGENT_TEAMS_VERIFIED: '0',
-    });
-    expect(result.stderr).toContain('Agent Teams: env-set');
-    expect(result.stderr).toContain('INTENT, not activation');
-    expect(result.stderr).toContain('TeamCreate');
-    expect(result.stderr).not.toContain('Agent Teams: enabled');
-  });
-
-  it('reports enabled ONLY when TeamCreate presence has been measured and declared', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, {
-      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
-      OMCUSTOM_AGENT_TEAMS_VERIFIED: '1',
-    });
-    expect(result.stderr).toContain('Agent Teams: enabled');
-    expect(result.stderr).not.toContain('INTENT, not activation');
-  });
-
-  it('writes an =-free agent_teams value (agent-teams-advisor.sh cut -d= -f2 contract)', async () => {
-    await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, {
-      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
-      OMCUSTOM_AGENT_TEAMS_VERIFIED: '0',
-    });
-    const status = await readFile(ENV_STATUS_FILE, 'utf-8');
-    const line = status.split('\n').find((l) => l.startsWith('agent_teams='));
-    expect(line).toBe('agent_teams=env-set');
-  });
-
-  it('should show codex unavailable when binary is not in PATH', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, {
-      PATH: '/usr/bin:/bin',
-      OPENAI_API_KEY: '',
-      // Unset git env vars that may be inherited from a parent hook context,
-      // which can cause the script to exit early via set -euo pipefail.
-      GIT_DIR: '',
-      GIT_WORK_TREE: '',
-      GIT_INDEX_FILE: '',
-    });
-    expect(result.stderr).toContain('codex CLI: unavailable');
-  });
-
-  it('should create a status file in /tmp', async () => {
-    await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    // The file is named .claude-env-status-<PPID>, and $PPID is this process. Checking the exact
-    // path keeps another session's status file from satisfying this assertion.
-    expect(existsSync(ENV_STATUS_FILE)).toBe(true);
-  });
-
-  it('should handle empty stdin gracefully', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, '');
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should handle arbitrary JSON stdin and pass it through', async () => {
-    const input = JSON.stringify({ complex: { nested: true } });
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, input);
-    expect(result.stdout.trim()).toBe(input);
-    expect(result.exitCode).toBe(0);
-  });
-
-  it('should report both codex CLI and Agent Teams statuses in a single run', async () => {
-    const result = await runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput);
-    const stderrLines = result.stderr.split('\n');
-    const codexLine = stderrLines.find((l) => l.includes('codex CLI:'));
-    const teamsLine = stderrLines.find((l) => l.includes('Agent Teams:'));
-    expect(codexLine).toBeDefined();
-    expect(teamsLine).toBeDefined();
-  });
-
-  // --- Self-update cache schema (#1570) ---
-  //
-  // The script runs under `set -euo pipefail`, so an unmatched grep exits 1 and (via
-  // pipefail) aborts the whole SessionStart hook — measured as exit 1 with 0 bytes of
-  // stdout, breaking the "always exit 0" contract asserted above.
-  //
-  // TWO writers produce this cache path with DIFFERENT key names, and both are current:
-  //   omcustom-auto-update.sh → {"version","timestamp","source"}
-  //   src/core/self-update.ts → {"checkedAt","latestVersion"}
-  // The live cache was the first shape, so the hard-coded "latestVersion" lookup matched
-  // nothing. Each case below asserts the VALUE is actually read, not merely that the crash
-  // is gone — a bare exit-0 assertion would also pass against a script that silently
-  // ignores the cache entirely.
-  describe('self-update cache schema handling', () => {
-    let cacheHome: string;
-    let projectCwd: string;
-    let otherCwd: string;
-    let cachePath: string;
-
-    beforeEach(async () => {
-      const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      cacheHome = join(tmpdir(), `omcc-envcheck-home-${stamp}`);
-      projectCwd = join(tmpdir(), `omcc-envcheck-cwd-${stamp}`);
-      // Distinct, empty, non-git dir used as the spawn cwd in the #1770 root-anchor tests.
-      otherCwd = join(tmpdir(), `omcc-envcheck-other-${stamp}`);
-      await mkdir(join(cacheHome, '.oh-my-customcode'), { recursive: true });
-      await mkdir(projectCwd, { recursive: true });
-      await mkdir(otherCwd, { recursive: true });
-      cachePath = join(cacheHome, '.oh-my-customcode', 'self-update-cache.json');
-      // Installed version pinned low so any readable cache reports "update available".
-      await writeFile(join(projectCwd, '.omcustomrc.json'), JSON.stringify({ version: '1.0.0' }));
-    });
-
-    afterEach(async () => {
-      await rm(cacheHome, { recursive: true, force: true });
-      await rm(projectCwd, { recursive: true, force: true });
-      await rm(otherCwd, { recursive: true, force: true });
-    });
-
-    function runWithCacheHome() {
-      return runHookScript(SESSION_ENV_CHECK_SCRIPT, sessionInput, { HOME: cacheHome }, projectCwd);
-    }
-
-    // #1770 env-scrub proof (R023 positive/negative pair): the project root comes from
-    // CLAUDE_PROJECT_DIR, falling back to cwd — and runHookScript no longer inherits the
-    // parent's value, so these two cases are the only way the var reaches the script.
-    it('follows CLAUDE_PROJECT_DIR to a different fixture dir than the spawn cwd (positive)', async () => {
-      await writeFile(cachePath, JSON.stringify({ latestVersion: '9.9.9' }));
-
-      const result = await runHookScript(
-        SESSION_ENV_CHECK_SCRIPT,
-        sessionInput,
-        { HOME: cacheHome, CLAUDE_PROJECT_DIR: projectCwd },
-        otherCwd
-      );
-
-      expect(result.exitCode).toBe(0);
-      // .omcustomrc.json lives only in projectCwd; seeing v1.0.0 proves the script cd'd there.
-      expect(result.stderr).toContain('oh-my-customcode v9.9.9 available (current: v1.0.0)');
-    });
-
-    it('falls back to the spawn cwd when CLAUDE_PROJECT_DIR is unset (negative)', async () => {
-      await writeFile(cachePath, JSON.stringify({ latestVersion: '9.9.9' }));
-
-      const result = await runHookScript(
-        SESSION_ENV_CHECK_SCRIPT,
-        sessionInput,
-        { HOME: cacheHome },
-        otherCwd
-      );
-
-      expect(result.exitCode).toBe(0);
-      // otherCwd has no .omcustomrc.json and projectCwd is not consulted -> no update report.
-      expect(result.stderr).not.toContain('v9.9.9 available');
-      expect(result.stderr).not.toContain('current: v1.0.0');
-    });
-
-    it('does not inherit an ambient CLAUDE_PROJECT_DIR from the parent process (scrub)', async () => {
-      await writeFile(cachePath, JSON.stringify({ latestVersion: '9.9.9' }));
-      const previous = process.env.CLAUDE_PROJECT_DIR;
-      process.env.CLAUDE_PROJECT_DIR = projectCwd;
-      try {
-        const result = await runHookScript(
-          SESSION_ENV_CHECK_SCRIPT,
-          sessionInput,
-          { HOME: cacheHome },
-          otherCwd
-        );
-        expect(result.stderr).not.toContain('v9.9.9 available');
-      } finally {
-        if (previous === undefined) {
-          delete process.env.CLAUDE_PROJECT_DIR;
-        } else {
-          process.env.CLAUDE_PROJECT_DIR = previous;
-        }
-      }
-    });
-
-    it('exits 0 and passes stdin through when the cache file is absent', async () => {
-      const result = await runWithCacheHome();
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(sessionInput);
-      expect(result.stderr).toContain('[Update Check]');
-    });
-
-    it('reads the auto-update schema {version,timestamp,source} (no latestVersion key)', async () => {
-      // This is the shape that was live on disk and killed the hook.
-      await writeFile(
-        cachePath,
-        JSON.stringify({ version: '9.9.9', timestamp: 1786352189, source: 'npm-registry' })
-      );
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(sessionInput);
-      expect(result.stderr).toContain('oh-my-customcode v9.9.9 available');
-      expect(result.stderr).toContain('current: v1.0.0');
-    });
-
-    it('reads the self-update.ts schema {checkedAt,latestVersion}', async () => {
-      await writeFile(
-        cachePath,
-        JSON.stringify({ checkedAt: new Date().toISOString(), latestVersion: '8.8.8' })
-      );
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr).toContain('oh-my-customcode v8.8.8 available');
-    });
-
-    it('prefers latestVersion over version when a cache carries both', async () => {
-      await writeFile(
-        cachePath,
-        JSON.stringify({ latestVersion: '8.8.8', version: '9.9.9', source: 'mixed' })
-      );
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr).toContain('oh-my-customcode v8.8.8 available');
-      expect(result.stderr).not.toContain('v9.9.9 available');
-    });
-
-    it('exits 0 and degrades to no-cache when the cache carries neither version key', async () => {
-      await writeFile(cachePath, JSON.stringify({ timestamp: 1786352189, source: 'npm-registry' }));
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(sessionInput);
-      // No usable cached version → the "run omcustom doctor --updates" branch, not a crash.
-      expect(result.stderr).toContain("run 'omcustom doctor --updates'");
-    });
-
-    it('exits 0 on a malformed (non-JSON) cache file', async () => {
-      await writeFile(cachePath, 'this is not json');
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(sessionInput);
-    });
-
-    it('exits 0 on an empty cache file', async () => {
-      await writeFile(cachePath, '');
-
-      const result = await runWithCacheHome();
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(sessionInput);
-    });
-
-    it('guards every version grep against an unmatched pattern (source guard)', async () => {
-      const src = await readFile(SESSION_ENV_CHECK_SCRIPT, 'utf-8');
-      // The unguarded two-grep pipeline is the #1570 defect; pin its absence.
-      expect(src).not.toMatch(/CACHED_LATEST=\$\(grep -o '"latestVersion"/);
-      expect(src).toContain('json_string_field');
-      expect(src).toContain("|| printf ''");
-    });
   });
 });
 
@@ -4009,116 +2105,36 @@ describe('session-env-check.sh', () => {
 // user-prompt-preprocessor.sh
 // -------------------------------------------------------------------
 
-describe('stale-todo-scanner root contracts (#1784 B-L1/B-L2)', () => {
-  let fixtureDir: string;
-  let projectRoot: string;
-  let packageDir: string;
-  let copiedTodo: string;
-  let copiedReinject: string;
-  let fixtureEnv: Record<string, string>;
-  const input = JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact' });
+describe('claude-md-reinject.sh with an invalid project anchor (#1784 B-L1/B-L2)', () => {
+  it.each(['missing-directory', 'anchor-file'])('stays silent for %s', async (anchor) => {
+    const dir = mkdtempSync(join(tmpdir(), 'omcc-reinject-anchor-'));
+    try {
+      const packageDir = join(dir, 'package');
+      mkdirSync(packageDir);
+      writeFileSync(join(packageDir, 'CLAUDE.md'), '# PACKAGE_CONTEXT\n');
+      writeFileSync(join(dir, 'anchor-file'), 'not a directory\n');
+      const reinject = (projectDir: string) =>
+        runHookScript(
+          join(SCRIPTS_DIR, 'claude-md-reinject.sh'),
+          JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact' }),
+          { OMCUSTOM_CLAUDEMD_REINJECT: '1', CLAUDE_PROJECT_DIR: projectDir }, // opt-in since #2133
+          packageDir
+        );
 
-  beforeEach(async () => {
-    fixtureDir = mkdtempSync(join(tmpdir(), 'omcc-todo-root-contract-'));
-    projectRoot = join(fixtureDir, 'project');
-    packageDir = join(projectRoot, 'packages', 'example');
-    const stubBin = join(fixtureDir, 'bin');
-    await mkdir(packageDir, { recursive: true });
-    await mkdir(stubBin);
-    await writeFile(join(projectRoot, 'TODO.md'), '# TODO\n- [ ] ROOT_ONLY\n');
-    await writeFile(join(packageDir, 'TODO.md'), '# TODO\n- [ ] PACKAGE_A\n- [ ] PACKAGE_B\n');
-    await writeFile(join(packageDir, 'CLAUDE.md'), '# PACKAGE_CONTEXT\n');
-    await writeFile(join(fixtureDir, 'anchor-file'), 'not a directory\n');
-    copiedTodo = join(fixtureDir, 'stale-todo-scanner.sh');
-    copiedReinject = join(fixtureDir, 'claude-md-reinject.sh');
-    await writeFile(copiedTodo, await readFile(join(SCRIPTS_DIR, 'stale-todo-scanner.sh')));
-    await writeFile(copiedReinject, await readFile(join(SCRIPTS_DIR, 'claude-md-reinject.sh')));
-    // Controlled git return values exercise root selection, not actual Git discovery.
-    await writeFile(
-      join(stubBin, 'git'),
-      [
-        '#!/bin/sh',
-        '[ "$1" = rev-parse ] && [ "$2" = --show-toplevel ] || exit 3',
-        'if [ "$OMCC_FIXTURE_GIT_FAIL" = yes ]; then exit 1; fi',
-        'printf "%s\n" "$OMCC_FIXTURE_GIT_ROOT"',
-        '',
-      ].join('\n'),
-      { mode: 0o700 }
-    );
-    fixtureEnv = {
-      PATH: `${stubBin}:/usr/bin:/bin:/opt/homebrew/bin`,
-      OMCC_FIXTURE_GIT_ROOT: projectRoot,
-      OMCC_FIXTURE_GIT_FAIL: 'no',
-      OMCUSTOM_CLAUDEMD_REINJECT: '1', // opt-in since #2133
-    };
-  });
-
-  afterEach(async () => {
-    await rm(fixtureDir, { recursive: true, force: true });
-  });
-
-  it('selects the controlled git root when the project env is unset', async () => {
-    const result = await runHookScript(copiedTodo, input, fixtureEnv, packageDir);
-
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual(JSON.parse(input));
-    expect(result.stderr).toContain('Pending items: 1');
-    expect(result.stderr).not.toContain('Pending items: 2');
-  });
-
-  it('selects the explicit package env instead of the controlled git root', async () => {
-    const result = await runHookScript(
-      copiedTodo,
-      input,
-      { ...fixtureEnv, CLAUDE_PROJECT_DIR: packageDir },
-      packageDir
-    );
-
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual(JSON.parse(input));
-    expect(result.stderr).toContain('Pending items: 2');
-    expect(result.stderr).not.toContain('Pending items: 1');
-  });
-
-  it('uses the package cwd when the project env is unset and git fails', async () => {
-    const result = await runHookScript(
-      copiedTodo,
-      input,
-      { ...fixtureEnv, OMCC_FIXTURE_GIT_FAIL: 'yes' },
-      packageDir
-    );
-
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual(JSON.parse(input));
-    expect(result.stderr).toContain('Pending items: 2');
-    expect(result.stderr).not.toContain('Pending items: 1');
-  });
-
-  it.each([
-    'missing-directory',
-    'anchor-file',
-  ])('keeps the TODO cwd for an invalid %s anchor while reinject stays silent', async (anchor) => {
-    const invalidEnv = { ...fixtureEnv, CLAUDE_PROJECT_DIR: join(fixtureDir, anchor) };
-    const todo = await runHookScript(copiedTodo, input, invalidEnv, packageDir);
-    const reinject = await runHookScript(copiedReinject, input, invalidEnv, packageDir);
-    const validReinject = await runHookScript(
-      copiedReinject,
-      input,
-      { ...fixtureEnv, CLAUDE_PROJECT_DIR: packageDir },
-      packageDir
-    );
-
-    expect(todo.exitCode).toBe(0);
-    expect(JSON.parse(todo.stdout)).toEqual(JSON.parse(input));
-    expect(todo.stderr).toContain('Pending items: 2');
-    expect(todo.stderr).not.toContain('Pending items: 1');
-    expect(reinject.exitCode).toBe(0);
-    expect(reinject.stdout).toBe('');
-    // The valid control proves silence is not caused by missing jq or an absent document.
-    expect(validReinject.exitCode).toBe(0);
-    expect(JSON.parse(validReinject.stdout).hookSpecificOutput.additionalContext).toContain(
-      '# PACKAGE_CONTEXT'
-    );
+      const invalid = await reinject(join(dir, anchor));
+      expect({ exitCode: invalid.exitCode, stdout: invalid.stdout }).toEqual({
+        exitCode: 0,
+        stdout: '',
+      });
+      // The valid control proves silence is not caused by missing jq or an absent document.
+      const valid = await reinject(packageDir);
+      expect(valid.exitCode).toBe(0);
+      expect(JSON.parse(valid.stdout).hookSpecificOutput.additionalContext).toContain(
+        '# PACKAGE_CONTEXT'
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -4289,89 +2305,6 @@ describe('user-prompt-preprocessor.sh', () => {
       .filter((line) => !line.trimStart().startsWith('#'))
       .join('\n');
     expect(code).not.toContain('decision');
-  });
-});
-
-// -------------------------------------------------------------------
-// cwd-change-detector.sh
-// -------------------------------------------------------------------
-
-describe('cwd-change-detector.sh', () => {
-  const SCRIPT = join(SCRIPTS_DIR, 'cwd-change-detector.sh');
-
-  it('should pass bash syntax check', async () => {
-    const { exitCode, stderr } = await bashSyntaxCheck(SCRIPT);
-    expect(exitCode).toBe(0);
-    if (stderr) console.warn('Syntax warnings:', stderr);
-  });
-
-  it('should pass through input unchanged on stdout', async () => {
-    const input = JSON.stringify({ new_cwd: '/tmp' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(input);
-  });
-
-  it('should detect project with CLAUDE.md', async () => {
-    const projectRoot = process.cwd();
-    const input = JSON.stringify({ new_cwd: projectRoot });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    // May or may not detect depending on cwd; just verify it doesn't crash
-  });
-
-  it('should handle empty new_cwd gracefully', async () => {
-    const input = JSON.stringify({ new_cwd: '' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-  });
-});
-
-// -------------------------------------------------------------------
-// file-change-validator.sh
-// -------------------------------------------------------------------
-
-describe('file-change-validator.sh', () => {
-  const SCRIPT = join(SCRIPTS_DIR, 'file-change-validator.sh');
-
-  it('should pass bash syntax check', async () => {
-    const { exitCode, stderr } = await bashSyntaxCheck(SCRIPT);
-    expect(exitCode).toBe(0);
-    if (stderr) console.warn('Syntax warnings:', stderr);
-  });
-
-  it('should pass through input unchanged on stdout', async () => {
-    const input = JSON.stringify({ file_path: '/tmp/test.txt', change_type: 'modified' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(input);
-  });
-
-  it('should detect external file change', async () => {
-    const input = JSON.stringify({ file_path: '/tmp/test.txt', change_type: 'modified' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('External file change detected');
-  });
-
-  it('should warn about configuration file changes', async () => {
-    const input = JSON.stringify({ file_path: '/project/CLAUDE.md', change_type: 'modified' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('Configuration file changed externally');
-  });
-
-  it('should warn about lock file changes', async () => {
-    const input = JSON.stringify({ file_path: '/project/yarn.lock', change_type: 'modified' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('Lock file changed');
-  });
-
-  it('should handle empty file_path gracefully', async () => {
-    const input = JSON.stringify({ file_path: '' });
-    const result = await runHookScript(SCRIPT, input);
-    expect(result.exitCode).toBe(0);
   });
 });
 
@@ -4799,6 +2732,7 @@ describe('fail-axis-cause-advisor.sh', () => {
 describe('Issue #1632: JSON pass-through escape safety', () => {
   beforeEach(() => {
     removeAdvisoryStateFiles();
+    writeFileSync(ENV_STATUS_FILE, 'agent_teams=enabled\n');
   });
 
   afterEach(() => {
@@ -4903,13 +2837,10 @@ describe('Script file validation', () => {
     'stage-blocker.sh',
     'git-delegation-guard.sh',
     'destructive-git-guard.sh',
-    'stop-console-audit.sh',
     'agent-teams-advisor.sh',
     'session-env-check.sh',
     'stuck-detector.sh',
     'user-prompt-preprocessor.sh',
-    'cwd-change-detector.sh',
-    'file-change-validator.sh',
     'failure-ledger.sh',
     'fail-axis-cause-advisor.sh',
     'subagent-failure-advisor.sh',
@@ -4980,10 +2911,12 @@ describe('Script file validation', () => {
 // tool_output arriving as a scalar instead of an object), fixed with jq's `?`
 // error-suppression operator on nested path accesses.
 describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
-  // #1885: the silent-path cases below assume a first agent-teams-advisor call and no
-  // model-escalation ledger for this pid; earlier describe blocks leave both behind.
+  // #1885: the silent-path cases below assume a first agent-teams-advisor call; earlier describe
+  // blocks leave its counter behind.
+  // `enabled` lets agent-teams-advisor.sh past its gate, so its own reading of the input runs.
   beforeEach(() => {
     removeAdvisoryStateFiles();
+    writeFileSync(ENV_STATUS_FILE, 'agent_teams=enabled\n');
   });
 
   afterEach(() => {
@@ -4995,7 +2928,6 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
     'agent-teams-advisor.sh',
     'audit-log.sh',
     'content-hash-validator.sh',
-    'model-escalation-advisor.sh',
     'playwright-compress.sh',
     'schema-validator.sh',
     'secret-filter.sh',
@@ -5006,11 +2938,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
   // #1885: these three PreToolUse advisors no longer echo stdin. For a well-formed object with
   // nothing to advise they print nothing; the rest of HARDENED_SCRIPTS still pass stdin through
   // (content-hash-validator.sh too: its PostToolUse Read/Edit/Write store path still echoes stdin).
-  const ADVISORY_CONTEXT_SCRIPTS = new Set([
-    'agent-teams-advisor.sh',
-    'model-escalation-advisor.sh',
-    'schema-validator.sh',
-  ]);
+  const ADVISORY_CONTEXT_SCRIPTS = new Set(['agent-teams-advisor.sh', 'schema-validator.sh']);
   const PASSTHROUGH_SCRIPTS = HARDENED_SCRIPTS.filter(
     (name) => !ADVISORY_CONTEXT_SCRIPTS.has(name)
   );
@@ -5070,9 +2998,6 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
       // Why each script is silent here (cwd is irrelevant: schema-validator.sh finds its schema
       // via CLAUDE_PROJECT_DIR or its own location, #1767):
       //  - schema-validator.sh: tool_name 'Read' has no case branch, so no warning is collected.
-      //  - model-escalation-advisor.sh: no task-outcome ledger exists for this pid (cleared in
-      //    beforeEach), and tool_input carries no model (top-level `model` is not read), so it
-      //    would be 'inherit' anyway.
       //  - agent-teams-advisor.sh: first call of the session (counter cleared).
       const result = await runHookScript(join(SCRIPTS_DIR, scriptName), input);
       expectSilentPreToolUse(result);
@@ -5113,9 +3038,17 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
 
   // --- Structural regression guard: the guard line must stay present ---
 
-  it('every hardened script keeps the non-object stdin guard immediately after `input=$(cat)`', async () => {
+  // audit-log.sh starts jq once, so its guard is the type test inside that one program.
+  it('audit-log.sh keeps the non-object stdin guard inside its only jq program', async () => {
+    const content = await readFile(join(SCRIPTS_DIR, 'audit-log.sh'), 'utf-8');
+    expect(content.match(/\| jq /g)).toHaveLength(1);
+    expect(content).toContain('  if type == "object" then {');
+    expect(content).toContain('  } else empty end\n');
+  });
+
+  it('every other hardened script keeps the non-object stdin guard immediately after `input=$(cat)`', async () => {
     const missing: string[] = [];
-    for (const scriptName of HARDENED_SCRIPTS) {
+    for (const scriptName of HARDENED_SCRIPTS.filter((name) => name !== 'audit-log.sh')) {
       const content = await readFile(join(SCRIPTS_DIR, scriptName), 'utf-8');
       const lines = content.split('\n');
       const anchor = lines.findIndex((l) => l.trim() === 'input=$(cat)');
@@ -5144,10 +3077,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
       tool_output: { output: 'export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE' },
     });
     const result = await runHookScript(join(SCRIPTS_DIR, 'secret-filter.sh'), input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Security]');
-    expect(result.stderr).toContain('AWS Access Key');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'AWS Access Key', 'AKIAIOSFODNN7EXAMPLE');
   });
 
   it('schema-validator.sh still emits dangerous-pattern warnings after the guard', async () => {
@@ -5272,10 +3202,7 @@ describe('secret-filter.sh: private-key detection (leading-dash grep bypass)', (
       tool_output: { output: pemBlock },
     });
     const result = await runHookScript(join(SCRIPTS_DIR, 'secret-filter.sh'), input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Security]');
-    expect(result.stderr).toContain('private key');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'private key', 'KUpRKfFLfRYC9AIKjbJTWit');
   });
 
   it('does not flag a plain certificate block (negative control — not a private key)', async () => {
@@ -5362,10 +3289,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Security]');
-    expect(result.stderr).toContain('AWS Access Key');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'AWS Access Key', AWS_KEY);
   });
 
   it('secret-filter.sh detects a PEM private key in Read `.tool_response.file.content`', async () => {
@@ -5379,10 +3303,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Security]');
-    expect(result.stderr).toContain('private key');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'private key', 'KUpRKfFLfRYC9AIKjbJTWit');
   });
 
   it('secret-filter.sh detects a GitHub PAT in Write `.tool_response.content`', async () => {
@@ -5398,10 +3319,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('[Security]');
-    expect(result.stderr).toContain('GitHub PAT');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'GitHub PAT', GH_PAT);
   });
 
   it('secret-filter.sh detects a secret in Bash `.tool_response.stderr`', async () => {
@@ -5411,8 +3329,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       tool_response: { stdout: '', stderr: `auth failed for ${AWS_KEY}`, interrupted: false },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('AWS Access Key');
+    expectSecretNotice(result, 'AWS Access Key', AWS_KEY);
   });
 
   it('secret-filter.sh detects a secret in a string-shaped `.tool_response` (MCP-style)', async () => {
@@ -5422,9 +3339,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       tool_response: `token: ${GH_PAT}`,
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('GitHub PAT');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'GitHub PAT', GH_PAT);
   });
 
   it('secret-filter.sh detects a secret in an MCP `.tool_response.content[].text` array', async () => {
@@ -5439,8 +3354,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('AWS Access Key');
+    expectSecretNotice(result, 'AWS Access Key', AWS_KEY);
   });
 
   // ---------------- secret-filter.sh: negative control ----------------------
@@ -5469,9 +3383,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       tool_output: { output: `export AWS_ACCESS_KEY_ID=${AWS_KEY}` },
     });
     const result = await runHookScript(SECRET_FILTER, input);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain('AWS Access Key');
-    expect(result.stdout.trim()).toBe(input);
+    expectSecretNotice(result, 'AWS Access Key', AWS_KEY);
   });
 
   // ---------------- audit-log.sh: outcome must reflect real failures --------
@@ -5812,256 +3724,4 @@ describe('Issue #1656 A: scalar-shaped tool_input/tool_response', () => {
     expect(body).toContain('(.tool_input | type) == "object"');
     expect(body).toContain('(.tool_response | type) == "object"');
   });
-});
-
-// -------------------------------------------------------------------
-// feedback-collector.sh under /bin/bash (3.2 on macOS) — #1929 F8
-// -------------------------------------------------------------------
-
-describe('feedback-collector.sh under /bin/bash (bash 3.2 compatibility, #1929 F8)', () => {
-  const SCRIPT = join(SCRIPTS_DIR, 'feedback-collector.sh');
-  const outcomesFile = `${STATE_DIR}/.claude-task-outcomes-${process.pid}`;
-  const logFile = `${STATE_DIR}/.claude-feedback-collector-${process.pid}.log`;
-  const haveSqlite = (() => {
-    try {
-      execFileSync('sqlite3', ['-version'], { stdio: 'pipe' });
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-  const haveJq = (() => {
-    try {
-      execFileSync('jq', ['--version'], { stdio: 'pipe' });
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-  let home: string;
-  let db: string;
-
-  beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'omcc-fc-home-'));
-    mkdirSync(join(home, '.omcustom'), { recursive: true });
-    db = join(home, '.omcustom', 'eval.db');
-    if (haveSqlite) {
-      execFileSync(
-        'sqlite3',
-        [
-          db,
-          'CREATE TABLE improvement_actions (id INTEGER PRIMARY KEY, target_type TEXT, target_name TEXT, action_type TEXT, description TEXT, confidence TEXT, feedback_source TEXT, status TEXT, created_at TEXT);',
-        ],
-        { stdio: 'pipe' }
-      );
-    }
-  });
-
-  afterEach(() => {
-    rmSync(outcomesFile, { force: true });
-    rmSync(logFile, { force: true });
-    rmSync(home, { recursive: true, force: true });
-  });
-
-  function runUnderBinBash(extraEnv: Record<string, string> = {}): {
-    stdout: string;
-    status: number;
-  } {
-    // /bin/bash explicitly: macOS ships bash 3.2 there, where `declare -A` is an invalid option.
-    try {
-      const stdout = execFileSync('/bin/bash', [SCRIPT], {
-        input: '{"hook_event_name":"Stop"}',
-        env: { ...gitFixtureEnv(), HOME: home, OMCUSTOM_STATE_DIR: STATE_DIR, ...extraEnv },
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }).toString();
-      return { stdout, status: 0 };
-    } catch (error) {
-      const e = error as { status?: number; stdout?: Buffer };
-      return { stdout: e.stdout?.toString() ?? '', status: e.status ?? -1 };
-    }
-  }
-
-  function rows(): string[] {
-    return execFileSync(
-      'sqlite3',
-      [
-        db,
-        "select target_name||'|'||action_type||'|'||confidence from improvement_actions order by id;",
-      ],
-      { stdio: 'pipe' }
-    )
-      .toString()
-      .split('\n')
-      .filter((l) => l !== '');
-  }
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'inserts one row per agent type with 3+ failures, skips malformed lines and agents below 3',
-    () => {
-      const lines = [
-        'not json',
-        ...Array(3).fill('{"agent_type":"a","outcome":"failure"}'),
-        '{"agent_type":"a","outcome":"success"}',
-        '{"agent_type":"b","outcome":"failure"}',
-        ...Array(5).fill('{"agent_type":"c","outcome":"failure"}'),
-      ];
-      writeFileSync(outcomesFile, `${lines.join('\n')}\n`);
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain('"hook_event_name":"Stop"'); // stdin passthrough
-      expect(rows().sort()).toEqual(['a|augment|medium', 'c|escalate|high']);
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'escapes a single quote in the agent type (SQL stays valid under bash 3.2)',
-    () => {
-      writeFileSync(
-        outcomesFile,
-        `${Array(3).fill('{"agent_type":"o\'x","outcome":"failure"}').join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(rows()).toEqual(["o'x|augment|medium"]);
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'logs a line (log file only) and still exits 0 when the stats pipeline fails (jq shim exits 1)',
-    () => {
-      const shimDir = mkdtempSync(join(tmpdir(), 'omcc-fc-shim-'));
-      try {
-        // The dependency check (`command -v jq`) passes; the aggregation call then fails.
-        writeFileSync(join(shimDir, 'jq'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-        writeFileSync(
-          outcomesFile,
-          `${Array(3).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
-        );
-        const result = runUnderBinBash({ PATH: `${shimDir}:${process.env.PATH ?? ''}` });
-        expect(result.status).toBe(0);
-        expect(result.stdout).toContain('"hook_event_name":"Stop"');
-        expect(result.stdout).not.toContain('stats aggregation failed'); // log file only
-        expect(readFileSync(logFile, 'utf-8')).toContain(
-          '[feedback-collector] stats aggregation failed'
-        );
-        expect(rows()).toEqual([]);
-      } finally {
-        rmSync(shimDir, { recursive: true, force: true });
-      }
-    }
-  );
-
-  // The DB is the file eval-core writes: ~/.omcustom/eval.db (packages/eval-core/src/types/config.ts).
-  // eval-core has no environment override for it (only the CLI --db-path flag), so HOME is the only
-  // input; every case runs against a throwaway HOME, never the real one.
-  it.skipIf(!haveSqlite || !haveJq)(
-    'reads the DB from $HOME/.omcustom/eval.db and does not read the old .config path',
-    () => {
-      const oldDir = join(home, '.config', 'oh-my-customcode');
-      const oldDb = join(oldDir, 'eval-core.sqlite');
-      mkdirSync(oldDir, { recursive: true });
-      execFileSync(
-        'sqlite3',
-        [
-          oldDb,
-          'CREATE TABLE improvement_actions (id INTEGER PRIMARY KEY, target_type TEXT, target_name TEXT, action_type TEXT, description TEXT, confidence TEXT, feedback_source TEXT, status TEXT, created_at TEXT);',
-        ],
-        { stdio: 'pipe' }
-      );
-      writeFileSync(
-        outcomesFile,
-        `${Array(3).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(rows()).toEqual(['a|augment|medium']);
-      const oldRows = execFileSync(
-        'sqlite3',
-        [oldDb, 'select count(*) from improvement_actions;'],
-        {
-          stdio: 'pipe',
-        }
-      )
-        .toString()
-        .trim();
-      expect(oldRows).toBe('0');
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'does nothing, and creates no DB, when only the old .config DB exists',
-    () => {
-      rmSync(db, { force: true });
-      rmSync(join(home, '.omcustom'), { recursive: true, force: true });
-      const oldDir = join(home, '.config', 'oh-my-customcode');
-      mkdirSync(oldDir, { recursive: true });
-      writeFileSync(join(oldDir, 'eval-core.sqlite'), '');
-      writeFileSync(
-        outcomesFile,
-        `${Array(3).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain('"hook_event_name":"Stop"'); // passthrough
-      expect(existsSync(db)).toBe(false);
-      expect(existsSync(join(home, '.omcustom'))).toBe(false);
-      expect(statSync(join(oldDir, 'eval-core.sqlite')).size).toBe(0); // old file untouched
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'never creates the DB: a HOME without ~/.omcustom/eval.db stays empty',
-    () => {
-      rmSync(db, { force: true });
-      rmSync(join(home, '.omcustom'), { recursive: true, force: true });
-      writeFileSync(
-        outcomesFile,
-        `${Array(5).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain('"hook_event_name":"Stop"');
-      expect(readdirSync(home)).toEqual([]);
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'still counts failures from ledger lines carrying the new session_id and cwd keys',
-    () => {
-      const line = (outcome: string) =>
-        JSON.stringify({
-          timestamp: '2026-12-14T00:00:00Z',
-          agent_type: 'a',
-          model: 'inherit',
-          outcome,
-          pattern_used: 'unknown',
-          skill: '',
-          description: '',
-          error_summary: '',
-          duration_seconds: 0,
-          session_id: 'sess-1',
-          cwd: '/work/repo',
-        });
-      writeFileSync(
-        outcomesFile,
-        `${[line('failure'), line('failure'), line('failure'), line('success')].join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(rows()).toEqual(['a|augment|medium']);
-    }
-  );
-
-  it.skipIf(!haveSqlite || !haveJq)(
-    'writes nothing below the failure threshold and still exits 0',
-    () => {
-      writeFileSync(
-        outcomesFile,
-        `${Array(2).fill('{"agent_type":"a","outcome":"failure"}').join('\n')}\n`
-      );
-      const result = runUnderBinBash();
-      expect(result.status).toBe(0);
-      expect(rows()).toEqual([]);
-    }
-  );
 });

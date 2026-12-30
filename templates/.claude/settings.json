@@ -25,27 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.command // \"\") | test(\"(npm (install|test)|pnpm (install|test)|yarn (install|test)|bun (install|test)|cargo build|make|docker|pytest|vitest|playwright)\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nif [ -z \"$TMUX\" ]; then\n  echo '[Hook] Consider running in tmux for session persistence' >&2\n  echo '[Hook] tmux new -s dev  |  tmux attach -t dev' >&2\nfi\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi"
-          }
-        ],
-        "matcher": "Bash",
-        "description": "Reminder to use tmux for long-running commands"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.command // \"\") | test(\"git push\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\necho '[Hook] Review changes before push...' >&2\nif [ -t 0 ]; then echo '[Hook] Press Enter to continue or Ctrl+C to abort...' >&2; read -r; else echo '[Hook] Non-interactive mode, proceeding...' >&2; fi\n  )\nelse\n  printf '%s' \"$input\"\nfi"
-          }
-        ],
-        "matcher": "Bash",
-        "description": "Pause before git push to review changes"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "#!/bin/sh\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\ncase \"$file_path\" in\n  *README.md|*CLAUDE.md|*AGENT.md|*SKILL.md) ;;\n  *.md|*.txt)\n    jq -cn --arg f \"$file_path\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",additionalContext:(\"[Hook] NOTICE (non-blocking): new documentation file - the write is not blocked. File: \" + $f + \". Prefer README.md or AGENT.md for documentation if this is not a deliberate new doc.\")}}'\n    ;;\nesac\nexit 0"
+            "command": "#!/bin/sh\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\nif [ -e \"$file_path\" ] || [ -L \"$file_path\" ]; then exit 0; fi\n\ncase \"$file_path\" in\n  *README.md|*CLAUDE.md|*AGENT.md|*SKILL.md) ;;\n  *.md|*.txt)\n    jq -cn --arg f \"$file_path\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",additionalContext:(\"[Hook] NOTICE (non-blocking): new documentation file - the write is not blocked. File: \" + $f + \". Prefer README.md or AGENT.md for documentation if this is not a deliberate new doc.\")}}'\n    ;;\nesac\nexit 0"
           }
         ],
         "matcher": "Write",
@@ -120,23 +100,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\nagent_type=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.subagent_type // \"unknown\"')\nmodel=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.model // \"inherit\"')\ndesc=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.description // \"\"' | head -c 40)\nresume=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.resume // empty')\nif [ -n \"$resume\" ]; then\n  echo \"─── [Resume] ${agent_type}:${model} | ${desc} ───\" >&2\nelse\n  echo \"─── [Spawn] ${agent_type}:${model} | ${desc} ───\" >&2\nfi\nprintf '%s\\n' \"$input\""
-          },
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/git-delegation-guard.sh\""
           },
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/agent-teams-advisor.sh\""
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/model-escalation-advisor.sh\""
           }
         ],
         "matcher": "Task|Agent",
-        "description": "HUD statusline + R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn"
+        "description": "R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn"
       },
       {
         "hooks": [
@@ -174,7 +146,7 @@
             "command": "\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/omcustom-auto-update.sh\""
           }
         ],
-        "matcher": "*",
+        "matcher": "startup|resume|clear",
         "description": "Interactive oh-my-customcode update check at session start (#752)"
       },
       {
@@ -184,28 +156,8 @@
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-env-check.sh\""
           }
         ],
-        "matcher": "*",
-        "description": "Check codex CLI and Agent Teams availability at session start"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stale-todo-scanner.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Scan TODO.md files for stale items at session start"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/adaptive-harness-scan.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Lightweight project profile staleness check for adaptive harness (#831)"
+        "matcher": "startup|resume|clear",
+        "description": "Record the Agent Teams state for agent-teams-advisor.sh; tell about a refused state directory (model) or an outdated Claude Code (person)"
       },
       {
         "hooks": [
@@ -214,7 +166,7 @@
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-autofix.sh\""
           }
         ],
-        "matcher": "*",
+        "matcher": "startup|resume|clear",
         "description": "Auto-detect and fix previous session issues at start (#838)"
       },
       {
@@ -296,15 +248,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\nagent_type=$(printf '%s\\n' \"$input\" | jq -r '.agent_type // \"unknown\"')\nmodel=$(printf '%s\\n' \"$input\" | jq -r '.model // \"inherit\"')\ndesc=$(printf '%s\\n' \"$input\" | jq -r '.description // \"\"' | head -c 40)\necho \"─── [SubagentStart] ${agent_type}:${model} | ${desc} ───\" >&2\nprintf '%s\\n' \"$input\""
-          },
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/agent-start-recorder.sh\""
           }
         ],
         "matcher": "*",
-        "description": "HUD display + agent start time recording for stall detection (R009)"
+        "description": "Record agent start times — task-outcome-recorder.sh takes the durations of the outcome ledger from them (R009)"
       }
     ],
     "SubagentStop": [
@@ -316,91 +264,11 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stall-detection-advisor.sh\""
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-continue-guard.sh\""
-          },
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/r007-r008-drift-advisor.sh\""
           }
         ],
         "matcher": "*",
-        "description": "Record agent outcomes + stall and consecutive-completion advisories + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
-      }
-    ],
-    "CwdChanged": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/cwd-change-detector.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Auto-detect project type on working directory change (v2.1.83+)"
-      }
-    ],
-    "FileChanged": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/file-change-validator.sh\""
-          }
-        ],
-        "matcher": "CLAUDE.md|bun.lock|yarn.lock|Cargo.lock|poetry.lock|package-lock.json|pnpm-lock.yaml",
-        "description": "Warn on external changes to CLAUDE.md and the bun/yarn/Cargo/poetry/npm/pnpm lock files in the working directory — stderr shown to the user only, never blocks; the matcher lists literal filenames because CC registers each |-separated segment as a literal file to watch (v2.1.83+, #1775)"
-      }
-    ],
-    "Notification": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\nmsg=$(printf '%s\\n' \"$input\" | jq -r '.message // \"\"' 2>/dev/null)\nif [ -n \"$msg\" ]; then\n  echo \"[Hook] Notification: $msg\" >&2\nfi\nprintf '%s\\n' \"$input\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Display notifications for long-running operation completions"
-      }
-    ],
-    "TeammateIdle": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\nteammate=$(printf '%s\\n' \"$input\" | jq -r '.teammate_id // \"unknown\"' 2>/dev/null)\necho \"[Hook] TeammateIdle: $teammate — available for reassignment\" >&2\nprintf '%s\\n' \"$input\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Track idle Agent Teams members for work reassignment"
-      }
-    ],
-    "TaskCreated": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\ntask_id=$(printf '%s\\n' \"$input\" | jq -r '.task_id // \"\"' 2>/dev/null)\ndesc=$(printf '%s\\n' \"$input\" | jq -r '.description // \"\"' 2>/dev/null | head -c 60)\necho \"[Hook] TaskCreated: $task_id — $desc\" >&2\nprintf '%s\\n' \"$input\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Log task creation events for Agent Teams coordination"
-      }
-    ],
-    "TaskCompleted": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\ntask_id=$(printf '%s\\n' \"$input\" | jq -r '.task_id // \"\"' 2>/dev/null)\nresult=$(printf '%s\\n' \"$input\" | jq -r '.result // \"\"' 2>/dev/null | head -c 60)\necho \"[Hook] TaskCompleted: $task_id — $result\" >&2\nprintf '%s\\n' \"$input\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Log task completion events for Agent Teams coordination"
+        "description": "Record agent outcomes + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
       }
     ],
     "PreCompact": [
@@ -412,19 +280,7 @@
           }
         ],
         "matcher": "*",
-        "description": "Serialize active task state before compaction — pairs with PostCompact restore (#922)"
-      }
-    ],
-    "PostCompact": [
-      {
-        "hooks": [
-          {
-            "type": "prompt",
-            "prompt": "Context compacted. RULES ACTIVE.\n\nR007: next response MUST start with ┌─ Agent: claude (default) / └─ Task: {task}\nR008: before EVERY tool call → [claude][model] → Tool: Name / Target: path\nR010: write→delegate to subagent; orchestrator read-only (Read/Glob/Grep); git→mgr-gitnerd\nR009: 2+ independent tasks → parallel agents, same message\nR018: 3+ agents OR review cycle → Agent Teams\nR000: user communication in Korean (한국어); code/files in English — NON-NEGOTIABLE\nR001: prohibited actions (no secrets, no system files, no rm -rf); stop on violation → preserve state → report → wait\nR002: tool tiers (Read/Grep=free, Write/Edit=notify, Bash=approval); no writes outside project; no .env/.git/config\n\nbypassPermissions does NOT persist across compaction — re-enable if tasks seem blocked.\n\nRe-read CLAUDE.md NOW."
-          }
-        ],
-        "matcher": "*",
-        "description": "Reinforce enforced rules after context compaction — prevents rule amnesia (v2.1.76+)"
+        "description": "Serialize active task state before compaction — claude-md-reinject.sh points the model to it afterwards (#922)"
       }
     ],
     "PostToolUse": [
@@ -432,75 +288,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "#!/bin/bash\ninput=$(cat)\ncmd=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.command')\n\nif echo \"$cmd\" | grep -qE 'gh pr create'; then\n  output=$(printf '%s\\n' \"$input\" | jq -r '.tool_response.stdout // .tool_output.output // \"\"')\n  pr_url=$(echo \"$output\" | grep -oE 'https://github.com/[^/]+/[^/]+/pull/[0-9]+')\n  \n  if [ -n \"$pr_url\" ]; then\n    echo \"[Hook] PR created: $pr_url\" >&2\n    echo \"[Hook] Checking GitHub Actions status...\" >&2\n    repo=$(echo \"$pr_url\" | sed -E 's|https://github.com/([^/]+/[^/]+)/pull/[0-9]+|\\1|')\n    pr_num=$(echo \"$pr_url\" | sed -E 's|.*/pull/([0-9]+)|\\1|')\n    echo \"[Hook] To review PR: gh pr review $pr_num --repo $repo\" >&2\n  fi\nfi\n\nprintf '%s\\n' \"$input\""
-          }
-        ],
-        "matcher": "Bash",
-        "description": "Log PR URL and provide review command after PR creation"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(ts|tsx|js|jsx)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  if command -v prettier >/dev/null 2>&1; then\n    prettier --write \"$file_path\" 2>&1 | head -5 >&2\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi"
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/post-edit-checks.sh\"",
+            "timeout": 60
           }
         ],
         "matcher": "Edit",
-        "description": "Auto-format JS/TS files with Prettier after edits"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(ts|tsx)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  dir=$(dirname \"$file_path\")\n  project_root=\"$dir\"\n  while [ \"$project_root\" != \"/\" ] && [ ! -f \"$project_root/package.json\" ]; do\n    project_root=$(dirname \"$project_root\")\n  done\n  \n  if [ -f \"$project_root/tsconfig.json\" ]; then\n    cd \"$project_root\" && npx tsc --noEmit --pretty false 2>&1 | grep \"$file_path\" | head -10 >&2 || true\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Edit",
-        "description": "TypeScript check after editing .ts/.tsx files"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(ts|tsx|js|jsx)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  console_logs=$(grep -n \"console\\\\.log\" \"$file_path\" 2>/dev/null || true)\n  \n  if [ -n \"$console_logs\" ]; then\n    echo \"[Hook] WARNING: console.log found in $file_path\" >&2\n    echo \"$console_logs\" | head -5 >&2\n    echo \"[Hook] Remove console.log before committing\" >&2\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Edit",
-        "description": "Warn about console.log statements after edits"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(go)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  if command -v gofmt >/dev/null 2>&1; then\n    gofmt -w \"$file_path\" 2>&1 >&2\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi"
-          }
-        ],
-        "matcher": "Edit",
-        "description": "Auto-format Go files with gofmt after edits"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(py)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  # Format with ruff\n  if command -v ruff >/dev/null 2>&1; then\n    ruff format --quiet \"$file_path\" 2>&1 >&2\n    ruff check --fix --quiet \"$file_path\" 2>&1 >&2 || true\n    echo \"[Hook] Python formatted with ruff\" >&2\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Edit",
-        "description": "Auto-format and lint Python files with ruff after edits"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.file_path // \"\") | test(\"\\\\.(py)$\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/bash\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\n\nif [ -n \"$file_path\" ] && [ -f \"$file_path\" ]; then\n  # Type check with ty\n  if command -v ty >/dev/null 2>&1; then\n    dir=$(dirname \"$file_path\")\n    project_root=\"$dir\"\n    while [ \"$project_root\" != \"/\" ] && [ ! -f \"$project_root/pyproject.toml\" ]; do\n      project_root=$(dirname \"$project_root\")\n    done\n    \n    if [ -f \"$project_root/pyproject.toml\" ]; then\n      cd \"$project_root\" && ty check \"$file_path\" 2>&1 | head -10 >&2 || true\n    else\n      ty check \"$file_path\" 2>&1 | head -10 >&2 || true\n    fi\n  fi\nfi\n\nprintf '%s\\n' \"$input\"\n  )\nelse\n  printf '%s' \"$input\"\nfi",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Edit",
-        "description": "Type check Python files with ty after edits"
+        "description": "Format and check the edited file"
       },
       {
         "hooks": [
@@ -539,22 +332,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/cost-cap-advisor.sh\"",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Edit|Write|Bash|Task|Agent",
-        "description": "Advisory cost cap monitoring — warn when session cost approaches configurable limit"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/content-hash-validator.sh\""
           }
         ],
-        "matcher": "Read|Edit|Write",
-        "description": "Store content hashes for Read operations — enables Edit staleness detection"
+        "matcher": "Read|Write",
+        "description": "Store content hashes after Read and Write — enables Edit staleness detection (after Edit, post-edit-checks.sh stores them once the file is formatted)"
       },
       {
         "hooks": [
@@ -574,18 +356,7 @@
           }
         ],
         "matcher": "Edit|Write|Bash|Agent",
-        "description": "Append-only audit log for state-changing tool operations"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/skill-count-reminder.sh\"",
-            "continueOnBlock": true
-          }
-        ],
-        "matcher": "Write|Edit",
-        "description": "Advisory reminder to sync skill counts in 6 locations when a SKILL.md is created/modified (R021)"
+        "description": "Append-only audit log for state-changing tool operations — off by default, on with OMCUSTOM_AUDIT_LOG=1 or on"
       },
       {
         "hooks": [
@@ -596,29 +367,9 @@
         ],
         "matcher": "mcp__playwright__.*|mcp__claude-in-chrome__.*",
         "description": "Layer 4: Compress Playwright/Chrome MCP output via Haiku summarization"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-dev-token-tracker.sh\""
-          }
-        ],
-        "matcher": "Task|Agent",
-        "description": "auto-dev token spend tracker — records per-phase token estimates during /pipeline auto-dev (Issue #1057, advisory)"
       }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stop-console-audit.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Final console.log audit and session diagnostics before session ends"
-      },
       {
         "hooks": [
           {
@@ -633,41 +384,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/feedback-collector.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Auto-extract failure patterns from session outcomes (advisory, exit 0)"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-reflection.sh\""
           }
         ],
         "matcher": "*",
         "description": "Transcript-based self-reflection: detect R007/R008 violations and log to .claude/outputs/reflections/ (Phase 1 MVP, advisory, exit 0)"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/skill-extractor-analyzer.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Detect reusable skill candidates from session task outcomes (advisory, exit 0)"
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-dev-token-summary.sh\""
-          }
-        ],
-        "matcher": "*",
-        "description": "Print auto-dev token spend summary on session end (Issue #1057, advisory)"
       }
     ],
     "PostToolUseFailure": [

@@ -84,6 +84,103 @@
       ]
     },
     {
+      "path": ".claude/hooks/scripts/adaptive-harness-scan.sh",
+      "sha256": [
+        "94ec5d840b196825eb8d4e1a57338b6763406d28d9ee5e0e03332839bcade41b",
+        "ad0249e521167ffeeae6e0a12a14ecbb07ea1852bfbaebdddb972ffc02b4c532",
+        "c9a9e4ff02f903635a29f7c832fcb20ba5232a068e09d48dfc32e0b1ca73452e"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/auto-continue-guard.sh",
+      "sha256": [
+        "3591156ce9a67ab21f1c1d2dff09f103940b48a1b8b3eebeb7f979a859bb5add",
+        "5e61e7551d10eab40b04adc07b9a1e8656f33ee1f5bf48e053f2788d501cacf8",
+        "8da2d8e9464adfb5067046d7e34a9c90a6b0236ffb76a20901658f88ade361d3",
+        "a26db6ab9d47d9648e2fe0e282e056d44b403de62144070190ab582c4f6ea7e6",
+        "be0d2916c211b571e5e8ad1b3e988cbb231e6d97fc77ec9d2cda4d4e0bb50095",
+        "c92163a1e107cf58fbcab44e36c695ff7944bc80ad73b9f33921466981e1d7e5",
+        "e696f1577a793bb6e9676dd5f9a41f17a667c3dd4d3d5ca02272802390b0f15a"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/auto-dev-token-summary.sh",
+      "sha256": [
+        "2ed1df571389dbfa8e74f584d84655c0bcddee8484286aeab7078845ffe62553",
+        "d3631c1d4f641c9c4a5137697cab96512c9ecd60903e60b512bff6b49e48de15",
+        "f4e9792391dc6f8c0bd541eb4187f407ac1d5e79ed3b97cea84f9ddcfc87e752",
+        "f9df8c1d70b10a4b13b88ec34de35dad52fe265802b65f67207bf8f013ca08b1"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/auto-dev-token-tracker.sh",
+      "sha256": [
+        "1cf8485dde58c857b01637c7fa949dd03956096b8283659de860d3ad92f2d399",
+        "1d74474d840143941e948b16c7951195481fa7bbfc4ac4937cd8a31ef4a488fd",
+        "54fd64d9bb83f97a28bfa60a5db6a0569267a3ed6dfaab08c551b0900bb54025",
+        "8bd988ce08336da78d6fb1be5e6c70d80c86fc43a206da7243b4b054147bad59",
+        "902ba1efcd9cfebbd1b1624e181927c937cebcfc5dc4af67f2a4f343e359c9d6"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/cost-cap-advisor.sh",
+      "sha256": [
+        "1b6b0799e806c12cdc88658f35e9c9e4e5e5aeff4180f94a55f0bee60a23ebf3",
+        "443ad1210298ab1c8ec5d38a245e6761634a54af2830dcb6d731c0d97c9ed728",
+        "6dc04f0291fda7d2bfca05709b7a9a9b633369e90b43092f6248cb94f00e5da5",
+        "791f4f0d906b7be5d1dc1f501514a35f90b3a207478ae3d537c8ed8cebf01206",
+        "838775501383652eb7d0bd1bf0ec9737db564d71eb57b1990e359797a3e30034",
+        "9982d5954b03a82ccfb0566af16533ea2581c2314c6249164d3ab75ed7e01896",
+        "c9c4b0daef9e59b70c8a5fe65aac273245706a3dd6a5ba501fc19789e22399ed"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/cwd-change-detector.sh",
+      "sha256": [
+        "bebc0ecb4a90437b39077af310bf04064cc4402b0cb569fcb1575d90108894bf",
+        "db1757f935a056df4f1ae44cf904db0513c04aee532e70a00dc56cc4f40d684d"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/feedback-collector.sh",
+      "sha256": [
+        "215be61de6b604b0b83973d019b78f6d83eb05ff2c795f934568fff3f717bdac",
+        "32efc44b10d2b1e17f70f254bbb50625f3cac4740308bbc6b2c99491c5351f2e",
+        "374f54cf66fde26eea6e54dc71fd3db54991a0c22410ca0b90f892aa24922640",
+        "41ed5f40bbfd8decabfe682de8ffdede72fe45200ddb94e70d1423582381096e",
+        "5e94654f97132d62593f05b3675802d1969db961cfe1c7dd948bb573b55883c5",
+        "a5607b74c947ad2b0bb8eb76e57bbf010c704d7b88d8cbaf95ac043026486898",
+        "ca16c4fd702a659e0bda900cfb28d49cf91bc47152effba81438ce1b14025883",
+        "f3737b167f32fa8df148561c336e659ccea2a8e979f6e7ca49d43c55b091839e"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/file-change-validator.sh",
+      "sha256": [
+        "04fcc9e46af9abeed589d8b508acd2045f9ae78233961b810d10855904bd1cdb",
+        "435361b37a30a03de25d4c6c37b8a2ff177ea668766faeaa8271286308e1f1bc",
+        "85c4f67dcef49c60534fcc4c3b4f698c9f8e8830c9a8af28483abf19b785524c"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/model-escalation-advisor.sh",
+      "sha256": [
+        "156b843848a0d99ce8e20529f0c913d8fd0d0c65e271b13915b99d27456a4596",
+        "31940a5d710f3ec624e96738c8c873e83216a84fb48624dfa87808bcd429634a",
+        "388f378d313df2a13e2efa8d71acecd6205852ee5daaa667e356eb824b113dfb",
+        "674ddfea8236d116beb349d547b43b3695a041ef7f2210f1e7aa19f1eba47d99",
+        "88c824d6ebdc04f8cf7d4b19628a05346bca56517165de4fd7b0ce2280552a74",
+        "8d120b19c8ac446d152adece140956cf88721d4f8072c00438a9320679bfc2dc",
+        "91b3b0fb632f773f57d200d185e2260aba7e40b1e75287f47e3446721a49a709",
+        "af45c710f557c8bc25aa2090ec905b711bb81513c9798fe3f58e510bb7f2d2ac",
+        "c805c9447ec2ed8eac961acdb63f79adf28b3f39e41521c12ccf72a3f68ca4fa",
+        "caca959076444e7e1be8f894a3649f2baaa4aa743fa0dd3c036088d9687a3c27",
+        "d796621d3cce0b6a77e9b7fd353a82d2ebc5ff1a5610995cdac834d2e6872759",
+        "e9714242e7e0e0082dbdbe14d3be6e210ac765cbcbfee9e9a4e61c0246b8ac49",
+        "f913048cef046c5ad308882592b30db681cfdce7ff61c71ecae512c4a2b6910b"
+      ]
+    },
+    {
       "path": ".claude/hooks/scripts/rtk-intercept.sh",
       "sha256": [
         "5e936074a2dcc6e17ce05992778c72ed2fac5edc3cfd8ce63a480ea5a6a95947",
@@ -100,6 +197,54 @@
       "path": ".claude/hooks/scripts/session-compliance-report.sh",
       "sha256": [
         "a5006202c6e285038a003d341f4031b0f31961407ce12b9606c5a59dcda91720"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/skill-extractor-analyzer.sh",
+      "sha256": [
+        "4d282149b2e3715f43d02f6c096c44b898a7bc5fd85dc6ac1cf4b81d77784bb3",
+        "753febd061e7b3dda7d02f4848d01c063353a1d838fa380a1b03192ac2978557",
+        "8b75f568daaf433cca65c279c6c85782051ded170d68ac611f4cd1bdb5510daf",
+        "98ecaa30000ae031a356291ebefadcd8ad92b1bc1e270bfc060a620f2a687231",
+        "c14d286826244019a3ec8b4576e863465edadcd49a5135a147821462f7639a58",
+        "c5de1d4bd32f7e0440a5b95ac1635633c971ec33564a7ae9f652b3a04a1e53f9"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/stale-todo-scanner.sh",
+      "sha256": [
+        "34ae2e2f11e467c7c73b37685390424e59f8596be684f67756101c6f7a78a913",
+        "42d28e52af16581a9f7e5b1d0aaca1dcb31368c3cb28c047b34d301165c89e95",
+        "d2f47fdfff22243a4d5cbbbb09f176e019235decf603fac17407ea17d114d17d"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/stall-detection-advisor.sh",
+      "sha256": [
+        "005133aadc0cf1917b9c35fb47914f85feb053c2e336fe09c4b13b72047a6d0b",
+        "347053bc14443d127758c9c8e503d66105a1fa2795dbe97935e7f70ee3425be7",
+        "35ccb2f4d8fb007701e191e300d006131d2078605bbadde2169de73b79d0074a",
+        "3720c47e99f555bd5ab22f0aa07c33996405ebd1ac84a171159046ae28954b0c",
+        "7949bdaf5942700efde75bdb1d2b21d7c7ba66a1f33500216012267e7459ad30",
+        "7ec9aade7040098935baa8a1897c2eb5ff1fc6bb2a79c002fcd4c6826888adeb",
+        "db7bd4336aa862d123501bc4e2600cd97acf1f26f2f2d6681c9d0924c571a9f1"
+      ]
+    },
+    {
+      "path": ".claude/hooks/scripts/stop-console-audit.sh",
+      "sha256": [
+        "0545316a742a87d0993fd852f3d798d707e8192d3aa7671e31dc0e3757ad465a",
+        "68f1273583a0aadd8fd838cba74b7b898cab4d8a236e7ee04439e32c62011e01",
+        "99ef6ba8b13b59cd965971c46c407855ea8658d4fff7cdcfddea03cc823974a8",
+        "b3e4bc99d3ed5db7a0e0ee2ddda081cc31464cfdba49cab4f679333ec562a360",
+        "d35ee98e12c4c170b2309bffbc3f2ea6cdafa003d213437cf969d1e0a327d716"
+      ]
+    },
+    {
+      "path": ".claude/hooks/skill-count-reminder.sh",
+      "sha256": [
+        "3d2f3908c497d26cb1c0bf408f17a8302fa2b724cdc455797f16016e44f95c03",
+        "ac02e59b2c423a5d49150d4d6886a9cd5f8b6b136fc39925a651c0ac6cd6af24"
       ]
     },
     {

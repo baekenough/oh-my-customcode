@@ -31,8 +31,8 @@ const OLD_SCRIPT = 'bash .claude/hooks/scripts/a.sh';
 const OLD_SCRIPT_NEW_FORM = `bash "${ANCHOR}/.claude/hooks/scripts/a.sh"`;
 const OLD_BARE = '.claude/hooks/scripts/omcustom-auto-update.sh';
 const OLD_BARE_NEW_FORM = `"${ANCHOR}/.claude/hooks/scripts/omcustom-auto-update.sh"`;
-const OLD_TOP_LEVEL = 'bash .claude/hooks/skill-count-reminder.sh';
-const OLD_TOP_LEVEL_NEW_FORM = `bash "${ANCHOR}/.claude/hooks/skill-count-reminder.sh"`;
+const OLD_TOP_LEVEL = 'bash .claude/hooks/my-check.sh';
+const OLD_TOP_LEVEL_NEW_FORM = `bash "${ANCHOR}/.claude/hooks/my-check.sh"`;
 const CUSTOM = 'sh .claude/hooks/x.sh';
 const OLD_STATUSLINE = '.claude/statusline.sh';
 const OLD_STATUSLINE_NEW_FORM = `bash "${ANCHOR}/.claude/statusline.sh"`;
@@ -349,7 +349,7 @@ describe('update exact RTK settings retirement', () => {
       group('Bash', `${retired} | user-filter`),
       { matcher: 'Bash', hooks: { user: 'rtk-intercept.sh' } },
     ]);
-    expect(next.hooks.PostToolUse).toEqual([]);
+    expect(next.hooks.PostToolUse).toBeUndefined();
     expect(next.unrelated).toEqual({ preserve: true });
     expect(result.rtkRetirement?.settingsChanged).toContain('.claude/settings.json');
     expect(result.rtkRetirement?.settingsConflicts).toContain('.claude/settings.json');

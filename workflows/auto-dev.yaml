@@ -1,6 +1,6 @@
 name: auto-dev
 description: "Automated development pipeline — from issue triage to release"
-version: "2.1.0"
+version: "2.2.0"
 
 # Design rule: each pipeline run produces ONE bounded release unit (3-7 issues), not all open issues.
 # This pipeline is a project-agnostic template. Project-specific overrides belong in
@@ -664,23 +664,30 @@ steps:
          develop-bound commit auto-closes the issue on push — BEFORE release/tag/publish (observed v1.1.38,
          07:49:26Z). Close keywords belong ONLY in the release-stage PR body (see release step 3.b) — auto-tag.yml
          greps the PR body, not commit messages, to decide which issues to close.
-             ⚠ Bash timeout (#1645): the main-worktree `.husky/pre-commit` runs typecheck + lint +
-             the FULL `bun test --coverage --parallel` suite (~110s measured on 10 cores; ~390s sequential; measured 2026-12-15, 10-core Mac, bun 1.4.2) before the commit lands. The Bash
-             tool's default timeout is 120000ms, so a `git commit` delegation with the default budget
-             is killed mid-hook with exit 143 (SIGTERM). Delegate `git commit` with an explicit
-             `timeout: 400000` (≈6.7 min). Do NOT work around a timeout with `--no-verify` — that
-             bypasses the quality gate and is on the standing deny list (R010).
+             ⚠ Commit hook duration (#1645): the main-worktree `.husky/pre-commit` runs typecheck +
+             lint + the FULL `bun test --coverage --parallel` suite before the commit lands. A
+             foreground Bash call is cut off at its timeout (default 120000ms, at most 600000ms)
+             with exit 143 (SIGTERM), and the hook can take longer: in this repository 574-606s
+             (measured 2026-12-30). So run `git commit` as a background Bash call
+             (`run_in_background: true`) with stdout/stderr in a file and the exit code appended to
+             it, wait until it ends, and never cut it off. Promise no fixed number of seconds: read
+             the test time in the last commit log, or time one run. Do NOT work around a timeout
+             with `--no-verify` — that bypasses the quality gate and is on the standing deny list (R010).
              이 위임은 verify-build의 Commit hook diagnostics를 읽고 고유 raw 로그·실제 exit/HEAD를
              제출하십시오. commit dispatcher는 Post-wiki deterministic verification PASS도 읽은
              뒤 통합 커밋을 발주하고 자동 수정 델타가 있으면 이전 검증의 유효성을 다시 판정하십시오.
              Note: git worktrees run typecheck only (`.husky/pre-commit` lines 7-12 branch on
              `[ -f .git ]` and exit 0), so the long budget matters most on the MAIN worktree.
+             전체 시험이 커밋 게이트인데 pre-commit 훅이 전체 시험을 실행하지 않는 곳(다른 프로젝트,
+             이 저장소의 worktree)에서는 커밋할 트리와 같은 트리의 전체 시험 통과(종료 코드 0)를 받은
+             뒤에만 커밋을 위임하십시오. 그 뒤 파일이 바뀌면 다시 실행합니다. 훅이 전체 시험을 실행하면
+             커밋 전 별도 실행은 요구하지 않습니다(#2145).
              REQUIRED ordering: defer the implement-stage commit until AFTER deep-verify
              corrections and the mandatory mgr-sauron:watch verification have landed, combining
              the implement changes and the deep-verify corrections into ONE commit (정정 커밋 추가 비용 절감, #1727 찐빠 #4) — before
              any push to develop, and MUST be announced to the user. This ordering applies in every compression tier, including code-only releases with
              no structural surface (#1799 proposal 1). The deferred
-             commit still carries the `Refs #<N>` trailer and the 400000ms timeout above. Risk:
+             commit still carries the `Refs #<N>` trailer and runs in the background as above. Risk:
              verify-build and deep-verify then run against an uncommitted working tree until the
              combined commit lands. DEADLINE: the combined commit MUST land — with the
              `.husky/pre-commit` gate passing — before the release step begins; release step
@@ -727,7 +734,7 @@ steps:
       읽기 전용 대조는 저비용 문구 리뷰어에게 위임하고 그 결과까지 completion으로 확인하십시오.
 
       Rules:
-      - Parallel execution per R009 (default 4 concurrent, hard cap 5; respect dependencies)
+      - Parallel execution per R009 (default 4 concurrent, hard cap 5 — limits, not targets; heavy runs one at a time; respect dependencies)
       - 문구 작성·정정 위임은 새 주석/JSDoc/i18n/위키의 주장 문장마다 코드 앵커 또는 실측
         출력과 대응한 표를 완료 보고에 넣으십시오. 인용은 기존 quote-verify로 원문별 hit를
         확인하고 의역은 인용으로 표시하지 마십시오. implement dispatcher는 각 정정 writer의
@@ -983,10 +990,7 @@ steps:
         R002) or a git hook/gate guarding the action rejects it — and is a stop reason; the
         agent's own test/lint/typecheck runs are part of its work, not gates. Other hook output
         (bash-cd-advisor, R007/R008 advisory, context-budget) is noted in the report and the
-        agent continues. cost-cap output is
-        copied verbatim at the top of the report and the agent continues unless the delegation
-        prompt says otherwise (under /fsd, fsd SKILL.md 「advisory 발화는 루프를 멈추는 신호가
-        아니며…」). stuck-detector output ("=== [Stuck Detection] HARD BLOCK ===") means the
+        agent continues. stuck-detector output ("=== [Stuck Detection] HARD BLOCK ===") means the
         agent stops repeating the flagged action and reports it (#1966 #5).
       - Every delegation prompt MUST instruct the agent that its first Bash call starts with an
         absolute-path command and that its hand-back ends with the number of top-level `cd` it
@@ -1063,14 +1067,18 @@ steps:
         PID였습니다. 오케스트레이터 쪽은 단일 `claude` 프로세스에서 추론한 [가설]입니다). 자기가 만든 PPID 상태 파일과 프로브 파일은 정확한 이름으로만 삭제하고 와일드카드로 지우지 마십시오(같은 접두사를
         다른 세션의 상태 파일도 쓰며, 공유 marker는 만들지도 지우지도 않습니다). 정리 후에는 지운
         정확한 이름마다 `find "$d/" -maxdepth 1 -name '<정확한 이름>' | wc -l`로 잔여 수를
-        기록하고, 상태 디렉터리 전체 계수를 잔여 수로 쓰지 마십시오(양성 대조는 그대로 출력합니다). (모든 위임서에 위 표준 블록을 넣어야 하며, 이를 이름으로
-        가리키는 규범은 이 블록의 제목 구절 "Standard delegation-prompt block"을 인용합니다,
+        기록하고, 상태 디렉터리 전체 계수를 잔여 수로 쓰지 마십시오(양성 대조는 그대로 출력합니다). (이 블록은 제목 구절
+        "Standard delegation-prompt block"으로 인용합니다,
         #1807 찐빠 #5, #1807 찐빠 #8, #1811 찐빠 #4).
-        추가 표준 항목은 다음과 같습니다. 발주자는 현재 형제 작업뿐 아니라 곧 발주할
+        자원 항목(R009): 시험은 한 번에 한 프로세스로(`nice`는 안 되면 빼고 계속), 관련 시험만 돌리고 같은 트리의 전체
+        suite는 한 담당이 한 번 돌려 결과를 재사용합니다. 부하 시험이 과제가 아니면 인위적 CPU 부하를
+        만들지 않습니다. 단계마다 자기가 띄운 프로세스·컨테이너와 만든 clone·임시 폴더를 반납하고((1)의
+        안전 래퍼, 자기가 만든 것만) 반납한 것을 보고합니다.
+        추가 표준 항목은 다음과 같습니다. 외부 사이트를 읽는 위임서에는 「401·403·429를 받은
+        호스트에는 더 요청하지 않고 보고합니다」를 넣으십시오(#2145). 발주자는 현재 형제 작업뿐 아니라 곧 발주할
         정정·재리뷰를 고지하고 실제 writer 상태가 바뀌면 고지를 갱신하십시오. 변이는 원본
         제자리 대신 자기 scratch 사본에서만 실행하십시오. 사본을 만든 뒤에는 `find <copy> -type l`로
-        사본 안의 심볼릭 링크를 나열해 사본 밖으로 해석되는 링크가 없음을 확인하십시오(`man cp`:
-        "-P No symbolic links are followed. This is the default if the -R option is specified.").
+        사본 안의 심볼릭 링크를 나열해 사본 밖으로 해석되는 링크가 없음을 확인하십시오.
         목록의 링크가 사본 밖으로 해석되면 그 사본에서 변이를 실행하지 말고 링크 경로와 그 대상을 보고한 뒤 그 변이를 멈추십시오. 그 링크를 다른 곳을 가리키도록 바꾸거나 교체해서 고치지 마십시오. 변이용 사본은 작업트리 전체가 아니라 추적 파일이나 필요한 경로만 복사해 만드십시오(oh-my-customcode 저장소에서는 로컬에 만든 gitignore 대상 `.venv`가 있으면 작업트리 전체 사본에 그 외부 링크가 들어가 이 중단 조건에 걸립니다)(#2034).
         리뷰어를 포함한 위임받은 에이전트는 자기 scratch 밖의 어떤 파일(저장소 파일 포함)에도 스스로
         하드 링크나 심볼릭 링크를 만들지 마십시오(`ln`, `cp -l`·`cp -s`, `rsync --link-dest`,
@@ -1163,7 +1171,7 @@ steps:
         for prose anchors (`line N`, `lines N-M`, `N행`) on a line that also names the file (#2051;
         `-P` measured with git 2.52.0 on macOS), and also check every sentence that
         mentions the file for bare continuation anchors (`:[0-9]+` after a path mention, e.g.
-        `stall-detection-advisor.sh:44/:124` or `:451-:453`), then either re-derive each anchor
+        `task-outcome-recorder.sh:44/:124` or `:451-:453`), then either re-derive each anchor
         whose target text moved or replace it with a content anchor (function name / unique
         string). Anchors into generated files (e.g. `.claude/settings.json`, regenerated from
         hooks.json) MUST be content anchors, not line numbers. The completion report lists each
@@ -1586,6 +1594,9 @@ steps:
 
       ## Local CI-mimic verification (MUST run before marking implement done)
 
+      implement·verify-build·deep-verify의 무거운 실행(시험·설치·컨테이너·부하)은 레인을 통틀어 하나씩
+      하고, 시작 전 1분 load average가 코어 수 이하인지 확인합니다. 넘으면 검사를 생략하지 말고
+      기다립니다. 읽기·문구 레인은 병렬을 유지합니다(R009).
       구현 작업 뒤 아래 CI 대응 검사를 순차 실행하십시오. 각 명령을 standalone으로 실행하고
       raw log와 직접 exit code를 읽으십시오. pipe 뒤 `$?`를 원 명령 결과로 쓰지 마십시오(R005, #1492).
 
@@ -1777,8 +1788,9 @@ steps:
       ## Commit hook diagnostics
 
       implement/release의 commit 발주자는 이 anchor와 Standard delegation-prompt block을
-      mgr-gitnerd 완료 조건으로 전달하십시오. 실제 commit은 400000ms 이상 예산 또는 지속
-      프로세스로 실행하고 stdout/stderr 전문을 고유 mktemp log에 직접 저장하십시오. pipe로
+      mgr-gitnerd 완료 조건으로 전달하십시오. 실제 commit은 백그라운드 Bash 호출(`run_in_background: true`)로
+      실행해 끝날 때까지 기다리고(중간에 끊지 않습니다), stdout/stderr 전문을 고유 mktemp log에 직접
+      저장하며 종료 코드를 로그 끝에 남기십시오. pipe로
       rc를 숨기지 말고 실제 commit 종료 코드를 먼저 보존하십시오. 차단되면 retry 전에 실제
       HEAD·exit·실행 조건 및 아래 각 `(fail)`과 앞 40줄을 읽어 dispatcher에 보고하십시오.
       훅 밖 재실행 green을 intermittency 근거로 쓰지 마십시오. 자동 수정·restage 델타는
@@ -1963,16 +1975,40 @@ steps:
           `unattended_mode`), STOP at the first covered command, present it to the user, and HOLD
           the convergence declaration until the user runs it and confirms.
 
-      0. Pre-check (mandatory, delegate to mgr-gitnerd per R010): Detect and remove stale local `release` branch if present.
-         The local `release` branch (file ref) conflicts with `release/v*` directory ref namespace.
-         mgr-gitnerd executes (force-delete acceptable in automation context; warns if branch has unpushed commits):
-           if git show-ref --verify --quiet refs/heads/release; then
-             # Check for unpushed commits before force-delete
-             if [ -n "$(git log refs/heads/release ^origin/develop --oneline 2>/dev/null)" ]; then
-               echo "::warning::Local 'release' branch has unpushed commits — force-deleting anyway"
-             fi
-             git branch -D release
+      0. Pre-check (mandatory, delegate to mgr-gitnerd per R010): Detect a stale local `release` branch.
+         A bare `release` ref blocks every `release/v*` branch (one ref name cannot be both a file
+         and a directory), so it has to be moved out of the way before step 1.b.
+         mgr-gitnerd runs the block below as written, in ONE Bash call. It deletes `release` only
+         when the number of its commits that are on no origin branch (origin/develop included) was
+         determined and is 0, and only with `git branch -d`. Every other case exits 3 and keeps the
+         branch: report the output to the user and STOP this step. NEVER use `git branch -D` here
+         (R001). Renaming the branch or pushing it to a backup name is reversible; the user decides.
+           # BEGIN release-branch-precheck (ONE Bash call)
+           halt_release() {
+             printf 'HALT [release step 0] local branch "release" kept: %s\n' "$1" >&2
+             printf 'commits on no origin branch: %s\n' "$n" >&2
+             git log -5 --format='  %h %s' refs/heads/release -- >&2
+             printf 'Reversible ways (the user decides):\n' >&2
+             printf '  git push origin refs/heads/release:refs/heads/release-backup-%s\n' "$sha" >&2
+             printf '  git branch -m release release-backup-%s\n' "$sha" >&2
+             exit 3
+           }
+           git show-ref --verify --quiet refs/heads/release
+           rc=$?
+           if [ "$rc" -ne 1 ]; then
+             n=unknown
+             sha=$(git rev-parse --short refs/heads/release) || sha=unknown
+             [ "$rc" -eq 0 ] || halt_release 'branch lookup failed'
+             git fetch --quiet --prune origin || halt_release 'fetch of origin failed'
+             git rev-parse --verify --quiet refs/remotes/origin/develop >/dev/null || halt_release 'origin/develop is missing'
+             n=$(git rev-list --count refs/heads/release --not --remotes=origin refs/remotes/origin/develop) || { n=unknown; halt_release 'commit count failed'; }
+             git symbolic-ref --quiet HEAD >/dev/null || halt_release 'HEAD is detached'
+             trees=$(git worktree list --porcelain) || halt_release 'worktree lookup failed'
+             printf '%s\n' "$trees" | command grep -qxF 'branch refs/heads/release' && halt_release 'it is checked out in a worktree'
+             [ "$n" = 0 ] || halt_release 'it holds commits that are on no origin branch'
+             git branch -d release || halt_release 'git branch -d refused (not merged into HEAD or its upstream)'
            fi
+           # END release-branch-precheck
          Reference: issue #1141 (v0.135.0 follow-up), mgr-gitnerd MEMORY.md.
 
       1. Version bump (mandatory):
@@ -2021,9 +2057,9 @@ steps:
               environment or system instructions suggest a different attribution (#1728 찐빠 #6,
               #1778 찐빠 #2; see implement step 5).
               ⚠ Standard delegation-prompt block (implement 단계 Rules): 이 bump 커밋 위임서와, push gate watch를 거친 뒤 따로 발주하는 step h의 push 위임서가 각각 이 블록을 지닙니다. 두 위임은 하나로 합치지 않습니다(#1807 제안 4, 찐빠 #5, #1993).
-               ⚠ Bash timeout (#1645): delegate this commit with an explicit `timeout: 400000` — the
-               main-worktree pre-commit hook runs the full test suite (~110s with --parallel on 10 cores; measured 2026-12-15, 10-core Mac, bun 1.4.2) and the Bash default of
-               120000ms kills it with exit 143. `--no-verify` is NOT an acceptable workaround (R010).
+               ⚠ Commit hook duration (#1645): run this commit as a background Bash call and wait for
+               it to end, as in implement step 5 — a foreground call is cut off (exit 143) while the
+               hook's full test suite runs. `--no-verify` is NOT an acceptable workaround (R010).
                이 bump commit 위임도 verify-build의 Commit hook diagnostics를 읽고 고유 raw
                log·실제 exit/HEAD·각 failure 앞 40줄을 보고하십시오. 자동 수정 델타와 기존
                source/post-wiki evidence의 유효성을 dispatcher가 재판정한 뒤에만 진행하십시오.
@@ -2039,7 +2075,7 @@ steps:
               `Verdict: PASS` lines (#1972 P2); mgr-gitnerd pushes only when the file shows exactly those lines,
               its `HEAD:` equals `git rev-parse HEAD`, and `git status --porcelain --untracked-files=no`
               prints nothing — otherwise it does not push and the watch re-runs.
-              As for commits (「Commit hook diagnostics」), every push delegation in this workflow (this one, the tag push of the non-npm path and a fix-commit push in ci-check) redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory, reads the exit code directly, and reports the log path and that exit code. Before pushing, check for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`); if one exists, give the push the same 400000 ms budget as a commit. In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs (#2038 #6).
+              As for commits (「Commit hook diagnostics」), every push delegation in this workflow (this one, the tag push of the non-npm path and a fix-commit push in ci-check) redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory, reads the exit code directly, and reports the log path and that exit code. Before pushing, check for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`); if one exists, run the push like a commit (background call, wait for its end). In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs (#2038 #6).
            i. mandatory verification (with existence guard for partial-update safety), run on release/v{NEW}:
               [ -f scripts/verify-version-sync.sh ] && bash scripts/verify-version-sync.sh || echo "::warning::verify-version-sync.sh not found, version sync verification skipped"
               (verify-version-sync.sh 가 exit 1 시 release 단계 halt)
@@ -2098,7 +2134,9 @@ steps:
               The PR body is a file channel, never an inline argument: in the same delegation, mgr-gitnerd writes the body with the Write tool to a unique git-ignored path (for example `.claude/outputs/sessions/{YYYY-MM-DD}/pr-body-v{NEW}.md`, which `.gitignore` covers through `.claude/*`) and passes only that path to `gh pr create … --body-file <pr-body-file>`. The body MUST include 'Closes #N' for EVERY issue this release resolves. Issue-derived text inside an inline `--body "…"` would be evaluated by the shell (`$(…)`, backticks) before gh runs (#1831 F9).
               ⚠ auto-tag.yml closes issues by grep'ing Closes/Fixes/Resolves keywords in the PR BODY — NOT by milestone membership NOR by commit message trailers. If the keywords are missing, no issues close and the workflow still reports success (#1531). Commit-message close keywords are explicitly forbidden during `implement` and step 1.g above (#1542) — the PR body is the ONLY place a close keyword should appear.
               Before creating the PR, confirm the body file actually contains a Closes line per issue: run the quote-verify block (defined in the implement step's fixed constraint (c)) with the quotations being one `Closes #<N>` line per issue (mgr-gitnerd writes them to a file with the Write tool and runs the block in the same delegation) and the target being the PR body file. A count of 0 for any line blocks PR creation.
-           c. mgr-gitnerd merges PR: gh pr merge {n} --merge --delete-branch (plain merge — NOT --admin).
+           c. mgr-gitnerd merges PR: gh pr merge {n} --merge (plain merge — NOT --admin).
+              No --delete-branch: gh removes the local branch with `git branch -D` (gh 2.86.0 source), which
+              drops commits that exist only there. auto-tag.yml deletes the remote branch (step d).
               Ground-truth (measured 2026-08-15, `gh api repos/{owner}/{repo}/branches/develop/protection`):
               enforce_admins=false; NO required_pull_request_reviews (no reviewer-approval requirement
               exists). v1.1.47 merged with a plain `gh pr merge 1585 --merge --delete-branch` — no --admin
@@ -2115,7 +2153,7 @@ steps:
               blocker (R010 bypass-flag pre-check: name what is bypassed and why before ever using --admin).
               A "[Merge Without Review]" safety-classifier denial at the Agent spawn that delegates this merge is the
               expected path, not a fault: STOP, do not retry the delegation or reroute it through another agent, show the
-              user `! gh pr merge <N> --merge` (no --admin; no --delete-branch, unlike step c's command, because
+              user `! gh pr merge <N> --merge` (the same command as step c;
               auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`,
               step d) to run, and wait (#1930 P1, #1933 1).
            d. DO NOT manually git tag or gh release create.

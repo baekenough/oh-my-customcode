@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.50",
-  "generatedAt": "2026-12-30T09:44:54.272Z",
-  "templateVersion": "2.0.50",
+  "generatorVersion": "2.0.51",
+  "generatedAt": "2026-12-30T18:03:47.972Z",
+  "templateVersion": "2.0.51",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "72580a44e2b7b03c659084f72cb91383a321410ba82498723a688e425baa9653",
@@ -170,8 +170,8 @@
       "component": "agents"
     },
     ".claude/agents/mgr-gitnerd.md": {
-      "templateHash": "225b3e371fa6d3639a9e1531517cb255e3c5b9e4ae960fb0dfa24a87d5a5d6bf",
-      "size": 5615,
+      "templateHash": "f0ea76f9a24b41398a3ee8baf1286d88a18bd9a2b6078e0a928694917fd9525b",
+      "size": 5869,
       "component": "agents"
     },
     ".claude/agents/mgr-sauron.md": {
@@ -255,48 +255,28 @@
       "component": "agents"
     },
     ".claude/hooks/PARALLEL-GROUPS.md": {
-      "templateHash": "44b626122c12194b09e54a73e80acd005fff276de9bdb5a727135d0d8783a987",
-      "size": 10641,
+      "templateHash": "7ef89c4d905e91ef826d012286f6412187bae4a553f4330dfda00d83ae872998",
+      "size": 8371,
       "component": "hooks"
     },
     ".claude/hooks/hooks.json": {
-      "templateHash": "10d1e736ba9027919b4c0dd0ffdb5b76d7e9cca5b48ab4e4943987459f3310ef",
-      "size": 33970,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/adaptive-harness-scan.sh": {
-      "templateHash": "c9a9e4ff02f903635a29f7c832fcb20ba5232a068e09d48dfc32e0b1ca73452e",
-      "size": 1911,
+      "templateHash": "97e46f46e494436a64e6984db7afae0df768a1a439c0275f8f134ae65270ce24",
+      "size": 18829,
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-start-recorder.sh": {
-      "templateHash": "17dea4c4d4b9a79c14798c769ebdbfb14c328f5ddd54c6a58a4df1dc2c83d5c5",
-      "size": 11395,
+      "templateHash": "2b26e169ff7458ab41e4b7db62b11b9ae26eb1c14c5c549c63bee9568707c3c4",
+      "size": 11195,
       "component": "hooks"
     },
     ".claude/hooks/scripts/agent-teams-advisor.sh": {
-      "templateHash": "afc61dfabaa3d2ca757e147eb9e86a0f00c917dc89b7cd96529fbb136eb31ffe",
-      "size": 14537,
+      "templateHash": "89b628900cc88a93c6ba3313f7c9da06e629040e5ed83fe48e11332aad3f11d5",
+      "size": 14205,
       "component": "hooks"
     },
     ".claude/hooks/scripts/audit-log.sh": {
-      "templateHash": "141cfde6dbb5c067cfe387712f0fd3fb3120eb97b2c7859d6eec2ffb6f1cdd87",
-      "size": 13458,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/auto-continue-guard.sh": {
-      "templateHash": "c92163a1e107cf58fbcab44e36c695ff7944bc80ad73b9f33921466981e1d7e5",
-      "size": 11757,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/auto-dev-token-summary.sh": {
-      "templateHash": "2ed1df571389dbfa8e74f584d84655c0bcddee8484286aeab7078845ffe62553",
-      "size": 11662,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/auto-dev-token-tracker.sh": {
-      "templateHash": "1cf8485dde58c857b01637c7fa949dd03956096b8283659de860d3ad92f2d399",
-      "size": 12452,
+      "templateHash": "059743ab9efe525721831d90d01d5eeef884218509f1a99129a73d6bd38a128e",
+      "size": 14231,
       "component": "hooks"
     },
     ".claude/hooks/scripts/bash-cd-advisor.sh": {
@@ -310,28 +290,18 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/content-hash-validator.sh": {
-      "templateHash": "564a956f966b9100ac7194d7734973b0fac5a68f81139ccc612f1bab3c9e27d3",
-      "size": 13895,
+      "templateHash": "e565283a2c0bc2f94d6143b97d160cd7794ff60092b9730dbdb749f338b59b4a",
+      "size": 14789,
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-budget-advisor.sh": {
-      "templateHash": "44411d81a83f87211e332b1e21526a311aff7e171ade8f55b51ceb5ae815fedf",
-      "size": 15880,
+      "templateHash": "5b4470776e08fc717f7af86fa7a871798a3e5ad78768369b38a4888f13a48cdc",
+      "size": 14275,
       "component": "hooks"
     },
     ".claude/hooks/scripts/context-pack-injector.sh": {
       "templateHash": "1150d38ac082a186bee01092fcaef2f86574ddf42f1ec59ce7fc51dfd795775f",
       "size": 35186,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/cost-cap-advisor.sh": {
-      "templateHash": "1b6b0799e806c12cdc88658f35e9c9e4e5e5aeff4180f94a55f0bee60a23ebf3",
-      "size": 14808,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/cwd-change-detector.sh": {
-      "templateHash": "db1757f935a056df4f1ae44cf904db0513c04aee532e70a00dc56cc4f40d684d",
-      "size": 935,
       "component": "hooks"
     },
     ".claude/hooks/scripts/destructive-git-guard.sh": {
@@ -340,28 +310,18 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/eval-core-batch-save.sh": {
-      "templateHash": "ef4fdd00ea9aedc75810e04f5a0ac78f3bd782391dc3cd8b5123529feacae727",
-      "size": 10811,
+      "templateHash": "0b9ce0d206e7ea64d3632dad7b14383b77d428ba11f51de88f37357ae6415716",
+      "size": 10675,
       "component": "hooks"
     },
     ".claude/hooks/scripts/fail-axis-cause-advisor.sh": {
-      "templateHash": "b9094d5b903db7b3db10f5c6b8fd825b5cbc7bdf9e21b0b02fc57e4f7d1cb3e7",
-      "size": 11963,
+      "templateHash": "ea47fb5d34123e67382d9942b666812df54eccdb436789ca42201639d8621870",
+      "size": 11988,
       "component": "hooks"
     },
     ".claude/hooks/scripts/failure-ledger.sh": {
       "templateHash": "49014b85e21747226b2a200002d67755aec643e3699a88347e01913f0b8b6513",
       "size": 4947,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/feedback-collector.sh": {
-      "templateHash": "a5607b74c947ad2b0bb8eb76e57bbf010c704d7b88d8cbaf95ac043026486898",
-      "size": 13737,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/file-change-validator.sh": {
-      "templateHash": "04fcc9e46af9abeed589d8b508acd2045f9ae78233961b810d10855904bd1cdb",
-      "size": 1109,
       "component": "hooks"
     },
     ".claude/hooks/scripts/git-delegation-guard.sh": {
@@ -375,18 +335,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/herdr-idle-advisor.sh": {
-      "templateHash": "114e094a979235e64fbbe9c8347c0a44ca0639022172c49044e2fd6d1f82e096",
-      "size": 25297,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/model-escalation-advisor.sh": {
-      "templateHash": "f913048cef046c5ad308882592b30db681cfdce7ff61c71ecae512c4a2b6910b",
-      "size": 16531,
+      "templateHash": "b3d15a507c2e726a4a5b26befad39c7dc5bee720dd71e9d38127169812a3ef88",
+      "size": 25582,
       "component": "hooks"
     },
     ".claude/hooks/scripts/omcustom-auto-update.sh": {
-      "templateHash": "de66c8286ed83edd1a9e46eeb5805d83f90a76caf60859f660432f71c1139893",
-      "size": 6384,
+      "templateHash": "cafbea5089fcd242243b523f85b98a3b0f8a47c2fc995dcb12e1591b9dc53631",
+      "size": 8063,
       "component": "hooks"
     },
     ".claude/hooks/scripts/omcustom-state-dir.sh": {
@@ -400,18 +355,23 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/plugin-cache-check.sh": {
-      "templateHash": "69cc1035219ad970df389170178d07dae15537c075f4193a9d4c09089fb29be1",
-      "size": 926,
+      "templateHash": "dd6b3c274f2f5cec3ca1d35c06a654267b1e54eb32ad1cf6b2b344b4a3bde6a4",
+      "size": 3819,
+      "component": "hooks"
+    },
+    ".claude/hooks/scripts/post-edit-checks.sh": {
+      "templateHash": "cad8288ecda631d701ce156c02c63c23496256e4763ebbc150375a55788b2956",
+      "size": 13351,
       "component": "hooks"
     },
     ".claude/hooks/scripts/r007-r008-drift-advisor.sh": {
-      "templateHash": "475522a5ee11e8997c1b4f868d1c958abd04c4d5ef8e5147b593cd1119793756",
-      "size": 43691,
+      "templateHash": "2368787266972325b8cacc51dbec801dcb179fd2db5364f8ff532c1c90feee8c",
+      "size": 43850,
       "component": "hooks"
     },
     ".claude/hooks/scripts/rule-deletion-guard.sh": {
-      "templateHash": "d72f19529540bbe21966f1e47e4cfbebe7dd585468c190d60c12dd8a565d302d",
-      "size": 40428,
+      "templateHash": "24940a9cef8055107afc4bf2674ea48084494fb2686f58c68ae7b3afc7616c0c",
+      "size": 46830,
       "component": "hooks"
     },
     ".claude/hooks/scripts/schema-validator.sh": {
@@ -420,8 +380,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/secret-filter.sh": {
-      "templateHash": "048514b25399930e75fb0179d4d75007c474871c82aae0b65c06d9e1e898e8db",
-      "size": 5492,
+      "templateHash": "75c254ab05b80e48eb2ad3b1abc07295f6caff6af1c6b4851c911dab6c3d3d4e",
+      "size": 5419,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-autofix-prompt.sh": {
@@ -430,13 +390,13 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-autofix.sh": {
-      "templateHash": "6508d0d6348abea0df0bd7f0dbdbf56b8507b7a2d9f16794d26ebb6871fc9b0f",
-      "size": 16435,
+      "templateHash": "72a109c8fe74b333d44acb48b3f79d06abdf482578e6508235e8038d5d3ddfe2",
+      "size": 16412,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-env-check.sh": {
-      "templateHash": "6d492fba2ab821b1ada0ded0339cc3420f86799daa0c9dcf738cea87fb5a7dc8",
-      "size": 27015,
+      "templateHash": "a61065e416ebe23434a0d48b30bbf07d4c93c6657f1744042f05f33a10ce55dc",
+      "size": 15141,
       "component": "hooks"
     },
     ".claude/hooks/scripts/session-reflection.sh": {
@@ -444,29 +404,9 @@
       "size": 27835,
       "component": "hooks"
     },
-    ".claude/hooks/scripts/skill-extractor-analyzer.sh": {
-      "templateHash": "4d282149b2e3715f43d02f6c096c44b898a7bc5fd85dc6ac1cf4b81d77784bb3",
-      "size": 11053,
-      "component": "hooks"
-    },
     ".claude/hooks/scripts/stage-blocker.sh": {
-      "templateHash": "7e8d5781804b505b14130070dc08cb3d2a3b5388304a4ba932331b99f715efd0",
-      "size": 10741,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/stale-todo-scanner.sh": {
-      "templateHash": "42d28e52af16581a9f7e5b1d0aaca1dcb31368c3cb28c047b34d301165c89e95",
-      "size": 2816,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/stall-detection-advisor.sh": {
-      "templateHash": "3720c47e99f555bd5ab22f0aa07c33996405ebd1ac84a171159046ae28954b0c",
-      "size": 16303,
-      "component": "hooks"
-    },
-    ".claude/hooks/scripts/stop-console-audit.sh": {
-      "templateHash": "d35ee98e12c4c170b2309bffbc3f2ea6cdafa003d213437cf969d1e0a327d716",
-      "size": 3478,
+      "templateHash": "0149c8925ec0f037e5610ff3ea39d97b17e587dd0ff73044d927b632c31fa922",
+      "size": 10718,
       "component": "hooks"
     },
     ".claude/hooks/scripts/strategic-compact-advisor.sh": {
@@ -475,8 +415,8 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/stuck-detector.sh": {
-      "templateHash": "5bbf135c520470dfaa749aca75f126fb058c72055b22e884eb36c66037fbaebd",
-      "size": 51943,
+      "templateHash": "fc7d326e60f320b96ef76ddfb33f243ac03b0133b52a12d07902bf6642dce369",
+      "size": 52146,
       "component": "hooks"
     },
     ".claude/hooks/scripts/subagent-failure-advisor.sh": {
@@ -485,23 +425,18 @@
       "component": "hooks"
     },
     ".claude/hooks/scripts/task-outcome-recorder.sh": {
-      "templateHash": "f3732c175093a470f282a933e6f099046720142b84396bf0e3f1c58959b3d2cf",
-      "size": 21983,
+      "templateHash": "6dad46c63bf2ade275ea3db5c7888e825a25fa8af0c5aa0243aca9038bc8c7fa",
+      "size": 15350,
       "component": "hooks"
     },
     ".claude/hooks/scripts/task-state-precompact.sh": {
-      "templateHash": "ddbe1f92203ad0b185db377667391db2f585aa43b1b43479d7ffc2263431ea56",
-      "size": 11555,
+      "templateHash": "4584bc6ac84fb26c02d8d30a20fbff99c87da914482a3defe4309fbc9336d383",
+      "size": 11819,
       "component": "hooks"
     },
     ".claude/hooks/scripts/user-prompt-preprocessor.sh": {
-      "templateHash": "fa6efe9805de0d428e03d28c1e1641fded6926023faff46bfb6133730fccf96c",
-      "size": 7748,
-      "component": "hooks"
-    },
-    ".claude/hooks/skill-count-reminder.sh": {
-      "templateHash": "ac02e59b2c423a5d49150d4d6886a9cd5f8b6b136fc39925a651c0ac6cd6af24",
-      "size": 1766,
+      "templateHash": "f7b6b88deed40deab6089a745aebf1f2a0ce87088e9fb78aee000d069fa47a95",
+      "size": 7741,
       "component": "hooks"
     },
     ".claude/rules/MAY-optimization.md": {
@@ -510,13 +445,13 @@
       "component": "rules"
     },
     ".claude/rules/MUST-agent-design.md": {
-      "templateHash": "181dd6873cf022344aee91818c011533212302125fe1b59c8f3dbfb7cb91c1f8",
-      "size": 68130,
+      "templateHash": "b257d8232176f3141bfd3ea0155eb4c336a01f3127550202a60e7dc47515927a",
+      "size": 68128,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-identification.md": {
-      "templateHash": "19190e26525507052406e6380923f973c878e86bd60540d9c93b3977ae466ef9",
-      "size": 10911,
+      "templateHash": "1a77e6a10a65d28fee103bc5d07d47034b53ae738797471ef56d5c2ac5b3655b",
+      "size": 10896,
       "component": "rules"
     },
     ".claude/rules/MUST-agent-teams.md": {
@@ -535,8 +470,8 @@
       "component": "rules"
     },
     ".claude/rules/MUST-enforcement-policy.md": {
-      "templateHash": "7322f22edf1cce2cc54f7b7785d635148f3304e5535cfaddfeb62ac97779a3e6",
-      "size": 29172,
+      "templateHash": "46517e4d998c82e1e23b4e28476eb03070240725ff3691844a9de8c65e3fc2d5",
+      "size": 29408,
       "component": "rules"
     },
     ".claude/rules/MUST-intent-transparency.md": {
@@ -550,13 +485,13 @@
       "component": "rules"
     },
     ".claude/rules/MUST-orchestrator-coordination.md": {
-      "templateHash": "8feb3a10ba6492e2f4513e3623a4bbd5f7931fc66b2c42660e1be9ed42097274",
-      "size": 128401,
+      "templateHash": "e57b37222e4f4ab7d72af855022938e9700bd953d8e993698534face8754ef12",
+      "size": 128476,
       "component": "rules"
     },
     ".claude/rules/MUST-parallel-execution.md": {
-      "templateHash": "ad35bd0a62f1a524f93121859a311c5375ee7ad586929b6a89b045599831b7ca",
-      "size": 35095,
+      "templateHash": "1afc3833a4300d70c0d1ef492cbbc909c95c934e399604b67ed460689b681e59",
+      "size": 35234,
       "component": "rules"
     },
     ".claude/rules/MUST-permissions.md": {
@@ -580,8 +515,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-ecomode.md": {
-      "templateHash": "8d23016d8d2ebf4dac2d4ac8b4814f45f1bc4400dec7ca9f96c0e23785f3ddc4",
-      "size": 17404,
+      "templateHash": "86459adb1312275396c5ce58fb605104bbe5a40eec0695acfb88e6ca05d3d5ab",
+      "size": 17277,
       "component": "rules"
     },
     ".claude/rules/SHOULD-error-handling.md": {
@@ -590,8 +525,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-hud-statusline.md": {
-      "templateHash": "396af2e57862eeac6d20f1c40c28e6828e33a38057ecd3db842b6a1782f103ff",
-      "size": 9986,
+      "templateHash": "46ff36168984a3860f3ae22e1f05a79888c736b3aa2c28217eeee79751a4d547",
+      "size": 9979,
       "component": "rules"
     },
     ".claude/rules/SHOULD-interaction.md": {
@@ -600,8 +535,8 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-memory-integration.md": {
-      "templateHash": "7f5ccac783ebf797709132aef3b056dd104781bc8d6810106c29076a95ada6a6",
-      "size": 40432,
+      "templateHash": "4a6adcfc450ffe6ff7a67b7ded700fa1e22ab5aad450fce230d73412e6194479",
+      "size": 40427,
       "component": "rules"
     },
     ".claude/rules/SHOULD-ontology-rag-routing.md": {
@@ -630,8 +565,8 @@
       "component": "skills"
     },
     ".claude/skills/adaptive-harness/SKILL.md": {
-      "templateHash": "638628c73b0eb952d98fc2505e1aecf36aed4dbfd227cc20496fda31ab5aba6e",
-      "size": 13098,
+      "templateHash": "b439c2502a27d14cdb77247b71a85af220aa92ea7ca92c3bc656ad396c759a84",
+      "size": 13161,
       "component": "skills"
     },
     ".claude/skills/adversarial-review/SKILL.md": {
@@ -710,8 +645,8 @@
       "component": "skills"
     },
     ".claude/skills/dag-orchestration/SKILL.md": {
-      "templateHash": "394e8911198917397b02c8cd31fea78e8c8de95ff4b20bcb04414b5c71692c7b",
-      "size": 8141,
+      "templateHash": "3b279c26198a5cdaa0b425520be604b7e856b63fe2d6bbdd7c97d4ec8c24ab28",
+      "size": 8178,
       "component": "skills"
     },
     ".claude/skills/dbt-best-practices/SKILL.md": {
@@ -785,8 +720,8 @@
       "component": "skills"
     },
     ".claude/skills/fsd/SKILL.md": {
-      "templateHash": "9120ea6a9810b545366969a801c01e47e651bb3f11275c9a5d6176e34f51c661",
-      "size": 26944,
+      "templateHash": "878d5a205da6549ac34b2512c2669260f362c0bafd81b52422628c4b9b71a453",
+      "size": 26789,
       "component": "skills"
     },
     ".claude/skills/go-backend-best-practices/SKILL.md": {
@@ -845,8 +780,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/SKILL.md": {
-      "templateHash": "7cbef9ae8c488b7bf82b5ece107abc0a1d73901f6b76204b54bb2b2fca9c4848",
-      "size": 64936,
+      "templateHash": "e85cac263719c02345064bceba1941c7281e6b21d07e6779f1400cdb341cd76a",
+      "size": 66575,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/hc-templates/README.md": {
@@ -865,8 +800,8 @@
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/prompt-template.md": {
-      "templateHash": "7af4dbfb7df6e65b0cb59e1268ca811d172f63165435344af6131df8dc8d20ce",
-      "size": 8464,
+      "templateHash": "e7b05cc1beeb6a6222e5270cfd6a735dbbaa119288f053d9475c9635be50823e",
+      "size": 9128,
       "component": "skills"
     },
     ".claude/skills/herdr-delegate/scripts/agy-allow.sh": {
@@ -899,6 +834,11 @@
       "size": 52680,
       "component": "skills"
     },
+    ".claude/skills/herdr-delegate/scripts/hc-leftovers.sh": {
+      "templateHash": "148119b10e32c41d14c406e72ec114bb61a50f09e2961072c2534ca948ff5351",
+      "size": 9150,
+      "component": "skills"
+    },
     ".claude/skills/herdr-delegate/scripts/hc-lib.sh": {
       "templateHash": "a5506c3108cea500697817922be3106cd2d9704ca33162b027a40be619296635",
       "size": 78648,
@@ -920,8 +860,8 @@
       "component": "skills"
     },
     ".claude/skills/homework/SKILL.md": {
-      "templateHash": "e3b993441865129d1926f4852f39514eb3fb81c3116f0cbf445aea3f41c73e34",
-      "size": 19557,
+      "templateHash": "0fdd57ba41a98a886bb476b71f432200abd0f695934e73ead2d7756f6fee432f",
+      "size": 19458,
       "component": "skills"
     },
     ".claude/skills/homework/scripts/count-r007-r008.sh": {
@@ -940,8 +880,8 @@
       "component": "skills"
     },
     ".claude/skills/instinct-extractor/SKILL.md": {
-      "templateHash": "98748be16953fdb83394b9171eb2ab2f58f2c0a3c78b9e99985dd138600ccd01",
-      "size": 7594,
+      "templateHash": "13224df11693576b6c08f8c8b781c8043f7bd9306e74367a1990a3add760108f",
+      "size": 7536,
       "component": "skills"
     },
     ".claude/skills/intent-detection/SKILL.md": {
@@ -975,8 +915,8 @@
       "component": "skills"
     },
     ".claude/skills/model-escalation/SKILL.md": {
-      "templateHash": "605613fbd62a67a8551f30d92597d1095e785aaa5f3f5f13f4117fbbad0656b4",
-      "size": 3833,
+      "templateHash": "cbd9c9441bd4511e673ea8d77ed073c16e7698f1b5a36d88c7847889a3295b8a",
+      "size": 2309,
       "component": "skills"
     },
     ".claude/skills/monitoring-setup/SKILL.md": {
@@ -1020,8 +960,8 @@
       "component": "skills"
     },
     ".claude/skills/omcustom-loop/SKILL.md": {
-      "templateHash": "19f14eae586ac24ba1ed2bb30e92b6bf2fae9c7bf3985edb2b48d470ac87ef8a",
-      "size": 6397,
+      "templateHash": "b164473c064ac9aa73a8088f9782af4bce0039b96faab499c74affd4beafcf1f",
+      "size": 1778,
       "component": "skills"
     },
     ".claude/skills/omcustom-release-notes/SKILL.md": {
@@ -1060,8 +1000,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline-guards/SKILL.md": {
-      "templateHash": "b86d98033ddf45f540a3e516729d32efd8b8d3f50fc1e0eedf836cbb32239328",
-      "size": 8103,
+      "templateHash": "eb522a4f9b05097b643828f61ede2c4d2f36f3912386bd81062b4a27bda11823",
+      "size": 8523,
       "component": "skills"
     },
     ".claude/skills/pipeline/SKILL.md": {
@@ -1080,8 +1020,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev.yaml": {
-      "templateHash": "6b8c85e26ab5fa4e68bc3d7e33b66ef4c062b5bd883b9098199742bf61d50eb9",
-      "size": 232159,
+      "templateHash": "52edce2469b9f201bccbe8768b3e2f73b7d81ced8822eeadc8500bbbba74850f",
+      "size": 235534,
       "component": "skills"
     },
     ".claude/skills/playwright-compress/SKILL.md": {
@@ -1175,8 +1115,8 @@
       "component": "skills"
     },
     ".claude/skills/sauron-watch/SKILL.md": {
-      "templateHash": "c21eda425097db9faf16b65ba564e229e1226545138c9b5470de81c564b52330",
-      "size": 12876,
+      "templateHash": "1eac7eb38f51085b9e32206fa075e3bc95e8a32b61e707e9aa25074365459a25",
+      "size": 14084,
       "component": "skills"
     },
     ".claude/skills/scout/SKILL.md": {
@@ -1215,8 +1155,8 @@
       "component": "skills"
     },
     ".claude/skills/skill-extractor/SKILL.md": {
-      "templateHash": "8fe5f3e75e15bdd36fe06f2561fdd01778d150d1a1b8afa1ea6a0ec458c873bb",
-      "size": 7908,
+      "templateHash": "e4bd742b52a365ec34cf44c9347a90a7ded1b0285e9c38b9edc592241e797a89",
+      "size": 7565,
       "component": "skills"
     },
     ".claude/skills/skills-sh-search/SKILL.md": {
@@ -1300,8 +1240,8 @@
       "component": "skills"
     },
     ".claude/skills/stuck-recovery/SKILL.md": {
-      "templateHash": "ad15ea4a951960ffabe555d7615683730c3e7c6e884752f4afb57ddaf2a1ad57",
-      "size": 2987,
+      "templateHash": "24909521591b95f79c99cbd7e286edcb86c8612c9c13dac3e733aa250ec9f77e",
+      "size": 3510,
       "component": "skills"
     },
     ".claude/skills/supabase-postgres-best-practices/SKILL.md": {
@@ -1405,8 +1345,8 @@
       "component": "skills"
     },
     ".claude/skills/worker-reviewer-pipeline/SKILL.md": {
-      "templateHash": "70d04edccb35e02f1596791250a91c00a4d226f1afe0715810f872d800ddfeba",
-      "size": 5925,
+      "templateHash": "9f7505e9dff1aa1032c245741c5199da4951f71acbfdf11b974772328fbbc5b1",
+      "size": 5964,
       "component": "skills"
     },
     "guides/agent-design/google-agents-cli-patterns.md": {
@@ -1565,8 +1505,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "39a249bcee0dceea9fc931fc3df6a8e9998a0df6c4933fa9b50fe8baa27ac504",
-      "size": 1310478,
+      "templateHash": "f0e2668d60a23a1645bbd874c0198ca39dc0f76635c8119ba550290f8363250a",
+      "size": 1311680,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1740,13 +1680,13 @@
       "component": "guides"
     },
     "guides/harness-engineering/README.md": {
-      "templateHash": "37ed17582d197b50c94dd548e8f20e343ed408d9626bd4b85160cd7c83e79614",
-      "size": 24942,
+      "templateHash": "4332ac2e9098b37ab9ad4f11ed9fd480b548eee6a23fc8a6e896c8b5d734f672",
+      "size": 24891,
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
-      "templateHash": "9740e1b4c8559e05516dcdc941aa764a14ac444d5c2de9c0867ee9017a487497",
-      "size": 27197,
+      "templateHash": "e02f72ee61ab650d50e7d7998d38ea7be2786417095a4b6a00ca96ded32e6b9f",
+      "size": 22798,
       "component": "guides"
     },
     "guides/iceberg/README.md": {
@@ -1780,8 +1720,8 @@
       "component": "guides"
     },
     "guides/index.yaml": {
-      "templateHash": "a374e42b5071ad3a75c1c003875c749390426f7a77c14dc38fee71c0df227bf4",
-      "size": 11814,
+      "templateHash": "6805ac0b1c0e7985a6040f29c5fdfeef24cc809a0becb5b7130ea542d21506f2",
+      "size": 11839,
       "component": "guides"
     },
     "guides/java/index.yaml": {
@@ -1820,8 +1760,8 @@
       "component": "guides"
     },
     "guides/middleware-patterns/README.md": {
-      "templateHash": "7fe28fba7e787d63d9f9749e10a6d88edfe343ea80f7940b2ab77e43e798143b",
-      "size": 22249,
+      "templateHash": "e01d1aba2c0d33c8e81474ac80b76a235956978636ea9fb566b55fdf527a7feb",
+      "size": 22255,
       "component": "guides"
     },
     "guides/multi-agent-debate-patterns/README.md": {
@@ -1830,13 +1770,13 @@
       "component": "guides"
     },
     "guides/multi-model-routing/README.md": {
-      "templateHash": "573b8e4e1359c647b7900a3a361e6d7b15fcb927c3a4e764b169e05cc485b2d3",
-      "size": 12586,
+      "templateHash": "91ef7d599cb89e069abc1edbef0d2590714de474628241b664daae6469a2670c",
+      "size": 12280,
       "component": "guides"
     },
     "guides/multi-provider-exec/README.md": {
-      "templateHash": "6112cbda38c46d6b9dd78a6a6c85e51f5efdc1dff2a75a24862f884a2b0d86a3",
-      "size": 2838,
+      "templateHash": "f51e59276b63a3a1658a5054e50e3760ada65d65631860777e5b2fe1ab299c9c",
+      "size": 2960,
       "component": "guides"
     },
     "guides/postgres/README.md": {

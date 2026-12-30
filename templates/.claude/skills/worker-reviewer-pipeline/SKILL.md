@@ -158,7 +158,7 @@ config: {max_iterations: 1, quality_gate: majority_pass}
 | R015 | Display pipeline plan and review verdicts transparently |
 | R018 | Agent Teams preferred when available for Worker↔Reviewer messaging |
 | pipeline-guards | Max iterations and timeout enforced by pipeline-guards |
-| model-escalation | Worker failures feed into escalation tracking |
+| model-escalation | Count Worker failures from observed results; the outcome file records successes only |
 | stuck-recovery | Repeated FAIL verdicts trigger stuck detection advisory |
 
 ## Limitations

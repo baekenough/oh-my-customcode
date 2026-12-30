@@ -4,7 +4,7 @@
 
 ## Core Rule
 
-**2+ independent tasks should execute in parallel.** 병렬화 가능한 작업의 순차 실행은 위반입니다.
+**2+ independent tasks should execute in parallel.**
 <!-- DETAIL: Core Rule (line 7) original wording
 **2+ independent tasks should execute in parallel.** Sequential execution of parallelizable tasks does not follow this rule.
 -->
@@ -56,7 +56,7 @@ Origin: #1518 (찐빠 #1 — git 에이전트 2개 근접 실행으로 작업 �
 git 상태 외에도 병렬 에이전트가 경합하는 공유 자원이 있다 — **검증 명령이 만지는 저장소 파일**, **CPU**, **`$TMPDIR`**. 편집 파일이 disjoint하다는 사실은 이 셋 중 어느 것도 보장하지 않는다.
 -->
 
-검증 명령·CPU·`$TMPDIR`도 공유 자원입니다 — 동일 `bun test`는 tracked 파일 이동이 없고 초 단위 타임아웃에 의존하지 않을 때만 병렬 가능하며, 아니면 직렬 1회로 회수합니다.
+전체 테스트·연속 테스트·실제 설치·컨테이너·빌드·부하/시간 측정(**무거운 작업**)은 서브에이전트·herdr 자식을 통틀어 머신에서 하나씩 실행하며, 오케스트레이터는 시작 전 1분 load가 코어 수를 넘으면 기다립니다. 그 밖의 검증도 tracked 파일을 옮기거나 초 단위 타임아웃에 의존하면 직렬입니다. 이 세션에서 직접 만든 것(프로세스·컨테이너·받은 이미지·클론·임시 폴더·herdr 자식)만 그 단계 끝에 정확한 경로·ID와 안전 래퍼로 해제하며, 그 밖·출처 불명은 남겨 보고합니다(R001·R002).
 <!-- DETAIL: 자원 표 (lines 46-50) original wording
 | 자원 | 병렬 가능 조건 |
 |------|----------------|
@@ -224,7 +224,7 @@ Agent Teams partial spawn → R018 (MUST-agent-teams.md) "Spawn Completeness Che
 
 ## Execution Rules
 
-최대 5 동시(기본 4, hard cap 5); 인스턴스는 격리 컨텍스트·상태 비공유; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다. herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다.
+최대 5 동시(기본 4); 상한은 부하가 아니라 에이전트 수이며 목표치가 아닙니다; 3분 초과 큰 작업은 병렬 하위 작업으로 분할(MUST). 이 상한은 Claude 서브에이전트 몫이며 세션 안의 짧은 git·검증·메모리 에이전트는 세지 않습니다. herdr 자식의 CLI별 기본 상한은 Codex 8, agy 4입니다.
 
 <!-- DETAIL: Execution Rules, visible wording until v2.0.47
 오케스트레이터는 싱글턴;
@@ -261,7 +261,7 @@ Fable 5는 long-lived subagent 재사용에 강함 — `guides/claude-code/16-fa
 
 ## Adaptive Parallel Splitting
 
-정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 ground-truth로 판정합니다(R020). 정체가 아니어도 대기 중 남는 자리는 바로 채우고, 보고 수신·상태 질문·10분 대기 때마다 노는 레인을 셉니다. Hot-File Single Owner ≠ Single Lane: 단일 소유는 그 파일만 직렬화합니다 — 나머지는 병렬로 띄우고, 의존하면 소유자가 인터페이스 명세를 먼저 씁니다.
+정체(2x+) 에이전트는 취소하지 말고 독립 후속 작업을 즉시 스폰하며(최대 5), 침묵·절단은 ground-truth로 판정합니다(R020). 대기 중 가벼운(읽기·쓰기) 레인의 남는 자리는 바로 채우고, 보고 수신·상태 질문·10분 대기 때마다 노는 가벼운 레인을 셉니다. Hot-File Single Owner ≠ Single Lane: 단일 소유는 그 파일만 직렬화합니다 — 나머지는 병렬로 띄우고, 의존하면 소유자가 인터페이스 명세를 먼저 씁니다.
 
 <!-- DETAIL: Adaptive Parallel Splitting (lines 215-217) original wording
 Runtime detection and splitting of stalled parallel agents. Complements pre-execution parallelization.
@@ -350,7 +350,7 @@ When testing 5 concurrent agents (above the soft default of 4):
 ```
 -->
 
-`[N] {subagent_type}:{model}` — `[N]`은 Agent `description` 접두사와 일치하며, 세부는 R008 「Parallel Spawn Prefix Rule」을 따릅니다.
+R008 「Parallel Spawn Prefix Rule」을 따릅니다.
 
 <!-- DETAIL: Display Format sentence (line 290) original wording
 `[N] {subagent_type}:{model}` 형식 사용 — `[N]`은 1-indexed이며 Agent 도구 `description` 파라미터 접두사와 일치해야 Running display가 상관된다.
@@ -366,7 +366,7 @@ Single agent spawns do NOT use the `[N]` prefix.
 
 ## Narrative Announcement Format (Before Spawn)
 
-병렬 dispatch 산문 announce는 아래 리터럴 형식입니다(R008).
+산문 announce는 R008 「Spawn Announce 리터럴」을 따릅니다.
 
 <!-- DETAIL: Narrative Announcement Format intro, visible wording until v2.0.47
 병렬 dispatch 산문 announce는 줄 시작이 대괄호 숫자인 리터럴 형식이며 리스트 마커·백틱은 금지입니다(R008).
@@ -379,12 +379,6 @@ Single agent spawns do NOT use the `[N]` prefix.
 <!-- DETAIL: Narrative Announcement Format intro — full text
 병렬 dispatch 산문 announce는 **줄 시작에 대괄호 숫자가 오는 리터럴 형식**을 쓴다. 마크다운 리스트 마커(`- `)나 백틱을 그 앞에 붙이지 않는다 — R008 판정 정규식이 줄 시작의 대괄호 숫자를 요구하므로, 리스트 형식은 **규칙을 지킨 응답이 위반으로 계상**된다.
 -->
-
-```
-[secretary][opus] → Spawning:
-[1] mgr-updater:sonnet → Group A 룰 파일 갱신
-[2] lang-typescript-expert:sonnet → Group B 테스트 보강
-```
 
 <!-- DETAIL: Narrative Anti-pattern table (lines 312-316) original wording
 | Anti-pattern | Required |

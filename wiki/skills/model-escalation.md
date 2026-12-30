@@ -1,7 +1,7 @@
 ---
 title: Model Escalation
 type: skill
-updated: 2026-11-09
+updated: 2026-12-31
 sources:
   - .claude/skills/model-escalation/SKILL.md
 related:
@@ -12,15 +12,19 @@ related:
 
 # Model Escalation
 
-Advisory model escalation based on task outcome tracking.
+Criteria for moving an agent to a higher model after failures; the orchestrator applies them and decides.
 
 ## Overview
 
-Tracks task outcomes per agent type and advises model upgrades when failures accumulate (wired status below). Escalation path: `haiku → sonnet → opus` (de-escalation: `opus → sonnet → haiku`; `opus` is the top tier, so no further escalation target exists above it). These are Tier-3 Agent-tool `model` param enum values (see [[wiki/rules/r006]] "3-tier model specification") — the advisory operates at spawn time, not frontmatter, so it uses the 4-value enum (`sonnet`\|`opus`\|`haiku`\|`fable`), not full model IDs or the deprecated `sonnet5`/`opus5` shorthand. Triggers: 2+ recorded failures for the same agent type (any model), or 3+ consecutive failures — both evaluated per spawn (not globally) and only for haiku/sonnet spawns. Thresholds are hard-coded in `model-escalation-advisor.sh`; there is no frontmatter or settings switch. De-escalation is opt-in via `OMCUSTOM_MODEL_DEESCALATION=on` and is suggested only while the spawn `model` parameter is `opus` or `sonnet`: the advisor's outer gate excludes only haiku, inherit and empty, but its `case` yields a lower model solely for opus→sonnet and sonnet→haiku, so any other value such as `fable` passes the gate and still gets no advisory. Each advisory is shown once per session (atomic marker dirs). Advisory-only — orchestrator makes final decision (R010). `task-outcome-recorder.sh` runs on SubagentStop only, which carries no failure signal, so as wired the ledger writer records success only and the escalation advisory is unreachable (the writer still has a failure branch that this wiring never reaches); the PreToolUse advisor delivers via `additionalContext`. De-escalation fires on consecutive success rows, since ledger rows carry model `inherit` and "after escalation" cannot be told apart. The advisory's cost multiplier comes from the model tier; ledger rows (PPID-scoped temp file) have no cost field.
+No hook advises escalation since v2.0.51; the orchestrator applies the criteria and decides ([[R010]]). Escalation path: `haiku → sonnet → opus` (values of the Agent tool's `model` parameter, see [[r006]] "3-tier model specification"; `opus` is the top tier).
 
-## Advisory Format
+| Condition | Action |
+|-----------|--------|
+| 2+ failures of one agent type, when the next spawn would use haiku or sonnet | Escalate |
+| 3+ consecutive failures across any agent type, same condition | Escalate |
+| Sustained successes on an escalated model (5) | Consider de-escalation |
 
-The advisory block lists agent type, current model, the recommended next model, the cost impact per task, and a reason line; it no longer prints a recent-failures counter.
+The outcome ledger records success only and its rows carry model `inherit`, so failures are counted from observed results, and consecutive ledger successes are no evidence for de-escalation.
 
 ## Probe Record (#1912)
 
@@ -34,7 +38,7 @@ Measured on CC 2.1.318 with `claude -p` and a haiku model: `PostToolUseFailure` 
 
 ## Relationships
 
-- **Used by agents**: orchestrator (via hooks)
+- **Used by agents**: orchestrator
 - **Related skills**: [[stuck-recovery]], [[pipeline-guards]]
 - **See also**: [[R006]], [[R010]], [[R021]]
 
@@ -43,3 +47,4 @@ Measured on CC 2.1.318 with `claude -p` and a haiku model: `PostToolUseFailure` 
 - `.claude/skills/model-escalation/SKILL.md` — skill definition
 - Content-drift resync 2026-11-06 (v2.0.16): ledger writer described as recording success only as wired (escalation advisory unreachable), de-escalation tied to consecutive success rows, cost multiplier derived from the model tier (no ledger cost field), corrected Advisory Format, and the #1912 Probe Record.
 - Content-drift resync 2026-11-09 (v2.0.18, #1917): the source Cost Guard sentence now limits the de-escalation advisory to spawn `model` values `opus` or `sonnet` (gate vs. `case` distinction, `fable` example); the page did not state the gate before, so the Overview gained one sentence.
+- Content-drift resync 2026-12-31 (v2.0.51): `model-escalation-advisor.sh` was removed; the source is now criteria the orchestrator applies.

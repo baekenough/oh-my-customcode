@@ -1,7 +1,7 @@
 ---
 title: Release Workflow
 type: workflow
-updated: 2026-12-02
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-completion-verification.md
@@ -68,7 +68,7 @@ Phase 5: Push via mgr-gitnerd (only after a full sauron PASS whose verdict HEAD 
 
 ## Phase 6: Release Execution
 
-> **v0.136.0+**: auto-dev.yaml release step now begins with a mandatory pre-check (item 0) that detects and force-deletes any stale local `release` branch. This prevents the `release` vs `release/v*` namespace conflict (#1141). The pre-check is delegated to mgr-gitnerd per R010.
+> **Release step 0** (#1141): a mandatory pre-check, delegated to mgr-gitnerd, moves a stale local `release` branch out of the way of `release/v*`. Since v2.0.51 it deletes the branch only when none of its commits is missing from origin, and only with `git branch -d`; otherwise it keeps the branch, reports reversible ways and stops.
 
 > **v1.1.83 (#1733)**: before item 0, the release step now runs step **0a**, a user-execution constraint check — it reads CLAUDE.md / session memory / the entry card for any "must be run by the user, not the agent" constraint (e.g. merge/tag/publish). A covered command is NOT executed; it is presented to the user and the step stops. In an unattended run, the loop HALTS at the first covered command and holds convergence until the user runs it and confirms.
 

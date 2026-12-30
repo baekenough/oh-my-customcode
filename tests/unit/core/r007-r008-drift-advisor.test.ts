@@ -1368,8 +1368,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 3e: #1625 찐빠 #3 forward gua
 // individually-compliant responses — producing R008 false positives that swung
 // 5~10 across a live autonomous-loop session (#1628).
 //
-// The fix: bash measures the actual window line count ($wlc) via `awk 'END{print NR}'`
-// and passes it to jq as --argjson wlc. When $bi (candidate boundary indices) is empty
+// The fix: jq counts the lines of the window it judges ($wlc). When $bi (candidate boundary indices) is empty
 // AND $wlc >= 200 (saturated), the verdict is skipped entirely (`empty` → no result →
 // exit 0, no advisory). When $bi is empty and $wlc < 200 (genuinely short session), the
 // original $b=-1 fallback is preserved unchanged.
@@ -1458,10 +1457,42 @@ describe('r007-r008-drift-advisor.sh — Fixture 3f: #1628 window-saturation gua
     );
   });
 
-  it('source guard: the $wlc saturation check gates the empty-boundary fallback (#1628)', async () => {
-    const src = await Bun.file(SCRIPT).text();
-    expect(src).toContain('$wlc >= 200');
-    expect(src).toContain('--argjson wlc');
+  // This replaces a source guard that asked for the text `--argjson wlc`, i.e. for a line count that
+  // comes from outside jq. The count and the lines must come from ONE read: the transcript grows.
+  it('TN3: counts the lines it judges, when the transcript grows right after a read', async () => {
+    const bin = join(tmpRoot, 'bin');
+    await mkdir(bin);
+    // A `tail` that prints what it read and then appends one record, as Claude Code does meanwhile.
+    await writeFile(
+      join(bin, 'tail'),
+      `#!/bin/bash\n'${Bun.which('tail')}' "$@"\nprintf '%s\\n' "$RECORD" >> "$GROWING"\n`,
+      { mode: 0o755 }
+    );
+    const [record] = assistantTurn([{ type: 'text', text: 'No header.' }], { uuid: 'grown' });
+    const fire = async (size: number): Promise<string[]> => {
+      const path = await writeTranscript(
+        `grow-${size}`,
+        Array.from({ length: size }, () => '{}')
+      ).then((sid) => join(transcriptDir, `${sid}.jsonl`));
+      const env = {
+        ...testEnv(),
+        OMCUSTOM_R007_COUNTS: 'on',
+        PATH: `${bin}:${process.env.PATH}`,
+        RECORD: record,
+        GROWING: path,
+      };
+      const outputs: string[] = [];
+      for (let i = 0; i < 2; i += 1) {
+        outputs.push((await runScript(postToolUseInput(`grow-${size}`), env)).stdout);
+      }
+      // The shim adds one record per read: two calls, two reads.
+      const lines = (await Bun.file(path).text()).split('\n').length - 1;
+      return [...outputs, `${lines - size} reads`];
+    };
+    // 199 lines without an answer, then 200 lines without a boundary: nothing to judge.
+    expect(await fire(199)).toEqual(['', '', '2 reads']);
+    // Control: with 198 + 1 lines the window is not full, and the second call does judge it.
+    expect(await fire(198)).toEqual(['', '1\t0\t0\t0\n', '2 reads']);
   });
 });
 
@@ -3282,5 +3313,112 @@ describe('r007-r008-drift-advisor.sh — Fixture 19: per-response R008 verdict (
       expect(new Set(outputs).size).toBe(1);
       expect(outputs[0]).toContain(unverifiable(2));
     });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════
+// Fixture 20: the window is read from the file, SubagentStop has its own marker (v2.0.51)
+// ════════════════════════════════════════════════════════════════
+
+describe('r007-r008-drift-advisor.sh — Fixture 20: window and markers (v2.0.51)', () => {
+  const COUNTS = { OMCUSTOM_R007_COUNTS: 'on' };
+  const violating = (uuid: string): string[] => [
+    ...userTurn('go'),
+    ...assistantTurn([{ type: 'text', text: 'No header.' }], { uuid }),
+  ];
+
+  /** Fire the events in this order on one session; 1 = the advisory reached the model. */
+  async function fire(sid: string, events: string[]): Promise<number[]> {
+    const given: number[] = [];
+    for (const event of events) {
+      const r = await runScript(promptInput(sid, event), testEnv());
+      expect(r.exitCode).toBe(0);
+      if (r.stdout !== '') {
+        expect(parseAdvisoryOutput(r.stdout).hookSpecificOutput.hookEventName).toBe(event);
+      }
+      given.push(r.stdout === '' ? 0 : 1);
+    }
+    return given;
+  }
+
+  const orders: ReadonlyArray<readonly [string[], number[]]> = [
+    [
+      ['SubagentStop', 'PostToolUse', 'UserPromptSubmit'],
+      [1, 1, 0],
+    ],
+    [
+      ['PostToolUse', 'SubagentStop'],
+      [1, 1],
+    ],
+    [
+      ['SubagentStop', 'SubagentStop'],
+      [1, 0],
+    ],
+    [
+      ['PostToolUse', 'PostToolUse'],
+      [1, 0],
+    ],
+    [
+      ['UserPromptSubmit', 'PostToolUse'],
+      [1, 0],
+    ],
+  ];
+  for (const [events, expected] of orders) {
+    it(`gives the advisory once per marker: ${events.join(' > ')}`, async () => {
+      await writeTranscript('order', violating('turn-1'));
+      expect(await fire('order', events)).toEqual(expected);
+    });
+  }
+
+  it('names the marker files, and a marker of an older version still counts for the main turn', async () => {
+    await writeTranscript('names', violating('turn-1'));
+    await writeFile(join(markerDir, '.omcustom-r007-advisor-names'), 'turn-1\n');
+    expect(await fire('names', ['PostToolUse', 'SubagentStop', 'SubagentStop'])).toEqual([0, 1, 0]);
+    expect((await readdir(markerDir)).sort()).toEqual([
+      '.omcustom-r007-advisor-names',
+      '.omcustom-r007-advisor-names-subagentstop',
+    ]);
+  });
+
+  it('judges a window without a boundary up to 199 lines, whatever ends the file', async () => {
+    const end = assistantTurn([
+      { type: 'text', text: '┌─ Agent: claude (default)' },
+      { type: 'tool_use', id: 't', name: 'Bash', input: {} },
+    ]);
+    for (const size of [199, 200, 201]) {
+      for (const last of ['', '\n']) {
+        const lines = [...Array.from({ length: size - end.length }, () => '{}'), ...end];
+        await writeFile(join(transcriptDir, 'size.jsonl'), lines.join('\n') + last);
+        const r = await runScript(postToolUseInput('size'), { ...testEnv(), ...COUNTS });
+        expect([size, last, r.stdout]).toEqual([size, last, size < 200 ? '0\t1\t0\t0\n' : '']);
+      }
+    }
+  });
+
+  it('does not count NUL bytes after the last newline as a line', async () => {
+    const lines = [
+      ...Array.from({ length: 198 }, () => '{}'),
+      ...assistantTurn([{ type: 'text', text: 'No header.' }]),
+    ];
+    const text = `${lines.join('\n')}\n${'\0'.repeat(64)}`;
+    await writeFile(join(transcriptDir, 'nul-end.jsonl'), text);
+    const r = await runScript(postToolUseInput('nul-end'), { ...testEnv(), ...COUNTS });
+    expect(r.stdout).toBe('1\t0\t0\t0\n');
+  });
+
+  it('stays silent on an empty transcript', async () => {
+    await writeFile(join(transcriptDir, 'empty.jsonl'), '');
+    const r = await runScript(postToolUseInput('empty'), testEnv());
+    expect(r).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+  });
+
+  it('reads a record next to NUL bytes, as a crash leaves them', async () => {
+    const nul = '\0'.repeat(64);
+    const lines = violating('turn-nul');
+    for (const text of [lines.join(`${nul}\n`), `${lines.join('\n')}${nul}\n${nul}`]) {
+      await writeFile(join(transcriptDir, 'nul.jsonl'), text);
+      const r = await runScript(postToolUseInput('nul'), { ...testEnv(), ...COUNTS });
+      expect(r.stdout).toBe('1\t0\t0\t0\n');
+    }
   });
 });

@@ -10,7 +10,9 @@ import { join, resolve } from 'node:path';
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-const MAX_LIBRARY_BUNDLE_BYTES = 400_000;
+// Catches `yaml` inside the bundle: 646,543 bytes then, 412,220 without it (measured 2026-12-31).
+// The former limit of 400,000 was too tight: the v2.0.50 sources with i18next 26.3.4 are 401,051.
+const MAX_LIBRARY_BUNDLE_BYTES = 450_000;
 
 interface PackageJson {
   types?: unknown;

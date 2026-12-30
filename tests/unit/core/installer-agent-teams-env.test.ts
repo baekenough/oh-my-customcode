@@ -200,14 +200,14 @@ describe('installer Agent Teams env step (#1934)', () => {
       expect(agentTeamsWarnings(result.warnings)[0]).toContain('"env" is not an object');
     });
 
-    it('creates a fresh settings.json when restoring an invalid one failed', async () => {
+    it('leaves an invalid settings.json in place, and a copy in the backup', async () => {
       await seedSettings('{ not json');
 
       const result = await runInstall({ agentTeams: true, backup: true });
 
       expect(result.success).toBe(true);
       expect(result.warnings.some((w) => w.includes('Failed to restore settings.json'))).toBe(true);
-      expect(await readSettings()).toEqual({ env: { [KEY]: '1' } });
+      expect(await readFile(settingsPath, 'utf-8')).toBe('{ not json');
       // The user's original (invalid) file is still in the backup directory
       const backupRoot = result.backedUpPaths[0] as string;
       expect(await readFile(join(backupRoot, 'claude', 'settings.json'), 'utf-8')).toBe(

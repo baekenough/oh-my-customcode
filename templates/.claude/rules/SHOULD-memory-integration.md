@@ -526,7 +526,7 @@ See flow diagram and responsibility split via Read tool.
 
 ### Session-End Self-Check (MANDATORY)
 
-(1) sys-memory-keeper가 MEMORY.md를 갱신했는가? (2) omcustom-feedback 활성 시 마찰·학습이 관측되면 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(MAY, 자동 제출은 금지하며 항상 사용자 승인이 필요합니다). (3) 백그라운드 프로세스·SSH 터널 잔여가 0인지 `pgrep -f <패턴> | wc -l`로 확인하고, 이 세션이 띄운 herdr 자식은 `hc ls --all`에 남지 않았는지(작업 수락 후 `hc kill <t>; hc rm <t>`) 확인한 뒤 완료 보고합니다.
+(1) sys-memory-keeper가 MEMORY.md를 갱신했는가? (2) omcustom-feedback 활성 시 마찰·학습이 관측되면 회고 이슈 초안을 Phase 4A 게이트로 제시할 수 있습니다(MAY, 자동 제출 금지·사용자 승인 필수). (3) 백그라운드 프로세스·SSH 터널과 만든 컨테이너·임시 폴더의 잔여가 0인지 `pgrep -f <패턴> | wc -l`로 확인하고, 이 세션이 띄운 herdr 자식은 `hc ls --all`에 남지 않았는지(작업 수락 후 `hc kill <t>; hc rm <t>`) 확인한 뒤 완료 보고합니다.
 
 <!-- DETAIL: session-end self-check full text
 (1) sys-memory-keeper updated MEMORY.md? (2) If `omcustom-feedback` skill is active, model MAY draft a retrospective feedback issue for user approval — or prompt user to trigger it manually. Both required before confirming to user. See full self-check via Read tool.
@@ -594,7 +594,7 @@ omcustom-feedback가 모델 호출 가능해진 이후(#1227), 세션 종료 시
 
 ### Failure Policy
 
-메모리 쓰기 실패는 세션 종료를 막지 않습니다. 경고 로그 후 사용자에게 완료를 알립니다.
+메모리 쓰기 실패는 세션 종료를 막지 않으며, 경고 로그 후 완료를 알립니다.
 
 <!-- DETAIL: Failure Policy, Attention-Weight Memory Tiering and Session-End Self-Check item 2, visible wording until v2.0.44
 메모리 쓰기 실패는 non-blocking입니다. 세션 종료를 막지 않고, 경고 로그 후 사용자에게 완료를 알립니다.

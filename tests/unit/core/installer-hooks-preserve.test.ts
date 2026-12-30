@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LEGACY_OMCUSTOM_DESCRIPTIONS } from '../../../src/core/hook-group-merge.js';
+import { COST_CAP_SCRIPT } from '../../../src/core/retired-hooks.js';
 
 // Capture the real modules before any mock.module call (bun's mock.module persists across files).
 const realCodexInstaller = { ...(await import('../../../src/core/codex-installer.js')) };
@@ -123,27 +124,39 @@ describe('installer hooks step preserves user hooks (#1768)', () => {
     }
   });
 
-  it('replaces a stale omcustom group instead of keeping it as a user hook', async () => {
+  it('takes out a registration that an older release wrote', async () => {
     const baseline = await generatedHooks();
-    await seedSettings(
-      JSON.stringify({
-        hooks: {
-          SubagentStop: [
-            {
-              description: LEGACY_OMCUSTOM_DESCRIPTIONS[0],
-              hooks: [{ type: 'command', command: STALE_COMMAND }],
-            },
-          ],
+    // As v2.0.50 wrote it
+    const costCap = {
+      matcher: 'Edit|Write|Bash|Task|Agent',
+      hooks: [
+        {
+          type: 'command',
+          command: `bash "\${CLAUDE_PROJECT_DIR:-.}/${COST_CAP_SCRIPT}"`,
+          continueOnBlock: true,
         },
-      })
-    );
+      ],
+      description:
+        'Advisory cost cap monitoring — warn when session cost approaches configurable limit',
+    };
+    await seedSettings(JSON.stringify({ hooks: { PostToolUse: [costCap] } }));
 
     const result = await runInstall();
 
     expect(result.success).toBe(true);
-    const settings = await readSettings();
-    expect(JSON.stringify(settings.hooks)).not.toContain(STALE_COMMAND);
-    expect(settings.hooks).toEqual(baseline);
+    expect((await readSettings()).hooks).toEqual(baseline);
+  });
+
+  it('keeps a hook that has only the description of an old omcustom group', async () => {
+    const own = {
+      description: LEGACY_OMCUSTOM_DESCRIPTIONS[0],
+      hooks: [{ type: 'command', command: STALE_COMMAND }],
+    };
+    await seedSettings(JSON.stringify({ hooks: { SubagentStop: [own] } }));
+
+    await runInstall();
+
+    expect((await readSettings()).hooks?.SubagentStop).toContainEqual(own);
   });
 
   it('is idempotent: a second install leaves settings.local.json byte-identical', async () => {
@@ -160,7 +173,8 @@ describe('installer hooks step preserves user hooks (#1768)', () => {
 
     expect(result.success).toBe(true);
     expect(second).toBe(first);
-    expect(first.endsWith('\n')).toBe(true);
+    // The user's file had no final newline, and gets none
+    expect(first.endsWith('\n')).toBe(false);
     expect(commandsOf((await readSettings()).hooks, 'Stop')).toContain(USER_COMMAND);
   });
 

@@ -153,19 +153,13 @@ Task type is inferred from active context:
 
 ### Budget Advisor Hook
 
-The `context-budget-advisor.sh` hook monitors context usage and emits warnings when task-specific thresholds are approached:
-
-```
-[Context Budget] Task: research | Threshold: 40% | Current: 38%
-[Context Budget] ⚠ Approaching budget limit — consider /compact or ecomode
-```
+The `context-budget-advisor.sh` hook counts tool calls, not the context percentage, and speaks only when the limit of the task type is reached (exit 2, once per session).
 
 ### Integration
 
 - Works with existing ecomode activation (R013)
 - Does NOT override explicit user settings
-- Advisory only — never blocks operations
-- Context percentage from statusline data when available
+- Advisory: the exit 2 comes after the tool call ran (`continueOnBlock`)
 -->
 
 <!-- DETAIL: ## Context Budget Management — Task-type-aware thresholds (research 40%, implementation 50%, review 60%, management 70%, general 80%). See full spec via Read tool. original wording
@@ -228,7 +222,7 @@ R013 context budget(사용량 기반)과 cc-token-saver Token Guardian(시간 �
 
 | Component | Trigger | Scope |
 |-----------|---------|-------|
-| `context-budget-advisor.sh` (R013) | Context usage % approaching threshold | In-session budget |
+| `context-budget-advisor.sh` (R013) | Tool-call count reaching the task-type limit | In-session budget |
 | Token Guardian (cc-token-saver) | 1h cache TTL idle detection | Cross-session cost |
 
 Both can run simultaneously — different triggers, complementary coverage. R013's context budget is usage-based (approaching limit), Token Guardian is time-based (idle cache expiry).

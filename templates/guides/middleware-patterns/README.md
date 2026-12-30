@@ -180,7 +180,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 | `task-outcome-recorder.sh` | 훅 스크립트 (SubagentStop) | 서브에이전트 완료 기록(항상 outcome=success) |
 | `omcustom-loop` | 스킬 | SubagentStop 훅 어드바이저리 안내 (오케스트레이터 워크플로 계속 프롬프트 주입 없음) |
 | sys-memory-keeper | 에이전트 | 세션 종료 시 MEMORY.md 업데이트 |
-| `SubagentStart` hook | 훅 이벤트 | 서브에이전트 시작 시 HUD 이벤트 발행 |
+| `SubagentStart` hook | 훅 이벤트 | 서브에이전트 시작 기록(`agent-start-recorder.sh`) |
 
 ---
 
@@ -211,22 +211,22 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 
 ### 4-2. 동일 단계에 여러 훅 (Priority/Ordering)
 
-같은 lifecycle 단계에 여러 훅이 등록된 경우, 실행 순서가 중요합니다.
+같은 lifecycle 단계에 여러 훅이 등록된 경우, 실행 순서에 의존하지 않아야 합니다.
 
 oh-my-customcode의 현재 관행:
 
-- `hooks.json`의 `PreToolUse` 섹션에 여러 matcher를 순서대로 선언
-- 먼저 선언된 matcher가 먼저 실행됨
+- `hooks.json`의 `PreToolUse` 섹션에 여러 matcher를 선언
+- 한 이벤트에서 조건이 맞는 훅은 병렬로 실행되며, 선언 순서는 실행 순서가 아님
 - 각 matcher는 독립적으로 exit code를 반환 (exit 2 = 하드 블록, exit 0 = 통과)
-- matcher 조건이 겹치면 더 좁은 조건(더 구체적인 matcher)을 먼저 선언
+- 순서가 필요한 검사는 한 스크립트 안에서 차례로 처리
 
 ```json
-// hooks.json에서 PreToolUse 순서 예시
+// hooks.json에서 PreToolUse 다중 matcher 예시
 {
   "PreToolUse": [
-    { "matcher": "Bash(rm -rf*)", "command": "exit 2" },       // 1순위: 하드 블록
-    { "matcher": "Bash(.claude/*)", "command": "warn.sh" },    // 2순위: 경고
-    { "matcher": "Agent|Task", "command": "hud-spawn.sh" }     // 3순위: HUD 이벤트
+    { "matcher": "Bash(rm -rf*)", "command": "exit 2" },       // 하드 블록
+    { "matcher": "Bash(.claude/*)", "command": "warn.sh" },    // 경고
+    { "matcher": "Agent|Task", "command": "record.sh" }        // 기록
   ]
 }
 ```
@@ -308,7 +308,7 @@ Q4. 모델 호출 자체를 제어/차단/교체해야 하는가?
 | 세션 전체에 걸쳐 항상 실행 | ✅ | ❌ |
 | 조건부 실행 (특정 파일 패턴 등) | ✅ (matcher) | ✅ (paths 필드) |
 
-**훅이 적합한 경우**: 보안 강제, 감사 로깅, HUD 이벤트, 하드 블록, 자동 메모리 저장
+**훅이 적합한 경우**: 보안 강제, 감사 로깅, 하드 블록, 자동 메모리 저장
 **스킬이 적합한 경우**: 복잡한 검증 워크플로우, 멀티 에이전트 조율, 사용자 명시 호출, 재사용 로직
 
 ### 5-3. Hook Event Type 선택 가이드
@@ -317,13 +317,13 @@ Q4. 모델 호출 자체를 제어/차단/교체해야 하는가?
 |---|---|---|
 | `SessionStart` | before_agent | 세션 초기화, 메모리 로드 |
 | `UserPromptSubmit` | before_agent | 사용자 입력 전처리, 라우팅 힌트 주입 |
-| `SubagentStart` | before_model | 서브에이전트 스폰 HUD 이벤트 |
+| `SubagentStart` | before_model | 서브에이전트 시작 기록 |
 | `PreToolUse` | wrap_tool_call (before) | 도구 호출 직전 검증, 하드 블록 |
 | `PostToolUse` | wrap_tool_call (after) | 도구 호출 결과 기록, 감사 |
 | `SubagentStop` | after_model | 서브에이전트 결과 수집, 루프 계속 여부 |
 | `Stop` | after_agent | 세션 종료 처리, 메모리 저장 |
 | `PreCompact` | wrap_model_call | 컨텍스트 압축 직전 중요 상태 checkpoint |
-| `PostCompact` | before_model | 압축 후 규칙 재활성화 안내 (효과 미보장 — CLAUDE.md와 상시 규칙은 Claude Code가 스스로 다시 로드, R021) |
+| `PostCompact` | before_model | 압축 후 처리 (prompt 훅은 이 이벤트에서 실행되지 않음 — 재주입은 SessionStart matcher `compact`, R021) |
 | `Notification` | after_model | 외부 알림 발송 (Slack 등) |
 
 ### 5-4. 신규 Hook 작성 예시

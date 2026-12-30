@@ -4,11 +4,18 @@
  *
  *   bun run scripts/sync-hooks-settings.ts            write
  *   bun run scripts/sync-hooks-settings.ts --check    verify only, exit 1 on drift
- *   bun run scripts/sync-hooks-settings.ts --local    also regenerate settings.local.json (if present)
+ *   bun run scripts/sync-hooks-settings.ts --local    also settings.local.json (if present): drop omcustom's
+ *                                                     hooks that settings.json registers or that are
+ *                                                     no longer shipped; the user's own hooks stay
+ *
+ * A tool of this repository, not shipped: the whole `hooks` block of settings.json is generated, so a
+ * hook of your own belongs into settings.local.json.
  */
 
 import { resolve } from 'node:path';
+import { printHookChanges } from '../src/cli/hook-report.js';
 import { syncHooksSettings } from '../src/core/hooks-settings-sync.js';
+import { initI18n } from '../src/i18n/index.js';
 
 const KNOWN_FLAGS = new Set(['--check', '--local']);
 const args = process.argv.slice(2);
@@ -37,6 +44,10 @@ for (const warning of result.warnings) {
 for (const file of result.files) {
   console.log(`sync-hooks-settings: ${file.status.padEnd(9)} ${file.file}`);
 }
+if (result.localChanges) {
+  await initI18n('en');
+  printHookChanges(result.localChanges, check || result.warnings.length > 0);
+}
 
 if (result.warnings.length > 0) {
   console.error('sync-hooks-settings: converter warnings present; nothing was written');
@@ -44,7 +55,7 @@ if (result.warnings.length > 0) {
 }
 if (check && result.drifted.length > 0) {
   console.error(
-    `sync-hooks-settings: drift detected in ${result.drifted.join(', ')}; run: bun run sync:hooks`
+    `sync-hooks-settings: drift detected in ${result.drifted.join(', ')}; run: bun run sync:hooks${local ? ' --local' : ''}`
   );
   process.exit(1);
 }

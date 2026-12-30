@@ -1,7 +1,7 @@
 ---
 title: instinct-extractor
 type: skill
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/skills/instinct-extractor/SKILL.md
   - guides/skill-promotion/instinct-extraction.md
@@ -58,3 +58,4 @@ R016 연속 개선 루프의 cross-session 자동화 단계. 단일 세션 feedb
 - `.claude/skills/instinct-extractor/SKILL.md` — 스킬 정의
 - `guides/skill-promotion/instinct-extraction.md` — 사용 시나리오 및 confidence 매트릭스
 - Content-drift resync 2026-12-22 (v2.0.43): transcript 검색 대상을 실제 파일 배치(`<slug>/<uuid>.jsonl`)로 고치고 검색 범위 설명을 추가했습니다.
+- Content-drift resync 2026-12-31 (v2.0.51, SKILL 0.2.0): 원본의 연계 표에서 제거된 `feedback-collector` 행이 빠졌습니다. 이 페이지에는 그 내용이 없어 본문 변경은 없습니다.

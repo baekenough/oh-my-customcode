@@ -39,7 +39,7 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 
 #### Round 5: Final Count Verification
 
-**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (`verify-template-sync.sh`, `verify-wiki-sync.sh`, `verify-version-sync.sh`, `validate-docs.ts`, `sync-source-lockfile.ts --check`, pre-commit count-coverage hook, `omcustom doctor`). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
+**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (each item names its own). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
 
 ```
 □ [script] Agent count matches: CLAUDE.md vs actual .md files (pre-commit coverage / validate-docs.ts)
@@ -56,6 +56,9 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 □ [script] `.omcustom.lock.json` matches the tree (`bun run scripts/sync-source-lockfile.ts --check`,
   read-only; CI's Version Sync job runs it). On failure the fix is `bun run build`, then stage
   `.omcustom.lock.json`. oh-my-customcode source repo only: skip when the script does not exist.
+□ [script] Dependency security audit, if the repository has `.github/scripts/security-audit.sh`:
+  run `bash .github/scripts/security-audit.sh` (needs the package registry). Any non-zero exit,
+  including a failed request or an unfinished audit, is not a pass (#2146).
 □ [script] wiki pages current vs source (verify-wiki-sync.sh)
 □ [script] No template orphans in installed projects: consume the `Orphans` result of `omcustom doctor`
   (files on disk listed in `templates/retired-template-paths.json`; reports whether `omcustom update`
@@ -259,9 +262,9 @@ Verdict: PASS|FAIL
 Ready to commit (or, for a push-gate run, to push this HEAD). 진행할까요?
 ```
 
-The `CI jobs whose local equivalent was not run:` line is a fixed report item: every report carries it, whatever the verdict. Read the job names from the project's CI workflow files (`.github/workflows/`), and list each job a push or pull request runs whose local equivalent command this watch did not run. Write `none` when every job's equivalent ran, and `no CI workflow` when the project has no workflow. A listed job does not change the `Verdict:` by itself (#2082).
+The `CI jobs whose local equivalent was not run:` line is a fixed report item: every report carries it, whatever the verdict. Read the job names from the project's CI workflow files (`.github/workflows/`), and list each job a push or pull request runs whose local equivalent command this watch did not run. Write `none` when every job's equivalent ran, and `no CI workflow` when the project has no workflow. A listed job does not change the `Verdict:` by itself (#2082), except a required check (read with `gh api repos/{owner}/{repo}/branches/<base>/protection/required_status_checks --jq .contexts`) that has a local equivalent: unless every command of that job has passed on the verified tree at the CI standard or stricter (exit code, thresholds), run by this watch or supplied as evidence, the verdict is not PASS (#2146). At the commit gate only, a command the pre-commit hook will run on this commit at that standard does not block (list the job as `<job> (left to the pre-commit hook)`); the push gate needs evidence for the same HEAD (the hook's log or a run). What the hook skips or relaxes needs separate evidence, for example a sub-project check it never calls, a worktree's typecheck-only mode, a test exit code it tolerates, or a lowered coverage floor (comparing the log's coverage with the CI floor suffices for that). The Round 5 audit item has no such exception. If the list cannot be read, treat every job with a local equivalent as required; a job that needs a container, a local registry, a server or secrets has none.
 
-`HEAD:` is `git rev-parse HEAD` taken after 「Phase 3: Fix Issues」, and `Tree:` is `clean` only when `git status --porcelain --untracked-files=no` prints nothing (tracked changes only). `Verdict: PASS` with `Tree: dirty` is not push-eligible. mgr-sauron writes this report to `.claude/outputs/sessions/{YYYY-MM-DD}/sauron-<short HEAD>.md` and returns that path, which a push delegation to mgr-gitnerd must cite (R017, #1993). When the delegation names another location for the verdict file (for example a `mktemp -d` directory), mgr-sauron writes the report there instead and returns that path; the `HEAD:`, `Tree:` and `Verdict:` lines are unchanged (#2035). mgr-sauron does not remove that directory, and no agent removes it before the push delegation has read the verdict file; agents do not delete outside the project (R001 Prohibited Actions), so it is left to the user or the system's temp cleanup.
+`HEAD:` is `git rev-parse HEAD` taken after 「Phase 3: Fix Issues」, and `Tree:` is `clean` only when `git status --porcelain --untracked-files=no` prints nothing (tracked changes only). `Verdict: PASS` with `Tree: dirty` is not push-eligible. mgr-sauron writes this report to `.claude/outputs/sessions/{YYYY-MM-DD}/sauron-<short HEAD>.md` and returns that path, which a push delegation to mgr-gitnerd must cite (R017, #1993). When the delegation names another location for the verdict file (for example a `mktemp -d` directory), mgr-sauron writes the report there instead and returns that path; the `HEAD:`, `Tree:` and `Verdict:` lines are unchanged (#2035). That directory stays until the push that cites it has read the verdict file; after that its maker removes it (R002 「File Access」, R009: only what the agent made itself, by exact path, through the safe wrapper). A directory of uncertain origin stays and is reported.
 
 ## Related
 

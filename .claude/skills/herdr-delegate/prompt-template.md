@@ -12,7 +12,8 @@ Name the real purpose accurately. Call a correctness or isolation test exactly
 that: such a brief, phrased as attack or bypass research, was cut off by the
 provider's content filter (#2110). Never reword a brief to hide security work:
 if the task is security testing, say so. If the provider refuses it, the main
-session reports that to the user.
+session reports that to the user and, without a resend, gives the work to the
+next lane (SKILL.md Roles).
 hc-launch.sh and hc-dispatch.sh refuse a brief without the two headings
 "Resource isolation" and "Report back" (level-2 headings below).
 Store filled briefs under sessions/<task>/briefs/<agent>-<topic>.md.
@@ -74,6 +75,8 @@ Do not widen the threat model beyond this contract. Put out-of-scope findings in
 - Do not start other agents or terminals.
 - Never use or add flags that disable approvals or the sandbox. If a permission prompt blocks you, stop and report (see "Stop conditions").
 - Secrets: refer to them by name only. Never print, log, copy or write their values.
+- External sites: after a 401, 403 or 429 from a host, send no further request to that host (no retry, HEAD, other path or other tool); record the host, status and time and report it.
+- Release: at the end of each step, end the processes you started (test runs, servers, watchers, background jobs) and remove the containers, clones and temporary folders you made (never result files). End or remove only your own; report what you released and what you could not. Run one test process at a time (`nice` if allowed, else go on without it); no artificial CPU load unless the task is about load.
 - Sandbox limits (Codex workspace-write): writes are limited to the work folder and temp folders, so `docker build` / `docker compose up` (Buildx writes under ~/.docker) cannot complete here. Container image builds, container start-up, local servers (local port binding fails in this sandbox) and tests or scans that need host access are not your job: the dispatching session has a subagent run them on the host. Do not try them yourself. Fetch dependencies and run tests with host tools, not inside containers (container network is separate from the sandbox network allowance).
 - {{task-specific constraints: time box, call budget, platform notes such as macOS bash 3.2}}
 

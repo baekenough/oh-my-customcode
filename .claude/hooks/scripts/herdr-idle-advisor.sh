@@ -12,7 +12,8 @@
 #
 # Cost: outside herdr (HC_TERMINAL_ID unset) or when disabled (OMCUSTOM_HERDR_ORCHESTRATION =
 # off/0/false/no, any case, the same values as hc-lib.sh hd_disabled) the hook exits before it
-# reads stdin or forks anything. Inside herdr it runs the skill's own detector,
+# reads stdin or forks anything. A closed stdin exits at once (#2146). Inside herdr it runs the
+# skill's own detector,
 # <project>/.claude/skills/herdr-delegate/scripts/hc-detect.sh --cwd <cwd>, in a new process group
 # that is killed after 2 seconds (OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS may lower it, 1..2000). The
 # project is CLAUDE_PROJECT_DIR when non-empty, else the git toplevel, else pwd; the cwd is the
@@ -75,6 +76,12 @@ fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
+
+# Closed stdin: a command substitution would then read its own output pipe and never end (observed
+# with bash 3.2.57).
+if ! { true 3<&0; } 2>/dev/null; then
+  exit 0
+fi
 
 input=$(cat 2>/dev/null) || input=""
 tool=$(printf '%s' "$input" | jq -r 'if type == "object" then (.tool_name // "") else "" end' 2>/dev/null) || tool=""
@@ -280,7 +287,7 @@ fi
 
 herdr_limit_ms=2000
 case "${OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS:-}" in
-  '' | *[!0-9]*) ;;
+  '' | *[!0123456789]*) ;; # listed: in bash 3.2 under en_US.UTF-8, [0-9] also matches U+2185
   ?????*) ;;
   *) [ "$((10#$OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS))" -ge 1 ] && [ "$((10#$OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS))" -le 2000 ] &&
     herdr_limit_ms=$((10#$OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS)) ;;

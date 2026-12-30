@@ -343,7 +343,7 @@ guides:
       type: internal
 
   - name: hook-data-flow
-    description: Hook data flow reference — stall detection pipeline for parallel agents (R009)
+    description: Hook data flow reference — subagent start and outcome records, shared state files, who sees hook output
     path: ./hook-data-flow/
     source:
       type: internal

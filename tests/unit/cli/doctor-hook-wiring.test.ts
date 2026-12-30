@@ -4,7 +4,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CheckResult, doctorCommand } from '../../../src/cli/doctor.js';
@@ -37,9 +47,13 @@ describe('doctor hook registration check (#2117)', () => {
     total = Object.values(generated)
       .flat()
       .reduce((sum, group) => sum + group.hooks.length, 0);
-    for (const dir of ['rules', 'agents', 'skills/x', 'contexts', 'hooks']) {
+    for (const dir of ['rules', 'agents', 'skills/x', 'contexts']) {
       await mkdir(join(project, '.claude', dir), { recursive: true });
     }
+    // With the scripts: a registered one that is not there is reported as well
+    await cp(resolveTemplatePath('.claude/hooks'), join(project, '.claude', 'hooks'), {
+      recursive: true,
+    });
     await mkdir(join(project, 'guides', 'x'), { recursive: true });
     await writeFile(join(project, 'CLAUDE.md'), '# Project\n');
     await writeFile(join(project, '.claude', 'hooks', 'hooks.json'), template);

@@ -1,7 +1,7 @@
 ---
 title: Ecomode and Context Management
 type: concept
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - .claude/rules/SHOULD-ecomode.md
   - .claude/rules/MAY-optimization.md
@@ -71,11 +71,7 @@ Task type determines when ecomode activates, not a single global threshold:
 
 The thresholds are percentages of the window, so absolute token amounts depend on the window-size setting. When they are read from the statusline CTX%, from Claude Code v2.1.336 they are relative to the auto-compact window, because CTX% is `used_percentage` and v2.1.336 counts it against the auto-compact window like `/context` ([[r012]], #2026).
 
-The `context-budget-advisor.sh` hook monitors usage and emits warnings as thresholds approach:
-```
-[Context Budget] Task: research | Threshold: 40% | Current: 38%
-[Context Budget] ⚠ Approaching budget limit — consider /compact or ecomode
-```
+The `context-budget-advisor.sh` hook counts tool calls, not the context percentage, and speaks only when the limit of the task type is reached (exit 2, once per session). It is advisory: the exit 2 comes after the tool call ran.
 
 Since v2.0.32 (#2009) the hook reads its state file as allow-listed `key=value` data instead of sourcing it, replaces the file atomically (per-instance `mktemp` then `mv -f`), and exits 2 once per session when the task-type threshold is first reached, so the feedback reaches the conversation (`continueOnBlock`); otherwise it exits 0. The once-per-session marker is `.claude-budget-blocked-$PPID` in the per-user state directory (`<state-dir>`, #2048; see [[hook-data-flow]]); if that directory is refused the gate fails open.
 

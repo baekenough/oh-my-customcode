@@ -274,7 +274,7 @@ describe.skipIf(process.platform === 'win32')('private files and folders', () =>
     [path, 'unreadable', 0o000] as [string, string, number],
   ]);
   it.skipIf(process.getuid?.() === 0).each(lost)(
-    '%s that is %s: init says so, and the new file is only for the owner',
+    '%s that is %s: init says so, and what is there afterwards is only for the owner',
     async (path, _how, mode) => {
       for (const umask of [0o022, 0o002]) {
         const project = await lab.project('installed');
@@ -282,7 +282,8 @@ describe.skipIf(process.platform === 'win32')('private files and folders', () =>
         await chmod(join(project, path), mode);
         const { failure } = await withUmask(umask, () => lab.init(project));
         expect(failure).toContain(basename(path));
-        expect(await modeOf(project, path)).toBe(0o600);
+        // settings.json stays as it was, no new one takes its place (#2143)
+        expect(await modeOf(project, path)).toBe(path === SHARED ? mode : 0o600);
       }
     },
     SLOW_TEST_MS

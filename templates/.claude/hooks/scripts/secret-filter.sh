@@ -1,9 +1,13 @@
 #!/bin/bash
-# Secret Output Filter Hook — Detect potential secrets in tool output
+# Secret Output Filter Hook — tell the model when tool output looks like it holds a secret
 # Trigger: PostToolUse on Bash, Read, Grep
-# Purpose: Advisory warning when potential secrets detected in output
-# Protocol: stdin JSON -> scan -> stdout pass-through
-# Always exits 0 (advisory only, never blocks)
+# Protocol: stdin JSON -> scan -> stdout is ONE JSON object (hookSpecificOutput.additionalContext)
+#   when something was found, else the unchanged stdin. stderr repeats the kinds, but at exit 0 nobody sees it.
+# Always exits 0. It only tells: the tool has already run, so nothing here hides or blocks output.
+#
+# The report names the kind, the field and the line of the first hit, never the value or the text
+# around it. The search runs inside one jq program, so a found value never becomes an argument or a
+# file.
 
 set -euo pipefail
 
@@ -16,131 +20,81 @@ input=$(cat)
 # bare-string stdin is rejected by design, not because it is known to be empty.
 printf '%s' "$input" | jq -e 'type=="object"' >/dev/null 2>&1 || exit 0
 
-tool_name=$(printf '%s\n' "$input" | jq -r '.tool_name? // "unknown"')
+# PostToolUse carries the result under `tool_response`, NOT `tool_output` (measured at v1.1.62: every
+# record had the former, none the latter). Text-bearing fields, by tool; the matcher is
+# Bash|Read|Grep, the other rows keep a wider matcher from bringing back a blind spot:
+#   Bash         .tool_response.stdout / .stderr
+#   Read         .tool_response.file.content
+#   Grep, Write  .tool_response.content
+#   Agent        .tool_response.prompt / .output
+#   MCP          .tool_response (string) or .tool_response.content[].text
+# `.tool_output` (string, or its .output) stays as a fallback for events with the older shape.
+#
+# Every kind has a literal part that is looked for first. Most output has none of them, and then no
+# regular expression runs. jq reads the text to its end; `grep -q` in a pipe left early, and with
+# pipefail a hit at the start of long output counted as a miss.
+#
+# Output: line 1 the JSON object, then one line per kind for stderr. Nothing when nothing was found.
+report=$(printf '%s\n' "$input" | jq -r '
+  def fields:
+    (.tool_response? | strings | {at: "result", text: .}),
+    (.tool_response?.stdout? | strings | {at: "stdout", text: .}),
+    (.tool_response?.stderr? | strings | {at: "stderr", text: .}),
+    (.tool_response?.content? | strings | {at: "content", text: .}),
+    (.tool_response?.content? | arrays | map(.text? | strings) | join("\n")
+      | {at: "content", text: .}),
+    (.tool_response?.file? | objects
+      | {at: "file", text: (.content | strings), from: ((.startLine | numbers) // 1)}),
+    (.tool_response?.prompt? | strings | {at: "prompt", text: .}),
+    (.tool_response?.output? | strings | {at: "output", text: .}),
+    (.tool_output? | strings | {at: "output", text: .}),
+    (.tool_output?.output? | strings | {at: "output", text: .});
+  def kinds:
+    ["AWS Access Key", "AKIA", "AKIA[0-9A-Z]{16}"],
+    # Not after a vowel: "task-", "disk-", "risk-" or "desk-" before a long id is no key. A key with
+    # hyphens must have a known prefix and what no slug, class or branch name has: 80 mixed characters
+    # (Anthropic), 64 hexadecimal digits (OpenRouter) or the fixed text in the middle (OpenAI).
+    ["API key (sk-*)", "sk-", "(?<![aeiou])sk-(?:[a-zA-Z0-9]{32,}"
+      + "|ant-[a-z]{3,8}[0-9]{2}-(?=[a-zA-Z0-9_-]*[0-9])(?=[a-zA-Z0-9_-]*[A-Z])[a-zA-Z0-9_-]{80,}"
+      + "|or-v1-[0-9a-f]{64}"
+      + "|(?:proj|svcacct|service|admin)-[a-zA-Z0-9_-]{20,}T3BlbkFJ[a-zA-Z0-9_-]{20,})"],
+    ["GitHub PAT", "ghp_", "ghp_[a-zA-Z0-9]{36}"],
+    # A label of words only: the pattern BEGIN.*PRIVATE KEY in source text is no key.
+    ["private key", "PRIVATE KEY-----", "-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----"],
+    ["Bearer token", "Bearer ", "Bearer [a-zA-Z0-9._-]{20,}"],
+    ["GitHub OAuth token", "gho_", "gho_[a-zA-Z0-9]{36}"],
+    ["GitHub Fine-Grained PAT", "github_pat_", "github_pat_[a-zA-Z0-9]{22}_[a-zA-Z0-9]{59}"],
+    ["GitHub Actions token", "ghs_", "ghs_[a-zA-Z0-9]{36}"],
+    ["npm token", "npm_", "npm_[a-zA-Z0-9]{36}"],
+    ["Slack token", "xox", "xox[bsarp]-[a-zA-Z0-9-]{10,}"],
+    ["Docker Hub PAT", "dckr_pat_", "dckr_pat_[a-zA-Z0-9_-]{20,}"];
 
-# Collect every text-bearing field of the payload into one scan buffer.
-#
-# PostToolUse carries the result under `tool_response`, NOT `tool_output`
-# (measured at v1.1.62 against this project's session transcripts: every
-# PostToolUse record carried `tool_response` and none carried `tool_output`;
-# the CC 2.1.259 embedded hook reference documents `"tool_response": {...}
-# // PostToolUse only`). Reading `.tool_output.output` therefore always yielded
-# "" and the scan below never ran — every AWS key, private key and PAT passed
-# through unflagged.
-#
-# Text-bearing fields, by tool. This hook's matcher is `Bash|Read|Grep`, so only
-# the first two rows fire in production; the rest are defensive so a matcher
-# widening does not silently reintroduce the blind spot above.
-#   Bash   .tool_response.stdout / .stderr          (measured, in matcher)
-#   Read   .tool_response.file.content              (measured, in matcher)
-#   Write  .tool_response.content                   (measured, out of matcher)
-#   Agent  .tool_response.prompt / .output          (measured, out of matcher)
-#   MCP    .tool_response (string)
-#          or .tool_response.content[].text         (defensive — unmeasured;
-#                                                    MCP corpus 0 records)
-# `.tool_output.output` and a string-shaped `.tool_output` are kept as
-# fallbacks for events that still use the older shape (e.g. SubagentStop).
-#
-# `?` suppresses jq path errors when a field is a scalar rather than an object;
-# every branch is optional, so an unexpected shape degrades to "" instead of
-# aborting the hook under `set -euo pipefail`.
-output=$(printf '%s\n' "$input" | jq -r '
-  [
-    (.tool_response?      | if type == "string" then . else empty end),
-    (.tool_response?.stdout?        | strings),
-    (.tool_response?.stderr?        | strings),
-    (.tool_response?.content?       | strings),
-    (.tool_response?.content?       | if type == "array"
-                                      then map(.text? | strings) | join("\n")
-                                      else empty end),
-    (.tool_response?.file?.content? | strings),
-    (.tool_response?.prompt?        | strings),
-    (.tool_response?.output?        | strings),
-    (.tool_output?        | if type == "string" then . else empty end),
-    (.tool_output?.output?          | strings)
-  ]
-  | map(select(. != "")) | join("\n")
-' 2>/dev/null) || output=""
+  ((.tool_name? | strings | select(. != "")) // "unknown") as $tool
+  | [fields] as $fields
+  | [ kinds as [$kind, $literal, $re]
+      | $fields[]
+      | select(.text | index($literal))
+      | . as $f
+      | first(.text | match($re))
+      # The dot keeps an empty text before the hit from counting as no line at all.
+      | ("." + $f.text[0:.offset] | split("\n") | length) as $line
+      | {kind: $kind, place: "\($f.at), line \(($f.from // 1) + $line - 1)"} ]
+  | select(length > 0)
+  | ({hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext: ("[Secret-Filter] The \($tool) output may contain secrets: "
+          + (map("\(.kind) (\(.place))") | join("; "))
+          + ". The values are left out here on purpose. Do not repeat, commit or send them; tell the user the kind and the place. Text that only looks like a key (an example, a test) needs nothing.")
+      }} | tojson),
+    (map(.kind) | unique[] | "[Security] Potential \(.) detected in \($tool) output")
+' 2>/dev/null) || report=""
 
-# Skip if no output
-if [ -z "$output" ] || [ "$output" = "null" ]; then
+if [ -z "$report" ]; then
   printf '%s\n' "$input"
   exit 0
 fi
 
-# Secret patterns to detect
-detected=false
-
-# AWS Access Key ID
-if echo "$output" | grep -qE 'AKIA[0-9A-Z]{16}'; then
-  echo "[Security] Potential AWS Access Key detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# OpenAI/Anthropic API Key
-if echo "$output" | grep -qE 'sk-[a-zA-Z0-9]{32,}'; then
-  echo "[Security] Potential API key (sk-*) detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# GitHub Personal Access Token
-if echo "$output" | grep -qE 'ghp_[a-zA-Z0-9]{36}'; then
-  echo "[Security] Potential GitHub PAT detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# Private Key
-if echo "$output" | grep -qE -- '-----BEGIN.*PRIVATE KEY-----'; then
-  echo "[Security] Potential private key detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# Bearer Token (long)
-if echo "$output" | grep -qE 'Bearer [a-zA-Z0-9._-]{20,}'; then
-  echo "[Security] Potential Bearer token detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# GitHub OAuth Token
-if echo "$output" | grep -qE 'gho_[a-zA-Z0-9]{36}'; then
-  echo "[Security] Potential GitHub OAuth token detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# GitHub Fine-Grained PAT
-if echo "$output" | grep -qE 'github_pat_[a-zA-Z0-9]{22}_[a-zA-Z0-9]{59}'; then
-  echo "[Security] Potential GitHub Fine-Grained PAT detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# GitHub Actions Token
-if echo "$output" | grep -qE 'ghs_[a-zA-Z0-9]{36}'; then
-  echo "[Security] Potential GitHub Actions token detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# npm Token
-if echo "$output" | grep -qE 'npm_[a-zA-Z0-9]{36}'; then
-  echo "[Security] Potential npm token detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# Slack Token
-if echo "$output" | grep -qE 'xox[bsarp]-[a-zA-Z0-9-]{10,}'; then
-  echo "[Security] Potential Slack token detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-# Docker Hub PAT
-if echo "$output" | grep -qE 'dckr_pat_[a-zA-Z0-9_-]{20,}'; then
-  echo "[Security] Potential Docker Hub PAT detected in ${tool_name} output" >&2
-  detected=true
-fi
-
-if [ "$detected" = true ]; then
-  echo "[Security] Review output carefully — do NOT commit or expose secrets" >&2
-fi
-
-# Pass through (always)
-printf '%s\n' "$input"
+printf '%s\n' "${report#*$'\n'}" >&2
+echo "[Security] Review output carefully — do NOT commit or expose secrets" >&2
+printf '%s\n' "${report%%$'\n'*}"
 exit 0

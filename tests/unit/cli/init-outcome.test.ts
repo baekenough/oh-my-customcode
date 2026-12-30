@@ -3,7 +3,7 @@
  * run, the original is in the backup and named, and the outcome is the last line.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { chmod, mkdir, readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { initCommand } from '../../../src/cli/init.js';
@@ -11,20 +11,16 @@ import { i18n } from '../../../src/i18n/index.js';
 import {
   type Command,
   type CommandOutcome,
-  createLossLab,
   LOCKFILE,
-  type LossLab,
+  lab,
   put,
+  useLossLab,
 } from '../../helpers/loss-lab.js';
 
 const SLOW_TEST_MS = 60_000;
 const asRoot = process.getuid?.() === 0;
 
-let lab: LossLab;
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 const COMMANDS: [string, () => Command][] = [
   ['init', () => lab.init],

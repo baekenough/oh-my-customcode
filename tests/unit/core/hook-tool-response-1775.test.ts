@@ -1,16 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
 // #1775: PostToolUse carries `tool_response`, never `tool_output` (probe: CC 2.1.310,
-// `claude -p`, one run). Both hooks must read tool_response first and keep tool_output
+// `claude -p`, one run). The hook must read tool_response first and keep tool_output
 // only as a legacy fallback.
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const STUCK = resolve(SCRIPTS_DIR, 'stuck-detector.sh');
-const TRACKER = resolve(SCRIPTS_DIR, 'auto-dev-token-tracker.sh');
 
 let rt: string;
 let historyFile: string;
@@ -117,72 +116,5 @@ describe('#1775 stuck-detector.sh reads tool_response', () => {
     });
     expect(r.status).toBe(0);
     expect(lastEntry().preview).toBe('');
-  });
-});
-
-describe('#1775 auto-dev-token-tracker.sh reads tool_response', () => {
-  // #2048: the tracker's state lives in OMCUSTOM_STATE_DIR = a per-test sandbox, never the real
-  // per-user state directory.
-  let stateDir = '';
-  let state = '';
-  let log = '';
-  beforeEach(() => {
-    rt = mkdtempSync(join(tmpdir(), 'omcc-1775-'));
-    stateDir = join(rt, 'state');
-    mkdirSync(stateDir, { mode: 0o700 });
-    state = join(stateDir, `.claude-pipeline-auto-dev-${process.pid}.json`);
-    log = join(stateDir, `auto-dev-spend-${process.pid}.json`);
-    writeFileSync(state, JSON.stringify({ current_phase: 'p1' }));
-  });
-  afterEach(() => {
-    rmSync(rt, { recursive: true, force: true });
-  });
-
-  function run(payload: unknown) {
-    const r = spawnSync('bash', [TRACKER], {
-      input: JSON.stringify(payload),
-      encoding: 'utf-8',
-      env: { ...process.env, OMCUSTOM_STATE_DIR: stateDir },
-    });
-    const entry = existsSync(log)
-      ? JSON.parse(readFileSync(log, 'utf-8').trim().split('\n').pop() as string)
-      : null;
-    return { r, entry };
-  }
-  const base = {
-    tool_name: 'Agent',
-    tool_input: { subagent_type: 'x', prompt: 'abcd'.repeat(10) },
-  };
-
-  it('F7 async Agent launch shape: rc 0, tokens_out estimate is 0 (no result text)', () => {
-    const { r, entry } = run({
-      ...base,
-      tool_response: {
-        agentId: 'a1',
-        canContinueAgent: true,
-        canReadOutputFile: true,
-        description: 'd',
-        isAsync: true,
-        outputFile: '/tmp/o',
-        prompt: 'abcd'.repeat(10),
-        resolvedModel: 'm',
-        status: 'async_launched',
-      },
-    });
-    expect(r.status).toBe(0);
-    expect(entry.tokens_in).toBe(10);
-    expect(entry.tokens_out).toBe(0);
-  });
-
-  it('F8 string tool_response counts toward tokens_out', () => {
-    const { r, entry } = run({ ...base, tool_response: 'x'.repeat(400) });
-    expect(r.status).toBe(0);
-    expect(entry.tokens_out).toBe(100);
-  });
-
-  it('F9 legacy tool_output still counted', () => {
-    const { r, entry } = run({ ...base, tool_output: { output: 'x'.repeat(80) } });
-    expect(r.status).toBe(0);
-    expect(entry.tokens_out).toBe(20);
   });
 });

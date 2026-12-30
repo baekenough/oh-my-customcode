@@ -46,7 +46,12 @@ function hookEnv(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     if (key.startsWith('BASH_FUNC_') || ['BASH_ENV', 'ENV'].includes(key)) delete env[key];
   }
-  return { ...env, OMCUSTOM_CONTEXT_BUDGET_FILE: budget };
+  return {
+    ...env,
+    PATH: `${dir}:${env.PATH}`,
+    OMCUSTOM_STATE_DIR: dir,
+    OMCUSTOM_CONTEXT_BUDGET_FILE: budget,
+  };
 }
 
 function payload(tool: string): string {
@@ -245,18 +250,74 @@ describe('context-budget-advisor.sh threshold marker (#2009)', () => {
     writeFileSync(budget, 'tool_count=79\n');
     const first = await runHook('Bash');
     expect(first.code).toBe(2);
-    expect(first.stderr).toContain('Threshold 80% reached for general task');
+    expect(first.stderr).toBe(
+      '[Context Budget] 80 tool calls in this session reached the general advisory limit of 80 calls — activate ecomode (R013). This counts tool calls, not the context window percentage.\n'
+    );
+    expect(first.stderr).not.toContain('%');
+    expect(first.stdout).toBe(`${payload('Bash')}\n`);
     expect(existsSync(`${budget}.blocked`)).toBe(true);
     const second = await runHook('Bash');
     expect(second.code).toBe(0);
-    expect(second.stderr).not.toContain('Threshold');
+    expect(second.stderr).toBe('');
     expect(readState().tool_count).toBe('81');
   });
+
+  it('counts the fourth Agent call toward the research limit of 40 calls', async () => {
+    writeFileSync(budget, 'tool_count=39\nagent_count=3\n');
+    const result = await runHook('Agent');
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(
+      '40 tool calls in this session reached the research advisory limit of 40 calls'
+    );
+    expect(result.stderr).not.toContain('%');
+  });
+
+  for (const calls of [25, 50, 75]) {
+    it(`stays silent on stderr at ${calls} general calls`, async () => {
+      writeFileSync(budget, `tool_count=${calls - 1}\n`);
+      writeFileSync(join(dir, `.claude-r010-violations-${process.pid}`), 'one\ntwo\n');
+      expect(await runHook('Bash')).toEqual({
+        code: 0,
+        stdout: `${payload('Bash')}\n`,
+        stderr: '',
+      });
+    });
+  }
+
+  it('emits only the exit-2 text at the 50-call implementation threshold', async () => {
+    writeFileSync(budget, 'tool_count=49\nwrite_count=4\n');
+    const r = await runHook();
+    expect(r.code).toBe(2);
+    expect(r.stderr).toBe(
+      '[Context Budget] 50 tool calls in this session reached the implementation advisory limit of 50 calls — activate ecomode (R013). This counts tool calls, not the context window percentage.\n'
+    );
+  });
+
+  for (const output of ['1798641980N', '1798641980%N']) {
+    it(`preserves both exits when date emits ${output}`, async () => {
+      writeFileSync(join(dir, 'date'), `#!/bin/sh\necho '${output}'\n`, { mode: 0o700 });
+      writeFileSync(budget, 'tool_count=78\n');
+      const ordinary = await runHook('Bash');
+      const limit = await runHook('Bash');
+      expect(ordinary).toEqual({ code: 0, stdout: `${payload('Bash')}\n`, stderr: '' });
+      expect(limit.code).toBe(2);
+      expect(limit.stdout).toBe(`${payload('Bash')}\n`);
+      expect(limit.stderr).toMatch(/^\[Context Budget\] 80 tool calls .*percentage\.\n$/);
+      expect(existsSync(`${budget}.perf.log`)).toBe(false);
+    });
+  }
 
   // r1 M1: a noclobber redirect opened a planted FIFO and hung; mkdir never opens or follows.
   const planted: Array<[string, (path: string) => void]> = [
     ['a FIFO', (path) => expect(spawnSync('mkfifo', [path]).status).toBe(0)],
-    ['a /dev/null symlink', (path) => symlinkSync('/dev/null', path)],
+    [
+      'a symlink to a file',
+      (path) => {
+        const target = join(dir, 'target');
+        writeFileSync(target, 'unchanged');
+        symlinkSync(target, path);
+      },
+    ],
     ['a dangling symlink', (path) => symlinkSync(join(dir, 'dangling-target'), path)],
   ];
   for (const [label, plant] of planted) {
@@ -268,6 +329,8 @@ describe('context-budget-advisor.sh threshold marker (#2009)', () => {
       const second = await runHook('Bash', 5_000);
       expect(second.code).toBe(0);
       expect(existsSync(join(dir, 'dangling-target'))).toBe(false);
+      if (existsSync(join(dir, 'target')))
+        expect(readFileSync(join(dir, 'target'), 'utf8')).toBe('unchanged');
       expect(readState().tool_count).toBe('81');
     });
   }

@@ -181,7 +181,7 @@ nodes: [
 | R010 | DAG scheduler runs only in orchestrator |
 | R015 | Display DAG plan before execution |
 | R018 | 3+ parallel nodes → check Agent Teams eligibility |
-| model-escalation | Node failures feed into task-outcome-recorder |
+| model-escalation | Count node failures from observed results; the outcome file records successes only |
 | stuck-recovery | Repeated node failures trigger stuck detection |
 
 ## Inline DAG

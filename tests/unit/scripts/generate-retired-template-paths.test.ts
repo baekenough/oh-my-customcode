@@ -169,6 +169,9 @@ describe('main', () => {
 
   it('writes the file, then --check passes until it goes stale or missing', async () => {
     await seedHistory();
+    // What the second file is made from (hook-retirement-registry.test.ts): a release without hooks
+    await put('templates/.claude/hooks/hooks.json', '{ "hooks": {} }');
+    git(repo, 'tag', 'v1.1.53');
     const target = join(repo, 'templates', 'retired-template-paths.json');
 
     expect(main([], repo)).toBe(0);

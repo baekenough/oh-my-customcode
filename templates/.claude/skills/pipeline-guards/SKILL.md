@@ -41,16 +41,16 @@ Before starting pipeline:
   If any exceeded → warn user, use hard cap value
 ```
 
-### Level 2: Hook-Level (Hard)
-The stuck-detector hook monitors for guard violations:
+### Level 2: Hook-Level (repetition only)
+No hook reads the limits above; the orchestrator and the skills apply them. `stuck-detector.sh` (PostToolUse on Edit, Write, Bash, Task, Agent) checks only repeated operations and errors:
 
 ```
-PostToolUse → check:
-  - Iteration count > max_iterations?
-  - Elapsed time > timeout?
-  - Same error repeated > max_retry?
-  If any → emit advisory to stderr
+Identical edit, or same tool and target (read-only Bash excluded), or same error,
+  3 times in a row (CLAUDE_STUCK_THRESHOLD) → exit 2; stderr reaches the model after the call ran
+Same error 3 times within the last 10 calls   → one additionalContext per error and session
 ```
+
+The error cases need `is_error: true` in the PostToolUse input, which did not occur in 391 recorded events. The hook counts no iterations and measures no time.
 
 ## Quality Gates
 
@@ -104,7 +104,7 @@ When guards are triggered, they integrate with existing advisory systems:
 | Event | Action |
 |-------|--------|
 | Max iterations reached | → stuck-recovery advisory |
-| Repeated failures | → model-escalation advisory |
+| Repeated failures | → apply the model-escalation criteria |
 | Timeout approaching (80%) | → warn user, suggest early termination |
 | Hard cap hit | → force stop, report to user |
 
@@ -199,7 +199,7 @@ Guard warnings appear inline:
 | pr-auto-improve | Improvement item count limits |
 | omcustom-auto-improve | Auto-improve item count limits |
 | stuck-recovery | Guard triggers feed into stuck detection |
-| model-escalation | Repeated failures trigger escalation advisory |
+| model-escalation | Repeated failures: apply its criteria |
 | task-decomposition | Subtask file counts validated against granularity guard thresholds |
 
 ## Checkpoint Gate Integration

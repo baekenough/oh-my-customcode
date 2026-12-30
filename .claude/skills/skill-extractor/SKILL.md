@@ -4,7 +4,7 @@ description: Analyze task trajectories to propose reusable SKILL.md candidates f
 scope: core
 user-invocable: true
 argument-hint: "[--threshold <n>] [--dry-run]"
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Skill Extractor
@@ -163,25 +163,19 @@ A pattern becomes a candidate only if ALL four hold:
 | System | How |
 |--------|-----|
 | task-outcome-recorder | Reads JSONL outcomes as input data |
-| feedback-collector | Complementary: feedback-collector extracts failure patterns, skill-extractor extracts success patterns |
 | mgr-creator | Delegated skill creation on user approval |
 | skills-sh-search | Check agentskills.io for existing equivalent before creating |
 | R011 (memory) | User Model tracks extraction decisions in Override Decisions |
 
 ## Hook Integration
 
-The `skill-extractor-analyzer.sh` Stop hook provides a lightweight pre-analysis:
-- Reads task outcomes file
-- Counts qualifying patterns
-- Emits advisory stderr message if candidates found
-- Does NOT create skills (that requires user approval via the skill)
+No hook analyzes outcomes automatically since v2.0.51; run this skill to analyze the outcomes file.
 
 ## Safety
 
 - **User approval required**: Never auto-creates skills
 - **Overlap check**: Prevents duplicating existing skills
 - **Dry-run mode**: Preview without side effects
-- **Advisory hook**: Stop hook is advisory-only (exit 0)
 - **Confidence transparency**: All proposals show confidence scores
 
 ## --mode failure (Skillify Pattern)

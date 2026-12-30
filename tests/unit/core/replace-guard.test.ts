@@ -440,8 +440,8 @@ describe('no other code writes files into a project unseen', () => {
       why: 'a scratch copy in the temporary folder',
     },
     'core/installer.ts': {
-      calls: { copyDirectory: 3, createTempDir: 1, ensureDirectory: 1, rename: 1 },
-      why: 'copies with the guard as an option; makes the project folder; moves folders into the backup',
+      calls: { copyDirectory: 3, createTempDir: 1, ensureDirectory: 1, rename: 2 },
+      why: 'copies with the guard as an option; makes the project folder; moves folders into the backup, and a settings file that it cannot read from there back to its empty place',
     },
     'core/ontology-rag-retirement.ts': {
       calls: { chmod: 1, swapFile: 1, writeFile: 1 },

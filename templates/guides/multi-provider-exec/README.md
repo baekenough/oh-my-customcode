@@ -12,9 +12,12 @@ v1.1.107에서는 사용자 결정에 따라 프로젝트 RTK 통합과 공개 `
 
 ## Availability Detection
 
-The `session-env-check.sh` hook (SessionStart) auto-detects available providers:
+No hook reports which provider CLIs are installed: since v2.0.51 `session-env-check.sh` no longer detects them. Check before use:
 
-RTK availability 점검과 상태 출력은 퇴역합니다. Codex·Gemini 등 나머지 CLI availability 점검은 기존 session hook 계약을 유지합니다.
+- CLI on this machine: `command -v codex`, `command -v gemini`
+- A Codex, agy or claude-code terminal inside herdr: `bash .claude/skills/herdr-delegate/scripts/hc-detect.sh`
+
+RTK availability 점검과 상태 출력은 퇴역합니다.
 
 Providers are opt-in — missing CLIs are silently skipped.
 

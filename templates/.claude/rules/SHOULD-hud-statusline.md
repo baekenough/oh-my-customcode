@@ -13,11 +13,11 @@ paths:
 
 ## Two-System Architecture
 
-HUD 이벤트(hook, stderr)와 Statusline API(stdout 전용 statusline, 약 300ms 갱신)는 별개 채널입니다.
+상태 표시는 Statusline API(stdout 전용 statusline, 약 300ms 갱신)를 씁니다. 종료 0으로 끝나는 훅의 stderr는 화면에도 모델에도 보이지 않습니다(CC 2.1.358 대화형 실측).
 
 ## HUD Events
 
-Format: `─── [Spawn] {subagent_type}:{model} | {description} ───` — implemented in `.claude/hooks/hooks.json` (PreToolUse → Agent/Task matcher). Display for multi-step/parallel/long-running ops only.
+`[Spawn]` HUD 이벤트 훅은 v2.0.51에서 제거했습니다(stderr로만 표시해 보이지 않았습니다).
 
 OTEL 로그에 프롬프트만 남기고 응답 본문을 빼려면 `OTEL_LOG_ASSISTANT_RESPONSES=0`을 설정합니다(v2.1.193+; 설정하지 않으면 `OTEL_LOG_USER_PROMPTS`를 따릅니다).
 

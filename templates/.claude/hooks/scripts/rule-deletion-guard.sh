@@ -14,7 +14,13 @@
 # command); single-quoted `$(`/backticks are likewise ignored. `$(` and backticks inside double quotes,
 # and any other quoted string (it may be the command, e.g. "eval", "/my dir/bash"), stay opaque.
 # The fallback fires only if the raw command AND its masked copy both match.
-# No python3: legacy regex check (needs jq). Neither python3 nor jq: fail-open (exit 0).
+# An analyzer run without its completion proof counts as failed: strict legacy regex check (needs jq).
+# No python3: legacy regex check (needs jq). When neither python3 nor jq gives a usable answer the command
+# is not blocked (a broken machine stays usable), but a destructive one is reported as unchecked.
+# Words given to a search command (grep, rg, git grep, ...) are data, not verbs, unless an option of it runs
+# a program (rg --pre) or its pipeline feeds a shell.
+# Limit of the legacy check: it knows no options and no search commands, so without a working analyzer (or
+# next to an opaque construct) `git rm -n` and `grep rm` on a rule file are blocked too.
 #
 # Intended limitation (#1784): the blocked set is the one modelled above (v1.1.95, #1782: rm/unlink/
 # rmdir/shred/truncate, mv, find, xargs, git rm|mv|clean, writing redirects); the exclusion of the
@@ -37,63 +43,153 @@
 
 set -uo pipefail
 
-input=$(cat)
+# Messages go to fd 3, the stderr of the caller. Everything else on stderr (Python tracebacks, "Terminated"
+# reports of Bash with the whole inline program, "command not found") is noise next to the one line that counts.
+exec 3>&2 || exec 3>/dev/null # the second one when the caller closed stderr
+exec 2>/dev/null
+
+# One line, and free of characters that JSON would need escaped: it is also printed as additionalContext.
+readonly UNPROTECTED='[Hook] rule-deletion-guard could not check this command (python3 and jq, or a basic tool such as grep, are missing or broken): rule files are NOT protected in this session. Ask the user before deleting, moving or overwriting anything under .claude/rules.'
+readonly DESTRUCTIVE='(^|[^[:alnum:]_]|\\[nrt]|\\u00)(rm|mv|unlink|rmdir|shred|truncate|find|xargs|clean)([^[:alnum:]_]|$)'
+
+pass() { printf '%s\n' "$input"; exit 0; }
+
+warn_unprotected() {
+  printf '%s\n' "$UNPROTECTED" >&3
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$UNPROTECTED"
+  exit 0
+}
+
+input=$(cat) || warn_unprotected
+
+# matches TEXT ERE -> 0 match, 1 proven no match, 2 no answer (also sets unproven=1).
+# Judged by the exit code of grep itself, whatever becomes of the writer: `grep -q` stops reading at the
+# first match, which breaks the writer of a text larger than the pipe buffer (SIGPIPE or EPIPE), and under
+# pipefail that match would read as "no match". "No match" counts only when the writer finished and grep
+# said 1; a missing or crashed grep is no answer.
+unproven=0
+matches() {
+  printf '%s\n' "$1" 2>/dev/null | grep -qE "$2"
+  case "${PIPESTATUS[*]}" in
+    *' 0') return 0 ;;
+    '0 1') return 1 ;;
+  esac
+  unproven=1
+  return 2
+}
+
+# The command could not be checked: say so when it looks destructive, else stay silent.
+pass_unchecked() {
+  matches "$input" "$DESTRUCTIVE|>.*\.claude/rules"
+  [ "$?" -eq 1 ] && pass
+  warn_unprotected
+}
+
+# Reads tool and cmd from the payload; returns 1 when jq is missing or broken. A payload that a working jq
+# rejects is not a hook payload: pass.
+read_payload() {
+  local rc
+  [ "$(printf '"ok"' | jq -r . 2>/dev/null)" = "ok" ] || return 1
+  tool=$(printf '%s\n' "$input" | jq -r '.tool_name // .tool // ""' 2>/dev/null) &&
+    cmd=$(printf '%s\n' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null)
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  [ "$rc" -gt 125 ] && return 1
+  pass
+}
 
 # Legacy regex logic (verbatim semantics of the pre-#1782 guard). Arg: command string. Exits 2 on block.
 # Arg 2 = "strict": used after python fallbacks; the verb may also follow a quote/paren/slash
 # (e.g. bash -c 'rm ...', /bin/rm) so the fallback is never weaker than the analyzer's intent.
+# It sees which rule files the command names, not which one it deletes: the messages say no more than that.
 legacy_check() {
   local cmd="$1" targets target_count filename
   local pre='(^|\s)'
   [ "${2:-}" = "strict" ] && pre='(^|[^[:alnum:]_-])'
 
   # Check if command would delete parent directories containing rules
-  if echo "$cmd" | grep -qE "${pre}(rm|git\s+rm|mv|unlink)\s" && echo "$cmd" | grep -qE '\.claude/?(\s|$)'; then
-    echo "[Hook] ⛔ RULE DELETION BLOCKED — Parent directory deletion detected" >&2
-    echo "[Hook] This command combines a delete/move verb with a .claude/ directory reference (pattern check)." >&2
-    echo "[Hook] Delete rules individually with user confirmation." >&2
-    echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&2
+  if matches "$cmd" "${pre}(rm|git\s+rm|mv|unlink)\s" && matches "$cmd" '\.claude/?(\s|$)'; then
+    echo "[Hook] ⛔ RULE DELETION BLOCKED — Parent directory deletion detected" >&3
+    echo "[Hook] This command combines a delete/move verb with a .claude/ directory reference (pattern check)." >&3
+    echo "[Hook] Delete rules individually with user confirmation." >&3
+    echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&3
     exit 2
   fi
 
   # Check if command targets .claude/rules/ for deletion (including mv, unlink)
-  if echo "$cmd" | grep -qE "${pre}(rm|git\s+rm|mv|unlink)\s" && echo "$cmd" | grep -qE '\.claude/rules(/|\s|$)'; then
-    targets=$(echo "$cmd" | grep -oE '\.claude/rules/[^ ]+' | tr '\n' ', ' | sed 's/,$//')
+  if matches "$cmd" "${pre}(rm|git\s+rm|mv|unlink)\s" && matches "$cmd" '\.claude/rules(/|\s|$)'; then
+    # Without the closing characters of a surrounding "$(...)", '...' or `...`
+    targets=$(echo "$cmd" | grep -oE '\.claude/rules/[^ ]+' | sed "s/[])\"'\`;]*\$//" | tr '\n' ', ' | sed 's/,$//')
     target_count=$(echo "$cmd" | grep -oE '\.claude/rules/[^ ]+' | wc -l | tr -d ' ')
 
-    if echo "$cmd" | grep -qE '\.claude/rules/\*|\.claude/rules/[^ ]*\*' || [ "$target_count" -gt 1 ]; then
-      echo "[Hook] ⛔ RULE DELETION BLOCKED — Multiple rules detected" >&2
-      echo "[Hook] Targets: $targets" >&2
-      echo "[Hook] Rule files must be deleted ONE AT A TIME with user confirmation." >&2
-      echo "[Hook] Delete each rule individually after asking: \"정말 {파일명}을(를) 삭제하시겠습니까?\"" >&2
-      echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&2
+    if matches "$cmd" '\.claude/rules/\*|\.claude/rules/[^ ]*\*' || [ "$target_count" -gt 1 ]; then
+      echo "[Hook] ⛔ RULE DELETION BLOCKED — Multiple rules detected" >&3
+      echo "[Hook] Rule files named in this command (the real target is not certain): $targets" >&3
+      echo "[Hook] Rule files must be deleted ONE AT A TIME with user confirmation." >&3
+      echo "[Hook] Delete each rule individually after asking: \"정말 {파일명}을(를) 삭제하시겠습니까?\"" >&3
+      echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&3
       exit 2
     fi
 
-    filename=$(basename "$targets" 2>/dev/null || echo "$targets")
-    echo "[Hook] ⛔ RULE DELETION BLOCKED" >&2
-    echo "[Hook] Target: $filename" >&2
-    echo "[Hook] Rule files require individual user confirmation before deletion." >&2
-    echo "[Hook] Ask the user: \"정말 ${filename}을(를) 삭제하시겠습니까?\"" >&2
-    echo "[Hook] Only proceed after explicit user approval." >&2
-    echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&2
+    filename=$(basename "${targets:-.claude/rules}" 2>/dev/null || echo "$targets")
+    echo "[Hook] ⛔ RULE DELETION BLOCKED" >&3
+    echo "[Hook] Rule file named in this command (the real target is not certain): $filename" >&3
+    echo "[Hook] Rule files require individual user confirmation before deletion." >&3
+    echo "[Hook] Ask the user: \"룰 파일 ${filename}이(가) 언급된 이 명령을 실행하시겠습니까?\"" >&3
+    echo "[Hook] Only proceed after explicit user approval." >&3
+    echo "[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지)." >&3
     exit 2
   fi
 }
 
-pass() { printf '%s\n' "$input"; exit 0; }
+# First stdout line of a finished analyzer run. An exit code alone proves nothing: an interpreter that
+# never executed the analyzer can exit 0 too, and python3 itself exits 2 when it cannot start a script.
+readonly PROOF_CLEAN='rule-deletion-guard:clean'
+readonly PROOF_BLOCK='rule-deletion-guard:block'
+readonly PROOF_LEGACY='rule-deletion-guard:legacy'
+readonly SELF="${BASH_SOURCE[0]}"
 
-# Analyzer (script on fd 3; stdin carries the hook JSON, so the payload size is not bound by ARG_MAX).
+# Runs the Python source kept in analyzer_source below; stdin carries the hook JSON.
+# Not `python3 /dev/fd/3 3<<...`: on macOS every open of /dev/fd/N shares one file offset, and zipimport
+# before the GH-87235 fix (system Python 3.9.6) reads the script file to its end while probing it for a
+# zip archive, so the interpreter then sees an empty script and exits 0.
+# python3 reads this file itself, so no temp file, here-document or argument length limit is involved.
+# -I keeps modules of the current directory (json.py, glob.py) from shadowing the standard library.
 run_analyzer() {
-  python3 /dev/fd/3 3<<'PY'
+  python3 -I -c '
+import signal, sys
+# Upper bound for inputs that make the analyzer slow: killed by SIGALRM it leaves no proof, so the legacy
+# check decides, instead of the hook timeout of Claude Code, after which the command would simply run.
+if hasattr(signal, "alarm"):
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(10)
+path = sys.argv[1]
+with open(path, encoding="utf-8") as script:
+    lines = script.read().split("\n")
+start = lines.index("# >>> analyzer source")
+end = lines.index("PY", start)
+# The leading newlines keep traceback line numbers equal to the line numbers of this file.
+exec(compile("\n" * start + "\n".join(lines[start:end]), path, "exec"))
+' "$SELF" "$PROOF_CLEAN" "$PROOF_BLOCK" "$PROOF_LEGACY"
+}
+
+# Never called: it only holds the text that run_analyzer reads (between the marker line and PY).
+# shellcheck disable=SC2317,SC2329
+analyzer_source() {
+  : <<'PY'
+# >>> analyzer source
+import contextlib
 import fnmatch
 import glob as globmod
+import io
 import json
 import os
 import re
 import sys
 
-# Exit codes: 0 allow, 2 block (message on stderr), 3 fall back to legacy (stdout = command)
+# Exit code -> first stdout line; the rest is: 0 allow: nothing, 2 block: the reason for the user,
+# 3 fall back to legacy: the command
+PROOF = dict(zip((0, 2, 3), sys.argv[2:5]))
 
 
 class Fallback(Exception):
@@ -124,6 +220,10 @@ DESTR = {'rm', 'unlink', 'rmdir', 'shred', 'truncate'}
 DWORDS = DESTR | {'mv', 'xargs'}
 FINDACT = {'-delete', '-exec', '-execdir', '-ok', '-okdir'}
 FINDFILT = {'-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex'}
+SEARCH = {'grep', 'egrep', 'fgrep', 'zgrep', 'rg', 'ag', 'ack', 'git grep'}
+# Options of them that run a program: rg --pre/--hostname-bin, ag/ack --pager, git grep -O/--open-files-in-pager.
+RUNOPT = re.compile(r'--(pre|hostname-bin|pager|op)|-[A-Za-z]*O')
+SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 RESERVED = {'if', 'then', 'do', 'else', 'elif', 'while', 'until', '!', '{', '}'}
 # wrapper -> (options taking a separate value, leading positionals before the command)
 WRAP = {
@@ -490,6 +590,12 @@ def main(d, cmd):
         nm = names(words)
         return bool(nm & DWORDS) or ('find' in nm and bool(nm & FINDACT)) or ('git' in nm and 'clean' in nm)
 
+    def risky_args(v, args):
+        """risky(), except that the words of a search command are data."""
+        if v in SEARCH and not any(w.exp or RUNOPT.match(w.v) for w in args):
+            return False
+        return risky(args)
+
     def unwrap(argv, cwd):
         argv = list(argv)
         while argv:
@@ -569,10 +675,12 @@ def main(d, cmd):
         if v in DESTR or v == 'mv':
             return 'destr'
         if v == 'git':
-            sub, _, _ = git_split(argv[1:], cwd)
+            sub, rest, _ = git_split(argv[1:], cwd)
             if sub in ('rm', 'mv', 'clean'):
                 return 'destr'
-        return 'risky' if risky(argv[1:]) else None
+            if sub == 'grep':
+                return 'risky' if risky_args('git grep', rest) else None
+        return 'risky' if risky_args(v, argv[1:]) else None
 
     def opts_pos(args, valopts=()):
         opts, posl, i, rest = [], [], 0, False
@@ -823,7 +931,7 @@ def main(d, cmd):
                         fb[0] = True
                     else:
                         check(Word(gcwd, False, False, False, gcwd), gcwd, 'block' if rec else 'ignore')
-            elif risky(rest):
+            elif risky_args('git ' + sub, rest):
                 fb[0] = True
         elif v == 'find':
             j, destructive = 0, '-delete' in [a.v for a in args]
@@ -872,7 +980,7 @@ def main(d, cmd):
                 fb[0] = True
             if inner:
                 handle(inner, cwd, pipe_id)
-        elif risky(args):
+        elif risky_args(v, args):
             fb[0] = True
         return shell_cwd
 
@@ -926,6 +1034,12 @@ def main(d, cmd):
     except Fallback:
         return 3
 
+    # Text found by a search command is code when its pipeline feeds a shell.
+    fed = {pid for pid, sargv, _ in segs if names(sargv) & SHELLS and not names(sargv) & SEARCH}
+    if any(pid in fed and names(sargv) & SEARCH and risky(sargv) for pid, sargv, _ in segs):
+        fb[0] = True
+
+    certain = bool(hits)  # hits added below are words of a pipeline that feeds xargs, not known targets
     for pid in set(xargs_pipes):
         for sp, sargv, scwd in segs:
             if sp != pid or not sargv or os.path.basename(sargv[0].v) == 'xargs':
@@ -940,6 +1054,7 @@ def main(d, cmd):
 
     anc = [h for h in hits if h[2] == 'anc']
     hnames = sorted({h[0] for h in hits})
+    named = 'named in this command (the real target is not certain)'
     if anc:
         print("[Hook] ⛔ RULE DELETION BLOCKED — Parent directory deletion detected", file=sys.stderr)
         print("[Hook] Target: %s (an ancestor of the project rule directories)" % anc[0][0], file=sys.stderr)
@@ -949,74 +1064,77 @@ def main(d, cmd):
         print("[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지).", file=sys.stderr)
     elif len(hnames) > 1 or any(h[1] for h in hits):
         print("[Hook] ⛔ RULE DELETION BLOCKED — Multiple rules detected", file=sys.stderr)
-        print("[Hook] Targets: %s" % ", ".join(hnames), file=sys.stderr)
+        print("[Hook] %s: %s" % ('Targets' if certain else 'Rule files ' + named, ", ".join(hnames)), file=sys.stderr)
         print("[Hook] Rule files must be deleted ONE AT A TIME with user confirmation.", file=sys.stderr)
         print("[Hook] Delete each rule individually after asking: \"정말 {파일명}을(를) 삭제하시겠습니까?\"", file=sys.stderr)
         print("[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지).", file=sys.stderr)
     else:
         fn = os.path.basename(hnames[0]) or hnames[0]
         print("[Hook] ⛔ RULE DELETION BLOCKED", file=sys.stderr)
-        print("[Hook] Target: %s" % hnames[0], file=sys.stderr)
+        print("[Hook] %s: %s" % ('Target' if certain else 'Rule file ' + named, hnames[0]), file=sys.stderr)
         print("[Hook] Rule files require individual user confirmation before deletion.", file=sys.stderr)
-        print("[Hook] Ask the user: \"정말 %s을(를) 삭제하시겠습니까?\"" % fn, file=sys.stderr)
+        print("[Hook] Ask the user: \"%s\"" % (
+            '정말 %s을(를) 삭제하시겠습니까?' if certain else '룰 파일 %s이(가) 언급된 이 명령을 실행하시겠습니까?') % fn,
+              file=sys.stderr)
         print("[Hook] Only proceed after explicit user approval.", file=sys.stderr)
         print("[Hook] 룰 파일 수정은 Write/Edit 도구를 사용하십시오 (셸 리다이렉트/삭제 금지).", file=sys.stderr)
     return 2
 
 
+def finish(rc, text=''):
+    # Bytes, not str: no locale and no lone surrogate in the command can make the write fail.
+    sys.stdout.buffer.write((PROOF[rc] + '\n' + text).encode('utf-8', 'backslashreplace'))
+    sys.exit(rc)
+
+
 try:
     data = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
 except Exception:
-    sys.exit(0)
+    finish(0)
 if not isinstance(data, dict):
-    sys.exit(0)
+    finish(0)
 tool = data.get('tool_name') or data.get('tool') or ''
 ti = data.get('tool_input')
 command = ti.get('command') if isinstance(ti, dict) else ''
 if tool != 'Bash' or not isinstance(command, str) or not command:
-    sys.exit(0)
+    finish(0)
+reason = io.StringIO()
 try:
-    rc = main(data, command)
+    with contextlib.redirect_stderr(reason):
+        rc = main(data, command)
 except Exception:
     rc = 3
-if rc == 3:
-    sys.stdout.write(command)
-sys.exit(rc)
+finish(rc, {0: '', 2: reason.getvalue(), 3: command}[rc])
 PY
 }
 
+mode=""
 if command -v python3 &>/dev/null; then
+  mode="strict"
   # Cheap pre-filter: skip the interpreter unless a destructive verb word or '>' appears in the payload.
-  if ! printf '%s' "$input" | grep -qE '(^|[^[:alnum:]_]|\\[nrt]|\\u00)(rm|mv|unlink|rmdir|shred|truncate|find|xargs|clean)([^[:alnum:]_]|$)|>'; then
-    pass
-  fi
+  matches "$input" "$DESTRUCTIVE|>"
+  [ "$?" -eq 1 ] && pass
 
   out=$(printf '%s' "$input" | run_analyzer)
   rc=$?
-  case "$rc" in
-    0) pass ;;
-    2) exit 2 ;;
-    3) legacy_check "$out" strict; pass ;;
-    *)
-      # Unexpected interpreter failure: fall back to legacy via jq if possible, else fail-open
-      if command -v jq &>/dev/null; then
-        cmd=$(printf '%s\n' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || pass
-        tool=$(printf '%s\n' "$input" | jq -r '.tool_name // .tool // ""' 2>/dev/null) || pass
-        [ "$tool" = "Bash" ] && legacy_check "$cmd" strict
-      fi
-      pass
+  case "$rc:${out%%$'\n'*}" in
+    "0:$PROOF_CLEAN") pass ;;
+    "2:$PROOF_BLOCK")
+      printf '%s\n' "${out#*$'\n'}" >&3
+      exit 2
+      ;;
+    "3:$PROOF_LEGACY")
+      unproven=0
+      legacy_check "${out#*$'\n'}" "$mode"
+      [ "$unproven" -eq 0 ] && pass
+      pass_unchecked
       ;;
   esac
 fi
 
-# python3 absent: legacy regex logic (jq required)
-if ! command -v jq &>/dev/null; then
-  pass
-fi
-tool=$(printf '%s\n' "$input" | jq -r '.tool_name // .tool // ""' 2>/dev/null) || pass
-cmd=$(printf '%s\n' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || pass
-if [ "$tool" != "Bash" ]; then
-  pass
-fi
-legacy_check "$cmd"
-pass
+# python3 absent, or no proof that the analyzer ran to its end: legacy regex logic (jq required)
+read_payload || pass_unchecked
+unproven=0
+[ "$tool" = "Bash" ] && legacy_check "$cmd" "$mode"
+[ "$unproven" -eq 0 ] && pass
+pass_unchecked

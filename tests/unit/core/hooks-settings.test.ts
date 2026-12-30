@@ -101,6 +101,27 @@ describe('parseMatcherExpr / analyzeMatcher', () => {
     expect(analyzeMatcher(undefined)).toEqual({ toolRegex: '*', fieldNode: null });
   });
 
+  it.each([
+    'compact',
+    'startup|resume|clear',
+    'a-b|c_d',
+  ])('passes the event values %s on', (raw) => {
+    expect(analyzeMatcher(raw)).toEqual({ toolRegex: raw, fieldNode: null });
+  });
+
+  it.each([
+    'a||b',
+    '|a',
+    'a|',
+    'a | b',
+    '1a|b',
+    'a.b|c',
+    'a|b*',
+    'a|b == "c"',
+  ])('does not take %p for event values', (raw) => {
+    expect(() => analyzeMatcher(raw)).toThrow('unparseable matcher expression');
+  });
+
   it('converts a single tool == "X" matcher', () => {
     const result = analyzeMatcher('tool == "Write"');
     expect(result.toolRegex).toBe('Write');
@@ -276,14 +297,27 @@ describe('buildGuardedCommand', () => {
 // -------------------------------------------------------------------
 
 describe('convertHooksJson (real .claude/hooks/hooks.json)', () => {
+  it('has a classification for the groups that need one, and for no other', async () => {
+    const { hooks } = await loadRealHooksJson();
+    const conditional = Object.entries(hooks).flatMap(([event, groups]) =>
+      groups
+        .filter(
+          ({ matcher }) => event !== 'FileChanged' && analyzeMatcher(matcher).fieldNode !== null
+        )
+        .map(({ description }) => `${event}: ${description}`)
+    );
+    const classified = CLASSIFICATION_TABLE.map((entry) => `${entry.event}: ${entry.description}`);
+    expect(classified.sort()).toEqual(conditional.sort());
+  });
+
   it('converts every source entry with zero warnings (classification table is complete)', async () => {
     const hooksJson = await loadRealHooksJson();
     const sourceCount = countSourceEntries(hooksJson);
 
     // Redundant fixed assertion: catches unnoticed drift in hooks.json entry count.
-    // Update this literal (and re-verify the 12-entry classification table) if
-    // hooks.json intentionally gains/loses entries.
-    expect(sourceCount).toBe(61);
+    // Update this literal (and re-verify the classification table) if hooks.json
+    // intentionally gains/loses entries.
+    expect(sourceCount).toBe(37);
 
     const { hooks, warnings } = convertHooksJson(hooksJson);
     expect(warnings).toEqual([]);

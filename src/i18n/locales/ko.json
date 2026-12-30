@@ -220,7 +220,16 @@
       "selfUpdateFailed": "⚠ 자체 업데이트 확인 실패 — 외부 업데이트를 계속 진행합니다",
       "allProjectSkippedSource": "  ℹ 스킵: {{name}} (소스 프로젝트는 자체 업데이트할 수 없음)",
       "codexMissing": "[Codex] Codex CLI가 설치되지 않았습니다. 설치를 시도합니다...",
-      "codexInstalled": "[Codex] ✓ Codex CLI 설치 완료"
+      "codexInstalled": "[Codex] ✓ Codex CLI 설치 완료",
+      "hooksUnregistered": "더 이상 배포하지 않는 훅 {{count}}개의 등록을 해제했습니다:",
+      "hooksWouldUnregister": "더 이상 배포하지 않는 훅 {{count}}개의 등록을 해제할 예정입니다:",
+      "hooksReplaced": "옛 버전 훅 {{count}}개를 현재 버전으로 교체했습니다:",
+      "hooksWouldReplace": "옛 버전 훅 {{count}}개를 현재 버전으로 교체할 예정입니다:",
+      "hooksKeptEdited": "스크립트를 직접 고쳤거나 보존 설정이 있어 은퇴한 훅 {{count}}개를 유지했습니다:",
+      "hooksKeptOutdated": "옛 버전 훅 {{count}}개를 유지했습니다(자동 등록이 꺼져 있거나, hooks.json을 보존하거나, 읽을 수 없는 파일이 있습니다):",
+      "hooksKeptOwn": "더 이상 배포하지 않는 그룹에 있던 사용자 훅 {{count}}개를 유지했습니다:",
+      "hooksKeptBeside": "사용자 훅 {{count}}개를 유지했으며, 그 그룹을 대신한 훅과 함께 실행됩니다. 같은 일을 하면 삭제하십시오:",
+      "auditLogOff": "감사 로그(~/.claude/audit.jsonl)는 이제 기본으로 꺼져 있어 새 기록이 추가되지 않습니다. 계속 기록하려면 OMCUSTOM_AUDIT_LOG=1을 설정하십시오. 기존 로그 파일은 그대로 둡니다."
     },
     "list": {
       "description": "설치된 컴포넌트 목록 표시",
@@ -337,7 +346,11 @@
           "notWired": "등록된 훅이 없습니다: hooks.json의 훅 {{total}}개 중 0개만 .claude/settings.json 또는 .claude/settings.local.json에 있어 훅이 하나도 실행되지 않습니다. 'omcustom doctor --fix' 또는 'omcustom update'를 실행하세요",
           "partlyWired": "훅이 일부만 등록되어 있습니다: {{total}}개 중 {{count}}개가 .claude/settings.json과 .claude/settings.local.json에 없습니다. 'omcustom doctor --fix' 또는 'omcustom update'를 실행하세요",
           "registrationOff": "훅 {{total}}개 중 {{count}}개가 등록되어 있지 않으며, 자동 등록이 꺼져 있습니다(.omcustomrc.json의 {{setting}}가 false)",
-          "unreadable": "훅 등록 상태를 확인하거나 복구하지 못했습니다: {{reason}}. 파일을 고친 뒤 'omcustom doctor --fix'를 실행하세요"
+          "unreadable": "훅 등록 상태를 확인하거나 복구하지 못했습니다: {{reason}}. 파일을 고친 뒤 'omcustom doctor --fix'를 실행하세요",
+          "outdated": "옛 등록: {{hook}}",
+          "broken": "스크립트가 없음: {{path}}",
+          "stale": "{{count}}건을 찾았습니다: 옛것이 된 등록 훅 또는 없는 스크립트. 옛 훅은 'omcustom doctor --fix'나 'omcustom update'가 처리합니다",
+          "missingScripts": "훅이 부르는 스크립트 {{count}}개가 없습니다. 배포되는 것은 'omcustom update'가 되돌립니다. 직접 만든 것은 되돌리거나 설정 파일에서 그 훅을 지우세요"
         },
         "orphans": {
           "pass": "폐기된 템플릿의 잔여 파일이 없습니다 (폐기 경로 {{count}}개 확인)",
@@ -345,8 +358,10 @@
           "unmodified": "{{path}} — 수정되지 않은 잔여물입니다. 'omcustom update'가 백업(.omcustom-backup-<timestamp>/retired/)으로 옮깁니다",
           "unowned": "{{path}} — 배포된 버전과 내용이 같지만 'omcustom update'는 이 파일을 유지합니다(lockfile이 이 내용으로 기록하지 않았거나 소유한 일반 파일이 아님). 직접 삭제하세요",
           "preserved": "{{path}} — 보존 설정 때문에 유지되는 잔여물입니다. 직접 삭제하거나 보존 설정에서 의도적으로 제외하세요",
-          "rtk": "{{path}} — 폐기된 RTK 파일입니다. 'omcustom update'를 실행하면 RTK 잔여물(스킬 디렉터리와 훅 스크립트)을 백업 없이 삭제하고, 수정되었거나 보존 설정 대상이어도 삭제하며, '.claude/settings*.json'의 RTK 훅 연결도 제거합니다",
+          "stillRun": "{{path}} — 폐기된 훅 스크립트입니다. {{files}}에 아직 이름이 있거나 그 파일을 읽을 수 없어 'omcustom update'가 남겨 둡니다. 해당 훅을 지우거나 파일을 고친 뒤 'omcustom update'를 실행하세요",
+          "rtk": "{{path}} — 폐기된 RTK 파일입니다. 'omcustom update'를 실행하면 RTK 잔여물(스킬 디렉터리와 훅 스크립트)을 백업 없이 삭제하고, 수정되었거나 보존 설정 대상이어도 삭제하며(설정에 이름이 남은 스크립트는 유지), '.claude/settings*.json'의 RTK 훅 연결도 제거합니다",
           "modified": "{{path}} — 수정된 잔여물입니다. 내용을 검토한 뒤 직접 삭제하세요",
+          "modifiedStillRun": "{{path}} — 더 이상 배포하지 않지만 수정되었거나 lockfile에 기록되지 않은 훅 스크립트입니다. {{files}}에 아직 이름이 있거나 그 파일을 읽을 수 없습니다. 'omcustom update'가 남겨 둡니다. 필요 없으면 그 훅을 먼저 지운 뒤 파일을 삭제하세요",
           "loadFailed": "Orphans 검사를 실행하지 못했습니다: {{reason}}"
         }
       }

@@ -2,7 +2,7 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - .claude/skills/fsd/SKILL.md
 related:
@@ -43,7 +43,7 @@ Extracted from the manual pattern used in Session 114 (2026-06-09), which ran 2 
 - **User-invocable**: yes
 - **Command**: `/omcustom:fsd`
 - **Argument hint**: `[<max-releases>]`
-- **Version**: 0.1.0
+- **Version**: 0.2.0
 - **Effort**: high
 
 ## Usage
@@ -106,11 +106,13 @@ After each `/homework` gate, FSD processes all open PRs before checking converge
 
 In an unattended run only a PR inside the **unattended merge boundary** is merged (#1824): the head repository must be this repository (not a fork — `isCrossRepository` false and head owner equals the repository owner), and the author must have write permission or be `app/dependabot` / `app/github-actions`. A `pr-boundary` block evaluates both conditions in one Bash call and prints a single verdict line; anything other than `MERGE-OK` means defer and report the author and head repository. PR titles and bodies are never read or pasted into a command. Attended runs keep the user's per-merge judgement. The first two table rows apply only inside the boundary; a PR outside it is deferred, not merged.
 
-A "[Merge Without Review]" safety-classifier denial at the merge-delegation spawn is the expected path (#1930 P1, #1933 1): FSD stops, does not retry or reroute the merge through another agent, shows the user `! gh pr merge <N> --merge` (no `--admin`; no `--delete-branch`, because auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`), and waits.
+A "[Merge Without Review]" safety-classifier denial at the merge-delegation spawn is the expected path (#1930 P1, #1933 1): FSD stops, does not retry or reroute the merge through another agent, shows the user `! gh pr merge <N> --merge` (neither this command nor the release step's takes `--admin` or `--delete-branch`; auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`), and waits.
 
 PR merge execution is always delegated to [[mgr-gitnerd]] ([R010](../rules/r010.md)). Post-merge ground-truth verification uses `gh pr view` ([R020](../rules/r020.md)).
 
 **PR-merge user-execution constraint check (v1.1.83, #1733):** before executing any merge in the table above, FSD applies the same user-execution constraint check used by the release step's step 0a (below) — reading CLAUDE.md / session memory / the entry card for a "merge must be run by the user" constraint. If the merge is covered, FSD does NOT execute it; it presents the exact command to the user and waits.
+
+At the end of each iteration FSD checks and releases containers (`docker ps -a`), leftover processes (`hc-leftovers.sh <scratch>`), idle herdr children (`hc-detect.sh --finished-children`) and scratch folders; finished own folders are removed during the work by their maker, and the homework list names only what is left ([[R009]]).
 
 ## Loop Convergence
 
@@ -139,9 +141,9 @@ FSD operates under full project rules without relaxation:
 | [R015](../rules/r015.md) | User directive persistence — explicitly skipped PRs are not retried |
 | [R017](../rules/r017.md) | mgr-sauron must pass before structural commits and right before every push (#1993) |
 | [R020](../rules/r020.md) | Each release and PR merge verified via ground-truth checks before `[Done]` |
-| Cost-cap advisory | `CLAUDE_COST_CAP`-driven cost-cap advisory is a **notification, not a loop-stop signal** — when the gate surfaces it, FSD reports it and continues the loop rather than halting on it |
+| Accumulated session cost | Never a reason to stop the loop, to ask the user or to reduce checks |
 
-`/homework` is a mandatory retrospective gate between iterations — it is NOT skipped in automated mode. If homework requires user confirmation (e.g., to file a feedback issue), the loop pauses and waits. When a gate question asks whether to clean a shared directory whose ownership is unconfirmed (e.g. leftover probe files under `/tmp`), the choices include from the start "the user runs it via `!`" with the exact command, besides delegated deletion (#1919 P3).
+`/homework` is a mandatory retrospective gate between iterations — it is NOT skipped in automated mode. If homework requires user confirmation (e.g., to file a feedback issue), the loop pauses and waits. When a gate question asks whether to clean a shared directory whose ownership is unconfirmed (e.g. leftover probe files under `/tmp`), the directory stays and is reported, and the only removal offered is "the user runs it via `!`" with the exact command; agents remove only what they made themselves ([[R001]], [[R009]]; #1919 P3).
 
 **Homework submission-gate bundling (opt-in, #1652 #4):** the default contract presents the gate **every iteration**, as above. Only when the user explicitly instructs it during the session (e.g., "bundle the homework gate at convergence") or declares an unattended run with bundling specified may the loop record the homework artifact (`homework-{HHmmss}.md`) each iteration while presenting the `omcustom-feedback` Phase 4A submission gate just **once**, at convergence (or release-cap) time — alongside any deferred `.claude/hooks/**` approval question. Whether to bundle is a user decision, not something the orchestrator selects unilaterally — a v1.1.59/60 session where the orchestrator bundled on its own was retrospectively flagged as a skill-contract deviation. **Bundling is never derived from `unattended_mode`** (the marker/env state above) — the deterministic marker signal is used solely for `.claude/hooks/**` issue deferral in scope-selection; the sole trigger for homework-gate bundling is an explicit user instruction. Once instructed, [[r015]] directive persistence keeps the bundling choice for the rest of the session.
 
@@ -150,7 +152,7 @@ FSD operates under full project rules without relaxation:
 Two operational warnings were added to the skill body ahead of unattended loop entry:
 
 - **Effective permission mode (#1644, #1828)**: `mode: "bypassPermissions"` is passed on Agent calls for compatibility per [[r010]] "Universal bypassPermissions" — required on CC < 2.1.212 and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). A `bypassPermissions` value in project or local scope `permissions.defaultMode` is **ignored** as of CC v2.1.257, and on CC 2.1.289 a project/local value of another kind was measured to apply instead of the user value — so passing `mode` proves nothing about whether the loop will run unattended. Before entering the loop, FSD reads `permissions.defaultMode` from each of the three scopes (user, project, local), one `jq` command per file. The three values alone do not establish the effective mode; precedence, ignore rules, and the launch-flag and managed-settings checks follow [[r010]] Self-Check 1. If bypass is not confirmed, the loop can stall mid-run on a permission prompt — relaunch with `--permission-mode bypassPermissions` or assume a human is watching. The corresponding [[pipeline]] `auto-dev` wiring is the pre-triage Phase 0.5 advisory (reports the triple, never halts).
-- **Commit delegation timeout (#1645)**: on the main worktree, `.husky/pre-commit` runs the full test suite (`--parallel`, ~110s measured on 10 cores; measured 2026-12-15, 10-core Mac, bun 1.4.2) plus typecheck, lint, and CLAUDE.md count verification before a commit lands. The Bash tool's default 120000ms timeout kills a `git commit` delegation mid-hook with exit 143 (SIGTERM). FSD-driven commit delegations must specify Bash `timeout: 400000` (≈6.7 min); `--no-verify` is never an acceptable workaround for the timeout (R010 quality-gate bypass prohibition). See [[mgr-gitnerd]] "Commit Timeout Budget" for the full worktree-vs-main-checkout distinction.
+- **Commit delegation duration (#1645)**: on the main worktree, `.husky/pre-commit` runs the full test suite plus typecheck, lint and count checks, and can take longer than a foreground Bash call allows (at most 600000 ms; 574-606 s measured in this repository, 2026-12-30). FSD-driven commit delegations therefore run `git commit` as a background Bash call with the output saved to a file, wait for its end and never cut it off; `--no-verify` is never an acceptable workaround ([[r010]]).
 
 ### `.claude/hooks/**` Issues — Unattended-Loop Scope Split (v1.1.58)
 
@@ -173,7 +175,7 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 ## Relationships
 
 - **Delegates to**: [[pipeline]] (auto-dev release pipeline per iteration), [[homework]] (retrospective gate per iteration), [[mgr-gitnerd]] (git operations and PR merges)
-- **Related**: [[omcustom-loop]] (SubagentStop command hooks record outcomes and emit advisories only — no orchestrator-workflow continuation; these hooks do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`), and `auto-continue-guard.sh` has no `exit 2` statement (its only explicit exit is `exit 0`), echoes the payload, and the CC 2.1.310 SubagentStop payload has no top-level `decision`/`continue` key (CC 2.1.310 binary SubagentStop payload builder, inspected during the v2.0.6/v2.0.7 reviews), so it does not block; none of the hooks continues the orchestrator's workflow — the orchestrator drives each next step)
+- **Related**: [[omcustom-loop]] (SubagentStop hooks record outcomes and give the R007/R008 drift advisory; they do not wake an idle model and do not continue the orchestrator's workflow — the orchestrator drives each next step)
 - **Rules**: [R001](../rules/r001.md), [R009](../rules/r009.md), [R010](../rules/r010.md), [R015](../rules/r015.md), [R017](../rules/r017.md), [R020](../rules/r020.md)
 
 ## Sources
@@ -184,7 +186,7 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - Content-drift resync 2026-12-14 (#2048): every `/tmp/.claude-fsd-$PPID` and `/tmp/.claude-pipeline-*` path in the skill became `<state-dir>/...`; the entry command became the helper one-liner and the exit-path removal command resolves the directory the same way; a helper-failure note was added. Older entries below keep the historical `/tmp` wording.
 - Content-drift resync 2026-09-03 (v1.1.60, #1650 C / #1652 #4): added the "Unattended-Mode Marker — Deterministic Detection Signal" subsection (a `/tmp/.claude-fsd-$PPID` marker written at entry and removed at convergence replaces prose inference for `unattended_mode`, feeding [[pipeline]] pre-triage Phase 0.6), the `[FSD Entry]`/`rm -f` marker lines in Iteration Flow, and the "Homework submission-gate bundling" paragraph (opt-in only on explicit user instruction — bundling it unilaterally was retrospectively flagged as a contract deviation in the v1.1.59/60 sessions).
 - Content-drift resync 2026-09-03 (v1.1.61, #1650 C): grounded the marker section explicitly in [[r010]]'s new PPID-scoped `/tmp` runtime state marker carve-out (vs. `tracker-checkpoint`-delegated structured pipeline state); documented the every-iteration re-write + 360-minute (6h) stale guard that treats an old marker as absent; enumerated all four exit paths that clear the marker (convergence, release cap, safety-classifier block, user interrupt); added the `[FSD Stop]` branch to the Iteration Flow diagram (cap/classifier-block vs. next-iteration re-write); and stated explicitly that homework-gate bundling is never derived from `unattended_mode` — only an explicit user instruction triggers it.
-- Content-drift resync 2026-09-03: added a cost-cap advisory row to Safety and Discipline — `CLAUDE_COST_CAP`-driven cost-cap advisory is a notification surfaced at the gate, not a loop-stop signal; FSD reports and continues.
+- Content-drift resync 2026-09-03: added a cost-cap advisory row to Safety and Discipline — `CLAUDE_COST_CAP`-driven cost-cap advisory is a notification surfaced at the gate, not a loop-stop signal; FSD reports and continues. (History: that row and the hook behind it were removed later; see the last entry.)
 - Content-drift resync 2026-10-25 (final corrections): narrowed the `omcustom-loop` hook statements to "these SubagentStop command hooks" (no `asyncRewake`; guard has no exit-2 path and no `decision` field) per `.claude/skills/fsd/SKILL.md` lines 244 and 259.
 - Content-drift resync 2026-10-25: reframed `omcustom-loop` from session auto-continuation to advisory-only SubagentStop command hooks (no orchestrator-workflow continuation); `goal`/`/loop` remain optional expressions of the loop contract and `omcustom-loop` hooks are advisory only.
 - Content-drift resync 2026-09-18 (v1.1.67, #1683): documented inline execution as a sanctioned equivalent to `/goal`/`/loop` — the orchestrator may drive iterations directly as long as it holds the minimum per-iteration contract (marker refresh, pipeline→homework artifact→open-PR processing, measured convergence check, marker removal on any exit path).
@@ -197,3 +199,6 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - Content-drift resync 2026-11-10 (v2.0.22, #1947): the unattended-mode marker is now removed with `[ -e ... ] && rm ...` (no `-f`, no `command rm` bypass of a safety wrapper) on every exit path; the diagram and the exit-path table were updated to match.
 - Content-drift resync 2026-12-02 (v2.0.32): the R017 row now reads "before structural commits and right before every push" (#1993), and the FSD entry step runs the R020 autonomous-mode inventory once per FSD run, not per iteration (#1984).
 - Content-drift resync 2026-12-28: the R010 row says "specialist agents", as `SKILL.md` does now.
+- Content-drift resync 2026-12-30 (SKILL 0.2.0): the cost advisory row became the "Accumulated session cost" row; `cost-cap-advisor.sh` no longer exists.
+- Content-drift resync 2026-12-31 (v2.0.51): resource release at the end of each iteration, unowned directories stay, commit runs in the background, and the `omcustom-loop` row follows the removed hooks.
+- Content-drift resync 2026-12-31 (v2.0.51, final sources): neither merge command takes `--delete-branch`.

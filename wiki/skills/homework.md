@@ -1,7 +1,7 @@
 ---
 title: Homework
 type: skill
-updated: 2026-12-30
+updated: 2026-12-31
 sources:
   - .claude/skills/homework/SKILL.md
 related:
@@ -38,7 +38,7 @@ Runs **before** `sys-memory-keeper`'s MEMORY.md update at session end (R011 orde
 
 - **Scope**: harness
 - **User-invocable**: yes (`/homework`)
-- **Version**: 0.1.0
+- **Version**: 0.2.0
 - **Effort**: medium
 - **Context fork**: no (single-agent orchestration, does not use `context: fork`)
 
@@ -65,7 +65,7 @@ Runs **before** `sys-memory-keeper`'s MEMORY.md update at session end (R011 orde
 
 **Draft-time command check (#1781 찐빠 #1)**: when a 하네스 제안 item contains a runnable command, it is run once at draft time (positive and negative fixture where applicable) and the observed exit code/output is recorded next to that proposal, so a command that only reports failure is caught at drafting, not in review. Example: `bunx biome check` exits 0 inside biome's `files.includes` scope and 1 outside it, so a norm requiring it for all TS/JS would report failure for out-of-scope files regardless of formatting.
 
-**Scratch cleanup list (#2044)**: after the summary, homework prints the session's scratch cleanup list. The list has every exact path outside the project that the session's delegation prompts or hand-backs named as a scratch, probe or verdict location (e.g. a `mktemp -d` directory) and that still exists (`command ls -d <path>`). It ends with one command for the user to run with `!` that names each path explicitly, without wildcards (when `command -v trash` succeeds, e.g. `! trash <path-1> <path-2>` with no options, because `trash` rejects `-r` and `-f` and `rm` may be an alias for it; otherwise e.g. `! rm -r -- <path-1> <path-2>`; never suggest `command rm`, `\rm` or `/bin/rm`, [[R001]] #1947). "The orchestrator and its subagents do not delete these paths" ([[R001]] Prohibited Actions: "delete outside project"). Delegated deletion is only a user-chosen alternative, as in fsd 「Safety and Discipline」 (#1919 P3), and it then follows R001 「Pre-Delegation Blast-Radius Enumeration」 (#1947): the exact targets, the `!` command and a reversible alternative such as moving them to the Trash. A verdict directory is left out until the push delegation that cites it has read it (sauron-watch 「Output Format」). The list is printed even when no findings were made or `--dry-run` is active; when no such path was named, it says the list is empty.
+**Scratch cleanup list (#2044)**: each maker releases its own scratch during the work ([[r009]]); after the summary, homework prints what is left. The list has every exact path outside the project that the session's delegation prompts or hand-backs named as a scratch, probe or verdict location and that still exists (`command ls -d <path>`). It ends with one command for the user to run with `!` that names each path explicitly, without wildcards (`! trash <path-1> <path-2>` with no options when `command -v trash` succeeds, otherwise `! rm -r -- <path-1> <path-2>`; never `command rm`, `\rm` or `/bin/rm`, [[R001]] #1947). Each maker removes what it made itself ([[r002]] 「File Access」); what is left over, or of uncertain origin, is only listed for the user. A verdict directory stays until the push that cites it has read it, then its maker removes it, and it is left out of the list until then. The list is printed even when no findings were made or `--dry-run` is active; when no such path was named, it says the list is empty.
 
 ## Severity Scale
 
@@ -110,3 +110,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the R011 citation follows the renamed section.
 - Content-drift resync 2026-12-28 (#2137): the counting script moved from `scripts/` to `.claude/skills/homework/scripts/`; added `r008_unverifiable`, `r007_textless` and `turns_not_judged`.
 - Content-drift resync 2026-12-30 (#2143): one 200-line window per turn, and exit 1 on a failed read. Both come from `scripts/count-r007-r008.sh`.
+- Content-drift resync 2026-12-31 (v2.0.51): makers release their own scratch; the list holds what is left (SKILL 0.2.0).

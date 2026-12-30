@@ -106,8 +106,8 @@
 # ── Dedup ─────────────────────────────────────────────────────────────────────────────
 # PostToolUse fires repeatedly within a single turn. The turn's first assistant line `uuid`
 # is recorded in a per-session marker file; the same turn never produces a second advisory.
-# The marker is derived purely from transcript content (no `date`, no randomness) so the
-# behavior is idempotent and testable.
+# SubagentStop has a marker of its own: an advisory given there must not silence the one of the
+# main turn. The marker is transcript content only (no `date`, no randomness), so it is testable.
 #
 # ── Delivery mechanism (#1547 fix) ────────────────────────────────────────────────────
 #   Per the official Claude Code hook spec, stderr on exit 0 is NEVER fed into the model's
@@ -227,7 +227,7 @@ fi
 # 파일에 복제하면 같은 결함을 두 번 보고하면서 교정 기회는 여전히 0인 상태가 된다.
 # 기본 off(OMCUSTOM_R008_REVERSE)인 실험 신호를 복제하면 되돌릴 지점도 두 곳이 된다.
 JQ_LAST_TURN='
-split("\n")
+split("\n") | (length - (if .[-1] == "" then 1 else 0 end)) as $wlc
 | map(select(length > 0) | (fromjson? // empty))
 | map(select(type == "object" and (.message | type) == "object" and (.isSidechain // false) != true))
 # (#2137) A line that is no object (7, "x", []) and a record whose .message is no object are ignored like
@@ -389,20 +389,17 @@ split("\n")
   end
 '
 
-# ── 윈도우 포화 여부 판별 (#1628) ──
-# The "x" keeps the newlines at the end, which $( ) drops: blank lines at the end of the transcript
-# are lines of the window too, and without them a full window looked shorter than 200 lines (#2137).
-# tail -n 200이 실제로 200줄을 반환했는지(포화 — 윈도우 밖에 잘려나간 내용이 있을 수 있음)를
-# jq 호출 전에 bash에서 측정해 $wlc로 전달한다. awk는 트레일링 개행 유무와 무관하게 정확한
-# 레코드 수를 센다(wc -l은 트레일링 개행이 없는 마지막 줄을 놓칠 수 있음).
-window_content=$(tail -n 200 "$TRANSCRIPT_PATH" 2>/dev/null || true; printf x)
-window_content=${window_content%x}
-window_line_count=$(printf '%s' "$window_content" | awk 'END{print NR}')
-: "${window_line_count:=0}"
-
+# ── 윈도우 읽기와 포화 여부 (#1628) ──
+# $wlc = tail -n 200이 실제로 반환한 줄 수(200이면 포화 — 윈도우 밖에 잘려나간 내용이 있을 수 있음).
+# 위 필터의 첫 줄이 판정하는 바로 그 본문에서 센다: 끝의 빈 줄(#2137)과 개행 없는 마지막 줄도 한 줄이다.
+# ONE read for the count and the content: the transcript grows all the time, and with two reads a window
+# of 199 lines that became 200 in between was judged although it was full (v2.0.51 review). No shell
+# variable in between either: bash 3.2 on macOS needed about 34 ms to take 500 KB of UTF-8 in and cut it.
 # Not `jq -Rs`: it reads a line in blocks of 4,095 bytes and breaks a character that lies on the border
 # (measured on jq 1.7.1 and 1.8.1), so that a correct header or arrow no longer matched (#2137).
-result=$(printf '%s' "$window_content" | jq -nr --rawfile raw /dev/stdin --argjson wlc "$window_line_count" "\$raw | $JQ_LAST_TURN" 2>/dev/null) || result=""
+# NUL bytes (a transcript cut off by a crash) are dropped before the count, as a shell variable did.
+result=$(tail -n 200 "$TRANSCRIPT_PATH" 2>/dev/null \
+  | jq -nr --rawfile raw /dev/stdin "\$raw | split(\"\\u0000\") | join(\"\") | $JQ_LAST_TURN" 2>/dev/null) || result=""
 
 if [ -z "$result" ]; then
   exit 0
@@ -551,6 +548,9 @@ state_count_lines() {
 MARKER_DIR="${OMCUSTOM_R007_MARKER_DIR:-${TMPDIR:-/tmp}}"
 marker_key=$(printf '%s' "$session_id" | tr -c 'A-Za-z0-9._-' '_')
 MARKER_FILE="${MARKER_DIR}/.omcustom-r007-advisor-${marker_key}"
+if [ "$hook_event_name" = "SubagentStop" ]; then
+  MARKER_FILE="${MARKER_FILE}-subagentstop"
+fi
 
 # Only this uid's own regular marker counts (#2021); the trailing newline state_write adds is
 # dropped by the command substitution.

@@ -212,18 +212,10 @@ state_count_lines() {
 # session-env-check.sh writes one of: disabled | env-set | enabled (#1588).
 #   `env-set` = the env var is set but TeamCreate presence is UNVERIFIED — R018 is dormant,
 #              so recommending TeamCreate here would be unactionable advice.
-# The `!= "enabled"` test below therefore deliberately skips on `env-set`; only the measured
-# OMCUSTOM_AGENT_TEAMS_VERIFIED=1 path re-enables this advisor.
-# State files count only when they are this uid's own regular files (#2021); anything else reads
-# as absent.
+# Check the status before touching the counter used for outcome inference.
 ENV_STATUS="${OMC_STATE_DIR}/.claude-env-status-${PPID}"
-if state_ok "$ENV_STATUS"; then
-  env_status_text=$(state_read "$ENV_STATUS") || env_status_text=''
-  teams_status=$(printf '%s\n' "$env_status_text" | grep "agent_teams=" 2>/dev/null | cut -d= -f2 || echo "unknown")
-  if [ "$teams_status" != "enabled" ]; then
-    exit 0
-  fi
-fi
+teams_status=$(state_read "$ENV_STATUS" | grep '^agent_teams=' 2>/dev/null) || exit 0
+[ "$teams_status" = "agent_teams=enabled" ] || exit 0
 
 # No batch-context detection (#2048): the workflow and release-plan state files it read had no
 # writer anywhere in the repository, so that branch could never fire outside tests.

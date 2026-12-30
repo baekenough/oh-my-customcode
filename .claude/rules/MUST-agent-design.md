@@ -266,7 +266,7 @@ Hook JSON output `terminalSequence` field for desktop notifications, window titl
 | `PreToolUse` | Before tool execution | tool_name, tool_input | command, prompt | v2.1.63+ |
 | `PostToolUse` | After tool execution | tool_name, tool_input, tool_response | command, prompt | v2.1.63+ |
 | `PreCompact` | Before context compaction | trigger | command, prompt | v2.1.76+ |
-| `PostCompact` | After context compaction | trigger, compact_summary | command, prompt | v2.1.76+ |
+| `PostCompact` | After context compaction | trigger, compact_summary | command (prompt hooks do not run) | v2.1.76+ |
 | `Stop` | Session ending | — | command, prompt | v2.1.63+ |
 | `SessionStart` | Session begins | — | command | v2.1.63+ |
 | `SessionEnd` | Session fully closes | — | command | v2.1.76+ |
@@ -399,7 +399,7 @@ The `limitations` field declares what an agent explicitly CANNOT or SHOULD NOT d
 
 ### Escalation Policy
 
-Model escalation is not configured via agent frontmatter; thresholds are hard-coded in model-escalation-advisor.sh; see the model-escalation skill.
+Model escalation is not configured via agent frontmatter, and no hook advises it since v2.0.51; see the model-escalation skill.
 -->
 
 ## Memory Scopes

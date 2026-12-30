@@ -20,21 +20,17 @@ import { i18n } from '../../../src/i18n/index.js';
 import {
   type Command,
   contentsBelow,
-  createLossLab,
   LOCKFILE,
-  type LossLab,
+  lab,
   put,
+  useLossLab,
 } from '../../helpers/loss-lab.js';
 
 const SLOW_TEST_MS = 60_000;
 const asRoot = process.getuid?.() === 0;
 const CONFIG = '.omcustomrc.json';
 
-let lab: LossLab;
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 const spies: Array<{ mockRestore: () => void }> = [];
 afterEach(() => {

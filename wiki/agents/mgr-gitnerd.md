@@ -1,7 +1,7 @@
 ---
 title: mgr-gitnerd
 type: agent
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - .claude/agents/mgr-gitnerd.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -53,19 +53,13 @@ Trailer rules (#1779):
 
 Types: feat, fix, docs, style, refactor, test, chore
 
-## Safety Rules (expanded v0.136.1, #1146)
+## Safety Rules
 
-Nine-bullet safety rules enforcing [[r001]] Destructive Git Commands section:
-
-- NEVER force push to main/master (use `--force-with-lease` only on feature branches with explicit user approval)
-- NEVER `git reset --hard` without confirmation — verify `git status` shows clean tree OR user explicitly accepts loss
-- NEVER `git checkout -- <path>` / `git restore <path>` without confirmation — uncommitted changes are unrecoverable
-- NEVER `git clean -fd` without prior `git clean -nd` dry-run + user approval
-- NEVER `git branch -D <branch>` without showing `git log <branch>` first if branch has unmerged commits
-- NEVER skip pre-commit hooks without reason
-- ALWAYS create new commits (avoid --amend unless requested)
-- ALWAYS check `git reflog` before declaring work lost — most destructive ops are recoverable for 30 days
-- Reference: [[r001]] Destructive Git Commands section, #1146 (v0.136.0 working tree loss incident)
+- Destructive git needs an explicit approval at every call, naming command and target in the delegation ([[r001]] Destructive Git Commands): `reset --hard`, `checkout --`/`restore <path>`, `clean -fd`/`-fdx`, `branch -D` of unmerged work, any force push. A clean tree or a shown `git log` is not approval.
+- Without it: stop, list what would be lost and name a reversible way (backup branch, rename, `git stash -u`).
+- Never force push to main/master; elsewhere `--force-with-lease` only.
+- `gh pr merge --delete-branch` runs `git branch -D` (gh 2.86.0): same rule.
+- Never skip hooks without the orchestrator's prior approval ([[r010]]); create new commits, not `--amend`; check `git reflog` before declaring work lost. Origin: #1146.
 
 For full pre-flight checks and recovery procedures, see [[git-safety]].
 
@@ -73,7 +67,7 @@ For full pre-flight checks and recovery procedures, see [[git-safety]].
 
 Every push, whatever paths it changes, requires a full `mgr-sauron:watch` PASS run on the clean committed tree right before it (#1993). `mgr-gitnerd` pushes only when the delegation prompt gives the verdict file path and that file shows `HEAD:`, `Tree: clean` and `Verdict: PASS`, its `HEAD:` equals `git rev-parse "<ref>^{commit}"` of the ref being pushed (a branch's HEAD, or the commit a tag points to), and `git status --porcelain --untracked-files=no` is empty. Otherwise it refuses the push and asks for a new full watch. One ref per push delegation; `--all`, `--mirror`, `--tags` and multi-refspec pushes are refused. The section previously cited the wrong rule number (R016); the push gate belongs to [[r017]].
 
-**Push log and pre-push hook check (#2038 #6):** in auto-dev, every push delegation (the release step 1.h push, the tag push on the non-npm path and a fix-commit push in ci-check) follows the commit rule 「Commit hook diagnostics」. The delegated agent "redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory", reads the exit code directly, and reports the log path and that exit code. Before pushing, it looks for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`). If one exists, the push gets the commit's 400000 ms budget. The source notes: "In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs". The `git push` row of the timeout table below therefore applies only when no pre-push hook exists. From v2.0.35 (#2046 P3), every delegated command, push and PR creation included, reports its exit code as a number in the subshell form `( <명령>; rc=$?; echo "rc=$rc"; exit "$rc" )`, because a command that fails without output may show no exit code in the tool result.
+**Push log and pre-push hook check (#2038 #6):** in auto-dev, every push delegation (the release step 1.h push, the tag push on the non-npm path and a fix-commit push in ci-check) follows the commit rule 「Commit hook diagnostics」. The delegated agent "redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory", reads the exit code directly, and reports the log path and that exit code. Before pushing, it looks for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`). If one exists, the push runs like a commit (background call, wait for its end). The source notes: "In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs". The `git push` row of the timeout table below therefore applies only when no pre-push hook exists. From v2.0.35 (#2046 P3), every delegated command, push and PR creation included, reports its exit code as a number in the subshell form `( <명령>; rc=$?; echo "rc=$rc"; exit "$rc" )`, because a command that fails without output may show no exit code in the tool result.
 
 ## Milestone Query Robustness (#1287)
 
@@ -120,13 +114,13 @@ Origin: #1593 (2026-08-15 — undocumented mechanism + observed version-mismatch
 
 ## Commit Timeout Budget (#1645)
 
-`.husky/pre-commit` runs on the **main worktree** only: typecheck + `bun run lint` + the full `bun test --coverage --parallel` suite (~110s measured on 10 cores; ~390s sequential; measured 2026-12-15, 10-core Mac, bun 1.4.2) + coverage-threshold check + CLAUDE.md count verification, all sequentially. The Bash tool's default timeout is 120000ms (2 minutes), so a `git commit` delegation with the default budget is killed mid-hook with **exit 143 (SIGTERM)**.
+`.husky/pre-commit` runs on the **main worktree** only: typecheck, `bun run lint`, the full `bun test --coverage --parallel` suite, the coverage threshold and the CLAUDE.md count check. A foreground Bash call is cut off at its timeout (default 120000 ms, at most 600000 ms) with **exit 143 (SIGTERM)**, and the hook can take longer (574-606 s in this repository, 2026-12-30). No fixed number is promised: read the test time in the last commit log or time one run.
 
-| Situation | Bash `timeout` |
+| Situation | How to run |
 |---|---|
-| `git commit` on the main worktree | **≥ 400000** (≈6.7 min) |
-| `git commit` in a git worktree | default is sufficient — `.husky/pre-commit` lines 7-12 branch on `[ -f .git ]` and run `bun run typecheck` only, exiting 0 (the full suite is CI's job there) |
-| `git push` / `gh pr` (no hook attached) | default |
+| `git commit` on the main worktree | `run_in_background: true`, output saved to a file with the exit code, waited for, never cut off |
+| `git commit` in a git worktree | default is enough (typecheck only; the full suite is CI's job there) |
+| `git push` / `gh pr` (no hook) | default |
 
 **Forbidden**: using `--no-verify` to route around the timeout — bypassing a quality gate is a standing prohibition, permitted only with prior orchestrator approval ([[r010]] "Git Operations — No Quality-Gate Bypass"). A blocked hook is reported and waited on, not bypassed.
 
@@ -134,7 +128,7 @@ Origin: #1593 (2026-08-15 — undocumented mechanism + observed version-mismatch
 
 ## Release-PR Merge: No `--admin` (measured, #1591)
 
-`mgr-gitnerd` merges the release PR with `gh pr merge {n} --merge --delete-branch` — **explicitly NOT `--admin`**. Ground-truth measurement (`gh api repos/{owner}/{repo}/branches/develop/protection`, 2026-08-15) found `develop` protection requires exactly **6** status checks (`Test`, `Lint`, `Template Sync`, `Version Sync`, `Dependency Security Audit`, `Rust Tests`), `enforce_admins=false`, and **no** `required_pull_request_reviews` block — no reviewer-approval gate exists to bypass. v1.1.47 merged cleanly via a plain `gh pr merge 1585 --merge --delete-branch`. If a merge is rejected, `mgr-gitnerd` re-runs the protection query to re-measure the actual blocker rather than reflexively adding `--admin` ([[r010]] bypass-flag pre-check — name what a flag bypasses, measured, before using it). A prior version of this guidance carried forward an unverified "10 required checks" / "`--admin` bypasses reviewer-approval" description across sessions without re-measuring — both details were wrong.
+`mgr-gitnerd` merges the release PR with `gh pr merge {n} --merge` — **explicitly NOT `--admin`**, and without `--delete-branch` since v2.0.51 (`auto-tag.yml` deletes the remote branch). Ground-truth measurement (`gh api repos/{owner}/{repo}/branches/develop/protection`, 2026-08-15) found `develop` protection requires exactly **6** status checks (`Test`, `Lint`, `Template Sync`, `Version Sync`, `Dependency Security Audit`, `Rust Tests`), `enforce_admins=false`, and **no** `required_pull_request_reviews` block — no reviewer-approval gate exists to bypass. v1.1.47 merged cleanly via a plain `gh pr merge 1585 --merge --delete-branch`. If a merge is rejected, `mgr-gitnerd` re-runs the protection query to re-measure the actual blocker rather than reflexively adding `--admin` ([[r010]] bypass-flag pre-check — name what a flag bypasses, measured, before using it). A prior version of this guidance carried forward an unverified "10 required checks" / "`--admin` bypasses reviewer-approval" description across sessions without re-measuring — both details were wrong.
 
 Origin: #1591 (2026-08-15 — re-measurement found the carried-forward protection description did not match actual config; `--admin` proved unnecessary).
 
@@ -153,7 +147,7 @@ Origin: #1591 (2026-08-15 — re-measurement found the carried-forward protectio
 The local `release` branch (file ref) conflicts with `release/v*` directory ref namespace creation.
 
 - **Detection**: `fatal: cannot lock ref 'refs/heads/release/vX.Y.Z': 'refs/heads/release' exists`
-- **Mitigation**: auto-dev.yaml release step prepends item 0 to force-delete the stale local branch before tag/branch operations. Unpushed commits are warned but force-delete proceeds.
+- **Mitigation**: auto-dev.yaml release step 0 deletes the stale local branch only when none of its commits is missing from origin, and only with `git branch -d`; otherwise it keeps the branch, names reversible ways and stops. It never uses `git branch -D`.
 - **Memory**: see `.claude/agent-memory-local/mgr-gitnerd/MEMORY.md` (local scope, git-untracked since v1.1.13 / #1468).
 
 ### rustup symlink multiplexer is not cache poisoning (#1148, v0.137.0)
@@ -174,7 +168,7 @@ The release step's semver rule reserves **minor** for a new user-facing capabili
 
 ## commit 결과와 최종 wiki reader
 
-[auto-dev Commit hook diagnostics 및 Post-wiki deterministic verification](../../.claude/skills/pipeline/workflows/auto-dev.yaml)을 읽고 raw unique commit log·실제 exit code·실제 HEAD를 보고하십시오. 각 실패 줄과 앞 40줄을 원본에서 추출하십시오. timeout이나 외부 green만으로 commit 실패 또는 intermittent를 단정하지 말고 재시도 전에 실제 HEAD를 확인하십시오. 기존 400000ms timeout·통합 commit·release branch-before-bump·실제 precommit 규율을 유지하십시오.
+[auto-dev Commit hook diagnostics 및 Post-wiki deterministic verification](../../.claude/skills/pipeline/workflows/auto-dev.yaml)을 읽고 raw unique commit log·실제 exit code·실제 HEAD를 보고하십시오. 각 실패 줄과 앞 40줄을 원본에서 추출하십시오. timeout이나 외부 green만으로 commit 실패 또는 intermittent를 단정하지 말고 재시도 전에 실제 HEAD를 확인하십시오. 백그라운드 commit 실행·통합 commit·release branch-before-bump·실제 precommit 규율을 유지하십시오.
 
 commit dispatcher는 source 정정·영향 재검증 뒤 mandatory source Sauron, wiki-curator의 분류된 문서 drift 정정, QA의 link/quote/residual/hash 및 현재 유효한 실제 CI 전체 대응 PASS를 차례로 읽어 전달하십시오. early pending 표의 미해결 행·검사 실패·증거 누락은 commit/release를 차단하십시오. source 변경과 precommit auto-fix는 기존 evidence 유효성을 다시 확인해야 합니다. 같은 source의 full Sauron을 wiki-only 작업 때문에 중복하지 마십시오.
 
@@ -204,3 +198,4 @@ commit dispatcher는 source 정정·영향 재검증 뒤 mandatory source Sauron
 - Content-drift resync 2026-12-08 (v2.0.34, #2038 #6/#8, #2034): `auto-dev.yaml` now requires a push log file and a pre-push hook check for every push delegation (added under Push Rules). The verdict block's `<polls>` sizing, its re-run limit, the scratch-copy link stop rule (#2034) and the standing-rules acknowledgement (#2038 #7) are summarized on [[pipeline]]. This page states only the merge gate, so it does not restate them.
 - Content-drift resync 2026-12-08 (v2.0.35, #2046 P3): added the numeric exit-code subshell form for every delegated command, push and PR creation included, under Push Rules. The `printf '%s\n'` HALT lines (#2041), `<polls>` sizing (#2045) and the other #2046 items are summarized on [[pipeline]]; this page's merge-gate paragraph does not state them.
 - Sync check 2026-12-28 (#2137, #2139): `auto-dev.yaml` (a source here) gained herdr lane bullets and a requirement-sentence comparison for document delegations; this page does not state them, so no body change.
+- Content-drift resync 2026-12-31 (v2.0.51): destructive git needs approval at every call, commits run in the background, merge without `--delete-branch`, and the stale `release` branch is no longer force-deleted.

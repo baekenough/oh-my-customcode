@@ -13,6 +13,7 @@ import { registerProject } from '../core/registry.js';
 import { type InitOptions, type InitResult, installFromSnapshot } from '../core/snapshot.js';
 import { i18n } from '../i18n/index.js';
 import { fileExists } from '../utils/fs.js';
+import { printHookChanges } from './hook-report.js';
 import { printReplacedFiles } from './replaced-files.js';
 import { getDefaultWizardResult, isInteractiveMode, runInitWizard } from './wizard.js';
 
@@ -159,6 +160,7 @@ function stopBeforeWriting(message: string): InitResult {
 function logInstallResultInfo(result: InstallerResult): void {
   logItems(result.backedUpPaths, (path) => console.log(i18n.t('cli.init.backedUp', { path })));
   printReplacedFiles(result.replacedFiles);
+  if (result.hookRetirement) printHookChanges(result.hookRetirement);
   logItems(result.warnings, (warning) => console.warn(`Warning: ${warning}`));
 }
 

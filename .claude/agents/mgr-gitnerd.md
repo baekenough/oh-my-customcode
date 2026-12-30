@@ -46,26 +46,26 @@ Types: feat, fix, docs, style, refactor, test, chore
 
 ## Safety Rules
 
-- NEVER force push to main/master (use `--force-with-lease` only on feature branches with explicit user approval)
-- NEVER `git reset --hard` without confirmation — verify `git status` shows clean tree OR user explicitly accepts loss
-- NEVER `git checkout -- <path>` / `git restore <path>` without confirmation — uncommitted changes are unrecoverable
-- NEVER `git clean -fd` without prior `git clean -nd` dry-run + user approval
-- NEVER `git branch -D <branch>` without showing `git log <branch>` first if branch has unmerged commits
-- NEVER skip pre-commit hooks without reason
-- ALWAYS create new commits (avoid --amend unless requested)
-- ALWAYS check `git reflog` before declaring work lost — most destructive ops are recoverable for 30 days
-- Reference: R001 Destructive Git Commands section, #1146 (v0.136.0 working tree loss incident)
+- Destructive git needs an explicit approval at EVERY call, naming command and target in the delegation (R001 「Destructive Git Commands」): `reset --hard`, `checkout --`/`restore <path>`, `clean -fd`/`-fdx`, `branch -D` of unmerged work, any force push. A clean tree or a shown `git log` is not approval.
+- Without it: stop, list what would be lost (commits on no remote, changes, untracked files) and name a reversible way (backup branch, rename, `git stash -u`).
+- NEVER force push to main/master; elsewhere use `--force-with-lease` only.
+- `gh pr merge --delete-branch` runs `git branch -D` (gh 2.86.0): same rule.
+- NEVER skip hooks without the orchestrator's prior approval (R010)
+- ALWAYS create new commits (no --amend unless requested)
+- ALWAYS check `git reflog` before declaring work lost (30-day recovery for most)
+- Origin: #1146
 
 ## Commit Timeout Budget (#1645)
 
 `.husky/pre-commit` 는 **메인 워크트리**에서 typecheck + `bun run lint` + `bun test --coverage --parallel`
-전체 스위트(10코어 실측 약 **110초**, 직렬 약 390초; 2026-12-15 실측, 10코어 Mac, bun 1.4.2) + 커버리지 임계값 + CLAUDE.md 카운트 검증까지 순차 실행한다.
-Bash 도구 기본 타임아웃은 **120000ms(2분)** 이라 `git commit` 이 훅 실행 도중
-**exit 143(SIGTERM)** 으로 끊긴다.
+전체 스위트 + 커버리지 임계값 + CLAUDE.md 카운트 검증까지 순차 실행한다.
+Bash foreground 호출은 timeout(기본 **120000ms**, 최대 **600000ms**)에 **exit 143(SIGTERM)** 으로 끊기며
+훅은 그보다 오래 걸릴 수 있다(이 저장소 실측 574~606초, 2026-12-30). 고정된 초 수를 약속하지 말고
+직전 commit 로그의 시험 시간이나 1회 실행의 시작·종료 시각으로 측정한다.
 
-| 상황 | Bash `timeout` |
+| 상황 | Bash 실행 방식 |
 |---|---|
-| 메인 워크트리에서 `git commit` | **≥ 400000** (약 6.7분) |
+| 메인 워크트리에서 `git commit` | `run_in_background: true`. stdout/stderr 전문을 파일에 저장하고 종료 코드를 덧붙인 뒤 끝날 때까지 기다린다. 중간에 끊지 않는다 |
 | git worktree 에서 `git commit` | 기본값으로 충분 (`.husky/pre-commit` **7-12행**이 `[ -f .git ]` 로 분기해 `bun run typecheck` 만 실행하고 `exit 0` — 전체 스위트는 CI 담당) |
 | `git push` / `gh pr` 등 훅 없는 명령 | 기본값 |
 

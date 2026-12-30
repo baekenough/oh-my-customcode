@@ -4,7 +4,7 @@
  * command.
  */
 
-import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import {
   appendFile,
@@ -28,21 +28,17 @@ import { envWithoutGit } from '../../helpers/git-env.js';
 import {
   backupFolders,
   contentsBelow,
-  createLossLab,
   LOCKFILE,
-  type LossLab,
+  lab,
   put,
+  useLossLab,
 } from '../../helpers/loss-lab.js';
 
 const AGENT = '.claude/agents/lang-python-expert.md';
 const GUIDE = 'guides/agent-eval/README.md';
 const SLOW_TEST_MS = 60_000;
 
-let lab: LossLab;
-beforeAll(async () => {
-  lab = await createLossLab();
-});
-afterAll(() => lab.dispose());
+useLossLab();
 
 /** The command as the user runs it in `project`; `code` is 0 when it does not exit itself. */
 async function runExport(
