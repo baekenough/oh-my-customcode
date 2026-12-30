@@ -106,6 +106,7 @@
     "vue": "^3.5.45",
     "@vue/shared": "^3.5.45",
     "cross-spawn": "^7.1.0",
+    "bun": "~1.4.5",
     "vitepress": {
       "vite": "^6.4.6"
     }
