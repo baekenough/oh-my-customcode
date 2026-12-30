@@ -5,12 +5,13 @@
  * `.claude/hooks/scripts/r007-r008-drift-advisor.sh`'s own verdict logic instead of
  * re-implementing R007/R008 detection — it drives the advisor once per detected turn via a
  * synthetic hook stdin payload (`{session_id, hook_event_name: "UserPromptSubmit"}`, with
- * OMCUSTOM_TRANSCRIPT_BASE set to the folder of the turn-prefix files) and reads the numbers of its counts mode
+ * OMCUSTOM_TRANSCRIPT_BASE set to the folder that holds the window of the turn: the last 200 lines of
+ * the transcript up to the end of that turn) and reads the numbers of its counts mode
  * (`OMCUSTOM_R007_COUNTS=on`), not its advisory text. Because the advisor itself always produces the verdict, the self-count is
  * guaranteed to match what the hook would have fired — not by careful copying, but by
  * construction.
  *
- * This test builds two synthetic transcripts (positive/negative pair, per R023 "Conditional-
+ * The first tests build synthetic transcripts (positive/negative pairs, per R023 "Conditional-
  * Output Verification") in the REAL Claude Code transcript schema the advisor actually parses
  * (measured in r007-r008-drift-advisor.test.ts / the advisor's own header comment): no
  * top-level `role`/`content` — role lives at `.message.role`, content blocks at
@@ -20,7 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
-import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -168,6 +169,13 @@ describe('count-r007-r008.sh — file existence', () => {
     expect(r.stderr).toBe('');
   });
 
+  it('ships byte-identical under templates/', async () => {
+    // verify-template-sync.sh checks skill scripts for existence only.
+    const source = await readFile(SCRIPT);
+    const copy = await readFile(join(REPO_ROOT, 'templates', SCRIPT_REL));
+    expect(copy.equals(source)).toBe(true);
+  });
+
   it('drives the real advisor script rather than re-implementing its jq verdict', async () => {
     expect(existsSync(ADVISOR)).toBe(true);
     const src = await Bun.file(SCRIPT).text();
@@ -305,7 +313,7 @@ describe('count-r007-r008.sh — positive/negative pair', () => {
     // attributed to the orchestrator), then a normal tool_result continuation. Without the
     // sidechain filter, the sidechain user record creates a spurious cutpoint that splits the
     // single orchestrator turn into two, and the advisor is re-invoked a second time on a
-    // cumulative prefix that (per its OWN internal isSidechain filter) re-resolves to the SAME
+    // window that (per its OWN internal isSidechain filter) re-resolves to the SAME
     // preceding orchestrator turn — a double count of `turns` for one real turn.
     const withSidechainLines = [
       ...userTurn('first'),
@@ -1134,4 +1142,144 @@ describe('count-r007-r008.sh — unverifiable R008 calls and installed location 
     expect(run()).toMatchObject({ exitCode: 1, stdout: '' });
     expect(run().stderr).toContain('gave no counts for turn 1');
   });
+});
+
+describe('count-r007-r008.sh — one 200-line window per turn (#2143)', () => {
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'count-r007-r008-window-'));
+  });
+
+  afterEach(async () => {
+    await rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  /**
+   * An advisor that keeps a copy of each file it is handed and the number of `count*` files that lie
+   * in the work folder at that moment. It names OMCUSTOM_R007_COUNTS so that the script accepts it.
+   */
+  const RECORDER = [
+    '#!/usr/bin/env bash',
+    '# OMCUSTOM_R007_COUNTS',
+    'sid=$(sed -n \'s/.*"session_id":"\\([^"]*\\)".*/\\1/p\')',
+    'n=$(($(command ls "$SEEN" | grep -c "^given-") + 1))',
+    'command cp "$OMCUSTOM_TRANSCRIPT_BASE/$sid.jsonl" "$SEEN/given-$n"',
+    'command ls "$OMCUSTOM_TRANSCRIPT_BASE" | grep -c "^count" > "$SEEN/files-$n"',
+    "printf '0\\t0\\t0\\t0\\n'",
+    '',
+  ].join('\n');
+
+  /** Lines a text tool could damage: NUL, bytes that are no UTF-8, CR, multibyte, blank, broken. */
+  const ODD: Buffer[] = [
+    Buffer.from('a\0b\0'),
+    Buffer.from([0xff, 0xfe, 0xc3]),
+    Buffer.from('cr\r'),
+    Buffer.from('┌─ 한글 → \u3000'),
+    Buffer.from(''),
+    Buffer.from('{'),
+  ];
+
+  /** Turns of exactly these many lines: a boundary, filler lines with their number, one tool call. */
+  function turnsOf(sizes: number[]): { lines: Buffer[]; ends: number[] } {
+    const lines: Buffer[] = [];
+    const ends: number[] = [];
+    for (const size of sizes) {
+      lines.push(Buffer.from(userTurn(`turn ${ends.length}`)[0]));
+      for (let i = 0; i < size - 2; i += 1) {
+        lines.push(ODD[i] ?? Buffer.from(JSON.stringify({ type: 'progress', line: lines.length })));
+      }
+      lines.push(Buffer.from(assistantTurn([toolUse(`w${ends.length}`)])[0]));
+      ends.push(lines.length);
+    }
+    return { lines, ends };
+  }
+
+  const joined = (lines: Buffer[], newlineAtEnd: boolean): Buffer => {
+    const bytes = Buffer.concat(lines.flatMap((l) => [l, Buffer.from('\n')]));
+    return newlineAtEnd ? bytes : bytes.subarray(0, bytes.length - 1);
+  };
+
+  for (const newlineAtEnd of [true, false]) {
+    it(`hands the advisor the last 200 lines of each turn byte for byte, final newline: ${newlineAtEnd}`, async () => {
+      // Turn ends at lines 3, 199, 399, 600, 850 and 1100: windows of 3, 199 and 200 lines.
+      const { lines, ends } = turnsOf([3, 196, 200, 201, 250, 250]);
+      const transcript = join(tmpRoot, 'windows.jsonl');
+      await writeFile(transcript, joined(lines, newlineAtEnd));
+
+      const project = join(tmpRoot, 'project');
+      await cp(SCRIPT, join(project, SCRIPT_REL));
+      await mkdir(join(project, '.claude', 'hooks', 'scripts'), { recursive: true });
+      await writeFile(join(project, ADVISOR_REL), RECORDER);
+      const seen = join(tmpRoot, 'seen');
+      await mkdir(seen);
+
+      const run = Bun.spawnSync(['bash', SCRIPT_REL, transcript, '--json'], {
+        cwd: project,
+        env: { ...process.env, SEEN: seen },
+      });
+      expect(run.stderr.toString()).toBe('');
+      expect(run.exitCode).toBe(0);
+      expect(JSON.parse(run.stdout.toString()).turns).toBe(ends.length);
+
+      for (const [i, end] of ends.entries()) {
+        const window = lines.slice(Math.max(0, end - 200), end);
+        const expected = joined(window, newlineAtEnd || end < lines.length);
+        const given = await readFile(join(seen, `given-${i + 1}`));
+        // The size first: it names the failure without printing the whole window.
+        expect([i, given.length]).toEqual([i, expected.length]);
+        expect([i, given.equals(expected)]).toEqual([i, true]);
+      }
+      // One window file at a time, not one per turn.
+      for (const i of ends.keys()) {
+        expect((await readFile(join(seen, `files-${i + 1}`), 'utf8')).trim()).toBe('1');
+      }
+    });
+  }
+
+  /** Puts a script of the given name in front of PATH; it may call the real program as `$REAL`. */
+  async function shim(name: string, body: string): Promise<Record<string, string>> {
+    const bin = join(tmpRoot, `bin-${name}`);
+    await mkdir(bin);
+    const real = Bun.which(name) ?? name;
+    await writeFile(join(bin, name), `#!/usr/bin/env bash\nREAL='${real}'\n${body}\n`, {
+      mode: 0o755,
+    });
+    return { PATH: `${bin}:${process.env.PATH ?? ''}` };
+  }
+
+  const twoTurns = async (): Promise<string> =>
+    writeTranscript('two', [
+      ...userTurn('first'),
+      ...assistantTurn([toolUse('a')]),
+      ...userTurn('second'),
+      ...assistantTurn([toolUse('b')]),
+    ]);
+
+  for (const [label, name, body, message] of [
+    [
+      'jq stops after part of the transcript',
+      'jq',
+      'for a in "$@"; do case "$a" in *two.jsonl) "$REAL" "$@" | head -n 2; exit 5 ;; esac; done\nexec "$REAL" "$@"',
+      'jq could not read the transcript',
+    ],
+    [
+      'the offsets of the lines stop early',
+      'grep',
+      'if [ "$1 $2" = "-a -b" ]; then "$REAL" "$@" | head -n 1; exit 0; fi\nexec "$REAL" "$@"',
+      'could not find the lines of every turn',
+    ],
+    [
+      'the copy of a window comes out short',
+      'head',
+      'if [ $# = 2 ] && [ "$1" = -c ]; then exec "$REAL" -c "$(($2 - 1))"; fi\nexec "$REAL" "$@"',
+      'could not copy the lines of turn 1',
+    ],
+  ] as const) {
+    it(`gives no counts and fails when ${label}`, async () => {
+      const path = await twoTurns();
+      const r = await runCounter([path, '--json'], await shim(name, body));
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain(message);
+      expect(r.exitCode).toBe(1);
+    });
+  }
 });

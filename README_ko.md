@@ -236,7 +236,7 @@ R018 (Agent Teams)은 조건부입니다: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=
 
 ## 보안
 
-oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 46개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
+oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 47개의 라이프사이클 훅 스크립트를 제공합니다. 몇 가지 예시:
 
 | 훅 | 트리거 | 동작 |
 |----|--------|------|
@@ -247,6 +247,7 @@ oh-my-customcode는 보안, 드리프트 감지, 규칙 강화를 다루는 46�
 | stuck-detector | PostToolUse, 반복 편집 | 에이전트가 진행 없이 같은 파일/편집을 반복하면 플래그 |
 | r007-r008-drift-advisor | UserPromptSubmit, SubagentStop, PostToolUse | 직전 턴이 필수 에이전트/도구 식별 헤더를 포함했는지 확인하는 어드바이저리 체크 |
 | herdr-idle-advisor | PreToolUse (Agent, Task), herdr 안에서만 | 서브에이전트 스폰 전에 같은 디렉토리의 유휴 Codex/agy/claude-code 터미널을 알려 주는 어드바이저리이며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
+| herdr-finished-children-advisor | PreToolUse (Agent, Task), herdr 안에서만 | mgr-gitnerd에 commit/push를 위임하기 전에, 이 세션이 띄운 herdr 자식 중 턴을 마치고도 열려 있는 것을 알려 주는 어드바이저리입니다. 아무것도 닫지 않으며, `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다 |
 
 omcustom이 herdr 안에서 Codex나 Antigravity(agy) 자식을 띄우면 그 프로그램의 폴더 신뢰 창에 자동으로 답합니다. 세션이 직접 고른 폴더이므로 사람이 키를 누를 필요가 없으며, 프로그램은 그 폴더(Codex는 저장소 전체)를 계속 신뢰합니다. 로그인·업데이트·명령 실행 창에는 답하지 않고, `/`와 홈 폴더는 자동으로 신뢰하지 않습니다. 화면이 정확히 그 창인지 omcustom이 확신할 수 없으면 아무 키도 누르지 않고 사람에게 맡깁니다(자세한 내용: herdr-delegate `SKILL.md`의 "Known limits of the automatic trust answer"). 끄려면 `OMCUSTOM_HERDR_TRUST=0`을 설정하십시오.
 
@@ -302,7 +303,7 @@ your-project/
 │   ├── agents/                 # 49개 에이전트 정의
 │   ├── skills/                 # 115개 스킬 모듈
 │   ├── rules/                  # 23개 거버넌스 규칙 (R000-R023)
-│   ├── hooks/                  # 46개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
+│   ├── hooks/                  # 47개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
 │   ├── schemas/                # 도구 입력 검증 스키마
 │   ├── specs/                  # 추출된 canonical spec
 │   └── contexts/               # 5개 공유 컨텍스트 파일

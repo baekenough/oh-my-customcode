@@ -813,6 +813,15 @@ interface HookGroup {
 
 // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell expansion matched verbatim
 const COMMAND = 'bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/herdr-idle-advisor.sh"';
+// #2143 runs in the same group: hooks-validation forbids a second group with the same matcher.
+const FINISHED_COMMAND =
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell expansion matched verbatim
+  'bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/herdr-finished-children-advisor.sh"';
+const GROUP_HOOKS = [COMMAND, FINISHED_COMMAND].map((command) => ({
+  type: 'command',
+  command,
+  timeout: 5,
+}));
 
 function groupsWithAdvisor(file: string): HookGroup[] {
   const json = JSON.parse(readFileSync(file, 'utf-8')) as { hooks: Record<string, HookGroup[]> };
@@ -834,7 +843,7 @@ describe('#2065 herdr-idle-advisor wiring', () => {
       expect(groups).toHaveLength(1);
       const [group] = groups;
       expect(group?.matcher).toBe('tool == "Agent" || tool == "Task"');
-      expect(group?.hooks).toEqual([{ type: 'command', command: COMMAND, timeout: 5 }]);
+      expect(group?.hooks).toEqual(GROUP_HOOKS);
       expect(group?.description?.startsWith('PreToolUse|herdr idle-agent advisory (#2065)')).toBe(
         true
       );
@@ -844,7 +853,7 @@ describe('#2065 herdr-idle-advisor wiring', () => {
       const groups = groupsWithAdvisor(join(REPO_ROOT, tree, '.claude/settings.json'));
       expect(groups).toHaveLength(1);
       expect(groups[0]?.matcher).toBe('Agent|Task');
-      expect(groups[0]?.hooks).toEqual([{ type: 'command', command: COMMAND, timeout: 5 }]);
+      expect(groups[0]?.hooks).toEqual(GROUP_HOOKS);
     });
   }
 

@@ -1,5 +1,6 @@
 #!/bin/bash
 # hc-detect.sh [--cwd DIR] [--all] [--codex]
+# hc-detect.sh --finished-children [--cwd DIR]
 #
 # Reports whether herdr orchestration is active for this session and lists
 # the candidate terminals: live terminals other than this session's own whose
@@ -36,6 +37,31 @@
 #   than 3.11 falls back as hd_codex_python says (never uv; only trusted interpreters outside the cwd). Never writes a
 #   config and does not change the exit code. Reads CODEX_HOME (default ~/.codex).
 #
+# --finished-children (#2143): instead of everything above, list this session's
+#   children that have finished a turn and are still open. Read-only: one
+#   `hc ls --json`, never `hc get` (see above). --cwd only protects the program
+#   lookup, it does not filter; --all and --codex are usage errors with it. No
+#   first status line and no hooks line. Stdout when active (exit 0):
+#     address<TAB>agent<TAB>name<TAB>status        one line per child
+#     finished-children: <number of lines above>   always last, also when 0
+#   A row of `hc ls --json` is listed when its parent equals HC_TERMINAL_ID,
+#   its state is "live", its turn is an integer of 1 or more, its status is
+#   "done" or "idle", and its address is t<digits or a-z, at most 16> (a
+#   "<machine>/t<n>" address is left out: how a child on another machine names
+#   its parent is not measured). agent must match
+#   [A-Za-z0-9][A-Za-z0-9_.-]{0,31}, and name what hd_valid_name (hc-lib.sh)
+#   accepts for --name: [a-z0-9][a-z0-9._-]{0,31} and not t<digits>. Else the
+#   field is "-".
+#   turn counts the times a status left "working" (hc 0.1.23, measured
+#   2026-12-30): 0 for a launched child that has only reported idle, so that
+#   one is not listed. `hc get`, `read` and `wait` left "done" as "done", but a
+#   program may itself report "idle" after a turn, hence both.
+#   The inactive and disabled lines and their exit codes are the same as above.
+#   The output of hc is read as bytes and must be strict UTF-8 JSON (no NaN or
+#   Infinity, no raw NUL) holding a terminal list, else "inactive (hc ls --json
+#   output is not a terminal list)"; a non-zero exit of hc, whatever it printed,
+#   is "inactive (hc ls failed)". Both exit 1.
+#
 # Hooks line (#2117), printed right after the first line, active or inactive,
 # and never with a tab (so no parser takes it for a table row): when the
 # project (git root of DIR, else DIR) has .claude/hooks/hooks.json but some of
@@ -63,21 +89,28 @@ HERE="$(CDPATH='' cd -- "$HERE" && pwd)" || exit 2
 
 usage() {
   echo "usage: hc-detect.sh [--cwd DIR] [--all] [--codex]   (DIR defaults to the current directory)" >&2
+  echo "       hc-detect.sh --finished-children [--cwd DIR]" >&2
   exit "$HD_EXIT_USAGE"
 }
 
 CWD=""
 ALL=0
 CODEX=0
+FINISHED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --cwd) [ $# -ge 2 ] || usage; CWD="$2"; shift 2 ;;
     --all) ALL=1; shift ;;
     --codex) CODEX=1; shift ;;
+    --finished-children) FINISHED=1; shift ;;
     -h|--help) usage ;;
     *) echo "hc-detect: unknown argument $1" >&2; usage ;;
   esac
 done
+if [ "$FINISHED" -eq 1 ] && [ "$((ALL + CODEX))" -ne 0 ]; then
+  echo "hc-detect: --finished-children takes only --cwd" >&2
+  usage
+fi
 hd_cwd "${CWD:-.}" || { echo "hc-detect: --cwd $HD_CWD_WHY" >&2; usage; }
 [ -n "$HD_CWD" ] || { echo "hc-detect: --cwd is not a directory: $CWD" >&2; usage; }
 CWD="${CWD:-$HD_CWD}"
@@ -169,7 +202,7 @@ if missing:
 # finish <exit-code>: the hooks line unless active (exit 0) already printed
 # it, the --codex summary (when asked and python3 exists), then exit.
 finish() {
-  [ "$1" -eq "$HD_EXIT_OK" ] || hooks_line
+  [ "$1" -eq "$HD_EXIT_OK" ] || [ "$FINISHED" -eq 1 ] || hooks_line
   if [ "$CODEX" -eq 1 ] && hd_require_python; then
     hd_codex_check hc-detect "$CWD"
   fi
@@ -186,6 +219,60 @@ fi
 if ! hd_require_python; then
   echo "herdr-delegate: inactive (python3 not found: $HD_PYTHON_WHY)"
   exit "$HD_EXIT_REFUSED"
+fi
+
+# --finished-children: python runs hc and reads its bytes itself. A $(...) like LS_OUT below drops NUL
+# bytes, which turns corrupt output into a valid row.
+if [ "$FINISHED" -eq 1 ]; then
+  python3 -I -c '
+import json, os, re, subprocess, sys
+
+me = os.environ.get("HC_TERMINAL_ID") or ""
+ADDR = re.compile(r"t[0-9a-z]{1,16}")
+AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
+NAME = re.compile(r"(?!t[0-9]+\Z)[a-z0-9][a-z0-9._-]{0,31}")  # hd_valid_name
+
+def field(value, rx):
+    return value if isinstance(value, str) and rx.fullmatch(value) else "-"
+
+def inactive(why):
+    print("herdr-delegate: inactive (%s)" % why)
+    sys.exit(1)
+
+def reject(constant):
+    raise ValueError(constant)
+
+try:
+    ran = subprocess.run([sys.argv[1], "ls", "--json"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+except OSError:
+    inactive("hc ls failed")
+if ran.returncode != 0:
+    inactive("hc ls failed")
+# One rule: the bytes are strict UTF-8 JSON. json refuses a raw NUL anywhere; NaN and Infinity,
+# which it would take, are rejected too.
+try:
+    data = json.loads(ran.stdout.decode("utf-8"), parse_constant=reject)
+except Exception:
+    data = None
+terms = data.get("terminals") if isinstance(data, dict) else data
+if not isinstance(terms, list):
+    inactive("hc ls --json output is not a terminal list")
+
+n = 0
+for t in terms:
+    if not isinstance(t, dict) or t.get("parent") != me or t.get("state") != "live":
+        continue
+    addr, turn, status = t.get("address"), t.get("turn"), t.get("status")
+    if not isinstance(addr, str) or not ADDR.fullmatch(addr) or addr == me:
+        continue
+    if status not in ("done", "idle") or type(turn) is not int or turn < 1:
+        continue
+    n += 1
+    print("\t".join([addr, field(t.get("agent"), AGENT), field(t.get("name"), NAME), status]))
+print(f"finished-children: {n}")
+' "$HC_BIN"
+  finish "$?"
 fi
 
 if ! LS_OUT="$("$HC_BIN" ls --json 2>/dev/null)"; then
