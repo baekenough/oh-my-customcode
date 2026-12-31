@@ -1,0 +1,142 @@
+      - Standard delegation-prompt block (표준 위임 블록): every delegation prompt MUST carry this
+        block — git commit delegations and read-only review/analysis delegations included, not
+        only file-editing ones. It names the existing bullets above (the test-code temp-path
+        bullet for test-writing delegations, the guard-block stop-and-report bullet, the
+        persistent-`cd` bullet, and the observed-only bullet) and adds what they lack: (1) call
+        non-deletion shadowed commands as `command cat`/`command ls` (the Bash tool's `cat`/`ls` can be
+        aliases or shell functions, R005 「도구 이름 ≠ 그 프로그램」); for deletion run `type rm`
+        first and, if it resolves to a safety wrapper (e.g. `trash`), use the wrapper or report,
+        never `command rm`, `\rm` or `/bin/rm` (#1947 2); (2) never create probes or temp files
+        under `$HOME` — use a unique scratchpad or `mktemp -d` path; (3) one line recording the
+        orchestrator's lookup of the target agent in R010 「Known Limitations (Active Cache)」 and
+        its result (e.g. an agent without Bash means Bash verification runs in the orchestrator),
+        backed by one read-only command run from the repository root that prints the target
+        agent's `tools:`, `disallowedTools:` and `limitations:` frontmatter (#2023 #3):
+        `command awk 'NR==1&&/^---$/{f=1;next} f&&/^---$/{exit} f&&/^(tools|disallowedTools|limitations):/{p=1;print;next} f&&p&&/^[[:space:]]+-/{print;next} {p=0}' .claude/agents/<agent>.md`
+        (`<agent>` is the `subagent_type`). It prints a key with an inline value (`[Bash]`) or
+        with indented `- item` lines; other YAML list forms are not printed (a zero-indented list
+        prints only the bare key line), and a key the file
+        lacks prints nothing. A built-in agent type with no file under `.claude/agents/` (e.g.
+        `general-purpose`, `Explore`, `Plan`) makes awk exit 2 ("can't open file"): record
+        "built-in, no frontmatter file" and take its tools from the Agent tool's description;
+        (4) pointer to the R005 clause on ad hoc loop scripts (arrays, `xargs`, or `bash -c`
+        instead of an unquoted variable) and on counting leftover processes right after cleanup
+        with `pgrep -f` (#1803 찐빠 #1); (5) `/tmp` 계수·정리 규약: `/tmp` 아래를 `find`로 계수하거나
+        나열할 때는 끝 슬래시 `/tmp/`(또는 `/private/tmp`)를 쓰십시오. macOS의 `/tmp`는 심볼릭
+        링크라서 끝 슬래시 없는 `find /tmp -maxdepth 1 …`은 존재하는 파일도 0으로 셉니다. 계수 전에
+        `find /tmp/ -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하고, 0이면
+        `command ls -ld /tmp`와 find의 stderr를 기록하십시오. find가 오류를 냈거나(예: Linux의
+        `/private/tmp`) 심볼릭 링크 `/tmp`를 끝 슬래시 없이 읽었으면 계수를 무효로 보고 사유를
+        기록하십시오. 그 밖에 심볼릭 링크가 아닌 빈 `/tmp`(Linux 등)의 0과, 심볼릭 링크 `/tmp`를 끝 슬래시로 읽어 오류 없이
+        나온 0(`command ls -ld /tmp` 출력을 함께 기록)은 유효한 값으로
+        판정하십시오. PPID 상태 파일은 `/tmp`가 아니라 상태 디렉터리(`d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh")`가 출력하는
+        절대 경로)에 있으므로 그 계수·잔여 확인은 `find "$d/" -maxdepth 1 …`으로 하고, 헬퍼가 실패하면
+        계수하지 않고 그 사실을 보고하십시오(`/tmp` 계수 규약은 scratch 파일에만 씁니다).
+        자기가 만든 PPID 상태 파일은 이름 끝의 PID가 프로브에서 훅
+        프로세스가 본 `$PPID`인 파일만을 뜻합니다. `bash -c`가 마지막 명령을 exec하면 훅의
+        `$PPID`는 래퍼가 아니라 래퍼의 부모가 되므로, 래퍼 PID로 이름을 정하려면
+        `bash -c 'echo "$$"; bash <hook> < <input>; :'`처럼 훅 뒤에 `:`를 두십시오(관측: macOS
+        bash 3.2.57에서 `bash -c 'bash <hook>'`의 훅 `$PPID`는 Bash 도구 셸이었고 `; :` 형태는 래퍼
+        PID였습니다. Linux bash 5.2.15 컨테이너에서도 두 명령 형태의 마지막 명령 exec와 `; :` 형태의 래퍼 PID를 관측했습니다). Bash 도구 셸의
+        `$PPID`(세션의 `claude` 프로세스, `ps -p "$PPID" -o comm=`로 확인)로 끝나는 상태 파일은
+        오케스트레이터와 서브에이전트가 같은 이름으로 쓰므로 서브에이전트는 지우지 마십시오(관측:
+        `ps -A -o comm= | grep -cx claude`가 1이었고 서브에이전트 Bash 도구 셸의 `$PPID`가 그
+        PID였습니다. 오케스트레이터 쪽은 단일 `claude` 프로세스에서 추론한 [가설]입니다). 자기가 만든 PPID 상태 파일과 프로브 파일은 정확한 이름으로만 삭제하고 와일드카드로 지우지 마십시오(같은 접두사를
+        다른 세션의 상태 파일도 쓰며, 공유 marker는 만들지도 지우지도 않습니다). 정리 후에는 지운
+        정확한 이름마다 `find "$d/" -maxdepth 1 -name '<정확한 이름>' | wc -l`로 잔여 수를
+        기록하고, 상태 디렉터리 전체 계수를 잔여 수로 쓰지 마십시오(양성 대조는 그대로 출력합니다). (이 블록은 제목 구절
+        "Standard delegation-prompt block"으로 인용합니다,
+        #1807 찐빠 #5, #1807 찐빠 #8, #1811 찐빠 #4).
+        자원 항목(R009): 시험은 한 번에 한 프로세스로(`nice`는 안 되면 빼고 계속), 관련 시험만 돌리고 같은 트리의 전체
+        suite는 한 담당이 한 번 돌려 결과를 재사용합니다. 부하 시험이 과제가 아니면 인위적 CPU 부하를
+        만들지 않습니다. 단계마다 자기가 띄운 프로세스·컨테이너와 만든 clone·임시 폴더를 반납하고((1)의
+        안전 래퍼, 자기가 만든 것만) 반납한 것을 보고합니다.
+        추가 표준 항목은 다음과 같습니다. 외부 사이트를 읽는 위임서에는 「401·403·429를 받은
+        호스트에는 더 요청하지 않고 보고합니다」를 넣으십시오(#2145). 발주자는 현재 형제 작업뿐 아니라 곧 발주할
+        정정·재리뷰를 고지하고 실제 writer 상태가 바뀌면 고지를 갱신하십시오. 변이는 원본
+        제자리 대신 자기 scratch 사본에서만 실행하십시오. 사본을 만든 뒤에는 `find <copy> -type l`로
+        사본 안의 심볼릭 링크를 나열해 사본 밖으로 해석되는 링크가 없음을 확인하십시오.
+        목록의 링크가 사본 밖으로 해석되면 그 사본에서 변이를 실행하지 말고 링크 경로와 그 대상을 보고한 뒤 그 변이를 멈추십시오. 그 링크를 다른 곳을 가리키도록 바꾸거나 교체해서 고치지 마십시오. 변이용 사본은 작업트리 전체가 아니라 추적 파일이나 필요한 경로만 복사해 만드십시오(oh-my-customcode 저장소에서는 로컬에 만든 gitignore 대상 `.venv`가 있으면 작업트리 전체 사본에 그 외부 링크가 들어가 이 중단 조건에 걸립니다)(#2034).
+        리뷰어를 포함한 위임받은 에이전트는 자기 scratch 밖의 어떤 파일(저장소 파일 포함)에도 스스로
+        하드 링크나 심볼릭 링크를 만들지 마십시오(`ln`, `cp -l`·`cp -s`, `rsync --link-dest`,
+        `--no-hardlinks` 없는 로컬 경로 `git clone`, 심볼릭 링크로 만든 디렉터리 포함, #2023 #2).
+        저장소의 시험·훅이 자기 임시 sandbox나 기본 경로에 만드는 링크는 에이전트가 만든 링크가
+        아닙니다. 또 에이전트가 스스로 하는 복사·쓰기는
+        저장소 작업 트리와 자기 `mktemp -d`·scratch 디렉터리 안에서만 하십시오. 예외는 저장소의
+        시험·훅을 실행해 그 기본 경로에 생기는 파일(#2021 격리 전까지), 위 (5)의 PPID 상태 파일과
+        프로브 파일, 에이전트 자신의 메모리 디렉터리, 저장소 명령이 쓰는 도구 캐시(예: Bun 캐시)입니다.
+        변이 실험에서는 override 없이 기본 상태 디렉터리 경로(`<state dir>/.claude-task-outcomes-<pid>`,
+        `<state dir>/.claude-tool-history-<pid>`)에 쓰는 시험(`tests/unit/core/hooks-scripts.test.ts`,
+        `tests/unit/core/hooks-scripts-shape.test.ts`, `tests/unit/core/start-epoch-validation.test.ts`,
+        `tests/unit/core/stuck-detector.test.ts`, #2021)을 실행하지 마십시오. 위임서에 사실로 적는 파일·스크립트 경로는 작성 직전에
+        `git ls-files <path>`(untracked 경로는 `command ls <path>`, 새로 만들 경로는 부모 디렉터리를
+        `command ls -d <parent>`)로 확인한 것만 확정형으로 쓰고, 확인하지 않은 경로는 예시라고
+        표시하십시오(#2023 #4). 공유 설정 레코드는 R003 「Response Principles」대로 요청 없이
+        복제·분할하지 마십시오(#2024 제안 3). 이 저장소의 `templates/` 미러 동기화는 R003의
+        복제·분할에 해당하지 않습니다. 공개 예시의 도구 출력은 에이전트
+        식별자·세션 접미사·대괄호 단축 ID를 placeholder로 마스킹하고 sanitized example으로
+        표시하십시오. 원문 인용 검증과 마스킹 예시를 같은 결과로 보고하지 마십시오(#1833 P8).
+        한 번의 조회/프로브로 판정할 수 있는 가설은 문안보다 먼저 측정하십시오. 회고·후속
+        이슈의 제안 귀속과 리뷰 회차는 원본 transcript/log와 대조하고, 원본이 없으면 recall 등
+        출처 한계를 표시하십시오. 발주자는 homework/후속 문안 writer의 완료 표를 읽고
+        검증되지 않은 귀속을 확정형으로 넘기지 마십시오(#1830 P4).
+        리서치/실측 발주자는 결과가 달라질 변수(user 값·모델·세션 종류 등)를 열거하십시오.
+        각 변수에 최소 한 값 변경 대조 조건을 두게 하십시오. 측정 writer는 조건·결과 표를 제출하고
+        일반화 문장에 측정 조건을 함께 적으십시오. dispatcher는 대조가 없는 함의를 가설로
+        제한하며 표 없는 runtime 일반화를 완료로 받지 마십시오(#1833 P5).
+        위임서가 개수 산식·계수 명령을 인용할 때는 대상 문서에 적힌 정본을 축약 없이 그대로
+        복사하십시오(#1904 P2). 개수를 바꾸는 릴리즈의 이전 값 잔존 조사(R017 「Count Sync」 절차 (b))는
+        영어 단위어에 묶은 패턴 대신 숫자 경계 패턴 `git grep -n -P '(?<![0-9.#])<이전 값>(?![0-9])'`로 하여
+        한글 수량 표기(`<이전 값>개`, `(<이전 값>)`)도 잡고, 늘어난 히트는 절차 (c)의 의미 판별로
+        거르십시오(#2055 P2). 실행 가능한 블록을 추가·수정하는 위임은 리뷰 위임까지 implement
+        Rules의 「Verify a runnable block that a skill, workflow, or document adds or edits」
+        항목을 위임서에 실으십시오(#1904 P1).
+        위임서가 요구하는 정본 sweep 블록은 참조로 가리키지 말고 본문에 그대로 붙여 넣으십시오.
+        writer가 정본 대신 고른 대체 검사(`git grep` 등)는 완료로 인정하지 않으며, 오케스트레이터가
+        최종 게이트에서 같은 블록을 직접 재실행합니다(#1919 P1).
+        삭제·정리를 지시하는 문안은 쓰기 전에 대상 이름이 세션 공용 PID 접미사(Bash 도구 셸의 `$PPID`
+        등)를 지니는지 먼저 실측하십시오. 문안의 예시는 macOS bash 3.2와 Linux bash 5.x 양쪽에서
+        재현한 값만 인용하고, 한쪽에서만 관측한 값은 [가설]로 표시하십시오(#1919 P2).
+        git 상태 변경을 금지하는 위임서는 `stash`·`checkout`·`restore`를 이름으로 열거하고, 이전
+        내용이 필요하면 `git show HEAD:<path>` 출력을 scratch 사본으로 씁니다. Python을 실행하거나
+        `py_compile`하는 위임은 `PYTHONDONTWRITEBYTECODE=1`과 scratch를 가리키는
+        `PYTHONPYCACHEPREFIX`를 함께 설정합니다(`py_compile`은 앞의 변수만 두면 `__pycache__`를
+        만듭니다, Python 3.14.2 관측, #2102).
+        금지: 삭제 명령이 안전 래퍼(예: `rm`이 `trash`로 해석됨)로 풀리면 그 래퍼를 쓰거나 보고하십시오.
+        `command rm`·`\rm`·`/bin/rm`으로 우회하지 마십시오(#1947 2).
+        브라우저·서버·터널을 띄우는 위임의 완료 조건에 정리 뒤 잔여 프로세스 0
+        (`pgrep -f <패턴> | wc -l` = 0)을 넣고 hand-back에 그 출력을 적게 하십시오(#1947 4a).
+        서버를 띄우는 위임은 루프백 주소 바인드(`127.0.0.1`, 예: `HOST=127.0.0.1`)를 명시하고 기본
+        `0.0.0.0` 바인드를 금지하십시오(#1984 #7).
+        위임서의 첫 줄들에 최상위 `cd` 금지(`git -C <절대 경로>`·`( cd <dir> && … )` 형태 예시 포함)와
+        임시 파일 규칙(고유 scratchpad 또는 `mktemp -d` 경로만, `$HOME`·`/tmp` 직하 금지)을 다시 적으십시오.
+        블록 본문이 위임서 끝에 있으면 첫 Bash 호출 전에 적용되지 않는 사례가 반복됐습니다(#1997 #6·#10).
+        첫 줄들에는 이 블록의 제목 구절과 이 블록이 들어 있는 단계(implement 단계 Rules)도 적고, 완료 조건에는 첫 Bash 호출 전에 이 bullet을 읽었는지를 보고에 밝히고 그 증거로 이 bullet의 첫 문장을 그대로 인용하라는 요구를 넣으십시오(#2038 #7, #2046 P3).
+        검증 명령은 각각 단독으로 실행하고(파이프로 출력을 자르거나 `;` 뒤 `echo`로 끝내지 않음) 명령마다 직접 읽은
+        종료 코드를 보고하게 하십시오(#2017 #9).
+        검증 명령뿐 아니라 위임받은 모든 명령(push, PR 생성, 이슈·후속 등록 포함)의 종료 코드를 숫자로 출력해
+        보고하게 하십시오. 출력은 `( <명령>; rc=$?; echo "rc=$rc"; exit "$rc" )`처럼 서브셸이 같은 코드로 끝나는
+        형태로 하여 `;` 뒤 `echo`로 끝내지 않는다는 위 조건을 지키십시오. 출력 없이 실패한 명령은 도구 결과에
+        종료 코드가 보이지 않을 수 있습니다(관측: 일치 없이 1로 끝난 `git grep -q`는
+        "(Bash completed with no output)"만 보였고, 위 형태는 `rc=1`과 "Exit code 1"을 함께 보였습니다)(#2046 P3).
+        문서를 편집하는 위임(결정 로그·계획 문서 포함)의 완료 조건에는 마지막 편집 뒤 Read 도구로 편집한 구간을
+        다시 읽고, 바꾸거나 지우라고 지시한 원래 문자열이 남지 않았는지를 보고하게 하십시오(#2046 #5).
+        같은 완료 조건에, 기준 브랜치의 변경 대상 문서에 있는 요구·경고 문장을 모두 새 본문과 대조하고
+        없어지거나 약해진 문장을 이유와 함께 나열하는 항목을 넣으십시오. 해당 문장이 없으면 0건이라고
+        보고하게 하십시오. 이 항목은 「Delegations adding visible text」의 규칙 압축 확인을 대신하지
+        않습니다(#2137).
+        위임서에 테스트 이름 필터(`bun test <파일> -t '<패턴>'` 등)를 주면, 위임받은 에이전트는 첫 테스트 단계로
+        그 필터를 한 번 실행하고 pass와 fail의 합이 0이면 녹색으로 보지 않고 멈춰서 보고하게 하십시오(#2046 #6).
+        IDE 진단을 보고하기 전에 저장소 `bun run typecheck` 결과와 대조하고, typecheck가 통과하면 그 진단을
+        편집기 전용으로 표시하십시오(#2017 #12).
+        게이트 밖 즉석 마일스톤 조회도 번호 직접 조회(`gh api repos/{owner}/{repo}/milestones/{n}`)나
+        `--paginate`로만 하십시오. 오케스트레이터가 직접 하는 조회에도 같습니다. `per_page=100`의
+        첫 페이지만 읽으면 마일스톤이 100개를 넘는 저장소에서 최신 항목이 빠져 빈 출력이 나옵니다
+        (#1968 찐빠 #7).
+        한 Bash 호출에 따옴표 밖 `$(`·`rm`·`.claude/rules`를 함께 넣지 마십시오
+        (`rule-deletion-guard.sh`가 세 패턴이 한 명령에 있으면 차단하며 훅은 바꾸지 않습니다,
+        #1900). 이슈·코멘트 본문처럼 이 패턴을 서술하는 텍스트를 셸로 넘길 때는 위임받은
+        에이전트가 Write 도구로 만든 파일을 `--body-file <경로>`로 지정하십시오. 오케스트레이터는
+        그 파일을 직접 만들지 않고 그 명령을 위임합니다(R010 「Exception: Simple Tasks」에서
+        오케스트레이터가 직접 쓸 수 있는 것은 상태 디렉터리(헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가
+        출력하는 절대 경로) 아래 PPID 스코프 1줄 마커뿐입니다). quoted heredoc로 넘겨도 차단된 사례가 있습니다(#1900).

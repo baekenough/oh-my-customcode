@@ -52,6 +52,10 @@ iam:
 
 patterns: |
   # IAM Policy - Least Privilege
+  # aws:SourceIp applies only to public IP ranges. aws:VpcSourceIp and aws:SourceVpc are both present only when
+  # the request uses a VPC endpoint, not through a NAT or internet gateway. Without one, this Allow never matches.
+  # Pair a subnet range with aws:SourceVpc to exclude overlapping ranges in other VPCs. Replace the example range and VPC ID.
+  # Checked 2026-12-31 against https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html
   {
     "Version": "2012-10-17",
     "Statement": [{
@@ -63,7 +67,10 @@ patterns: |
       "Resource": "arn:aws:s3:::my-bucket/*",
       "Condition": {
         "IpAddress": {
-          "aws:SourceIp": "10.0.0.0/8"
+          "aws:VpcSourceIp": "10.0.11.0/24"
+        },
+        "StringEquals": {
+          "aws:SourceVpc": "vpc-0123456789abcdef0"
         }
       }
     }]

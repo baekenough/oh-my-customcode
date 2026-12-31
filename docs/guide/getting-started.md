@@ -4,7 +4,7 @@ This guide will help you install and set up oh-my-customcode in your project.
 
 ## Prerequisites
 
-- **Node.js** >= 18.0.0
+- **Node.js** >= 22.13.0
 - **Claude Code CLI** installed and configured
 
 ## Installation

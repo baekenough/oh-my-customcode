@@ -12,7 +12,8 @@
 
 set -uo pipefail
 
-command -v jq >/dev/null 2>&1 || exit 0
+# Read stdin to its end also when there is nothing to do: else its writer gets a broken pipe.
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 exec 2>/dev/null # first: bash 4.4 and later warn about a NUL byte in $(cat)
 input=$(cat)
 exec </dev/null

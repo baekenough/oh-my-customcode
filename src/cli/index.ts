@@ -5,7 +5,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { formatPreflightWarnings, runPreflightCheck } from '../core/preflight.js';
 import { unregisterProject } from '../core/registry.js';
 import { autoSelfUpdate } from '../core/self-update.js';
@@ -61,15 +61,15 @@ export function createProgram(): Command {
     .command('init')
     .description(i18n.t('cli.init.description'))
     .option('-l, --lang <language>', i18n.t('cli.init.langOption'))
-    .option(
-      '--domain <domain>',
-      'Install only agents/skills for specific domain (backend, frontend, data-engineering, devops)'
-    )
+    .option('--domain <domain>', i18n.t('cli.init.domainOption'))
     .option('--yes', 'Skip interactive wizard, use defaults')
     .option('--from-snapshot <path>', 'Install from a pre-configured team snapshot directory')
     .option('--no-agent-teams', i18n.t('cli.init.noAgentTeamsOption'))
     .option('--skip-self', 'Skip self-update of oh-my-customcode package')
     .option('--force', i18n.t('cli.init.forceOption'))
+    .addOption(
+      new Option('--rollback', i18n.t('cli.init.rollbackOption')).conflicts('fromSnapshot')
+    )
     .action(async ({ force, ...options }) => {
       // Only lifts the refusal of a newer project: every backup stays
       await initAction({ ...options, allowNewer: force });
@@ -143,7 +143,7 @@ export function createProgram(): Command {
   web
     .command('start')
     .description(i18n.t('cli.web.start.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
     .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
     .action(async (options) => {
       await webStartCommand(options);
@@ -169,7 +169,7 @@ export function createProgram(): Command {
   web
     .command('open')
     .description(i18n.t('cli.web.open.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.open.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.open.portOption'))
     .action(async (options) => {
       await webOpenCommand(options);
     });
@@ -183,7 +183,7 @@ export function createProgram(): Command {
   program
     .command('serve')
     .description('(Deprecated) Start the Web UI server — use `omcustom web start` instead')
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
     .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
     .action(async (options) => {
       console.warn(i18n.t('cli.web.deprecated.serve'));
@@ -254,6 +254,9 @@ export function createProgram(): Command {
     if (isServeCmd || isWebCmd) {
       return;
     }
+
+    // Undoing an interrupted init needs neither the network nor another version
+    if (cmdName === 'init' && actionCommand.opts().rollback) return;
 
     if (cmdName === 'init') {
       runInitSelfUpdate(skipCheck || Boolean(actionCommand.opts().skipSelf));

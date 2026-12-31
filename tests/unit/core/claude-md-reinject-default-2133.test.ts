@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,7 +72,12 @@ function note(): string {
 }
 
 /** Runs the hook; `value` is OMCUSTOM_CLAUDEMD_REINJECT, `undefined` leaves it unset. */
-function run(value?: string, extra: Record<string, string> = {}, source = 'compact'): Outcome {
+function run(
+  value?: string,
+  extra: Record<string, string> = {},
+  source = 'compact',
+  more: Record<string, unknown> = {}
+): Outcome {
   const env: Record<string, string> = {};
   for (const [key, inherited] of Object.entries(process.env)) {
     if (inherited === undefined || /^(OMCUSTOM_|HC_|GIT_|CLAUDE_)/.test(key)) continue;
@@ -87,7 +93,9 @@ function run(value?: string, extra: Record<string, string> = {}, source = 'compa
       ...(value === undefined ? {} : { OMCUSTOM_CLAUDEMD_REINJECT: value }),
       ...extra,
     },
-    stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: 'SessionStart', source })),
+    stdin: new TextEncoder().encode(
+      JSON.stringify({ hook_event_name: 'SessionStart', source, ...more })
+    ),
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -231,6 +239,23 @@ describe('claude-md-reinject.sh — CLAUDE.md problems do not suppress the note 
   });
 });
 
+describe('claude-md-reinject.sh — the compaction of a subagent', () => {
+  // The task state, the herdr list and the CLAUDE.md option belong to the main conversation.
+  it('prints nothing, whatever is saved or switched on', () => {
+    writeClaudeMd();
+    writeState();
+    const agent = { session_id: 's', agent_id: 'a3ae6d38ab3666232', agent_type: 'Explore' };
+    for (const value of [undefined, '1']) {
+      expect(run(value, {}, 'compact', agent)).toEqual(SILENT);
+    }
+  });
+
+  it.each([null, '', 7, {}])('agent_id %j is no subagent: the note is printed', (agent_id) => {
+    writeState();
+    expect(run(undefined, {}, 'compact', { agent_id })).toEqual(emits(note(), NOTE_LOG));
+  });
+});
+
 describe('PreCompact → SessionStart(compact)', () => {
   const stage = () => join(stateDir, `.claude-dev-stage-${process.pid}`);
   const pipeline = (name: string) => join(stateDir, `.claude-pipeline-${name}-${process.pid}.json`);
@@ -308,10 +333,90 @@ describe('PreCompact → SessionStart(compact)', () => {
     });
   }
 
-  it('restores only the first nonempty pipeline object and includes only the tool count', () => {
-    writeFileSync(pipeline('a'), '{}');
-    writeFileSync(pipeline('b'), '{"step":"review"}');
-    writeFileSync(pipeline('c'), '{"step":"later"}');
+  /** A state file, last changed `at` seconds after a fixed moment. */
+  function pipelineAt(name: string, text: string, at: number): string {
+    const file = pipeline(name);
+    writeFileSync(file, text);
+    utimesSync(file, 1_800_000_000 + at, 1_800_000_000 + at);
+    return file;
+  }
+  /** The value of `step` in the snapshot. */
+  function saved(): unknown {
+    compact();
+    if (!existsSync(stateFile)) return undefined;
+    return JSON.parse(readFileSync(stateFile, 'utf8')).pipeline?.step;
+  }
+  const [RUN_1, RUN_2, RUN_3] = ['20261230T100000Z', '20261231T090000Z', '20261231T100000Z'];
+
+  it.each([
+    ['two runs of one pipeline', `auto-dev-${RUN_1}`, `auto-dev-${RUN_2}`],
+    ['the older run was changed last', `auto-dev-${RUN_2}`, `auto-dev-${RUN_1}`],
+    ['two pipelines', `a-${RUN_2}`, `z-${RUN_1}`],
+    ['two pipelines, the other way round', `z-${RUN_1}`, `a-${RUN_2}`],
+    ['the old form of the name was changed last', `auto-dev-${RUN_2}`, 'auto-dev'],
+    ['the new form was changed last', 'auto-dev', `auto-dev-${RUN_1}`],
+    ['two old names', 'my-own-flow', 'a-b-c'],
+  ])('saves the run that was changed last: %s', (_label, older, newer) => {
+    pipelineAt(older, '{"step":"older"}', 0);
+    pipelineAt(newer, '{"step":"newer"}', 5);
+    expect(saved()).toBe('newer');
+  });
+
+  it('a change within the same second counts more than the start of the run', () => {
+    pipelineAt(`p-${RUN_2}`, '{"step":"changed first"}', 0.1);
+    pipelineAt(`p-${RUN_1}`, '{"step":"changed last"}', 0.9);
+    expect(saved()).toBe('changed last');
+  });
+
+  it('three runs, the newest in the middle of the names', () => {
+    pipelineAt(`p-${RUN_1}`, '{"step":1}', 1);
+    pipelineAt(`p-${RUN_2}`, '{"step":2}', 9);
+    pipelineAt(`p-${RUN_3}`, '{"step":3}', 5);
+    expect(saved()).toBe(2);
+  });
+
+  it('equal times: the run that started last, whatever the pipelines are called', () => {
+    pipelineAt(`b-${RUN_2}`, '{"step":"last start"}', 0);
+    pipelineAt(`a-${RUN_1}`, '{"step":"first start"}', 0);
+    pipelineAt(`z-${RUN_1}`, '{"step":"first start"}', 0);
+    pipelineAt('zz', '{"step":"old form"}', 0);
+    expect(saved()).toBe('last start');
+  });
+
+  it.each([
+    ['broken', '{"step":'],
+    ['empty', ''],
+    ['an empty object', '{}'],
+    ['a list', '[1]'],
+    ['two documents', '{"step":1} {"step":2}'],
+  ])('the newest is %s: the next one is saved', (_label, text) => {
+    pipelineAt(`p-${RUN_1}`, '{"step":"oldest"}', 0);
+    pipelineAt(`p-${RUN_2}`, '{"step":"next"}', 5);
+    pipelineAt(`p-${RUN_3}`, text, 9);
+    expect(saved()).toBe('next');
+  });
+
+  it('the newest cannot be read, or is a link: the next one is saved', () => {
+    pipelineAt(`p-${RUN_2}`, '{"step":"next"}', 5);
+    const victim = join(root, 'elsewhere.json');
+    writeFileSync(victim, '{"step":"foreign"}');
+    symlinkSync(victim, pipeline(`q-${RUN_3}`));
+    const locked = pipelineAt(`p-${RUN_3}`, '{"step":"locked"}', 9);
+    chmodSync(locked, 0o000);
+    if (process.getuid?.() !== 0) expect(saved()).toBe('next');
+  });
+
+  it('a run of another session is not looked at', () => {
+    pipelineAt(`p-${RUN_1}`, '{"step":"mine"}', 0);
+    const other = join(stateDir, `.claude-pipeline-p-${RUN_3}-${process.pid}1.json`);
+    writeFileSync(other, '{"step":"foreign"}');
+    expect(saved()).toBe('mine');
+  });
+
+  it('restores only one nonempty pipeline object and includes only the tool count', () => {
+    pipelineAt('a', '{}', 9);
+    pipelineAt('b', '{"step":"review"}', 5);
+    pipelineAt('c', '{"step":"earlier"}', 0);
     writeFileSync(join(stateDir, `claude-tool-count-${process.pid}`), '8');
     writeFileSync(stage(), '  \t  ');
     compact();

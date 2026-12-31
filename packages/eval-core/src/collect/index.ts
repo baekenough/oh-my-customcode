@@ -5,7 +5,7 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { createDb, type EvalDb } from '../db/client.js';
 import { runMigrationsOnDb } from '../db/migrate.js';
 import { agentInvocations, projects, sessions } from '../db/schema.js';
-import type { RawOutcomeRecord } from '../types/session.js';
+import { type LedgerRecord, timeOf, toLedgerRecord } from './ledger-record.js';
 import { parseOutcomeFile } from './outcome-parser.js';
 
 // ---------------------------------------------------------------------------
@@ -19,13 +19,15 @@ export interface CollectOptions {
   dbPath: string;
   /** PPID whose outcome ledger is imported. Without it there is nothing to import. */
   ppid?: string;
-  /** Only records whose timestamp is >= since (ISO 8601, string comparison) are imported. */
+  /** Only records whose time is known and not before since (ISO 8601) are imported. */
   since?: string;
   /** Compute the counts against the current DB, then roll everything back. */
   dryRun?: boolean;
 }
 
 export interface CollectResult {
+  /** The reader omitted older bytes, even if no usable records survived. */
+  partial: boolean;
   /** Usable ledger records read (after --since), including ones already imported. */
   records: number;
   /** agent_invocations rows inserted (would be inserted, on a dry run). */
@@ -40,20 +42,6 @@ export interface CollectResult {
   projects: number;
 }
 
-/** A ledger record with the fields eval-core stores; optional text fields are null when absent. */
-interface LedgerRecord {
-  timestamp: string;
-  agentType: string;
-  model: string;
-  outcome: string;
-  patternUsed: string | null;
-  skillName: string | null;
-  description: string | null;
-  errorSummary: string | null;
-  sessionId: string | null;
-  cwd: string | null;
-}
-
 /** First and last record time of one session in the ledger, and its first non-empty cwd. */
 interface SessionSpan {
   sessionId: string;
@@ -65,6 +53,7 @@ interface SessionSpan {
 type SessionChange = 'created' | 'updated' | 'unchanged';
 
 const EMPTY_RESULT: CollectResult = {
+  partial: false,
   records: 0,
   invocations: 0,
   duplicates: 0,
@@ -82,10 +71,11 @@ class DryRunRollback extends Error {
 
 export async function collect(options: CollectOptions): Promise<CollectResult> {
   if (!options.ppid) return { ...EMPTY_RESULT };
-  const records = readLedger(options.ppid, options.since);
+  const { records, partial } = readLedger(options.ppid, options.since);
   const db = openDb(options);
   try {
-    return importInTransaction(db, options.ppid, records, options.dryRun === true);
+    const result = importInTransaction(db, options.ppid, records, options.dryRun === true);
+    return { ...result, partial };
   } finally {
     db.$client.close();
   }
@@ -120,53 +110,18 @@ function importInTransaction(
   }
 }
 
-function readLedger(ppid: string, since: string | undefined): LedgerRecord[] {
+function readLedger(ppid: string, since: string | undefined) {
+  const from = since ? timeOf(since) : null;
+  if (since && from === null) throw new Error(`--since is not an ISO 8601 time: ${since}`);
+  const parsed = parseOutcomeFile(ppid);
   const records: LedgerRecord[] = [];
-  for (const raw of parseOutcomeFile(ppid)) {
+  for (const raw of parsed.records) {
     const record = toLedgerRecord(raw);
     if (record === null) continue;
-    if (since && record.timestamp < since) continue;
+    if (from !== null && (timeOf(record.timestamp) ?? -Infinity) < from) continue;
     records.push(record);
   }
-  return records;
-}
-
-// JSON.parse output is not validated by the parser: a line that is valid JSON but not an object
-// with string timestamp/agent_type/model/outcome cannot be stored (NOT NULL columns) and is skipped.
-function toLedgerRecord(raw: RawOutcomeRecord): LedgerRecord | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const fields = raw as unknown as Record<string, unknown>;
-  const { timestamp, agent_type: agentType, model, outcome } = fields;
-  if (
-    typeof timestamp !== 'string' ||
-    typeof agentType !== 'string' ||
-    typeof model !== 'string' ||
-    typeof outcome !== 'string'
-  ) {
-    return null;
-  }
-  return {
-    timestamp,
-    agentType,
-    model,
-    outcome,
-    // Kept verbatim (an empty string stays ''), as rows imported before dedup existed stored them.
-    patternUsed: textOrNull(fields.pattern_used),
-    skillName: textOrNull(fields.skill),
-    description: textOrNull(fields.description),
-    errorSummary: textOrNull(fields.error_summary),
-    // The recorder writes "" when the SubagentStop payload had no value: treated as absent.
-    sessionId: nonEmptyOrNull(fields.session_id),
-    cwd: nonEmptyOrNull(fields.cwd),
-  };
-}
-
-function textOrNull(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
-function nonEmptyOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value !== '' ? value : null;
+  return { records, partial: parsed.partial };
 }
 
 function importRecords(db: EvalDb, ppid: string, records: LedgerRecord[]): CollectResult {
@@ -260,8 +215,8 @@ function importInvocation(db: EvalDb, ppid: string, record: LedgerRecord): boole
 // ---------------------------------------------------------------------------
 // Sessions and projects
 //
-// Timestamps are compared as strings: the recorder writes `date -u +%Y-%m-%dT%H:%M:%SZ`, whose
-// lexical order is its time order. The whole ledger (not only new records) defines each span, and
+// Bounds are compared as points in time and stored as written. A time that cannot be read counts
+// only while there is no other. All records read (including duplicates) define each span, and
 // a stored row only ever widens (min started_at, max ended_at), so reruns are idempotent.
 // ---------------------------------------------------------------------------
 
@@ -287,16 +242,16 @@ function sessionSpans(records: LedgerRecord[]): SessionSpan[] {
 }
 
 function earlier(a: string, b: string): string {
-  return b < a ? b : a;
+  return (timeOf(b) ?? Infinity) < (timeOf(a) ?? Infinity) ? b : a;
 }
 
 function later(a: string, b: string): string {
-  return b > a ? b : a;
+  return (timeOf(b) ?? -Infinity) > (timeOf(a) ?? -Infinity) ? b : a;
 }
 
 function durationMs(startedAt: string, endedAt: string): number | null {
-  const ms = Date.parse(endedAt) - Date.parse(startedAt);
-  return Number.isNaN(ms) ? null : ms;
+  const [start, end] = [timeOf(startedAt), timeOf(endedAt)];
+  return start === null || end === null ? null : end - start;
 }
 
 function pidOf(ppid: string): number | null {
@@ -307,7 +262,7 @@ function pidOf(ppid: string): number | null {
 function upsertProject(db: EvalDb, cwd: string, seenAt: string): { id: number; created: boolean } {
   const existing = db.select().from(projects).where(eq(projects.cwd, cwd)).get();
   if (existing) {
-    if (seenAt > existing.lastSeenAt) {
+    if (later(existing.lastSeenAt, seenAt) !== existing.lastSeenAt) {
       db.update(projects).set({ lastSeenAt: seenAt }).where(eq(projects.id, existing.id)).run();
     }
     return { id: existing.id, created: false };

@@ -1,7 +1,7 @@
 ---
 title: Ambiguity Gate
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/ambiguity-gate/SKILL.md
 related:
@@ -29,7 +29,7 @@ Analyzes a user request for ambiguity before routing to implementation, scoring 
 ## Relationships
 
 - **Used by agents**: orchestrator, routing skills
-- **Related skills**: [[secretary-routing]], [[dev-lead-routing]], [[de-lead-routing]], [[qa-lead-routing]]
+- **Related skills**: [[secretary-routing]], [[dev-lead-routing]], [[de-lead-routing]], [[qa-lead-routing]], [[grill-with-docs]] (interview against the domain model)
 - **See also**: [[R015]]
 
 ## Sources

@@ -1,6 +1,6 @@
 # Skills Reference
 
-Skills encapsulate knowledge and workflows that agents can use. oh-my-customcode includes 115 pre-built skills, one directory each under `.claude/skills/`.
+Skills encapsulate knowledge and workflows that agents can use. oh-my-customcode includes 96 pre-built skills, one directory each under `.claude/skills/`.
 
 To add your own skill and invoke it, see [Adding Custom Skills](/guide/customization#adding-custom-skills) in the customization guide.
 
@@ -8,23 +8,80 @@ To add your own skill and invoke it, see [Adding Custom Skills](/guide/customiza
 
 | Category | Count | Skills |
 |----------|-------|--------|
-| Best Practices | 24 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, kotlin, pipeline-architecture-patterns, postgres, python, react, redis, rust, snowflake, spark, springboot, supabase-postgres, typescript (each as `<name>-best-practices`, except pipeline-architecture-patterns) |
+| Best Practices | 19 | airflow, alembic, aws, dbt, django, docker, fastapi, flutter, go, go-backend, java, kafka, python, rust, snowflake, spark, springboot, supabase-postgres, typescript (each as `<name>-best-practices`) |
 | Routing | 4 | secretary-routing, dev-lead-routing, de-lead-routing, qa-lead-routing |
-| Workflow | 17 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, dag-orchestration, worker-reviewer-pipeline, reasoning-sandwich, pipeline, pipeline-guards, task-decomposition, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate, herdr-delegate |
+| Workflow | 12 | structured-dev-cycle, deep-plan, research, evaluator-optimizer, pipeline, result-aggregation, fsd, goal, sdd-dev, sdd, roundtable-debate, herdr-delegate |
 | Development | 8 | dev-review, dev-refactor, analysis, create-agent, intent-detection, web-design-guidelines, omcustom-takeover, skill-extractor |
-| Operations | 25 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, help, lists, status, omcustom-web, homework, omcustom-feedback, omcustom-auto-improve, omcustom-improve-report, omcustom-loop, post-release-followup, professor-triage, release-plan, adaptive-harness, profile, agent-eval-framework, harness-eval, claude-code-bible, claude-native, vercel-deploy |
-| Quality & Guardrails | 11 | action-validator, ambiguity-gate, deep-verify, harness-synthesizer, model-escalation, multi-model-verification, pr-auto-improve, pre-generation-arch-check, sec-agentshield-wrapper, stuck-recovery, systematic-debugging |
-| Knowledge & Discovery | 9 | wiki, wiki-rag, crg-integration, semble-integration, playwright-compress, skills-sh-search, hada-scout, scout, instinct-extractor |
+| Operations | 16 | update-docs, audit-agents, sauron-watch, fix-refs, omcustom-release-notes, update-external, lists, status, homework, omcustom-feedback, post-release-followup, professor-triage, release-plan, adaptive-harness, agent-eval-framework, claude-code-bible |
+| Quality & Guardrails | 4 | ambiguity-gate, deep-verify, stuck-recovery, systematic-debugging |
+| Knowledge & Discovery | 5 | wiki, wiki-rag, crg-integration, semble-integration, skills-sh-search |
 | Product & Design | 5 | idea, grill-with-docs, product-strategy, design-shotgun, impeccable-design |
-| Package | 7 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration |
-| Optimization | 3 | optimize-analyze, optimize-bundle, optimize-report |
+| Package | 14 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration, claude-native, hada-scout, scout, omcustom-auto-improve, omcustom-improve-report, omcustom-web, profile |
+| Optimization | 2 | optimize-analyze, optimize-bundle |
 | Security | 2 | adversarial-review, cve-triage |
+| Moved names | 5 | harness-eval, help, instinct-extractor, optimize-report, sec-agentshield-wrapper |
 
 The categories are a documentation grouping; the skill files carry no category field.
 
 ## Scope
 
-Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 7 Package skills above are the ones with `scope: package`; they are not installed into projects that do not already have them.
+Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 14 Package skills and the 5 moved names above are the ones with `scope: package`; they are not installed into projects that do not already have them, so a new installation has 77 skills.
+
+### Skills that a new installation leaves out
+
+| Command | What happens to the 19 skills with `scope: package` |
+|---------|------------------------------------------------------|
+| `omcustom init` in a new project | Not installed |
+| `omcustom update` | The ones that the project has stay and are updated; no others are added |
+| `omcustom init` over an existing project | Moved to the backup folder and not installed again. The output names the folder, but not each skill |
+
+To get one of the 14 Package skills, copy its whole folder into `.claude/skills/`. From then on `update` keeps it current. You find it in one of these places:
+
+- `claude/skills/<name>/` in the backup folder that `init` named (`.claude-backup-<timestamp>/`)
+- `templates/.claude/skills/<name>/` in the installed package; for a global npm installation, the package is in `$(npm root -g)/oh-my-customcode`
+
+The 5 moved names need no copy: use the new command from the table below.
+
+## Names that changed in v2.0.52
+
+24 skills were merged into others or removed. Run a full `omcustom update`: with `--skills` alone, the agents still point to the old names. If an agent of your own lists an old name in `skills:`, change it by hand.
+
+**Old commands that tell you the new one.** A moved name holds only a notice that names its successor. The five notices go in a later release:
+
+| Old command | Now |
+|-------------|-----|
+| `/omcustom:help` | `/omcustom:lists --help <command>` |
+| `/optimize-report` | `/optimize-analyze --report` |
+| `/harness-eval` | `/omcustom:agent-eval-framework benchmark` |
+| `/instinct-extractor` | `/skill-extractor --days 14` |
+| `/sec-agentshield-wrapper "<target> — <intent>"` | `/adversarial-review --pre "<target> — <intent>"` |
+
+**Old commands that no longer work:**
+
+| Old command | Now |
+|-------------|-----|
+| `/harness-synthesizer` | No successor. The design is described in `guides/harness-engineering` |
+| `/omcustom-loop` | The hooks work as before; `guides/hook-data-flow` describes them |
+| `/vercel-deploy` | No successor; the skill had no deploy command. Ask `fe-vercel-agent` to deploy with the Vercel CLI |
+
+**Skills that agents and other skills used:**
+
+| Old skill | Where its function is now |
+|-----------|---------------------------|
+| `action-validator` | `guides/harness-engineering` (a design; the checks were never built) |
+| `playwright-compress` | `guides/hook-data-flow`. The hook of this name stays; it is off by default |
+| `model-escalation` | `stuck-recovery`, "Moving an agent to a higher model" |
+| `worker-reviewer-pipeline` | `evaluator-optimizer`, code preset |
+| `multi-model-verification` | `dev-review --multi` |
+| `pr-auto-improve` | `dev-review --pr <number>`, only on request |
+| `pre-generation-arch-check` | `structured-dev-cycle`, "Architecture check before generation" |
+| `reasoning-sandwich` | `structured-dev-cycle`, "Model allocation" |
+| `task-decomposition`, `pipeline-guards`, `dag-orchestration` | reference files of the `pipeline` skill, in `.claude/skills/pipeline/reference/` |
+| `kotlin-best-practices` | `guides/kotlin`, which `lang-kotlin-expert` reads |
+| `postgres-best-practices` | `guides/postgres`, which `db-postgres-expert` reads |
+| `redis-best-practices` | `guides/redis`, which `db-redis-expert` reads |
+| `pipeline-architecture-patterns` | the agent `de-pipeline-expert` itself |
+| `react-best-practices` | No successor; it held general knowledge only |
 
 ## Diagram skills (user-installed tools)
 
@@ -69,7 +126,7 @@ user-invocable: true
 ...
 ```
 
-`name` is the invocation name: a skill whose `name:` is `omcustom:npm-publish` is invoked as `/omcustom:npm-publish`. Other frontmatter fields seen in the repository include `argument-hint` and `context: fork`.
+`name` is the invocation name: a skill whose `name:` is `omcustom:npm-publish` is invoked as `/omcustom:npm-publish`. Other frontmatter fields seen in the repository include `argument-hint` and `effort`. Claude Code also knows `context: fork`; no skill of this repository uses it.
 
 ## Using Skills
 

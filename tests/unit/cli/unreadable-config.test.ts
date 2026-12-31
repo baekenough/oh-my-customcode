@@ -104,7 +104,7 @@ describe('doctor with a config that cannot be read', () => {
   );
 
   it(
-    '--fix does not remove a link that preserveFiles might name',
+    '--fix does not remove a link',
     async () => {
       await damaged(BROKEN);
       await doctorCommand({ fix: true });
@@ -125,13 +125,13 @@ describe('doctor with a config that cannot be read', () => {
   );
 
   it(
-    'a missing config is normal: no report, and --fix does both',
+    'a missing config is normal: no report, and --fix registers the hooks',
     async () => {
       const settings = await damaged(null);
       const result = await doctorCommand({ fix: true });
       expect(result.checks.map((c) => c.name)).not.toContain('Config');
       expect(await readFile(join(project, SETTINGS), 'utf-8')).not.toBe(settings);
-      expect(await exists(LINK)).toBe(false);
+      expect(await exists(LINK)).toBe(true);
     },
     SLOW_TEST_MS
   );

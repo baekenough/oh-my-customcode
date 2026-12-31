@@ -146,7 +146,7 @@ describe('audit-log.sh off (the default)', () => {
 describe('audit-log.sh on', () => {
   it.each([['1'], ['on']])('OMCUSTOM_AUDIT_LOG=%p appends one entry with one jq', (value) => {
     const input = bash('git status');
-    expect(run(value, input)).toEqual({ exitCode: 0, stdout: `${input}\n`, stderr: '' });
+    expect(run(value, input)).toEqual({ exitCode: 0, stdout: '', stderr: '' });
     const raw = readFileSync(logPath(), 'utf-8');
     expect(raw.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/, 'T')).toBe(
       `{"timestamp":"T","tool":"Bash","path":"git status","agent_type":"unknown","model":"unknown","outcome":"success","session_ppid":"${process.pid}"}\n`

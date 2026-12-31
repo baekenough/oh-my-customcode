@@ -3,25 +3,10 @@
  * and userFeedbackToSuggestions (integration with feedback.ts).
  */
 
-import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
-
-// 모킹 전에 실제 모듈을 캡처해 둔다. bun의 mock.module은 파일 경계를 넘어 유지되므로
-// (mock.restore()로 복원되지 않음) afterAll에서 이 원본으로 다시 덮어써 누수를 막는다 (#1760).
-const realChildProcess = { ...(await import('node:child_process')) };
-
-// Mock node:child_process before any imports that use it.
-// Bun hoists mock.module calls, so this applies to all subsequent imports.
-const mockExecSync = mock(() => '[]');
-
-mock.module('node:child_process', () => ({
-  execSync: mockExecSync,
-}));
-
-// 이 파일 종료 시 node:child_process를 원본으로 복원 (다른 테스트 파일 보호)
-afterAll(() => {
-  mock.module('node:child_process', () => realChildProcess);
-});
-
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { userFeedbackToSuggestions } from '../query/feedback.js';
 import { fetchUserFeedbackIssues, parseIssueToFeedback } from '../query/user-feedback.js';
 
@@ -193,59 +178,98 @@ describe('parseIssueToFeedback', () => {
 });
 
 // ---------------------------------------------------------------------------
-// fetchUserFeedbackIssues — mocked execSync
+// fetchUserFeedbackIssues — a stub `gh`, never the real one
 // ---------------------------------------------------------------------------
 
 describe('fetchUserFeedbackIssues', () => {
+  const savedPath = process.env.PATH;
+  let dir: string;
+  let stderr: ReturnType<typeof spyOn>;
+
   beforeEach(() => {
-    mockExecSync.mockReset();
+    dir = mkdtempSync(join(tmpdir(), 'eval-core-gh-'));
+    // Only the sandbox: a missing stub means "no gh", not a call to GitHub.
+    process.env.PATH = dir;
+    stderr = spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('returns empty array when gh returns empty list', () => {
-    mockExecSync.mockImplementation(() => '[]');
-    const result = fetchUserFeedbackIssues();
-    expect(result).toEqual([]);
+  afterEach(() => {
+    process.env.PATH = savedPath;
+    stderr.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it('parses issues returned by gh CLI', () => {
-    mockExecSync.mockImplementation(() =>
-      JSON.stringify([
-        {
-          number: 10,
-          title: 'bug: agent: lang-typescript-expert fails',
-          body: '',
-          createdAt: '2026-03-01T00:00:00Z',
-        },
-      ])
+  /** A `gh` that notes its arguments, prints `stdout` and leaves with `status`. */
+  function stubGh(stdout: string, status = 0, message = ''): void {
+    writeFileSync(join(dir, 'stdout'), stdout);
+    writeFileSync(join(dir, 'message'), message);
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\necho "$*" > '${dir}/args'\n/bin/cat '${dir}/stdout'\n/bin/cat '${dir}/message' >&2\nexit ${status}\n`,
+      { mode: 0o755 }
     );
-    const result = fetchUserFeedbackIssues();
-    expect(result).toHaveLength(1);
-    expect(result[0].issueNumber).toBe(10);
-    expect(result[0].targetType).toBe('agent');
-    expect(result[0].sentiment).toBe('negative');
+  }
+
+  const issues = (count: number, body = '') =>
+    JSON.stringify(Array.from({ length: count }, (_, i) => makeIssue({ number: i + 1, body })));
+  const notices = () => stderr.mock.calls.map((call: unknown[]) => String(call[0]));
+
+  it('is silent when there is no feedback', () => {
+    stubGh('[]');
+    expect(fetchUserFeedbackIssues()).toEqual([]);
+    expect(notices()).toEqual([]);
   });
 
-  it('returns empty array when execSync throws (gh not available)', () => {
-    mockExecSync.mockImplementation(() => {
-      throw new Error('command not found: gh');
+  it('asks for all feedback issues, open and closed, and reads more than 50', () => {
+    stubGh(issues(999));
+    const result = fetchUserFeedbackIssues();
+    expect(result.map((e) => e.issueNumber)).toEqual(Array.from({ length: 999 }, (_, i) => i + 1));
+    expect(notices()).toEqual([]);
+    expect(readFileSync(join(dir, 'args'), 'utf8').trim()).toBe(
+      'issue list --label feedback --state all --json number,title,body,createdAt --limit 1000'
+    );
+  });
+
+  it('reads long issues (more than the 1 MiB that child_process allows by default)', () => {
+    stubGh(issues(40, 'x'.repeat(65_536)));
+    expect(fetchUserFeedbackIssues()).toHaveLength(40);
+    expect(notices()).toEqual([]);
+  });
+
+  it('says so when the list reached the maximum', () => {
+    stubGh(issues(1000));
+    expect(fetchUserFeedbackIssues()).toHaveLength(1000);
+    expect(notices()).toEqual([
+      'Only the newest 1000 feedback issues were read. Older ones are not in this report.',
+    ]);
+  });
+
+  const missing = 'User feedback from GitHub is missing in this report: ';
+  for (const [label, stub, reason] of [
+    ['gh is not installed', () => {}, 'the gh command was not found.'],
+    [
+      'gh fails',
+      () => stubGh('', 4, 'To get started with GitHub CLI, please run:  gh auth login\nmore\n'),
+      'gh said "To get started with GitHub CLI, please run:  gh auth login"',
+    ],
+    ['gh fails without a word', () => stubGh('[]', 1), 'gh failed.'],
+    ['the answer is not JSON', () => stubGh('not-json'), 'gh gave an unexpected answer.'],
+    ['the answer is not a list', () => stubGh('{}'), 'gh gave an unexpected answer.'],
+  ] as const) {
+    it(`gives one notice when ${label}`, () => {
+      stub();
+      expect(fetchUserFeedbackIssues()).toEqual([]);
+      expect(notices()).toEqual([missing + reason]);
     });
-    const result = fetchUserFeedbackIssues();
-    expect(result).toEqual([]);
-  });
+  }
 
-  it('returns empty array when JSON is malformed', () => {
-    mockExecSync.mockImplementation(() => 'not-json');
-    const result = fetchUserFeedbackIssues();
-    expect(result).toEqual([]);
-  });
-
-  it('passes correct gh CLI command with timeout', () => {
-    mockExecSync.mockImplementation(() => '[]');
-    fetchUserFeedbackIssues();
-    expect(mockExecSync).toHaveBeenCalledWith(
-      'gh issue list --label feedback --state all --json number,title,body,createdAt --limit 50',
-      { encoding: 'utf-8', timeout: 10000 }
+  it('parses the issues that gh returns', () => {
+    stubGh(
+      JSON.stringify([makeIssue({ number: 10, title: 'bug: agent: lang-typescript-expert fails' })])
     );
+    expect(fetchUserFeedbackIssues()).toMatchObject([
+      { issueNumber: 10, targetType: 'agent', sentiment: 'negative' },
+    ]);
   });
 });
 

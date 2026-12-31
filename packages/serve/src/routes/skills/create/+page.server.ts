@@ -1,25 +1,39 @@
-import { fail, redirect } from '@sveltejs/kit';
-import { writeFile, mkdir, access } from 'fs/promises';
-import { join, resolve } from 'path';
+import { error, fail, redirect } from '@sveltejs/kit';
+import { projectLink } from '#lib/project-link.js';
 import type { Actions, PageServerLoad } from './$types';
-import { getProjectRoot, getSkills } from '#lib/server/data.js';
-import { parseSkillNaturalLanguage, buildSkillMarkdown, sanitizeSkillName } from '#lib/server/skill-generator.js';
-import { parseFrontmatter } from '#lib/server/frontmatter.js';
+import { getSkills } from '#lib/server/data.js';
+import { parseSkillNaturalLanguage, buildSkillMarkdown } from '#lib/server/skill-generator.js';
+import {
+	checkContent,
+	checkName,
+	checkTarget,
+	createFolder,
+	projectToWrite,
+	saveLocked,
+	saveTarget
+} from '#lib/server/save-definition.js';
 import { isClaudeAvailable, generateSkillWithClaude } from '#lib/server/claude-cli.js';
 
-export const load: PageServerLoad = async ({ parent }) => {
-	const { root } = await parent();
+export const load: PageServerLoad = async ({ url }) => {
+	const project = await projectToWrite(url);
+	if (project.refusal) error(project.refusal.status, project.refusal.error);
+
+	const { root } = project;
 	const skills = await getSkills(root);
 	const claudeAvailable = await isClaudeAvailable();
+	const { outside = '' } = await saveTarget(root, '.claude', 'skills');
 	return {
-		skillNames: skills.map((s) => s.name),
-		claudeAvailable
+		skillFolders: skills.map((s) => s.folder),
+		claudeAvailable,
+		root,
+		folder: `${root}/.claude/skills`,
+		outside
 	};
 };
 
 export const actions: Actions = {
 	// Parse natural language and return structured data (no file write)
-	analyze: async ({ request }) => {
+	analyze: async ({ request, url }) => {
 		const data = await request.formData();
 		const input = String(data.get('input') ?? '').trim();
 
@@ -27,23 +41,26 @@ export const actions: Actions = {
 			return fail(400, { error: 'Input is required' });
 		}
 
-		const root = await getProjectRoot();
+		const project = await projectToWrite(url);
+		if (project.refusal) {
+			return fail(project.refusal.status, { error: project.refusal.error });
+		}
+
 		const claudeAvailable = await isClaudeAvailable();
 
 		if (claudeAvailable) {
 			try {
-				const rawOutput = await generateSkillWithClaude(input, root);
-				const { frontmatter, body } = parseFrontmatter(rawOutput);
+				const { name, description, frontmatter, body, raw } = await generateSkillWithClaude(input, project.root);
 
 				return {
 					success: true,
 					mode: 'claude' as const,
-					name: String(frontmatter.name ?? ''),
-					description: String(frontmatter.description ?? ''),
+					name,
+					description,
 					scope: String(frontmatter.scope ?? 'core'),
 					contextFork: frontmatter.context === 'fork',
 					body,
-					raw: rawOutput
+					raw
 				};
 			} catch (err) {
 				// Claude CLI failed — fall back to keyword parser
@@ -78,49 +95,39 @@ export const actions: Actions = {
 	},
 
 	// Save skill file
-	save: async ({ request }) => {
+	save: async ({ request, url }) => {
 		const data = await request.formData();
-		const rawName = String(data.get('name') ?? '').trim();
-		const content = String(data.get('content') ?? '').trim();
+		const content = String(data.get('content') ?? '');
+		const { name, error: nameError } = checkName(String(data.get('name') ?? ''), 'Skill', 'go-best-practices');
 
-		// Sanitize name — kebab-case only
-		const name = sanitizeSkillName(rawName);
-
-		if (!name) {
-			return fail(400, { error: 'Skill name is required' });
+		if (nameError) {
+			return fail(400, { error: nameError });
 		}
-		if (!content) {
+		if (!content.trim()) {
 			return fail(400, { error: 'Skill content is required' });
 		}
-
-		// Validate name format (single-char names must also pass regex)
-		if (!/^[a-z][a-z0-9-]*[a-z0-9]$/.test(name) && name.length >= 1) {
-			return fail(400, { error: `Invalid skill name: "${name}". Use kebab-case (e.g., react-best-practices)` });
+		const mismatch = checkContent(content, name, ['description']);
+		if (mismatch) {
+			return fail(400, { error: mismatch });
 		}
 
-		const root = await getProjectRoot();
-		const allowedDir = resolve(root, '.claude', 'skills');
-		const skillDir = join(allowedDir, name);
-		const skillPath = join(skillDir, 'SKILL.md');
-
-		// Path containment check — prevent directory traversal
-		if (!resolve(skillDir).startsWith(allowedDir + '/') && resolve(skillDir) !== allowedDir) {
-			return fail(400, { error: 'Invalid path' });
+		const project = await projectToWrite(url, String(data.get('root') ?? ''));
+		if (project.refusal) {
+			return fail(project.refusal.status, { error: project.refusal.error });
+		}
+		const refusal = await saveLocked(project.root, async () => {
+			const target = await saveTarget(project.root, '.claude', 'skills');
+			const reason = checkTarget(target, String(data.get('outside') ?? ''));
+			if (reason) return reason;
+			const created = await createFolder(target.dir, name, 'SKILL.md', content);
+			return created
+				? undefined
+				: { error: `Skill "${name}" already exists. Choose a different name.` };
+		});
+		if (refusal) {
+			return fail(409, refusal);
 		}
 
-		// Check for existing file
-		try {
-			await access(skillPath);
-			// File exists
-			return fail(409, { error: `Skill "${name}" already exists. Choose a different name.` });
-		} catch {
-			// File does not exist — safe to write
-		}
-
-		// Create skill directory
-		await mkdir(skillDir, { recursive: true });
-		await writeFile(skillPath, content + '\n', 'utf-8');
-
-		throw redirect(303, `/skills/${name}`);
+		throw redirect(303, projectLink(`/skills/${name}`, project.slug));
 	}
 };

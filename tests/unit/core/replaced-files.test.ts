@@ -40,27 +40,31 @@ useLossLab();
 
 describe('a backup that fails', () => {
   it.skipIf(asRoot).each(['guides', '.claude'])(
-    'init saves file by file when %s/ cannot be moved',
+    'init puts everything back when %s/ cannot be moved',
     async (folder) => {
       const project = await lab.project('installed');
       const path = folder === 'guides' ? GUIDE : AGENT;
       await edit(project, path, 'MY TEXT');
       await chmod(join(project, folder), 0o555);
+      const before = await contentsBelow(project);
 
       const { failure } = await lab.init(project);
       await chmod(join(project, folder), 0o755);
 
-      expect(failure).toBeNull();
-      expect(await text(project, path)).toBe(await template(path));
-      const [saved, ...others] = await holding(project, 'MY TEXT');
+      expect(failure).toContain('The project is as it was before.');
+      expect(failure).toContain(`${folder}'`);
+      const [backup = '', ...others] = await backupFolders(project);
       expect(others).toEqual([]);
-      expect(saved).toMatch(/^\.claude-backup-[^/]+\/(claude|guides)\//);
+      const after = await contentsBelow(project);
+      // Only the record of the run stays
+      expect(after.delete(`${backup}/run.json`)).toBe(true);
+      expect(after).toEqual(before);
     },
     SLOW_TEST_MS
   );
 
   it.skipIf(asRoot)(
-    'init with a file it cannot write leaves a complete project and fails',
+    'init moves a read-only file away like every other one',
     async () => {
       const project = await lab.project('installed');
       await put(project, '.claude/settings.json', '{"env":{"MINE":"1"}}');
@@ -71,53 +75,30 @@ describe('a backup that fails', () => {
 
       const { failure } = await lab.init(project);
 
-      expect(failure).toContain(TESTS_CONFIG);
+      expect(failure).toBeNull();
       expect(JSON.parse(await text(project, '.claude/settings.json')).env.MINE).toBe('1');
       expect(await text(project, '.claude/agent-memory/me.md')).toBe('MY MEMORY');
       expect(await text(project, 'CLAUDE.md')).toContain('omcustom:start');
       expect(JSON.parse(await text(project, LOCKFILE)).files[AGENT]).toBeDefined();
-      expect(await holding(project, 'MY TEXT')).toHaveLength(1);
-      // Not replaced, so there is no copy that says otherwise
-      expect(await holding(project, 'MY TEST SETUP')).toEqual([TESTS_CONFIG]);
+      expect(await text(project, TESTS_CONFIG)).toBe(await template(TESTS_CONFIG));
+      const [folder] = await backupFolders(project);
+      expect(await holding(project, 'MY TEXT')).toEqual([`${folder}/claude/${AGENT.slice(8)}`]);
+      expect(await holding(project, 'MY TEST SETUP')).toEqual([`${folder}/${TESTS_CONFIG}`]);
     },
     SLOW_TEST_MS
   );
 
   it(
-    'init that stops halfway still gives settings and memory back',
+    'init without the files of its package changes nothing',
     async () => {
       const project = await lab.project('installed');
-      await put(project, '.claude/settings.json', '{"env":{"MINE":"1"}}');
-      await put(project, '.claude/agent-memory/me.md', 'MY MEMORY');
-      // After the backup moved .claude/ away: the package has no templates
+      const before = await contentsBelow(project);
       const spy = spyOn(fsUtils, 'getPackageRoot').mockReturnValue(join(lab.root, 'nowhere'));
 
       const { failure } = await lab.init(project).finally(() => spy.mockRestore());
 
-      expect(failure).toContain('Template directory not found');
-      expect(JSON.parse(await text(project, '.claude/settings.json')).env.MINE).toBe('1');
-      expect(await text(project, '.claude/agent-memory/me.md')).toBe('MY MEMORY');
-    },
-    SLOW_TEST_MS
-  );
-
-  it.skipIf(asRoot)(
-    'git ignores the folder of an init that could move nothing',
-    async () => {
-      const project = await lab.project('installed');
-      execFileSync('git', ['init', '-q'], { cwd: project, env: envWithoutGit() });
-      for (const path of ['guides', 'CLAUDE.md']) {
-        await rm(join(project, path), { recursive: true });
-      }
-      await edit(project, AGENT, 'MY TEXT');
-      await chmod(join(project, '.claude'), 0o555);
-
-      const { failure } = await lab.init(project);
-      await chmod(join(project, '.claude'), 0o755);
-
-      expect(failure).toBeNull();
-      expect(await backupFolders(project)).toHaveLength(1);
-      expect(await text(project, '.gitignore')).toContain('.claude-backup-*/');
+      expect(failure).toContain('The oh-my-customcode package is damaged');
+      expect(await contentsBelow(project)).toEqual(before);
     },
     SLOW_TEST_MS
   );
@@ -129,7 +110,7 @@ describe('a backup that fails', () => {
   ];
   it.each(commands)(
     '%s does not write a file it could not save, and says so',
-    async (_name, command, prefix) => {
+    async (name, command, prefix) => {
       const project = await lab.project('installed');
       const edited = [AGENT, GUIDE];
       for (const path of edited) await edit(project, path, 'MY TEXT');
@@ -141,7 +122,8 @@ describe('a backup that fails', () => {
       });
 
       expect(await Promise.all(edited.map((path) => text(project, path)))).toEqual(before);
-      for (const path of edited) expect(failure).toContain(path);
+      // init makes its folder before it moves anything
+      if (name !== 'init') for (const path of edited) expect(failure).toContain(path);
       expect(failure).toContain('not a directory');
     },
     SLOW_TEST_MS
@@ -309,34 +291,24 @@ describe('the backup folder', () => {
     SLOW_TEST_MS
   );
 
+  // An init that fails puts everything back
   const failing: [string, (l: LossLab) => Command][] = [
-    ['init', (l) => l.init],
     ['init --from-snapshot', (l) => l.snapshot],
     ['update', (l) => l.update()],
   ];
   it.skipIf(asRoot).each(failing)(
     'is named by a run that fails as well: %s',
-    async (name, command) => {
+    async (_name, command) => {
       const project = await lab.project('installed');
-      const first = name === 'init' ? TESTS_CONFIG : AGENT;
-      await edit(project, first, 'MY TEXT');
-      // A file that cannot be replaced, in a folder that init does not move away
-      const blocked = name === 'init' ? 'guides' : GUIDE;
-      if (name === 'init') {
-        await edit(project, GUIDE, 'MY GUIDE');
-        await chmod(join(project, 'guides/agent-eval'), 0o555);
-        await chmod(join(project, 'guides'), 0o555);
-      } else {
-        await edit(project, GUIDE, 'MY GUIDE');
-        await chmod(join(project, GUIDE), 0o444);
-      }
+      await edit(project, AGENT, 'MY TEXT');
+      await edit(project, GUIDE, 'MY GUIDE');
+      await chmod(join(project, GUIDE), 0o444);
 
       const { failure, output } = await command(lab)(project);
-      for (const path of ['guides', 'guides/agent-eval']) await chmod(join(project, path), 0o755);
 
-      expect(failure).toContain(blocked);
+      expect(failure).toContain(GUIDE);
       expect(await holding(project, 'MY GUIDE')).toEqual([GUIDE]);
-      expect(output.some((line) => line.startsWith(`  - ${first} -> `))).toBe(true);
+      expect(output.some((line) => line.startsWith(`  - ${AGENT} -> `))).toBe(true);
     },
     SLOW_TEST_MS
   );

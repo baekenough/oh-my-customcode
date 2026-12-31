@@ -1,0 +1,59 @@
+      ## Sensitive Path Handling (CC v2.1.121+)
+
+      Direct Write/Edit/Bash on `.claude/**` is permitted under the `bypassPermissions` permission mode as of CC v2.1.121 (#1101). The legacy `/tmp/*.sh` bypass is no longer required. Structural changes (new agents/skills) still go through mgr-creator with R017 verification.
+
+      For CC < v2.1.121 see git history for the legacy bypass pattern.
+
+      ## Local CI-mimic verification (MUST run before marking implement done)
+
+      implement·verify-build·deep-verify의 무거운 실행(시험·설치·컨테이너·부하)은 레인을 통틀어 하나씩
+      하고, 시작 전 1분 load average가 코어 수 이하인지 확인합니다. 넘으면 검사를 생략하지 말고
+      기다립니다. 읽기·문구 레인은 병렬을 유지합니다(R009).
+      구현 작업 뒤 아래 CI 대응 검사를 순차 실행하십시오. 각 명령을 standalone으로 실행하고
+      raw log와 직접 exit code를 읽으십시오. pipe 뒤 `$?`를 원 명령 결과로 쓰지 마십시오(R005, #1492).
+
+      1. CI=true bash .github/scripts/verify-template-sync.sh
+      2. CI=true bash .github/scripts/verify-wiki-sync.sh
+         (`CI=true`가 없으면 jq가 없는 등 실행하지 못한 검사가 경고만 내고 통과합니다.)
+      3. bun .github/scripts/validate-docs.ts --programmatic-only
+      4. bash .github/scripts/security-audit.sh
+         CI Dependency Security Audit 잡과 같은 스크립트입니다(#2016). 취약점이 보고되면 같은 release에서
+         dependency를 고치고, registry 요청 실패(스크립트가 3회 시도한 뒤)나 "audit did not complete"
+         (재시도 없이 exit 1)로 끝나면 아래 분류 표의 runtime/tool/dependency/…/infra 실패 또는 미분류 오류
+         행대로 HALT하며, 어느 경우도 PASS로 기록하지 마십시오.
+
+      ## Early wiki result classification and handoff
+
+      QA 검증 담당자는 wiki 검사 raw log/exit code, 실제 checker structured diagnostics,
+      source/entity 변경 목록과 비교한 실패별 분류 표를 제출하십시오. implement dispatcher는
+      각 실패의 원 producer·원 보장·reader·다음 조치를 읽고 아래 분기로 처리하십시오.
+      wrapper가 hash drift에서 먼저 종료하면 link 검사 성공을 추정하지 말고 같은 checker를
+      별도로 실행하여 runtime/I/O 실패 여부와 link 진단을 수집하십시오. 이 실행은 분류 근거이며
+      wrapper 전체 PASS를 대신하지 않습니다. infra-unavailable warning도 성공으로 취급하지 마십시오.
+
+      | 실패 분류 / 원 보장 | Producer | Reader / 조치 |
+      |---|---|---|
+      | 기존 문서의 분류된 link/hash/content drift / review-first wiki 작성 | 기존 wiki 페이지·source hash·checker link 진단 | implement dispatcher는 실패를 pending-documentation으로 기록하고 Source gate and wiki handoff에 표와 raw 근거를 넘기십시오. |
+      | 새 entity의 누락 페이지 및 page/count floor / CI entity 완전성 | entity/page/index 생성 담당자·기존 CI 검사 | implement dispatcher는 즉시 HALT하고 wiki-curator에 /omcustom:wiki ingest <path>로 누락 페이지를 맡기십시오. 페이지/count floor를 복구한 뒤 영향을 받은 검사를 다시 실행하십시오. |
+      | runtime/tool/dependency/parser/metadata/I/O/infra 실패 또는 미분류 오류 / fail closed | checker·filesystem·toolchain·CI adapter | implement dispatcher는 즉시 HALT하고 해당 소유 담당자에게 원 log와 실패를 넘기십시오. 문서 drift로 바꾸어 유예하지 마십시오. |
+      | template sync 및 validate-docs 실패 / mirror·전역 count floor | template/count producer | implement dispatcher는 mgr-updater에 sync 또는 .en/.ko variant와 secondary docs를 포함한 EXHAUSTIVE 문서 count 정정을 맡기고 영향 검사를 재실행하십시오(#1521). |
+
+      pending-documentation 분기는 docs-only/lite/standard와 code/test+text 혼합 범위 모두에
+      적용하십시오(#1688 review-first ordering). 기존 문서의 link/hash/content drift라는 근거가
+      있는 결과만 유예하고 실패 유형이 섞이면 즉시 HALT 대상부터 해결하십시오. 새 entity 페이지
+      누락은 유예하지 마십시오. template/count 검사 등 나머지 CI floor는 그대로 통과해야 합니다.
+      분류 표가 없거나 원인을 구분할 수 없으면 implement 완료를 HALT하십시오.
+      implement 완료 보고에는 pending-documentation을 미완료 검증으로 명시하십시오. 이 상태는
+      verify-build와 source 정정·Sauron으로 진행할 수 있는 handoff이며 CI 전체 green이 아닙니다.
+      조기 wiki resync/reseed로 리뷰 순서를 앞당기지 마십시오. Source gate and wiki handoff의
+      mandatory source Sauron 뒤 wiki-curator가 분류된 drift를 정정하고, Post-wiki deterministic
+      verification의 QA가 분류 표 모든 행과 실제 CI 전체 대응 검사 PASS를 읽어 닫게 하십시오.
+      최종 미해결 행·검사 실패·증거 누락은 commit/release를 HALT합니다. 같은 입력에서 이미
+      유효한 CI 대응 결과만 재사용하며 wiki/source 정정으로 무효화된 검사는 다시 실행하십시오.
+      source-hash reseed 대상은 항상 wiki/.source-hashes.json이며 templates/manifest.json이
+      아닙니다(Ref #1423). 페이지 정정 뒤 `wiki` 스킬 Step 6대로 기록하십시오. 원 보장을 생략하는 waiver나 checker
+      ignore list를 만들지 마십시오. 이 분기는 기존 1–2회 push 왕복을 막는 CI-mimic 목적을
+      유지하면서 최종 CI floor와 review-first 순서를 함께 보존합니다(Ref #927).
+    description: "Per-issue implementation with lifecycle, specialist routing, and CI-mimic verification"
+    depends_on: deep-plan
+

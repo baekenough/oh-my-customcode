@@ -1,3 +1,5 @@
+The skill sec-agentshield-wrapper was merged into adversarial-review --pre in v2.0.52.
+The skill instinct-extractor was merged into skill-extractor --days N in v2.0.52.
 # ECC 흡수 결정 아카이브
 
 > **목적**: ECC (Everything Claude Code) 패턴 흡수 검토 이력 보존.
@@ -55,7 +57,7 @@ pre-flight 단계를 담당하는 이 패턴은 compilation pipeline을 완성�
 **결정: ACCEPT**
 
 `skill-extractor`가 현재 세션의 행동 패턴을 skill로 승격한다면,
-`instinct-extractor`는 누적 세션에서 반복 패턴을 자동 감지합니다.
+`instinct-extractor`는 호출하면 누적 세션에서 반복 패턴을 감지합니다. 호출할 때만 실행되며, 이 스킬을 실행하는 훅이나 스케줄은 없습니다.
 두 도구는 trigger가 다릅니다 (단일 세션 vs 누적 히스토리).
 R016 Continuous Improvement 루프를 강화하며, 내부 구조(agent-memory + 네이티브 자동 메모리)로
 구현 가능하므로 외부 의존성이 없습니다. (원문에서 claude-mem 언급은 #1253에 의해 제거됨)

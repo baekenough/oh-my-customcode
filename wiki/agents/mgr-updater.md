@@ -1,7 +1,7 @@
 ---
 title: mgr-updater
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/mgr-updater.md
 related:
@@ -18,7 +18,9 @@ External source synchronization specialist for updating agents, skills, and guid
 
 `mgr-updater` keeps externally-sourced components (agents/skills/guides with `source.type: external` in frontmatter) in sync with their upstream repositories. It scans for external sources, reads current version metadata, checks the upstream for newer versions, fetches and applies updates, and records the new version and timestamp. All updates are done with backup creation and rollback capability on failure.
 
-Also handles documentation sync (`update-docs` skill) for the R017 verification workflow.
+That flow is only for external sources; a documentation sync follows `update-docs` alone (also used for the R017 verification workflow). With `--check`, or when only a check was asked for, it compares, reports and stops without fetching, installing or writing. In the root `CLAUDE.md` it changes only the counts and reports other text changes for [[arch-documenter]]. It cannot start other agents, so a needed `mgr-supplier:audit` is requested from the orchestrator.
+
+**First step:** the agent Reads the SKILL.md the task uses and follows it: `update-external` for external sources, `update-docs` for documentation sync, both when the task covers both, none when neither describes it (for example dependency or root config files). Claude Code does not preload a skill that sets `disable-model-invocation: true`, even when `skills:` lists it. If a needed file cannot be read, it says so in its report and does not rebuild the procedure from memory.
 
 ## Key Details
 

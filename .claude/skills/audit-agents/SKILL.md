@@ -8,14 +8,15 @@ user-invocable: true
 
 # Audit Agents Skill
 
-Audit agent dependencies to ensure all skill and guide references are valid and symlinks are working.
+Audit agent dependencies to ensure all skill and guide references are valid.
 
 ## Options
 
 ```
 --all, -a        Audit all agents
 --verbose, -v    Show detailed results
---fix            Auto-fix issues (delegates to /fix-refs)
+--fix            After the audit, fix the issues with the steps of
+                 .claude/skills/fix-refs/SKILL.md (Read it; mgr-creator edits the agent files)
 ```
 
 ## Workflow
@@ -29,11 +30,13 @@ Audit agent dependencies to ensure all skill and guide references are valid and 
    └── Skill path is valid
 
 3. Check guides
-   ├── Guide exists in templates/guides/
+   ├── Guide exists in guides/
    └── Guide path is valid
 
 4. Report results
 ```
+
+The audit only reads. mgr-supplier has no Write, Edit or Bash, so it never fixes what it finds: `/omcustom:fix-refs` does that, and mgr-creator makes the edits.
 
 ## Output Format
 
@@ -50,7 +53,7 @@ Skills:
 
 Guides:
   ✓ golang
-    Path: templates/guides/golang/
+    Path: guides/golang/
     Status: Valid
 
 Summary:
@@ -70,7 +73,7 @@ sw-engineer:
   ✓ lang-python-expert      (2/2 deps valid)
   ✓ lang-rust-expert        (2/2 deps valid)
   ✗ lang-kotlin-expert      (1/2 deps valid)
-    └─ Missing: kotlin guide symlink
+    └─ Missing: kotlin guide
 
 sw-engineer/backend:
   ✓ be-fastapi-expert     (2/2 deps valid)
@@ -86,7 +89,7 @@ Summary:
   Healthy: 14
   Issues: 1
 
-Run "mgr-supplier:fix lang-kotlin-expert" to fix issues.
+Run "/omcustom:fix-refs lang-kotlin-expert" to fix issues.
 ```
 
 ### Verbose Output
@@ -107,12 +110,8 @@ Declared Skills:
 
 Declared Guides:
   [1] golang
-      Path: templates/guides/golang/
+      Path: guides/golang/
       Exists: ✓
-
-Cross-references:
-  ✓ go-best-practices.used_by includes lang-golang-expert
-  ✓ golang.used_by includes lang-golang-expert
 
 Status: HEALTHY (all checks passed)
 ```

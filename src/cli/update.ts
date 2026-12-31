@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
 import packageJson from '../../package.json';
+import { withFolder } from '../core/project-lock-message.js';
 import {
   type AutoSelfUpdateOptions,
   autoSelfUpdate,
@@ -26,8 +27,14 @@ import {
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
-import { printAuditLogNotice, printHookChanges, printPathGroup } from './hook-report.js';
+import {
+  printAuditLogNotice,
+  printHookCalls,
+  printHookChanges,
+  printPathGroup,
+} from './hook-report.js';
 import { printReplacedFiles } from './replaced-files.js';
+import { describeSkillReference, skillsMissingHeader } from './skill-report.js';
 
 /**
  * CLI options for the update command
@@ -277,7 +284,7 @@ async function updateSingleProject(
   const result = await update(updateOptions);
 
   // Print results
-  printUpdateResults(result);
+  printUpdateResults(result, targetDir);
 
   if (!result.success || describeFailures(result) !== null) process.exitCode = 1;
 }
@@ -321,7 +328,10 @@ function updatedComponentsOf(result: UpdateResult): UpdateComponent[] {
 function describeFailures(result: UpdateResult): string | null {
   if (!result.failedComponents?.length && !result.failedRepairs?.length) return null;
   const components = result.warnings.filter((w) => w.startsWith('Failed to update '));
-  return [...components, ...(result.failedRepairs ?? [])].join('; ');
+  const { failedRepairs = [], repairAdvice = {} } = result;
+  return [...components, ...failedRepairs.map((repair) => repairAdvice[repair] ?? repair)].join(
+    '; '
+  );
 }
 
 /** Why a run left a project alone on purpose, or null. */
@@ -379,16 +389,23 @@ export function reportProjectUpdateResult(
   printProtectedFiles(result);
   printReplacedFiles(result.replacedFiles, result.dryRun);
   printRuleIndexAdvice(result);
+  if (project.path) {
+    printUnclearEntryDoc(result, project.path, true);
+    printAgentAdvice(result, project.path, true);
+  }
   printWouldFail(result);
   printHookRegistration(result);
   if (failure !== null) {
     console.log(i18n.t('cli.update.allProjectFailed', { error: failure }));
     outcome = 'failed';
   }
-  // `--all` prints no other warnings, and unregistered hooks do not run
-  if (result.hookRegistration?.problem && !result.dryRun)
-    console.warn(result.hookRegistration.problem);
+  printHookWarnings(result);
   return outcome;
+}
+
+/** `--all` prints no other warnings; hooks that could not be registered are a failure above. */
+function printHookWarnings({ hookWarnings = [] }: UpdateResult): void {
+  for (const warning of hookWarnings) console.warn(warning);
 }
 
 /**
@@ -598,7 +615,7 @@ function changesAnything(result: UpdateResult): boolean {
   );
 }
 
-/** Print the merged settings, the deprecated files that are moved and the deleted RTK files. */
+/** Print the merged settings, and the deprecated files and RTK files that are moved. */
 function printRetiredFiles(result: UpdateResult): void {
   const merged = result.mergedFiles ?? [];
   printPathGroup(
@@ -608,6 +625,7 @@ function printRetiredFiles(result: UpdateResult): void {
     merged
   );
   if (result.hookRetirement) printHookChanges(result.hookRetirement, result.dryRun);
+  if (result.hookCalls) printHookCalls(result.hookCalls, result.hookRetirement);
   const rtk = result.rtkRetirement;
   const others = new Set([...(result.orphanRetirement?.removed ?? []), ...(rtk?.removed ?? [])]);
   const deprecated = (result.removedDeprecatedFiles ?? []).filter((path) => !others.has(path));
@@ -618,23 +636,24 @@ function printRetiredFiles(result: UpdateResult): void {
     }),
     deprecated
   );
-  const deleted = (result.dryRun ? rtk?.wouldRemove : rtk?.removed) ?? [];
+  const moved = (result.dryRun ? rtk?.wouldRemove : rtk?.removed) ?? [];
   printPathGroup(
-    i18n.t(result.dryRun ? 'cli.update.rtkWouldDelete' : 'cli.update.rtkDeleted', {
-      count: String(deleted.length),
+    i18n.t(result.dryRun ? 'cli.update.rtkWouldMove' : 'cli.update.rtkMoved', {
+      count: String(moved.length),
+      path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
     }),
-    deleted
+    moved
   );
 }
 
 /**
  * Print leftovers that oh-my-customcode no longer ships (#1935): files moved to the backup (with
- * the backup directory and how to restore, #1938), dry-run candidates, and kept files.
+ * the backup directory and how to restore, #1938), dry-run candidates, and what stays.
  *
- * Kept files (#1938-1): those kept by the user's preserve settings get one count line; those kept
- * because the user declined the confirmation are not repeated (the prompt already said so); the
- * rest are listed for the user to act on. Their reasons are printed with the warnings on a single
- * project update; `withReasons` (used by `--all`, which prints no warnings) appends them.
+ * What the preserve settings keep gets one count line; what the user declined is not repeated (the
+ * prompt already said so); files of the user's own are listed. The rest is printed with the
+ * warnings on a single project update; `withReasons` (used by `--all`, which prints no warnings)
+ * names it here.
  */
 function printOrphanRetirement(result: UpdateResult, withReasons = false): void {
   const orphans = result.orphanRetirement;
@@ -665,13 +684,16 @@ function printOrphanRetirement(result: UpdateResult, withReasons = false): void 
       i18n.t('cli.update.orphansKeptByPreserveSettings', { count: count(byPreserveSettings) })
     );
   }
-  const actionable = orphans.preserved.filter((entry) => entry.keptBy === undefined);
-  printPathGroup(
-    i18n.t(withReasons ? 'cli.update.orphansPreservedWithReasons' : 'cli.update.orphansPreserved', {
-      count: count(actionable),
-    }),
-    actionable.map((entry) => (withReasons ? `${entry.path} (${entry.reason})` : entry.path))
+  const own = orphans.preserved.flatMap(({ keptBy, files, path }) =>
+    keptBy === 'own' ? (files ?? [path]) : []
   );
+  printPathGroup(i18n.t('cli.update.orphansOwn', { count: count(own) }), own);
+  if (!withReasons) return;
+  const named = [...orphans.preserved, ...(result.rtkRetirement?.preserved ?? [])];
+  for (const { path, reason, keptBy } of named) {
+    if (keptBy !== undefined && keptBy !== 'called') continue;
+    console.log(i18n.t('cli.update.unitKept', { path, reason }));
+  }
 }
 
 /** i18n key for each reason an `ontology-rag` entry was left in `.mcp.json`. */
@@ -692,8 +714,11 @@ function ontologyRagMcpLine(
       return i18n.t('cli.update.ontologyRagMcpRemoved', { path: status.backupPath });
     case 'would-remove':
       return i18n.t('cli.update.ontologyRagMcpWouldRemove');
-    case 'kept':
-      return i18n.t(MCP_KEPT_REASON_KEYS[status.reason]);
+    case 'kept': {
+      const line = i18n.t(MCP_KEPT_REASON_KEYS[status.reason]);
+      if (status.backupPath === undefined) return line;
+      return `${line}. ${i18n.t('cli.update.ontologyRagMcpOriginal', { path: status.backupPath })}`;
+    }
     case 'unreadable':
       return i18n.t('cli.update.ontologyRagMcpUnreadable', { reason: status.detail });
     case 'failed':
@@ -757,6 +782,28 @@ function printRuleIndexAdvice({ outdatedRuleIndex }: UpdateResult): void {
   const { rules, preserved, template } = outdatedRuleIndex;
   const key = preserved ? 'cli.update.ruleIndexPreserved' : 'cli.update.ruleIndexNotSelected';
   console.log(i18n.t(key, { rules: rules.join(', '), template }));
+}
+
+/** Say that the entry doc was left alone because its markers are unclear. */
+function printUnclearEntryDoc({ unclearEntryDoc }: UpdateResult, dir: string, batch = false): void {
+  if (!unclearEntryDoc) return;
+  const text = i18n.t('entryDocUnclear', { lines: unclearEntryDoc.join(', ') });
+  console.warn(withFolder(text, dir, batch));
+}
+
+/** Print what the agents of the project need a look at: an unknown domain, and missing skills. */
+function printAgentAdvice(
+  { unknownDomain, skillReferences = [] }: UpdateResult,
+  dir: string,
+  batch = false
+): void {
+  if (unknownDomain !== undefined) {
+    console.warn(i18n.t('domainUnknown', { domain: unknownDomain }));
+  }
+  printPathGroup(
+    skillsMissingHeader(skillReferences),
+    skillReferences.map((reference) => describeSkillReference(reference, dir, batch))
+  );
 }
 
 /** Print what a dry run found that the real run could not write. */
@@ -839,7 +886,10 @@ function printPreservedCount(result: UpdateResult): void {
 function printSummary(result: UpdateResult, counts: ComponentCounts): void {
   if (result.success) {
     const repairs = result.failedRepairs ?? [];
-    for (const repair of repairs) console.log(i18n.t('cli.update.repairFailed', { repair }));
+    // The warnings above say the others already
+    for (const repair of repairs.filter((line) => result.repairAdvice?.[line] === undefined)) {
+      console.log(i18n.t('cli.update.repairFailed', { repair }));
+    }
     // On a dry run every failure is in `wouldFail`, those of components too
     const failed = counts.failed + repairs.length + (result.wouldFail?.length ?? 0);
     const values = { updated: String(counts.updated), skipped: String(counts.skipped) };
@@ -859,9 +909,9 @@ function printSummary(result: UpdateResult, counts: ComponentCounts): void {
 }
 
 /**
- * Print update results
+ * Print update results. `targetDir`: the project, for commands that have to run in it.
  */
-export function printUpdateResults(result: UpdateResult): void {
+export function printUpdateResults(result: UpdateResult, targetDir = process.cwd()): void {
   const counts = printComponents(result);
   printRootFiles(result);
   printPreservedCount(result);
@@ -882,6 +932,8 @@ export function printUpdateResults(result: UpdateResult): void {
   printProtectedFiles(result);
   printReplacedFiles(result.replacedFiles, result.dryRun);
   printRuleIndexAdvice(result);
+  printUnclearEntryDoc(result, targetDir);
+  printAgentAdvice(result, targetDir);
   printWouldFail(result);
   printHookRegistration(result);
 

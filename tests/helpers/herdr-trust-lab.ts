@@ -255,6 +255,16 @@ export function get(cwd: string, over: Record<string, unknown> = {}): string {
   });
 }
 
+/** agy 1.6.6 at its trust dialog, as recorded live on 2026-12-31: turn 1, nothing typed before. */
+export function recordedAgy166(cwd: string): { get: string; screen: string } {
+  const file = join(import.meta.dir, '../fixtures/herdr/agy-1.6.6-trust-dialog.json');
+  const { get: answer, screen } = JSON.parse(readFileSync(file, 'utf8'));
+  return {
+    get: JSON.stringify(answer).replaceAll('"@PID@"', String(agy.pid)).replaceAll('@CWD@', cwd),
+    screen: `${screen.join('\n').replaceAll('@CWD@', cwd)}\n`,
+  };
+}
+
 export function answers(lab: Lab, kind: 'get' | 'screen', ...values: string[]): void {
   values.forEach((v, i) => {
     writeFileSync(join(lab.dir, `${kind}.${i + 1}.${kind === 'get' ? 'json' : 'txt'}`), v);
@@ -385,6 +395,19 @@ export async function judge(lab: Lab, pid: number, script?: string): Promise<str
   return p.stdout.toString();
 }
 
+/** Waits until ps shows a text that starts with `text` for `field` of the process `pid`. */
+async function psShows(pid: number, field: 'args' | 'stat', text: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  let shown = '';
+  do {
+    const p = Bun.spawnSync(['/bin/ps', '-o', `${field}=`, '-p', String(pid)]);
+    shown = p.stdout.toString().trim();
+    if (shown.startsWith(text)) return;
+    await Bun.sleep(20);
+  } while (Date.now() < deadline);
+  throw new Error(`The ${field} of process ${pid} never became "${text}": "${shown}"`);
+}
+
 /** Runs `use` with the pid of `exe`, which has an agy (`member`) in its process group. */
 export async function wrapped<T>(
   exe: string,
@@ -399,8 +422,11 @@ export async function wrapped<T>(
   ].join(';');
   const wrapper = Bun.spawn([PYTHON3, '-I', '-c', start, member, exe]);
   try {
-    await Bun.sleep(700);
-    if (signal) process.kill(wrapper.pid, signal);
+    await psShows(wrapper.pid, 'args', 'x -c'); // `exe` took over, so its agy was started
+    if (signal) {
+      process.kill(wrapper.pid, signal);
+      await psShows(wrapper.pid, 'stat', 'T');
+    }
     return await use(wrapper.pid);
   } finally {
     process.kill(-wrapper.pid, 'SIGKILL');

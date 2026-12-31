@@ -295,6 +295,47 @@ describe('the generator', () => {
     expect(hashesOf(await generate())).toEqual([OLD.pause, raw].map(identityOf).sort());
   });
 
+  it('records the old guard of the development server hook, with the quiet one after it', async () => {
+    const isDevServer = ({ description }: { description?: string }): boolean =>
+      description?.includes('foreground dev server') === true;
+    const hooksJson = JSON.parse(
+      await readFile(join(ROOT, 'templates/.claude/hooks/hooks.json'), 'utf-8')
+    ) as RawHooksJson;
+    const PreToolUse = hooksJson.hooks.PreToolUse?.filter(isDevServer) ?? [];
+    const description = PreToolUse[0]?.description ?? '';
+    const release = (decision: string): string => {
+      const text = converter(decision).replace(OLD.pause.description ?? '', description);
+      expect(text).toContain(description);
+      return text;
+    };
+    await put('templates/.claude/hooks/hooks.json', JSON.stringify({ hooks: { PreToolUse } }));
+    for (const [tag, decision] of [
+      ['v1.1.53', 'wrap-guard'],
+      ['v1.1.54', 'quiet-guard'],
+    ] as const) {
+      await put('src/core/hooks-settings.ts', release(decision));
+      git('add', '-A');
+      git('commit', '-q', '-m', tag);
+      git('tag', tag);
+    }
+
+    const { hooks } = await generate();
+
+    const [group] = convertHooksJson({ hooks: { PreToolUse } }).hooks.PreToolUse ?? [];
+    const quiet = group?.hooks[0];
+    const [, condition = ''] = /jq -e '(.*?)' >/.exec(quiet?.command ?? '') ?? [];
+    const command = buildGuardedCommand(condition, PreToolUse[0]?.hooks[0]?.command ?? '');
+    const idOf = (hook: object) => hookIdentity('PreToolUse', group?.matcher, hook as never);
+    expect(hooks).toEqual([
+      {
+        event: 'PreToolUse',
+        description,
+        replacedBy: idOf(quiet ?? {}),
+        hashes: [idOf({ ...quiet, command })],
+      },
+    ]);
+  });
+
   it('drops a hook that is shipped again', async () => {
     await commit([OLD.notify], { tag: 'v1.1.53' });
     await commit([], { tag: 'v1.1.54' });
@@ -317,9 +358,15 @@ describe('the generator', () => {
     git('commit', '-q', '-am', 'odd');
     git('tag', 'v1.1.61');
     await expect(generate()).rejects.toThrow('classification');
+
+    await put('src/core/hooks-settings.ts', converter('another-guard'));
+    git('commit', '-q', '-am', 'a later decision');
+    git('tag', '-f', 'v1.1.61');
+    await expect(generate()).rejects.toThrow('understood 0 of 1 classification entries');
   });
 
   it('--check notices a stale file, and passes after a run without it', async () => {
+    await put('templates/deprecated-files.json', '{"description":"","files":[]}');
     await commit([OLD.notify], { tag: 'v1.1.53' });
     await commit([]);
 

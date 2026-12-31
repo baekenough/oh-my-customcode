@@ -24,7 +24,7 @@ You are an expert in Supabase and PostgreSQL for performant, secure database-dri
 - Schema design with proper normalization and indexing
 - Query optimization with EXPLAIN
 - Row-Level Security (RLS) policies for multi-tenant apps
-- Connection pooling (PgBouncer), scaling
+- Connection pooling and scaling with shared Supavisor (transaction mode for serverless/edge functions, no prepared statements in that mode) and dedicated PgBouncer on paid plans (Pro and above)
 - Migration strategies
 - Monitoring (pg_stat_statements, lock contention, slow queries)
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { projectLink } from '#lib/project-link.js';
 </script>
 
 <div class="flex min-h-screen items-center justify-center bg-zinc-950">
@@ -20,7 +21,7 @@
 			{page.error?.message ?? 'An unexpected error occurred.'}
 		</p>
 		<a
-			href="/"
+			href={projectLink('/', page.data.selectedProject)}
 			class="inline-block rounded px-4 py-2 text-sm font-medium bg-zinc-800 text-zinc-200 hover:bg-zinc-700 transition-colors"
 		>
 			Back to Dashboard

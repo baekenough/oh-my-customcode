@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import DataNotices from '#lib/DataNotices.svelte';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
+
+	const LISTED = 8;
 
 	let search = '';
 	let selectedVerdict = '';
@@ -72,7 +76,7 @@
 	}
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<!-- Header -->
 	<div class="mb-6 flex items-center justify-between">
 		<div>
@@ -87,21 +91,26 @@
 			</p>
 		</div>
 		<a
-			href="/evaluations/create"
+			href={projectLink('/evaluations/create', data.selectedProject)}
 			class="flex items-center gap-2 rounded border border-emerald-700 bg-emerald-800/60 px-3 py-2 text-sm font-medium text-emerald-300 transition-colors hover:border-emerald-500 hover:bg-emerald-800"
 		>
 			<span class="text-base leading-none">+</span> New Evaluation
 		</a>
 	</div>
 
+	<DataNotices gaps={data} />
+
 	<!-- Session summaries -->
 	{#if data.sessions.length > 0}
 		<div class="mb-8">
 			<div class="mb-3 text-xs font-medium uppercase tracking-wide text-zinc-500">
 				Recent Sessions
+				{#if data.totalSessions > LISTED}
+					<span class="normal-case tracking-normal">(newest {LISTED} of {data.totalSessions})</span>
+				{/if}
 			</div>
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-				{#each data.sessions.slice(0, 8) as session}
+				{#each data.sessions.slice(0, LISTED) as session}
 					<div class="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
 						<div class="mb-2 flex items-start justify-between gap-2">
 							<span
@@ -119,7 +128,7 @@
 							{/if}
 						</div>
 						<div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600">
-							<span>{session.agentCount} invocations</span>
+							<span>{session.agentCount}{session.partial ? '+' : ''} invocations</span>
 							<span
 								class={session.evaluationCount > 0 ? 'text-zinc-400' : ''}
 							>
@@ -127,7 +136,7 @@
 							</span>
 						</div>
 						<div class="mt-2 text-xs text-zinc-700">
-							{formatDate(session.startedAt)}
+							{session.startedAt ? formatDate(session.startedAt) : 'Start unknown'}
 						</div>
 					</div>
 				{/each}
@@ -174,7 +183,7 @@
 				<p class="text-base">No evaluations yet.</p>
 				<p class="mt-2 text-sm">
 					<a
-						href="/evaluations/create"
+						href={projectLink('/evaluations/create', data.selectedProject)}
 						class="text-emerald-500 hover:text-emerald-400"
 					>Create your first evaluation →</a
 					>
@@ -184,8 +193,8 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="overflow-hidden rounded-lg border border-zinc-800">
-			<table class="w-full text-sm">
+		<div class="overflow-x-auto rounded-lg border border-zinc-800">
+			<table class="w-full max-md:min-w-[44rem] text-sm">
 				<thead>
 					<tr class="border-b border-zinc-800 bg-zinc-900">
 						<th class="px-4 py-3 text-left font-medium text-zinc-400">Score</th>
@@ -262,7 +271,7 @@
 
 							<!-- Date -->
 							<td class="px-4 py-3 text-xs text-zinc-600 whitespace-nowrap">
-								{formatDate(ev.evaluatedAt)}
+								{ev.evaluatedAt ? formatDate(ev.evaluatedAt) : 'Time unknown'}
 							</td>
 						</tr>
 					{/each}

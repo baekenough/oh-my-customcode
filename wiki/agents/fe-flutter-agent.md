@@ -1,7 +1,7 @@
 ---
 title: fe-flutter-agent
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/fe-flutter-agent.md
 related:
@@ -41,7 +41,7 @@ Expert Flutter/Dart cross-platform app developer covering widget composition, st
 
 - **Depends on**: `flutter-best-practices` skill
 - **Used by**: `dev-lead-routing` skill (Flutter/mobile task routing)
-- **See also**: [[lang-kotlin-expert]] (Android native), [[fe-vercel-agent]] (web frontend alternative)
+- **See also**: [[lang-kotlin-expert]] (Android native), [[fe-vercel-agent]] (web frontend alternative), [[guides/flutter]] (architecture and state management reference)
 
 ## References
 

@@ -1,7 +1,7 @@
 ---
 title: Dynamic Agent Creation
 type: concept
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-orchestrator-coordination.md
@@ -52,7 +52,7 @@ Every agent created by `mgr-creator` must include valid frontmatter per [[wiki/r
 ```yaml
 name: agent-name       # Unique kebab-case identifier
 description: ...       # One-line summary
-model: sonnet          # Tier-1 alias: haiku | sonnet | opus | opusplan (or Tier-2 full ID, recommended: claude-sonnet-5-6 | claude-opus-5-6 | claude-haiku-4-5 | ...)
+model: sonnet          # Tier-1 alias: haiku | sonnet | opus | fable | inherit (or Tier-2 full ID, recommended: claude-sonnet-5-6 | claude-opus-5-6 | claude-haiku-4-5 | ...)
 tools: [Read, Write, ...]
 ```
 
@@ -61,7 +61,7 @@ tools: [Read, Write, ...]
 memory: project        # Enable persistent memory
 effort: high           # Task complexity allocation
 skills: [skill-1, skill-2]  # Auto-discovered skills
-domain: backend        # For routing classification
+domain: backend        # Project field (installer); Claude Code ignores it
 ```
 
 Missing required fields cause R017 verification failures. mgr-creator validates frontmatter before writing.

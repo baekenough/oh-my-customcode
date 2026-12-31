@@ -4,6 +4,7 @@
 .prose {
   color: theme(colors.zinc.200);
   max-width: none;
+  overflow-wrap: break-word;
 }
 
 .prose h1,
@@ -61,8 +62,13 @@
 .prose table {
   width: 100%;
   border-collapse: collapse;
-  margin-bottom: 1rem;
   font-size: 0.875rem;
+}
+
+/* Around every table (markdown.ts): a wide one scrolls in its own box, as `pre` does. */
+.prose .table-scroll {
+  overflow-x: auto;
+  margin-bottom: 1rem;
 }
 
 .prose th {

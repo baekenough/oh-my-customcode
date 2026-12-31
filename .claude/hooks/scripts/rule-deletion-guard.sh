@@ -52,7 +52,7 @@ exec 2>/dev/null
 readonly UNPROTECTED='[Hook] rule-deletion-guard could not check this command (python3 and jq, or a basic tool such as grep, are missing or broken): rule files are NOT protected in this session. Ask the user before deleting, moving or overwriting anything under .claude/rules.'
 readonly DESTRUCTIVE='(^|[^[:alnum:]_]|\\[nrt]|\\u00)(rm|mv|unlink|rmdir|shred|truncate|find|xargs|clean)([^[:alnum:]_]|$)'
 
-pass() { printf '%s\n' "$input"; exit 0; }
+pass() { exit 0; }
 
 warn_unprotected() {
   printf '%s\n' "$UNPROTECTED" >&3

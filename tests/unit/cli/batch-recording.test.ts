@@ -26,6 +26,7 @@ import { type UpdateOptions, update } from '../../../src/core/updater.js';
 import { i18n, initI18n } from '../../../src/i18n/index.js';
 import * as fsUtils from '../../../src/utils/fs.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
+import { putLockfile } from '../../helpers/lockfile-file.js';
 
 const CONFIG = '.omcustomrc.json';
 const SKILL = '.claude/skills/dev-review/SKILL.md';
@@ -71,7 +72,7 @@ async function leftByOlderRelease(path: string): Promise<void> {
   const lockfile = await lockfileModule.readLockfile(project);
   if (!lockfile) throw new Error('no lockfile');
   lockfile.files[path].templateHash = sha('from an older release\n');
-  await lockfileModule.writeLockfile(project, lockfile);
+  await putLockfile(project, lockfile);
 }
 
 async function editConfig(change: (current: OmccConfig) => void): Promise<void> {

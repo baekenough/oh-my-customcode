@@ -1,7 +1,7 @@
 ---
 title: mgr-claude-code-bible
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/mgr-claude-code-bible.md
 related:
@@ -18,7 +18,9 @@ Authoritative source of truth for Claude Code specifications — fetches latest 
 
 ## Overview
 
-`mgr-claude-code-bible` operates in two modes. In **Update mode**, it fetches and caches the latest Claude Code documentation (sub-agents.md, agent-teams.md, skills.md, hooks.md, plugins.md, settings.md, mcp-servers.md, model-config.md) from `https://code.claude.com/docs/llms.txt`, skipping if the local cache (`~/.claude/references/claude-code/last-updated.txt`) was updated within 24 hours. In **Verify mode**, it reads the cached docs, scans all `.claude/agents/*.md` and `.claude/skills/*/SKILL.md` files, and compares frontmatter against the official spec to generate ERROR (missing required)/WARNING (missing recommended)/INFO (non-standard) compliance reports.
+`mgr-claude-code-bible` operates in two modes. In **Update mode**, it fetches and caches the latest Claude Code documentation (sub-agents.md, agent-teams.md, skills.md, hooks.md, plugins/overview.md, settings.md, mcp.md, model-config.md) from `https://code.claude.com/docs/llms.txt`, skipping if the local cache (`~/.claude/references/claude-code/last-updated.txt`) was updated within 24 hours. In **Verify mode**, it reads the cached docs, scans all `.claude/agents/*.md` and `.claude/skills/*/SKILL.md` files, and compares frontmatter against the official spec to generate ERROR (missing required)/WARNING (missing recommended)/INFO (non-standard) compliance reports.
+
+In Verify mode it reports what differs and changes no project file; it writes only the reference cache, reports and its own memory (an instruction, not a technical limit).
 
 This agent is invoked by [[mgr-sauron]] during Phase 1 verification ([[r017]]) as the "mgr-claude-code-bible:verify" check for official spec compliance.
 
@@ -53,7 +55,7 @@ Never hallucinate features absent from official docs; always cite the specific d
 
 - **Depends on**: `claude-code-bible` skill, `~/.claude/references/claude-code/` cache
 - **Used by**: [[mgr-sauron]] (Phase 1 official spec compliance check), [[r017]] verification workflow
-- **See also**: [[mgr-sauron]] (full system verification), [[mgr-creator]] (agent creation), [[mgr-updater]] (external sync), [[r011]] (memory scope semantics)
+- **See also**: [[mgr-sauron]] (full system verification), [[mgr-creator]] (agent creation), [[mgr-updater]] (external sync), [[r011]] (memory scope semantics), [[claude-native]] (tracks Claude Code releases as issues)
 
 ## Sources
 

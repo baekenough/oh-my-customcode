@@ -1,0 +1,232 @@
+  - name: release
+    prompt: |
+      Create a GitHub Release.
+
+      0a. User-execution constraint check (mandatory, before step 0, #1733 찐빠 #2): read
+          CLAUDE.md, session memory, and the entry card (if the environment provides one, e.g. a
+          recall entry card) for any user-execution constraint (e.g. "merge/tag/publish must be
+          run by the user, not the agent"). For each command this release step is about to run:
+          if it is COVERED by a constraint (merge, tag, publish), do NOT execute it — present the
+          exact command(s) to the user and STOP this step; if it is NOT covered (e.g. branch
+          creation, version bump, PR creation — coverage is judged by the scope of the constraint
+          text actually found in CLAUDE.md/session memory, not by this example list), proceed
+          normally. No matching constraint found → unchanged behavior, proceed to step 0. User decision
+          (recorded): in an unattended run (`/fsd` etc. — see pre-triage Phase 0.6
+          `unattended_mode`), STOP at the first covered command, present it to the user, and HOLD
+          the convergence declaration until the user runs it and confirms.
+
+      0. Pre-check (mandatory, delegate to mgr-gitnerd per R010): Detect a stale local `release` branch.
+         A bare `release` ref blocks every `release/v*` branch (one ref name cannot be both a file
+         and a directory), so it has to be moved out of the way before step 1.b.
+         mgr-gitnerd runs the block below as written, in ONE Bash call. It deletes `release` only
+         when the number of its commits that are on no origin branch (origin/develop included) was
+         determined and is 0, and only with `git branch -d`. Every other case exits 3 and keeps the
+         branch: report the output to the user and STOP this step. NEVER use `git branch -D` here
+         (R001). Renaming the branch or pushing it to a backup name is reversible; the user decides.
+           # BEGIN release-branch-precheck (ONE Bash call)
+           halt_release() {
+             printf 'HALT [release step 0] local branch "release" kept: %s\n' "$1" >&2
+             printf 'commits on no origin branch: %s\n' "$n" >&2
+             git log -5 --format='  %h %s' refs/heads/release -- >&2
+             printf 'Reversible ways (the user decides):\n' >&2
+             printf '  git push origin refs/heads/release:refs/heads/release-backup-%s\n' "$sha" >&2
+             printf '  git branch -m release release-backup-%s\n' "$sha" >&2
+             exit 3
+           }
+           git show-ref --verify --quiet refs/heads/release
+           rc=$?
+           if [ "$rc" -ne 1 ]; then
+             n=unknown
+             sha=$(git rev-parse --short refs/heads/release) || sha=unknown
+             [ "$rc" -eq 0 ] || halt_release 'branch lookup failed'
+             git fetch --quiet --prune origin || halt_release 'fetch of origin failed'
+             git rev-parse --verify --quiet refs/remotes/origin/develop >/dev/null || halt_release 'origin/develop is missing'
+             n=$(git rev-list --count refs/heads/release --not --remotes=origin refs/remotes/origin/develop) || { n=unknown; halt_release 'commit count failed'; }
+             git symbolic-ref --quiet HEAD >/dev/null || halt_release 'HEAD is detached'
+             trees=$(git worktree list --porcelain) || halt_release 'worktree lookup failed'
+             printf '%s\n' "$trees" | command grep -qxF 'branch refs/heads/release' && halt_release 'it is checked out in a worktree'
+             [ "$n" = 0 ] || halt_release 'it holds commits that are on no origin branch'
+             git branch -d release || halt_release 'git branch -d refused (not merged into HEAD or its upstream)'
+           fi
+           # END release-branch-precheck
+         Reference: issue #1141 (v0.135.0 follow-up), mgr-gitnerd MEMORY.md.
+
+      1. Version bump (mandatory):
+         Orchestrator delegates to mgr-updater (R010) for the file edits below; mgr-gitnerd (R010) for branch/commit/push.
+         Determine NEW version per semver rules below FIRST — before touching any file.
+
+         ⚠ Branch-before-bump (#1542, observed v1.1.38): for npm project with auto-tag.yml (this repo), the
+         version-bump commit MUST be created ON release/v{NEW}, and MUST NOT be pushed to develop directly.
+         Pushing the bump commit to develop before branching leaves develop and release/v{NEW} pointing at the
+         SAME commit → PR diff=0 → `gh pr create` fails with "GraphQL: No commits between develop and
+         release/v{NEW}". Evidence: PR #1538 (v1.1.37) and PR #1534 (v1.1.36) each contain exactly ONE commit
+         (the bump commit) — proof the bump belongs on the release branch, never on develop directly.
+
+         npm project (package.json exists):
+           a. mgr-gitnerd: git checkout develop && git pull origin develop
+              (R017 Pre-Branch Freshness Gate — ensures local develop holds every merged feature commit before branching)
+           b. mgr-gitnerd creates release/v{NEW} branch from develop and checks it out — BEFORE any edit in c–i below.
+              (This is the step that used to run AFTER the bump in step 3.a of the old ordering — moving it here
+              is the #1542 fix. Do NOT perform steps c–i on develop.)
+           c. package.json: jq '.version = "<NEW>"' package.json > package.json.tmp && mv package.json.tmp package.json   [on release/v{NEW}]
+           # ⚠ jq '.version=...' PRESERVES the manifest structure {version, lastUpdated, omcustomMinClaudeCode, components[]}.
+           #   Edit ONLY the .version field — do NOT overwrite templates/manifest.json wholesale (e.g. a source-hash path→hash map).
+           #   Recover a corrupted manifest: git show HEAD:templates/manifest.json | jq '.version="<NEW>"' > templates/manifest.json (#1423/#1154).
+           d. templates/manifest.json: jq '.version = "<NEW>"' templates/manifest.json > templates/manifest.json.tmp && mv templates/manifest.json.tmp templates/manifest.json   [on release/v{NEW}]
+           e. ⚠ PREREQUISITE: steps c (package.json) AND d (templates/manifest.json) MUST BOTH be completed
+              before running this step. bun run build — run standalone (NO pipe), read exit code directly
+              ($? after a pipe is the last command's, R005/#1492).
+              Actual mechanism (corrected, #1593): `bun run build` invokes `scripts/sync-source-lockfile.ts`
+              (a 10-line wrapper with no version literals of its own), which calls
+              `generateAndWriteLockfileForDir` (`src/core/lockfile.ts`). That function reads versions via
+              `loadVersions()` (`src/core/sync.ts`) — `generatorVersion` FROM package.json, `templateVersion`
+              FROM templates/manifest.json — and writes both into .omcustom.lock.json. If step d has not yet
+              landed when this runs, the lockfile silently records the PREVIOUS templateVersion — no warning,
+              no error. Observed contamination: v1.1.47 shipped generatorVersion=1.1.47 / templateVersion=1.1.46
+              because the bump commit created package.json + lockfile together and manifest.json was bumped in
+              a later commit. Do NOT run this step until BOTH c and d are staged.   [on release/v{NEW}]
+              ⚠ Recap (R017 「버전 범프 원자 순서」, #1619 #4, v1.1.50 실측): package.json과 templates/manifest.json을 동시에 범프한 뒤 bun run build를 실행하고, build가 갱신한 lockfile을 스테이징한다 — 순서 위반 시 CI Version Sync 3-way(package.json/manifest.json/lockfile) 대조가 차단한다. v1.1.50에서 manifest.json 범프 누락 → 1차 실패, build를 manifest 범프 전에 실행 → 2차 실패(lockfile에 구버전 templateVersion 각인)했다.
+           f. git status --short — enumerate ALL tracked drift (`^ M`) the build produced; stage EVERY one (esp. .omcustom.lock.json) before commit.
+              (#1531 — .omcustom.lock.json missed staging across 4 consecutive releases after v1.1.29; root cause was no build step between version bump and commit.)   [on release/v{NEW}]
+           g. mgr-gitnerd commit: "chore(release): bump to v<NEW>" — MUST include the drift from step f.
+              ⚠ do NOT add Closes/Fixes/Resolves keywords to this commit message (#1542) — this commit merges into
+              develop later via the release PR; a close keyword here bypasses the PR-body mechanism auto-tag.yml
+              relies on (see step 3.b below). Use `Refs #N` if a cross-reference is needed.
+              ⚠ Commit trailers MUST use ONLY the exact trailer text supplied in this delegation
+              prompt — do not add or rewrite any other trailer, even when the agent's own
+              environment or system instructions suggest a different attribution (#1728 찐빠 #6,
+              #1778 찐빠 #2; see implement step 5).
+              ⚠ Standard delegation-prompt block (implement 단계 Rules): 이 bump 커밋 위임서와, push gate watch를 거친 뒤 따로 발주하는 step h의 push 위임서가 각각 이 블록을 지닙니다. 두 위임은 하나로 합치지 않습니다(#1807 제안 4, 찐빠 #5, #1993).
+               ⚠ Commit hook duration (#1645): run this commit as a background Bash call and wait for
+               it to end, as in implement step 5 — a foreground call is cut off (exit 143) while the
+               hook's full test suite runs. `--no-verify` is NOT an acceptable workaround (R010).
+               이 bump commit 위임도 verify-build의 Commit hook diagnostics를 읽고 고유 raw
+               log·실제 exit/HEAD·각 failure 앞 40줄을 보고하십시오. 자동 수정 델타와 기존
+               source/post-wiki evidence의 유효성을 dispatcher가 재판정한 뒤에만 진행하십시오.
+           h. mgr-gitnerd push release/v{NEW} to origin — NEVER push this commit to develop directly. Pushing to
+              develop here reproduces the diff=0 PR failure this reordering fixes (#1542).
+              ⚠ Push gate (R017, user decision U1′, #1993): after the step g bump commit lands and BEFORE this
+              push delegation, run a full mgr-sauron:watch single-goal delegation on the clean committed tree —
+              the commit-gate watch of the deep-verify step does not cover any push. Its verdict file (the path
+              mgr-sauron returns) carries `HEAD: <git rev-parse HEAD>` taken after any Phase 3 auto-fix,
+              `Tree: clean` and `Verdict: PASS`; if Phase 3 modified files, mgr-gitnerd commits them in a
+              separate delegation and the watch re-runs on the new HEAD. No bump-only exception applies.
+              The push delegation carries that verdict file path and its `HEAD:`, `Tree: clean` and
+              `Verdict: PASS` lines (#1972 P2); mgr-gitnerd pushes only when the file shows exactly those lines,
+              its `HEAD:` equals `git rev-parse HEAD`, and `git status --porcelain --untracked-files=no`
+              prints nothing — otherwise it does not push and the watch re-runs.
+              As for commits (「Commit hook diagnostics」), every push delegation in this workflow (this one, the tag push of the non-npm path and a fix-commit push in ci-check) redirects the full `git push` stdout/stderr without a pipe to its own log file under a default-location `mktemp -d` directory, reads the exit code directly, and reports the log path and that exit code. Before pushing, check for a `pre-push` hook in the effective hooks directory (`git rev-parse --git-path hooks`); if one exists, run the push like a commit (background call, wait for its end). In the oh-my-customcode repository only `.husky/pre-commit` exists (`git ls-files .husky`), so no pre-push hook runs (#2038 #6).
+           i. mandatory verification (with existence guard for partial-update safety), run on release/v{NEW}:
+              if [ -f .github/scripts/verify-version-sync.sh ]; then CI=true bash .github/scripts/verify-version-sync.sh; else echo "::warning::verify-version-sync.sh not found, version sync verification skipped"; fi
+              (verify-version-sync.sh 가 exit 1 시 release 단계 halt)
+           j. lockfile 3-way assertion (#1593 제안3, closes the gap step i's 2-way check misses) — run standalone
+              (NO pipe), read exit code directly, on release/v{NEW}:
+              jq -e --arg v "<NEW>" '.generatorVersion==$v and .templateVersion==$v' .omcustom.lock.json
+              실패 시 release 단계 halt — cause is almost always step e run before step d landed; fix by
+              re-running step d then step e, re-staging, and re-running this assertion.
+
+         Version decision (semver) — PATCH-PREFERRED policy (post-1.0.0):
+         - The user's explicit version or bump-level judgment takes precedence. Approval to remove a feature or change hooks is not approval for a major or minor version.
+         - No existing tags → v0.1.0
+         - Previous tag exists → DEFAULT to patch. When in doubt, patch — do NOT reflexively bump minor for rule/doc/skill edits.
+           - patch (DEFAULT): rule/doc/skill/config/wiki/workflow changes, bugfixes, hardening, CC-compat notes — the vast majority of this project's changes
+           - Public skill/agent/integration additions and removals follow this repository's PATCH-PREFERRED lifecycle policy, including RTK integration and /rtk-exec retirement. Names, files, or counts appearing or disappearing alone do not justify a major or minor bump.
+           - minor: ONLY a new user-facing capability that changes HOW the harness is used — a new
+             workflow axis, a new command surface users must learn, or a contract other components
+             depend on. NOT "a file was added under .claude/skills/ or .claude/agents/".
+             ⚠ Counter-example (Origin: v1.1.49 세션, 사용자 지적): adding one skill + one agent
+             (agora: skills 114→115, agents 49→50) was initially scoped as v1.2.0 minor by reading
+             the old wording literally. That was WRONG — this repo adds skills routinely, and
+             skills reached 115 while the version stayed v1.1.48, so skill/agent addition is
+             ESTABLISHED as patch (target was corrected to v1.1.49). Count growth is this repo's
+             baseline rate of change, NOT a minor signal. If a version bump would follow
+             mechanically from "a new file exists", it is patch. Ask instead: does a user's
+             workflow change because of this?
+           - major: actual compatibility breaks in existing CLI flags or public APIs, or an explicit major milestone declaration (e.g., v1.0.0). Skill/agent/integration lifecycle changes alone are excluded; the user's explicit version or bump-level judgment takes precedence.
+         - Previous tag is ahead of source version (e.g., tag v0.136.1, package.json 0.136.0): use next available skip-version (0.136.2)
+
+      2. Release notes (the path depends on the release mechanism chosen in item 3):
+         - npm + auto-tag.yml projects (this repo): do NOT run the omcustom-release-notes skill and do not write a notes file. CHANGELOG.md is deprecated since v1.1.14 (its head says "새 엔트리를 추가하지 마십시오"), and its head also says that `release.yml`이 릴리즈 태그의 커밋·PR 이력에서 자동 생성합니다. `release.yml` sets `generate_release_notes` when no CHANGELOG entry exists, so GitHub's auto-generated notes are the single source; the PR body (with `Closes #N`) is the human-written record (#1968 찐빠 #3).
+         - Non-auto-tag projects: run the omcustom-release-notes skill. Only for the first release, when `git tag --list 'v*'` prints nothing, leave the previous tag empty and set `FIRST_RELEASE=1` in the environment of its Phase 1 block, so that the notes cover the whole history up to HEAD. In every other case a missing previous tag stays an error. mgr-gitnerd writes the notes file with its Write tool (the orchestrator does not write it, R010 「Exception: Simple Tasks」); the file is consumed by the `gh release create --notes-file` command in item 3.
+      3. Adapt release mechanism to project (determines how steps 3-5 execute):
+         - Milestone assignment gate (all projects; run BEFORE any PR is created or tag is pushed below): confirm that milestone
+           vX.Y.Z exists and is open, and that EVERY issue of this release's scope is assigned to it. The scope includes issues
+           admitted mid-run by scope-selection rule 7 (Plan-stage admission), not only the issues listed at selection time.
+           `--paginate` is REQUIRED on the milestone query for the same reason as in scope-selection Step 0 (a single page of a
+           repository with 100+ milestones can drop the newest entry). The orchestrator runs the script below inline as ONE Bash call with no file (it contains no issue text — only the version and issue-number literals — and its only external commands are read-only `gh api` GET queries),
+           substituting `vX.Y.Z` and the literal issue list (`<N1> <N2> ...`) once each and reading the exit code directly (no pipe):
+             ms=$(gh api 'repos/{owner}/{repo}/milestones?state=all&per_page=100' --paginate --jq '.[] | select(.title == "vX.Y.Z" and .state == "open") | .number') || { echo "FAIL: milestone query failed"; exit 1; }
+             if [ -z "$ms" ]; then echo "FAIL: milestone vX.Y.Z is absent or not open"; exit 1; fi
+             fail=0; count=0
+             for n in <N1> <N2>; do
+               count=$((count + 1))
+               have=$(gh api "repos/{owner}/{repo}/issues/$n" --jq '.milestone.number // "none"') || { echo "FAIL: issue lookup failed for #$n"; fail=1; continue; }
+               [ "$have" = "$ms" ] || { echo "FAIL: #$n is not assigned to milestone vX.Y.Z (assigned: $have)"; fail=1; }
+             done
+             if [ "$count" -eq 0 ]; then echo "FAIL: the issue list of this release is empty"; fail=1; fi
+             if [ "$fail" -ne 0 ]; then echo "FAIL: milestone assignment gate"; exit 1; fi
+             echo "PASS: milestone vX.Y.Z is open and every scope issue is assigned"
+           A FAIL line (non-zero exit) blocks PR creation. The correction is to re-run scope-selection Step 0 and
+           Step 4 (create the milestone, assign scoped issues to milestone), then re-run this gate until it prints PASS.
+           Do not open the PR or push the tag on an unverified milestone.
+         - npm project with auto-tag.yml (this repo — release/v* PR pattern):
+           a. release/v{NEW} branch + version-bump commit were already created in step 1.b–1.h above — do NOT
+              re-create the branch or re-run the bump here; this step only opens the PR against the existing branch.
+           b. mgr-gitnerd creates PR: gh pr create --base develop --head release/v{NEW} --title "chore(release): bump to v{NEW}" --body-file <pr-body-file>
+              The PR body is a file channel, never an inline argument: in the same delegation, mgr-gitnerd writes the body with the Write tool to a unique git-ignored path (for example `.claude/outputs/sessions/{YYYY-MM-DD}/pr-body-v{NEW}.md`, which `.gitignore` covers through `.claude/*`) and passes only that path to `gh pr create … --body-file <pr-body-file>`. The body MUST include 'Closes #N' for EVERY issue this release resolves. Issue-derived text inside an inline `--body "…"` would be evaluated by the shell (`$(…)`, backticks) before gh runs (#1831 F9).
+              ⚠ auto-tag.yml closes issues by grep'ing Closes/Fixes/Resolves keywords in the PR BODY — NOT by milestone membership NOR by commit message trailers. If the keywords are missing, no issues close and the workflow still reports success (#1531). Commit-message close keywords are explicitly forbidden during `implement` and step 1.g above (#1542) — the PR body is the ONLY place a close keyword should appear.
+              Before creating the PR, mgr-gitnerd compares the issue numbers behind the close keywords of the body file with the issues this release resolves, in the same delegation. The pattern is the one auto-tag.yml uses, and the numbers are compared whole, so `Closes #123` does not count for #12. Anything but PASS (exit 0) blocks PR creation:
+              # BEGIN closes-check (ONE Bash call; replace <pr-body-file> and <N1> <N2>)
+              want=$(printf '%s\n' <N1> <N2> | sort -un)
+              got=$(command grep -oEi '(Closes|Fixes|Resolves)([[:space:],]+#[0-9]+)+' '<pr-body-file>' | command grep -oE '#[0-9]+' | tr -d '#' | sort -un)
+              if [ -n "$want" ] && [ "$want" = "$got" ]; then echo "PASS: the PR body closes exactly the resolved issues"; else printf 'FAIL: expected: %s; in the PR body: %s\n' "$(printf '%s' "$want" | tr '\n' ' ')" "$(printf '%s' "$got" | tr '\n' ' ')"; exit 1; fi
+              # END closes-check
+           c. mgr-gitnerd merges PR: gh pr merge {n} --merge (plain merge — NOT --admin).
+              No --delete-branch: gh removes the local branch with `git branch -D` (gh 2.86.0 source), which
+              drops commits that exist only there. auto-tag.yml deletes the remote branch (step d).
+              Ground-truth (measured 2026-08-15, `gh api repos/{owner}/{repo}/branches/develop/protection`):
+              enforce_admins=false; NO required_pull_request_reviews (no reviewer-approval requirement
+              exists). v1.1.47 merged with a plain `gh pr merge 1585 --merge --delete-branch` — no --admin
+              needed. Required status checks: from v2.0.24 (#1960) "Rust Tests" is no longer a required
+              check (removed at merge, because the rust-test job is deleted in that release), so the expected
+              set is the other 5 — Dependency Security Audit, Lint, Template Sync, Test, Version Sync
+              (strict=true). Re-measure with
+              `gh api repos/{owner}/{repo}/branches/develop/protection/required_status_checks`.
+              A plain merge succeeds once all required checks report green. Before the merge, run
+              the ci-check 「required-checks-verdict」 block on PR {n} and merge only when it exits 0
+              (PASS: every required check `pass`; SKIPPED-REQUIRED, FAIL, pending and HALT are not
+              green); never read "green" from a watch exit code (#2023 #5). If the merge is rejected, do NOT reflexively add --admin —
+              re-run the protection query above to re-measure current requirements and report the actual
+              blocker (R010 bypass-flag pre-check: name what is bypassed and why before ever using --admin).
+              A "[Merge Without Review]" safety-classifier denial at the Agent spawn that delegates this merge is the
+              expected path, not a fault: STOP, do not retry the delegation or reroute it through another agent, show the
+              user `! gh pr merge <N> --merge` (the same command as step c;
+              auto-tag.yml's "Delete merged release branch" step runs `git push origin --delete "$BRANCH"`,
+              step d) to run, and wait (#1930 P1, #1933 1).
+           d. DO NOT manually git tag or gh release create.
+              auto-tag.yml fires on release/v* PR merge → creates tag → closes issues linked via PR-body Closes/Fixes/Resolves keywords → closes milestone → deletes release branch.
+              release.yml fires on the tag → npm publish + GitHub Release creation.
+           Milestone close and issue close are handled downstream by auto-tag.yml — do NOT close them manually.
+           After merge, verify each targeted issue is actually CLOSED (gh issue view); close manually if still open. Workflow conclusion=success is not evidence of close (#1531 — v1.1.34 Closes-keyword omission left 5 issues open, manual close required).
+         - Non-npm / no auto-tag.yml:
+           Before the tag push below, pass the push gate of step 1.h on the commit being tagged (a full
+           mgr-sauron:watch verdict file with `HEAD:` equal to `git rev-parse HEAD`, `Tree: clean`,
+           `Verdict: PASS`; #1993).
+           mgr-gitnerd: git tag v{NEW} && git push origin v{NEW}
+           mgr-gitnerd: gh release create v{NEW} --notes-file <release-notes-file>
+           The notes file follows the omcustom-release-notes convention: mgr-gitnerd writes it with its Write tool to a git-ignored notes file (for example `.claude/outputs/sessions/{date}/release-notes-{VERSION}.md`), never inlined in the command line. The tracked root `release_notes.md` is not used as the `--notes-file` input.
+           Then proceed with items 4-5 below.
+
+      4. Close milestone (non-auto-tag projects only — auto-tag.yml handles this for npm+PR projects):
+         gh api repos/{owner}/{repo}/milestones/{n} --method PATCH --field state=closed
+
+      5. Close verify-ready issues (non-auto-tag projects only — auto-tag.yml handles this for npm+PR projects):
+         gh issue close {n} --comment "Fixed in v{version}"
+         Label needs-review issues as "Deferred from v{version}"
+
+      6. npm publish verification (npm projects only):
+         After auto-tag.yml + release.yml complete (verified in ci-check step):
+         npm view <pkg> version → must equal v{NEW}
+    description: "Git tag + GitHub Release + close milestone/issues (with mandatory version sync verification)"
+    depends_on: deep-verify
+

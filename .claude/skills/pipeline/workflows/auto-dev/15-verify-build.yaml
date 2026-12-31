@@ -1,0 +1,210 @@
+  - name: verify-build
+    prompt: |
+      Project-specific build + test verification.
+
+      Before item 1, make this release's new files visible to `git ls-files`-based scan tests
+      (#1954 찐빠 #3 — [recall, low-confidence] in the issue): such tests (e.g.
+      `tests/unit/utils/logger-keys.test.ts`) do not see untracked files, so the local final gate
+      can differ from CI. Delegate to mgr-gitnerd, serialized (a local git state change — R010;
+      R009 「File-Disjoint ≠ Independent」), a `git add -N` limited to the new untracked paths this
+      release created: compare the current `git status --short | grep '^??'` output with the baseline
+      recorded in pre-triage Phase 0 item 4, and add only paths absent from that baseline. Never run a blanket
+      `git add -N .` and never touch pre-existing unrelated untracked files; pass each path as an
+      argument (loop per the R005 ad hoc loop clause: arrays / `xargs` / `bash -c`, not unquoted zsh variables). Afterwards confirm with `git ls-files -- <path>` that every
+      new path is listed, then run the gate below. A gitignored new path is rejected by `git add -N`
+      (measured: exit 1, "ignored by one of your .gitignore files") — skip it, list it in the report;
+      `git ls-files` scans do not see it either. After `git add -N`, `git status --short` shows
+      ` A <path>` instead of `??` and `git diff --cached --name-only` stays empty (measured), so the
+      R017 「Release Commit Staging Hygiene」 enumeration (c) must also include ` A` paths, not only `^??`.
+
+      For Node/Bun projects (this repo):
+      1. frozen-lockfile install로 lockfile 정합을 확인하고 drift이면 중단하십시오. 새 dependency
+         변경 소유자의 설치/audit 결과와 CI의 실제 대응 명령을 읽으며 install script 정책을 보존하십시오.
+      2. bun run lint (if package.json has lint script)
+      3. bun run typecheck (if available)
+      4. bun test — MANDATORY, no silent skip
+         아래 Owned hook-like coverage verification 조건의 `bun test --coverage --parallel` 한 번의 실행을
+         이 test gate와 item 6 coverage gate에 함께 사용하십시오. 같은 입력 상태의 전체 suite를
+         bun test와 coverage로 중복 실행하지 마십시오. 실제 pre-commit은 별도 필수 실행입니다.
+         - Baseline reference: #1156 historically documented 86 failures; v0.136.2 fixes resolved them → current baseline = 0
+         - Each release: adopt prior version's test result as baseline (dynamic, not hardcoded)
+         - Compute current pass/fail counts
+         - If current FAIL count > baseline → NEW regression detected → halt + report failure list
+         - If current FAIL count <= baseline → continue with advisory log "X failures (baseline {n}, delta {d})"
+      5. Build verification (if package has build script)
+         build의 exit code만으로 완료를 판정하지 마십시오. 위임서는 산출물 계수(파일 수와 핵심 산출물의
+         바이트 크기)를 완료 조건에 명시하고, 직전 정상 빌드의 값과 대조한 원시 출력을 보고하게 하십시오.
+         exit 0이어도 산출물이 0으로 줄 수 있습니다(#1968 찐빠 #6: lean.js 81→0을 exit code가 아니라
+         R1이 포착했습니다).
+         build가 lockfile 등 tracked 산출물을 다시 쓸 수 있으므로 build 게이트 뒤에 입력 fingerprint를 한 번 더
+         기록하고, 이후 위임서는 그 build 뒤 fingerprint를 기준으로 쓰십시오(#1997 #3).
+      6. Coverage threshold check (the coverage gate of the CI Test job in
+         `.github/workflows/ci.yml` — this step exists so that a deferred implement-stage commit,
+         per the implement step 5 REQUIRED ordering, is coverage-gated at the CI floor before
+         release even though neither the hook nor CI has run on it yet; #2049):
+         - item 4의 동일 상태 coverage raw log와 직접 읽은 exit를 재사용하십시오. build/item 5 등으로
+           시험 입력이 바뀌면 stale 결과를 사용하지 말고 영향 항목을 재검증하십시오. NO pipe로
+           읽은 exit·pass/fail·All files coverage와 입력 fingerprint를 같은 보고에 기록하십시오.
+         - Extract Function/Line coverage from the "All files" summary line
+         - Read the CURRENT floor at run time from `.github/workflows/ci.yml` with the block
+           below, run from the repository root as written (no substitution, no de-indent): it
+           counts every line that starts with `THRESHOLD=` after its indentation (whatever the
+           value) in the `Run tests with coverage and check threshold` step of the `test` job,
+           prints the value when there is exactly one such line and its value is all digits,
+           and otherwise exits 3 with a HALT line (halt and report). Exit 4 with an N/A line
+           means that this gate does not apply: the project has no ci.yml, or its ci.yml has
+           neither that step nor a line that starts with `THRESHOLD=` (the form this block reads; a
+           mention in a comment or in another command is no assignment). Then report the N/A line as
+           the reason, and apply the project's own coverage threshold if it has one. A ci.yml
+           with only one of the two still halts, so a renamed step or a removed value is not
+           read as N/A; any other non-zero exit halts as well. Do NOT hardcode a
+           threshold number in this workflow, and do NOT apply `.husky/pre-commit`'s
+           new-source-file relaxation: it applies only to the local commit hook, and the CI Test
+           job has no relaxation branch (#2049)
+           # BEGIN ci-coverage-floor (ONE Bash call)
+           root=$(git rev-parse --show-toplevel 2>/dev/null) || root=.
+           ci="$root/.github/workflows/ci.yml"
+           if [ ! -e "$ci" ]; then printf '%s\n' "[verify-build] N/A: no .github/workflows/ci.yml, so there is no CI coverage floor" >&2; exit 4; fi
+           command awk '
+             /^[[:space:]]*THRESHOLD=/ { any = 1 }
+             /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); step = 0; next }
+             job == "test" && /^      - / { step = ($0 ~ /^      - name: Run tests with coverage and check threshold[[:space:]]*$/); if (step) seen = 1; next }
+             job == "test" && step && /^[[:space:]]*THRESHOLD=/ { v = $0; sub(/^[[:space:]]*THRESHOLD=/, "", v); sub(/[[:space:]]*$/, "", v); n++ }
+             END { if (!seen && !any) { print "[verify-build] N/A: ci.yml has no coverage threshold step and no line that starts with THRESHOLD=" > "/dev/stderr"; exit 4 }; if (n != 1 || v !~ /^[0-9]+$/) { printf("[verify-build] HALT: %d THRESHOLD= assignments in the ci.yml Test coverage step (exactly 1 with an all-digit value is required)\n", n) > "/dev/stderr"; exit 3 }; print v }
+           ' "$ci"
+           # END ci-coverage-floor
+         - If either Function or Line coverage is below that floor (the CI job's comparison:
+           each value `>=` the floor passes, so a value equal to the floor passes): halt + report
+           the shortfall
+
+      ## Owned hook-like coverage verification
+
+      생략 조건(#1910 항목 6): 이 절 아래의 (A)와 (B)는 이번 변경이 Git 호출·하위 프로세스 실행·`GIT_*`
+      처리·시험 격리 코드를 추가하거나 고칠 때만 완료하십시오. 그 밖의 릴리즈에서는 (A)와 (B)를
+      생략하고, 해당 호출이 0건임을 보이는 측정 명령과 출력을 생략 사유로 기록하십시오. 측정 명령은
+      아래 예시이며 저장소에서 측정하기 전에는 확정으로 쓰지 마십시오(저장소 루트에서 실행하며
+      이번 변경에 해당하면 0이 아닌 값, 코드 파일 변경이 없거나 마커가 없으면 0이어야 합니다).
+      이 명령은 변경된 코드 파일(`*.sh`·`*.ts`·`*.js`·`*.py`·`.husky/*`)의 추가 줄과 새 untracked
+      코드 파일만 읽으므로 문서 변경은 계수하지 않으며, 마커가 주석에만 있어도 계수하므로 0이 아닌
+      값은 완료 쪽 판정입니다. 0건이면 `grep -c`가 종료 코드 1을 내므로 출력된 값으로 판정하십시오.
+      `--no-ext-diff`는 `diff.external`을 설정한 환경에서 외부 diff 출력이 계수를 바꾸지 못하게 합니다.
+      목록 밖 확장자(예: `.mjs`), 워크플로 YAML의 `run:` 줄, 이미 커밋한 변경(`git diff HEAD`는
+      커밋하지 않은 변경만 비교합니다)은 0으로 셉니다(macOS 픽스처에서 관측). 그런 변경이 있으면
+      0을 생략 사유로 쓰지 마십시오.
+      pre-triage Phase 0 item 4 baseline에 있던 untracked 경로는 이번 릴리즈가 만든 파일이 아니므로
+      `git ls-files -o` 절반의 계수에서 그 경로를 뺀 값으로 생략 여부를 판정하십시오(#1984 #10).
+
+        { git diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ HEAD -U0 -- '*.sh' '*.ts' '*.js' '*.py' '.husky/*' | command grep '^+' | command grep -vE '^\+\+\+ (b/|/dev/null)'
+          git ls-files -o --exclude-standard -z -- '*.sh' '*.ts' '*.js' '*.py' '.husky/*' | xargs -0 cat
+        } | command grep -cE 'git [-a-z]|GIT_[A-Z_]+|spawn|exec(Sync|File)|Bun\.\$|subprocess|child_process|mktemp|mkdtemp|tmpdir|homedir|TMPDIR|HOME *[:=]|env\.HOME|environ[^m]|environ$|tempfile\.'
+
+      조건과 무관하게 항상 완료하는 문장은 세 곳입니다. 아래 `verify-build dispatcher는 QA 한 소유자에게`
+      문장부터 `상대 GIT_DIR 주입은 별도 artificial 회귀입니다.` 문장까지(QA 한 소유자의 직렬 실행으로,
+      item 4의 `bun test --coverage --parallel` 한 번의 실행은 이 생략 조건의 대상이 아닙니다. fake HOME/TMPDIR, fingerprint manifest, 상속 `GIT_*` 제거와 whitelist 재구성, 관측 key 목록,
+      일반 상대 index와 commit-a 절대 index의 구별, GIT_DIR/GIT_WORK_TREE 주의),
+      `기존 nonempty/identity/failclosed floor는` 문장, `전체 suite가 끝나면` 문장부터 이 절의
+      끝까지입니다. 조건부는 (A) `commit-a 전체 coverage는` 문장부터
+      `전체 authentic 환경 proof로 부르지 마십시오.` 문장까지와 (B) corpus Git consumer 전수
+      조사·caller/env 표를 읽는 일입니다.
+
+      verify-build dispatcher는 QA 한 소유자에게 직렬 실행을 위임하십시오. QA는 real HOME을
+      바꾸지 않고 자식 env에 고유 fake HOME/TMPDIR를 전달하십시오. fake HOME과 fake TMPDIR는 기본 위치
+      `mktemp -d` 부모 하나 아래의 형제 디렉터리로 만들고(서로 중첩하지 않음) session scratchpad 아래에는
+      만들지 마십시오. scratchpad 아래 fake TMPDIR에서 시험이 실패한 기제(디렉터리 gid 0)는 [가설]입니다
+      (#2010 #14, #1984 #6). 실제 소스 상태와 시험 입력의
+      fingerprint·Git/Bun 조건·원본 log를 기록하고 결과를 dispatcher가 item 4/6에서 읽게 하십시오.
+      fingerprint는 source/test/config/dependency 입력의 path·hash manifest로 기록하며 tracked
+      파일뿐 아니라 이번 생성 untracked 대상도 포함하십시오. 제외 입력은 이유를 적으십시오.
+      inherited GIT_*는 제거한 뒤 owned aborting hook에서 관측한 비credential key whitelist를
+      scratch identity/path 값으로 재구성하십시오. Git 2.52/macOS 관측 key는 AUTHOR_DATE,
+      AUTHOR_EMAIL, AUTHOR_NAME, EDITOR, EXEC_PATH, INDEX_FILE, PREFIX이며 실제 변수 이름에는
+      GIT_ 접두사가 붙습니다. 일반 commit 상대 index와 commit-a 절대 index를 구별하고 다른
+      버전/플랫폼은 관측 또는 가설로 표시하십시오. default 관측에 없는 GIT_DIR/GIT_WORK_TREE를
+      authentic 조건이라고 추가하지 마십시오. 상대 GIT_DIR 주입은 별도 artificial 회귀입니다.
+      (A, 조건부) commit-a 전체 coverage는 owned parent scratch repo의 절대 GIT_INDEX_FILE을 bait로 쓰고
+      main worktree live index는 사용하지 마십시오. parent index SHA-256은 실행 전후 동일해야
+      합니다. focused negative는 unsanitized parent-marker, positive는 sanitize된 intended
+      corpus/child를 증명하고 일반 상대 index 조건도 별도 확인하십시오. index 한 변수 fixture를
+      전체 authentic 환경 proof로 부르지 마십시오. (B, 조건부) corpus Git consumer 전수 조사·caller/env
+      표를 QA와 dispatcher가 읽으십시오. 기존 nonempty/identity/failclosed floor는 조건과 무관하게
+      유지하십시오.
+      전체 suite가 끝나면 fake HOME 생성물을 나열하고 문서화한 좁은 Bun cache 예외만 제외하십시오.
+      `.claude-*` 상태 파일의 전후 차이는 상태 디렉터리(`d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh")`가
+      출력하는 절대 경로)에서 끝 슬래시 형태 `find "$d/" -maxdepth 1 -name '.claude-*'`로 계수하십시오.
+      헬퍼가 실패하면 계수를 무효로 보고하고 사유를 기록하십시오. 상태 디렉터리 계수 전에도 같은 형태의
+      `find "$d/" -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하십시오. 아래 `/tmp` 계수 규약은 scratch 파일에만 씁니다. macOS의 `/tmp`는 심볼릭 링크라서 끝 슬래시 없는
+      `find /tmp -maxdepth 1 …`은 존재하는 파일도 0으로 셉니다. 계수 전에 같은 형태의
+      `find /tmp/ -maxdepth 1 -mindepth 1 | wc -l`을 양성 대조로 출력하고, 0이면
+      `command ls -ld /tmp`와 find의 stderr를 기록하십시오. find가 오류를 냈거나(예: Linux의
+      `/private/tmp`) 심볼릭 링크 `/tmp`를 끝 슬래시 없이 읽었으면 계수를 무효로 보고 사유를
+      기록하십시오. 그 밖에 심볼릭 링크가 아닌 빈 `/tmp`(Linux 등)의 0과, 심볼릭 링크 `/tmp`를 끝 슬래시로 읽어 오류 없이
+      나온 0(`command ls -ld /tmp` 출력을 함께 기록)은 유효한 값으로
+      판정하십시오. 전후 차이는 suite-owned PID/external owner/unresolved로
+      귀속하십시오.
+      unresolved 차이가 있으면 pollution 0 PASS를 선언하지 말고 조사·보고하십시오. 실제 HOME
+      mtime으로 귀속하지 마십시오. 공유 marker를 proof용으로 만들거나 지우지 마십시오.
+      센티널은 위험 cleanup namespace의 안전한 모의 tree에서 보존을 검증하고 무관한 scratch
+      생존을 실제 broad cleanup 안전 증명으로 부르지 마십시오. 삭제 전 자기 경로 pgrep로
+      프로세스 소유권을 확인·정리하고 정리 후 잔존 수를 기록하십시오. 예상 밖 실제 서버가
+      시작되면 자기 PID와 관련 포트 해제까지 확인하십시오(#1823 H4, #1833 P1/P2).
+
+      ## Commit hook diagnostics
+
+      implement/release의 commit 발주자는 이 anchor와 Standard delegation-prompt block을
+      mgr-gitnerd 완료 조건으로 전달하십시오. 실제 commit은 백그라운드 Bash 호출(`run_in_background: true`)로
+      실행해 끝날 때까지 기다리고(중간에 끊지 않습니다), stdout/stderr 전문을 고유 mktemp log에 직접
+      저장하며 종료 코드를 로그 끝에 남기십시오. pipe로
+      rc를 숨기지 말고 실제 commit 종료 코드를 먼저 보존하십시오. 차단되면 retry 전에 실제
+      HEAD·exit·실행 조건 및 아래 각 `(fail)`과 앞 40줄을 읽어 dispatcher에 보고하십시오.
+      훅 밖 재실행 green을 intermittency 근거로 쓰지 마십시오. 자동 수정·restage 델타는
+      검토하고 이전 evidence를 무효화할지 판정하십시오. no-verify로 우회하지 마십시오.
+      아래 진단은 겹치는 구간을 한 번만 출력하고 400줄에서 멈춥니다. 마지막 줄의 `omitted_lines`가 0이
+      아니면 `first_omitted_line`부터 로그 파일을 나눠 읽으십시오.
+      log 파일은 기본 위치 `mktemp -d` 아래에 두고 훅 출력 전체를 파이프 없이 리다이렉트하십시오. staged
+      상태가 섞여 있으면 `git commit --only`를 쓰지 말고 커밋 순서를 바꿔 일반 커밋으로 나누십시오(#1984 #18).
+      아래는 이미 저장한 로그의 읽기 전용 진단이며 commit을 수행하는 코드가 아닙니다.
+
+      # BEGIN commit-hook-diagnostics
+      commit_log='<owned-raw-log-file>'
+      commit_rc='<observed-exit-code>'
+      [ -f "$commit_log" ] || exit 1
+      printf 'commit_exit=%s\n' "$commit_rc"
+      git rev-parse --verify HEAD || exit 1
+      command awk -v max=400 '
+        { lines[NR % 41] = $0 }
+        index($0, "(fail)") {
+          failures++
+          start = NR - 40; if (start < 1) start = 1
+          if (start <= last) start = last + 1; else if (last && shown < max) { print "--"; shown++ }
+          for (j = start; j <= NR; j++) {
+            if (shown < max) { printf "%d:%s\n", j, lines[j % 41]; shown++ }
+            else if (!omitted++) first = j
+          }
+          last = NR
+        }
+        END { printf "failures=%d shown_lines=%d omitted_lines=%d first_omitted_line=%d\n", failures, shown, omitted, first }
+      ' "$commit_log" || exit 1
+      # END commit-hook-diagnostics
+
+      For Python/Go/Docker/static-site projects: auto-detect and run equivalent (py_compile + pytest / go build + go vet + go test / docker build / file validation).
+
+      Halt conditions:
+      - Lint errors (exit != 0)
+      - Typecheck errors
+      - NEW test failures (regression from baseline)
+      - Coverage below the CI Test job floor (the `THRESHOLD=` value in `.github/workflows/ci.yml`, #2049;
+        not when item 6 printed an N/A line)
+      - Build failure
+      - Lockfile drift
+      - owned hook-like 환경·index hash 불변·corpus floor 또는 isolation 귀속 증거의 실패/누락
+        (조건 (A)·(B)를 생략한 릴리즈가 0건 측정 명령과 출력을 생략 사유로 기록했다면 그 (A)·(B)
+        증거는 누락이 아닙니다. (A)를 생략한 범위에서는 index hash 불변 증거도 함께 생략되며
+        이 증거도 누락이 아닙니다. 증명도 생략 기록도 없으면 중단하며, floor·환경·격리 귀속 증거는
+        생략 대상이 아닙니다)
+
+      Halt → report exact command + stderr + delta details. Do NOT proceed to release on any halt.
+      The orchestrator's capture of this step's verification output follows the implement Rules bullet 「The orchestrator captures
+      verification output in-process」 (#1904 P3).
+    description: "Auto-detected build + test verification (bun test with baseline delta guard)"
+    depends_on: implement
+

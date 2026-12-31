@@ -1,36 +1,37 @@
 ---
 title: Optimize Report
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/optimize-report/SKILL.md
 related:
-  - [[tool-optimizer]]
   - [[optimize-analyze]]
-  - [[optimize-bundle]]
 ---
 
 # Optimize Report
 
-Generate comprehensive optimization report with before/after metrics.
+Moved in v2.0.52 to `/optimize-analyze --report`.
 
 ## Overview
 
-Produces a structured optimization report comparing before/after metrics for bundle size, Lighthouse scores, and runtime performance. Summarizes applied optimizations, remaining opportunities, and estimated impact of each change. Output saved to `.claude/outputs/`. Used as the final step in the optimize workflow after analysis and bundle optimization.
+The old command `/optimize-report` holds only a notice: it tells the user the new name and what to type with the same arguments, does not start the successor, and names any agent file that still lists the old name in `skills:`. The five notices go in a later release.
+
+## Where the function is now
+
+The graded report with a baseline comparison is the `--report` option of [[optimize-analyze]].
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **User-invocable**: yes
-- **Command**: `/optimize-report`
 - **Effort**: not specified
 
 ## Relationships
 
-- **Used by agents**: [[tool-optimizer]]
-- **Related skills**: [[optimize-analyze]], [[optimize-bundle]]
-- **See also**: [[R005]]
+- **Successor**: [[optimize-analyze]]
+- **See also**: [skill reference](../../docs/reference/skills.md) (names that changed in v2.0.52)
 
 ## Sources
 
-- `.claude/skills/optimize-report/SKILL.md` — skill definition
+- `.claude/skills/optimize-report/SKILL.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): replaced by a moved-name notice.

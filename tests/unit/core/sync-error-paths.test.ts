@@ -71,7 +71,7 @@ describe('sync error paths (isolated mock.module tests)', () => {
       generateLockfile: async () => {
         throw new Error('simulated generateLockfile failure');
       },
-      writeLockfile: async () => {},
+      replaceLockfile: async () => {},
       diffLockfiles: () => ({ added: [], removed: [], modified: [], unchanged: [] }),
     }));
 

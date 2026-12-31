@@ -13,10 +13,12 @@ import {
   readLockfileState,
   recordInstalledVersion,
 } from '../../../src/core/lockfile.js';
-import { followPath, realPlace, writeProjectFile } from '../../../src/core/project-path.js';
+import { followPath, realPlace } from '../../../src/core/project-path.js';
 import { _setRegistryDirForTesting, registerProject } from '../../../src/core/registry.js';
 import { applyUpdates } from '../../../src/core/updater.js';
+import { writeProjectFile } from '../../../src/core/user-file.js';
 import { i18n } from '../../../src/i18n/index.js';
+import { beforePlacing } from '../../helpers/before-placing.js';
 import {
   type Command,
   contentsBelow,
@@ -100,7 +102,7 @@ describe('the place of the lockfile', () => {
       if (text !== null) await put(dir, LOCKFILE, text);
       return readLockfileState(dir);
     };
-    expect(await state(null)).toEqual({ kind: 'absent' });
+    expect(await state(null)).toMatchObject({ kind: 'absent', read: { bytes: null } });
     expect(await state('no json')).toMatchObject({ isRecord: false, isOurs: false });
     expect(await state('{"a": 1}')).toMatchObject({ isRecord: false, isOurs: false });
     const ours = { lockfileVersion: 1, generatorVersion: '1', templateVersion: '1', files: {} };
@@ -138,11 +140,9 @@ describe('the place of the lockfile', () => {
     'init writes it once, with the version, and reports when that fails',
     async () => {
       const project = await lab.project('empty');
-      const rename = fsPromises.rename;
       let writes = 0;
-      const spy = spyOn(fsPromises, 'rename').mockImplementation(async (from, to) => {
-        if (String(to).endsWith(LOCKFILE)) writes++;
-        return rename(from, to);
+      const spy = beforePlacing((to) => {
+        if (to.endsWith(LOCKFILE)) writes++;
       });
       spies.push(spy);
       expect((await lab.init(project)).failure).toBeNull();
@@ -154,9 +154,8 @@ describe('the place of the lockfile', () => {
 
       const other = await lab.project('empty');
       spies.push(
-        spyOn(fsPromises, 'rename').mockImplementation(async (from, to) => {
-          if (String(to).endsWith(LOCKFILE)) throw new Error('EIO: i/o error');
-          return rename(from, to);
+        beforePlacing((to) => {
+          if (to.endsWith(LOCKFILE)) throw new Error('EIO: i/o error');
         })
       );
       const { failure, output } = await lab.init(other);
@@ -231,15 +230,15 @@ describe('where a path really leads', () => {
 
 describe('doctor --fix', () => {
   it(
-    'deletes a broken link of the project, and names one in an external folder',
+    'names a broken link, in the project and in an external folder, and removes none',
     async () => {
       const project = await lab.project('installed');
       const parent = dirname(project);
       const skills = join(project, '.claude/skills');
       await put(project, '.claude/skills/own/refs/keep.md', 'x');
       await symlink('absent', join(skills, 'own/refs/gone'));
-      expect((await lab.doctorFix(project)).output.join('\n')).not.toContain('[FAIL] Symlinks');
-      expect(lstat(join(skills, 'own/refs/gone'))).rejects.toThrow();
+      expect((await lab.doctorFix(project)).output.join('\n')).toContain('own/refs/gone');
+      expect((await lstat(join(skills, 'own/refs/gone'))).isSymbolicLink()).toBe(true);
 
       await rm(skills, { recursive: true });
       await put(parent, 'shared/dev/refs/keep.md', 'x');
@@ -348,7 +347,7 @@ describe('settings.local.json that is a link', () => {
       expect((await lstat(join(project, LOCAL))).isSymbolicLink()).toBe(isInside);
       if (!isInside) {
         expect(await readFile(file, 'utf-8')).toBe('{"model": "MINE"}\n');
-        expect(output.join('\n')).toContain(`Replaced the link ${LOCAL}`);
+        expect(output).toContain(`  - ${LOCAL} -> ${to}`);
       }
       expect(output.join('\n')).not.toContain('could not safely migrate');
     },
@@ -454,19 +453,22 @@ describe('small cases of the second review', () => {
       await lab.update()(project);
       await put(project, '.claude/settings.local.json', '{ not json');
       const { output } = await lab.update()(project);
-      const about = output.filter((line) => line.includes('Failed to migrate hook commands'));
+      const about = output.filter((line) => line.includes('.claude/settings.local.json'));
+      // What is wrong and what to do; the closing line only counts
       expect(about).toHaveLength(1);
+      expect(about[0]).toContain('Fix the file');
+      expect(output.at(-1)).toContain('1 failed');
     },
     SLOW_TEST_MS
   );
 
   it(
-    'a deprecated script with other letter case is named for what it is',
+    'an own script with the name of a deprecated one, in other letter case, stays and is named',
     async () => {
       const project = await lab.project('installed');
       await put(project, '.claude/INSTALL-HOOKS.SH', 'MINE');
       const isFolded = (await lstat(join(project, '.claude/install-hooks.sh')).catch(() => null))
-        ? 'its name has other upper and lower case letters'
+        ? i18n.t('cli.update.orphansOwn', { count: '1' })
         : null;
       const { output } = await lab.update()(project);
       expect(output.join('\n')).not.toContain('symlinked directory');

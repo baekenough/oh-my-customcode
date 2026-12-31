@@ -68,7 +68,6 @@ describe('E2E: replaced files', () => {
       const [folder = '', ...others] = await backupFolders(project);
       expect(others).toEqual([]);
       expect(await holding('MY TEXT')).toEqual([`${folder}/${TESTS_CONFIG}`]);
-      expect(output).toContain(`${TESTS_CONFIG} -> ${TESTS_CONFIG}`);
       expect(output).toContain(join(project, folder));
 
       expect((await cli('update')).exitCode).toBe(0);

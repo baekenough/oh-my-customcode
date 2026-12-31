@@ -581,10 +581,10 @@ print(addr, "1" if sent is True else ("0" if sent is False else "-"), reason, av
 # screen and a new hc get right before the key:
 #   trust_same       the terminal's pid and the foreground pid, each unchanged
 #                    since the first answer of hc that has that one;
-#                    argv[0] and script since the dialog was first seen;
+#                    argv[0], script and turn since the dialog was first seen;
 #                    part of hc_get, so no answer of hc goes unseen
 #   trust_state_ok   hd_trust_state: live, the program's own report of that
-#                    dialog, turn 0, the process hc launched, started as that
+#                    dialog, still at its start, the process hc launched, started as that
 #                    program; and hd_same_cwd
 #   trust_screen_ok  agy-dialog.py --trust: the whole screen is that dialog,
 #                    cursor on the option that trusts, this folder; not a
@@ -594,13 +594,14 @@ print(addr, "1" if sent is True else ("0" if sent is False else "-"), reason, av
 TRUST_TERMINAL_PID=""
 TRUST_PID=""
 TRUST_STARTED=""
+TRUST_TURN=""
 TRUST_SCRIPT=""
 TRUST_VERDICT=""
 TRUST_PRESSED=0
 # trust_same <hc json>: pins and compares the process; sets TRUST_VERDICT.
 trust_same() {
-  local terminal pid started shown changed=0
-  read -r terminal pid started shown TRUST_VERDICT <<<"$(hd_trust_state "$TRUST_PROGRAM" "$1")"
+  local terminal pid started shown turn changed=0
+  read -r terminal pid started shown turn TRUST_VERDICT <<<"$(hd_trust_state "$TRUST_PROGRAM" "$1")"
   # Two kinds of pid, each compared with its own first value only: hc run may
   # name one of them, a later hc get both. One that is not given is no change.
   if [ "$terminal" != - ]; then
@@ -613,9 +614,16 @@ trust_same() {
     [ "$shown" != 1 ] || [ "$started" = - ] || TRUST_STARTED="${TRUST_STARTED:-$started}"
     [ "$pid" = "$TRUST_PID" ] && [ "$started" = "${TRUST_STARTED:-$started}" ] || changed=1
   fi
-  [ "$changed" -eq 1 ] || return 0
+  if [ "$changed" -eq 1 ]; then
+    TRUST_AUTO=0
+    TRUST_NOTE="the foreground process changed after the launch"
+    return 1
+  fi
+  # Work in between would raise the turn, whatever number the start left.
+  [ "$shown" != 1 ] || TRUST_TURN="${TRUST_TURN:-$turn}"
+  [ "$turn" != "${TRUST_TURN:-$turn}" ] || return 0
   TRUST_AUTO=0
-  TRUST_NOTE="the foreground process changed after the launch"
+  TRUST_NOTE="the turn changed after the dialog appeared"
   return 1
 }
 # hc_get: the only hc get of this script. Sets GET_JSON and GET_RC.
@@ -666,7 +674,7 @@ trust_step() {
 trust_shown() {
   local shown
   [ -n "$TRUST_PROGRAM" ] || return 1
-  read -r _ _ _ shown _ <<<"$(hd_trust_state "$TRUST_PROGRAM" "$GET_JSON")"
+  read -r _ _ _ shown _ _ <<<"$(hd_trust_state "$TRUST_PROGRAM" "$GET_JSON")"
   [ "$shown" = 1 ]
 }
 
@@ -793,6 +801,9 @@ if [ "$SEND_MODE" -eq 1 ]; then
       dead)
         SENT="gone"; SENT_WAS="nothing sent"; GONE_RC="$ARC"; GONE_WHY="$ALIVE_WHY" ;;
       idle)
+        # From here on the child works: a later dialog is not the startup's.
+        TRUST_AUTO=0
+        TRUST_NOTE="the task line was sent before it appeared"
         SEND_OUT="$("$HC_BIN" send --json --if idle "$ADDR" "$TASK")"
         SEND_RC=$?
         if [ "$SEND_RC" -eq 0 ]; then

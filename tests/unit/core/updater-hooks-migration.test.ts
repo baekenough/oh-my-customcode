@@ -353,9 +353,11 @@ describe('update exact RTK settings retirement', () => {
     expect(next.unrelated).toEqual({ preserve: true });
     expect(result.rtkRetirement?.settingsChanged).toContain('.claude/settings.json');
     expect(result.rtkRetirement?.settingsConflicts).toContain('.claude/settings.json');
-    expect(
-      result.warnings.some((warning) => warning.includes('RTK retirement kept 2 hook(s)'))
-    ).toBe(true);
+    const named = { event: 'PreToolUse', label: '.claude/hooks/scripts/rtk-intercept.sh' };
+    expect(result.hookCalls?.retired).toEqual([
+      { ...named, file: 'shared' },
+      { ...named, file: 'shared' },
+    ]);
   });
 
   it('reports malformed settings, leaves their bytes alone and still deletes the RTK hook script', async () => {

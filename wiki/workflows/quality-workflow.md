@@ -1,7 +1,7 @@
 ---
 title: Quality Workflow
 type: workflow
-updated: 2026-11-23
+updated: 2026-12-31
 sources:
   - .claude/rules/MUST-sync-verification.md
   - .claude/rules/MUST-completion-verification.md
@@ -97,7 +97,7 @@ The distinction: "ran the command" ≠ "succeeded." Check `$?` or tool output.
 `/adversarial-review` uses attacker-perspective analysis. Targets authentication flows, input handling, secret exposure, and dependency vulnerabilities.
 
 ### Multi-Model Verification
-The `multi-model-verification` skill runs parallel code verification using different models. Useful for high-stakes changes where consensus across models reduces false-negative risk.
+`/dev-review --multi` runs parallel code verification using different models. Useful for high-stakes changes where consensus across models reduces false-negative risk.
 
 ## CI Workflows
 

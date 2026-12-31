@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Extract version from package.json
         id: version
@@ -76,7 +76,7 @@ jobs:
             echo "Closing issue #$ISSUE"
             gh issue close "$ISSUE" \
               -c "Closed by ${TAG} release (PR #${PR_NUMBER})" \
-              --repo "$REPO" || echo "⚠ Failed to close #$ISSUE"
+              --repo "$REPO" || echo "::warning::Failed to close #$ISSUE"
           done
 
       - name: Close milestone if all issues closed
@@ -114,4 +114,20 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           echo "Deleting branch: $BRANCH"
-          git push origin --delete "$BRANCH" || echo "⚠ Branch $BRANCH already deleted or not found"
+          # Non-fatal: the tag is already pushed. git's message goes into the warning.
+          warn() {
+            local msg=${2//'%'/%25}
+            msg=${msg//$'\r'/%0D}
+            echo "::warning::$1: ${msg//$'\n'/%0A}"
+          }
+          rc=0
+          out=$(git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" 2>&1) || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "Branch $BRANCH is already gone"
+          elif [ "$rc" -ne 0 ]; then
+            warn "Could not query branch $BRANCH (git ls-remote exit $rc)" "$out"
+          elif out=$(git push origin --delete "$BRANCH" 2>&1); then
+            printf '%s\n' "$out"
+          else
+            warn "Failed to delete branch $BRANCH" "$out"
+          fi

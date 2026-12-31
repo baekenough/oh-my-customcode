@@ -1,7 +1,7 @@
 ---
 title: "cc-token-saver Integration Guide"
 type: guide
-updated: 2026-04-18
+updated: 2026-12-31
 sources:
   - guides/cc-token-saver/README.md
 related:
@@ -56,11 +56,12 @@ Token Guardian (idle cache TTL) and `context-budget-advisor.sh` (R013, context %
 
 `/continue`, `/usage-view`, and `/report-limit` have no conflicts with internal rules — use freely.
 
-## Three-Layer Context
+## Five-Layer Context
 
-cc-token-saver is Layer 1 in the three-layer token defense stack. See [[token-efficiency]] for the full stack: Layer 2 (R013 Ecomode) and Layer 3 (settings-based gates) complement Token Guardian without overlap.
+cc-token-saver is Layer 1 in the five-layer token defense stack. See [[token-efficiency]] for the full stack: Layer 2 (R013 Ecomode) and Layer 3 (settings-based gates) complement Token Guardian without overlap.
 
 ## Sources
 
 - `guides/cc-token-saver/README.md` — integration guide with conflict resolution details
-- `guides/claude-code/14-token-efficiency.md` — three-layer defense stack overview
+- `guides/claude-code/14-token-efficiency.md` — five-layer defense stack overview
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): the guide's Layer 4 line now says the browser-output summary is opt-in and sends the page to a Haiku model (see [[token-efficiency]]); no statement on this page changes.

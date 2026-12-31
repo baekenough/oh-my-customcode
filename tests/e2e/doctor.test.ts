@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -17,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawn } from 'bun';
+import { copyPackage } from '../helpers/package-copy.js';
 
 // Bun's describe() has no timeout parameter: the previous `{ timeout: 30000 }` second argument was
 // not typed and, measured on bun 1.3.14, never applied to the tests inside (a 400ms test passed
@@ -316,11 +318,10 @@ describe('E2E: omcustom doctor', () => {
       const result = await runCli('doctor');
 
       const output = result.stdout;
-      // Should detect broken symlinks
-      expect(output.toLowerCase()).toContain('symlink');
-      expect(
-        output.includes('[FAIL]') || output.includes('fail') || output.includes('broken')
-      ).toBe(true);
+      expect(result.exitCode).toBe(0);
+      // The language is that of the machine
+      expect(output).toContain('[WARN] Symlinks: ');
+      expect(output).toContain('.claude/skills/development/test-skill/refs/broken-link: ');
     }, 15000);
 
     it('should detect invalid frontmatter in agent files', async () => {
@@ -436,36 +437,50 @@ invalid yaml content:
       expect((await runCli('doctor')).stdout).toContain('[PASS] Hooks:');
     });
 
-    it('should remove broken symlinks with --fix', async () => {
+    // Every other test here runs as the user; root may write into any file
+    it.skipIf(process.getuid?.() === 0)(
+      'exits with 1 while --fix cannot write the settings, names the file, and with 0 afterwards',
+      async () => {
+        const copy = await copyPackage();
+        try {
+          const project = join(copy.home, 'project');
+          await mkdir(project);
+          expect((await copy.omcustom(project, 'init', '--yes', '--lang', 'en')).exitCode).toBe(0);
+          const local = join(project, '.claude/settings.local.json');
+          const { hooks, ...rest } = JSON.parse(await readFile(local, 'utf-8'));
+          const without = JSON.stringify(rest, null, 2);
+          await writeFile(local, without);
+          await chmod(local, 0o444);
+
+          const refused = await copy.omcustom(project, 'doctor', '--fix');
+          expect(refused.exitCode).toBe(1);
+          expect(refused.output).toContain('[FAIL] Hooks:');
+          expect(refused.output).toContain('.claude/settings.local.json cannot be written');
+          expect(await readFile(local, 'utf-8')).toBe(without);
+
+          await chmod(local, 0o644);
+          const repaired = await copy.omcustom(project, 'doctor', '--fix');
+          expect(repaired.exitCode).toBe(0);
+          expect(repaired.output).toContain('[PASS] Hooks:');
+          expect(JSON.parse(await readFile(local, 'utf-8'))).toEqual({ ...rest, hooks });
+        } finally {
+          await copy.dispose();
+        }
+      },
+      60_000
+    );
+
+    it('keeps a link without a target with --fix, and names it', async () => {
       await initProject();
-
-      // Create a broken symlink in skills (agents are now flat .md files, no refs)
-      const skillDir = join(tempDir, '.claude', 'skills', 'development', 'test-skill');
-      const refsDir = join(skillDir, 'refs');
+      const refsDir = join(tempDir, '.claude', 'skills', 'own', 'refs');
       await mkdir(refsDir, { recursive: true });
-      await writeFile(join(skillDir, 'SKILL.md'), '# Test Skill');
-
-      const brokenSymlink = join(refsDir, 'broken-link');
-      await symlink('/non/existent/path', brokenSymlink);
-
-      // Verify broken symlink exists
-      expect(await pathExists(brokenSymlink)).toBe(false); // pathExists follows symlink, so broken = false
-      const entries = await readdir(refsDir);
-      expect(entries).toContain('broken-link');
+      await symlink('/non/existent/path', join(refsDir, 'broken-link'));
 
       const result = await runCli('doctor', '--fix');
 
-      const output = result.stdout + result.stderr;
-      // Should indicate fixing
-      expect(
-        output.toLowerCase().includes('fix') ||
-          output.toLowerCase().includes('remov') ||
-          output.toLowerCase().includes('delet')
-      ).toBe(true);
-
-      // Broken symlink should be removed
-      const entriesAfter = await readdir(refsDir);
-      expect(entriesAfter).not.toContain('broken-link');
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('.claude/skills/own/refs/broken-link: ');
+      expect(await readdir(refsDir)).toEqual(['broken-link']);
     });
 
     it('should report fixed issues in output', async () => {

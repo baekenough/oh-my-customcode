@@ -12,7 +12,7 @@ import {
 import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
 import { install } from '../../../src/core/installer.js';
-import { countSkillDirectories } from '../../../src/core/scope-filter.js';
+import { listSkills } from '../../../src/core/scope-filter.js';
 import { update } from '../../../src/core/updater.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
@@ -99,7 +99,7 @@ describe('review fixes: skill count', () => {
     await symlink(join(dir, 'outside/b'), join(dir, 'skills/b'));
     await symlink(join(dir, 'outside/file.txt'), join(dir, 'skills/file-link'));
     await symlink(join(dir, 'outside/missing'), join(dir, 'skills/dangling'));
-    expect(await countSkillDirectories(join(dir, 'skills'))).toBe(2);
+    expect(await listSkills(join(dir, 'skills'))).toEqual(['a', 'b']);
   });
 });
 

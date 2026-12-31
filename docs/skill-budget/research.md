@@ -3,6 +3,7 @@
 **Epic**: #1047 — per-spawn skill enumeration overhead reduction
 **Related**: #1041 (token over-spend root cause), #1055 (follow-up), #1066 (this document)
 **Status**: Research only — no implementation
+**Note (2026-12-31)**: the numbers and examples below are of April 2026. Since v2.0.52 there are 96 skills, whose descriptions have 8.7 KB together; `task-decomposition` and `dag-orchestration` are reference files of the `pipeline` skill.
 
 ---
 

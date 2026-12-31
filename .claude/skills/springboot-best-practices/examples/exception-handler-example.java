@@ -25,6 +25,6 @@ public class GlobalExceptionHandler {
             .stream()
             .map(e -> e.getField() + ": " + e.getDefaultMessage())
             .toList();
-        return new ErrorResponse("VALIDATION_ERROR", errors);
+        return new ErrorResponse("VALIDATION_ERROR", String.join(", ", errors));
     }
 }

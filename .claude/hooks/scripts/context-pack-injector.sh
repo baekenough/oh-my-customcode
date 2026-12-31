@@ -19,7 +19,7 @@ shopt -u dotglob extglob failglob nocaseglob nocasematch nullglob xpg_echo 2>/de
 #   context-pack-injector.sh commit-release   PreToolUse(Bash) — git commit/push, gh pr create/merge,
 #                                             gh release, npm publish(npx npm publish 포함)가
 #                                             명령 위치에 있을 때만 후보 (아래 「commit-release 판정」 참조)
-#   context-pack-injector.sh --reset          SessionStart(compact) — 이 세션의 마커를 지워 재주입 허용
+#   context-pack-injector.sh --reset          SessionStart(compact) — compact 된 에이전트의 마커만 지워 재주입 허용
 #
 # 1회 판정: 마커 디렉터리 `${TMPDIR:-/tmp}/omcustom-ctxpack-<uid>/<session_id>/<pack>-<agent_id|main>`.
 #   마커가 없을 때만 주입하고 `claim_dir`(mkdir(2))로 원자적으로 선점한다(같은 메시지의 병렬 호출 중 1건만 주입).
@@ -93,8 +93,12 @@ shopt -u dotglob extglob failglob nocaseglob nocasematch nullglob xpg_echo 2>/de
 #   단어·히어독 줄 누적은 입력 길이에 대해 초선형이라(측정: 단일 단어 1MB 약 37초) 입력을 먼저 자른다.
 #
 # 그 밖의 알려진 한계:
-#   - `--reset` 은 그 세션의 모든 에이전트 마커를 지우므로 compact 되지 않은 서브에이전트도 팩을 다시 받는다.
-#     서브에이전트 자신의 compact 는 리셋을 일으키지 않는다. 마커 디렉터리는 TMPDIR 정리에만 맡긴다(세션당 1개 남음).
+#   - 서브에이전트의 compact 도 SessionStart(compact) 를 일으킨다. `--reset` 은 stdin 의 agent_id 가 가리키는 에이전트의
+#     마커만, agent_id 가 없으면 메인 대화의 마커(`*-main`)만 지운다. 실측(이 프로젝트 트랜스크립트에 남은 훅 입력,
+#     CC 2.1.346·2.1.355·2.1.358): 서브에이전트의 입력 37건 모두 자기 agent_id 를 가졌고 메인 대화의 92건에는 없었다.
+#     transcript_path 는 두 경우 모두 메인 트랜스크립트를 가리키므로 구분에 쓸 수 없다. agent_id 를 보내지 않는 버전이
+#     있다면 메인 대화가 팩을 한 번 더 받고 그 서브에이전트는 다시 받지 못한다. 형식이 틀린 agent_id 는 주입과 같이
+#     거부한다(아무것도 지우지 않는다). 마커 디렉터리는 TMPDIR 정리에만 맡긴다(세션당 1개 남음).
 #   (리뷰 F4/R3-2) 마커는 출력 전에 선점한다. stdout 쓰기가 실패하면(닫힌 stdout, 읽는 쪽이 사라진 파이프; SIGPIPE 는
 #     무시한다) 마커를 되돌리고 exit 0 한다. 쓰기는 성공했지만 호출이 이후 권한 프롬프트나 다른 훅에 의해 거부될 때 CC 가
 #     additionalContext 를 그래도 전달하는지는 미확인이고, 그때는 다음 compact 까지 팩을 받지 못한다.
@@ -124,8 +128,11 @@ trap '' PIPE
 export LC_ALL=C
 umask 077
 
-[ "${OMCUSTOM_CONTEXT_PACKS:-}" = "off" ] && exit 0
-command -v jq >/dev/null 2>&1 || exit 0
+# 끝낼 때도 stdin 은 끝까지 읽는다. 아니면 쓰는 쪽이 닫힌 파이프를 만난다.
+if [ "${OMCUSTOM_CONTEXT_PACKS:-}" = "off" ] || ! command -v jq >/dev/null 2>&1; then
+  command cat >/dev/null 2>&1
+  exit 0
+fi
 
 mode="${1:-}"
 case "$mode" in
@@ -284,19 +291,11 @@ check_existing_dir() {
   return 1
 }
 
-# ── --reset: 이 세션 디렉터리 안의 마커 디렉터리만, 이름을 검증해 하나씩 rmdir 한다 ─────────────
+# ── --reset: compact 된 에이전트($agent, 메인 대화는 main)의 마커 디렉터리만 rmdir 한다 ─────────────
 if [ "$mode" = "--reset" ]; then
   check_existing_dir "$base" || exit 0
   check_existing_dir "$dir" || exit 0
-  for f in "$dir"/*; do
-    name=${f##*/}
-    case "$name" in
-      delegation-* | commit-release-*) ;;
-      *) continue ;;
-    esac
-    case "$name" in
-      *[!A-Za-z0-9_-]*) continue ;;
-    esac
+  for f in "$dir/delegation-$agent" "$dir/commit-release-$agent"; do
     # 내가 소유한 실제 디렉터리 마커만(링크·FIFO·파일은 건드리지 않는다). rmdir 은 빈 디렉터리만 지운다.
     if own_dir "$f"; then
       rmdir -- "$f" 2>/dev/null

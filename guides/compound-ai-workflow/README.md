@@ -49,9 +49,9 @@ AI와의 대화 기록(transcript)은 단순 로그가 아니라 패턴 마이�
 |---------|----------|------|
 | **Context Infrastructure** | `.claude/agent-memory/`, MEMORY.md, R011 (`SHOULD-memory-integration`), `wiki/` | 에이전트별 project-scoped 메모리 + wiki 색인 |
 | **Taste as Configuration** | `CLAUDE.md`, `.claude/rules/`, `.claude/output-styles/` | 규칙 cascade: global → project → agent frontmatter |
-| **Verification Ladders** | R023 `SHOULD-verification-ladder`, `deep-verify`, `multi-model-verification`, `adversarial-review`, `mgr-sauron` | Tier 1-4 shift-left ladder |
+| **Verification Ladders** | R023 `SHOULD-verification-ladder`, `deep-verify`, `dev-review --multi`, `adversarial-review`, `mgr-sauron` | Tier 1-4 shift-left ladder |
 | **Scaled Delegation** | `structured-dev-cycle`, `dev-lead-routing`, `/pipeline auto-dev` | pair → stage-gated → full delegation 스펙트럼 |
-| **Loop Closure** | `skill-extractor` (`--mode failure`), R016 (`MUST-continuous-improvement`), `omcustom-loop` | 패턴 채굴 → skill 승격 자동화 |
+| **Loop Closure** | `skill-extractor` (`--mode failure`), R016 (`MUST-continuous-improvement`), `guides/hook-data-flow/README.md`의 [“What the SubagentStop hook does not do”](../hook-data-flow/README.md#what-the-subagentstop-hook-does-not-do) | 후속 작업은 오케스트레이터가 결정, 패턴 채굴 후 스킬 생성은 사용자 승인 필요 |
 
 ---
 

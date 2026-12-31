@@ -23,11 +23,11 @@ import { join } from 'node:path';
 import {
   hasOntologyRagInVenv,
   isOmcustomOntologyRagEntry,
-  type McpConfigBackup,
   type McpConfigRetirementOptions,
   planMcpConfigRewrite,
   retireOntologyRagMcpServer,
 } from '../../../src/core/ontology-rag-retirement.js';
+import { RunBackup } from '../../../src/core/run-backup.js';
 
 /** The shape init wrote from bf24062b (2026-02-17). */
 const VENV_ENTRY = {
@@ -152,58 +152,46 @@ describe('retireOntologyRagMcpServer', () => {
   )}\n`;
   const mcpPath = (): string => join(dir, '.mcp.json');
 
-  /** A backup into `<dir>/backup/mcp.json` that records its calls. */
-  function recordingOptions(overrides: Partial<McpConfigRetirementOptions> = {}): {
-    options: McpConfigRetirementOptions;
-    calls: { backups: Buffer[]; modes: number[]; discarded: number };
-  } {
-    const calls = { backups: [] as Buffer[], modes: [] as number[], discarded: 0 };
-    const options: McpConfigRetirementOptions = {
-      dryRun: false,
-      preservedBy: null,
-      backup: async (original, mode): Promise<McpConfigBackup> => {
-        calls.backups.push(original);
-        calls.modes.push(mode);
-        await mkdir(join(dir, 'backup'), { recursive: true });
-        const path = join(dir, 'backup', 'mcp.json');
-        await writeFile(path, original);
-        return {
-          path,
-          discard: async () => {
-            calls.discarded++;
-          },
-        };
-      },
-      ...overrides,
-    };
-    return { options, calls };
+  /** The backup of a run, which does `then` as soon as it holds the original */
+  function optionsOf(
+    overrides: Partial<McpConfigRetirementOptions> = {},
+    then?: () => Promise<unknown>
+  ): McpConfigRetirementOptions {
+    const backup = new RunBackup(dir, '.omcustom-backup-');
+    const keep = backup.keep.bind(backup);
+    spyOn(backup, 'keep').mockImplementation(async (path, file) => {
+      const kept = await keep(path, file);
+      await then?.();
+      return kept;
+    });
+    return { dryRun: false, preservedBy: null, backup, ...overrides };
   }
+  const isBackup = (name: string): boolean => name.startsWith('.omcustom-backup-');
 
   it('returns null without a .mcp.json, or when the project path is a file', async () => {
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toBeNull();
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toBeNull();
     await writeFile(join(dir, 'file'), 'x');
-    expect(
-      await retireOntologyRagMcpServer(join(dir, 'file'), recordingOptions().options)
-    ).toBeNull();
+    expect(await retireOntologyRagMcpServer(join(dir, 'file'), optionsOf())).toBeNull();
   });
 
   it('removes init entry: backs up the original bytes and keeps the mode', async () => {
     await writeFile(mcpPath(), ORIGINAL);
     await chmod(mcpPath(), 0o600);
-    const { options, calls } = recordingOptions();
+    const { ino } = await lstat(mcpPath());
+    const options = optionsOf();
 
     const outcome = await retireOntologyRagMcpServer(dir, options);
 
-    expect(outcome).toEqual({ status: 'removed', backupPath: join(dir, 'backup', 'mcp.json') });
+    const kept = join(options.backup.dir, 'mcp.json');
+    expect(outcome).toEqual({ status: 'removed', backupPath: kept });
     expect(await readFile(mcpPath(), 'utf-8')).toBe(
       `${JSON.stringify({ mcpServers: { eraser: ERASER } }, null, 2)}\n`
     );
-    expect(calls.backups.map((bytes) => bytes.toString('utf-8'))).toEqual([ORIGINAL]);
-    expect(calls.modes.map((mode) => mode & 0o777)).toEqual([0o600]);
-    expect(calls.discarded).toBe(0);
+    expect(await readFile(kept, 'utf-8')).toBe(ORIGINAL);
+    expect((await lstat(kept)).ino).toBe(ino);
     expect((await lstat(mcpPath())).mode & 0o777).toBe(0o600);
     // No temporary file is left next to it.
-    expect((await readdir(dir)).sort()).toEqual(['.mcp.json', 'backup']);
+    expect((await readdir(dir)).filter((name) => !isBackup(name))).toEqual(['.mcp.json']);
   });
 
   it('never makes the temporary file of a 0600 .mcp.json wider than 0600', async () => {
@@ -219,7 +207,7 @@ describe('retireOntologyRagMcpServer', () => {
       return realChmod(path, mode);
     }) as typeof realChmod);
     try {
-      const outcome = await retireOntologyRagMcpServer(dir, recordingOptions().options);
+      const outcome = await retireOntologyRagMcpServer(dir, optionsOf());
       expect(outcome?.status).toBe('removed');
     } finally {
       chmodSpy.mockRestore();
@@ -231,49 +219,48 @@ describe('retireOntologyRagMcpServer', () => {
 
   it('is idempotent: a second run finds nothing to do', async () => {
     await writeFile(mcpPath(), ORIGINAL);
-    await retireOntologyRagMcpServer(dir, recordingOptions().options);
+    await retireOntologyRagMcpServer(dir, optionsOf());
     const after = await readFile(mcpPath(), 'utf-8');
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toBeNull();
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toBeNull();
     expect(await readFile(mcpPath(), 'utf-8')).toBe(after);
   });
 
   it('keeps a user-edited entry, a preserved file, and reports a dry run without writing', async () => {
     const edited = JSON.stringify({ mcpServers: { 'ontology-rag': { ...VENV_ENTRY, cwd: '.' } } });
     await writeFile(mcpPath(), edited);
-    const first = recordingOptions();
-    expect(await retireOntologyRagMcpServer(dir, first.options)).toEqual({
+    const first = optionsOf();
+    expect(await retireOntologyRagMcpServer(dir, first)).toEqual({
       status: 'kept',
       reason: 'modified',
     });
 
     await writeFile(mcpPath(), ORIGINAL);
-    const preserved = recordingOptions({ preservedBy: 'preserve-settings' });
-    expect(await retireOntologyRagMcpServer(dir, preserved.options)).toEqual({
+    const preserved = optionsOf({ preservedBy: 'preserve-settings' });
+    expect(await retireOntologyRagMcpServer(dir, preserved)).toEqual({
       status: 'kept',
       reason: 'preserved',
     });
-    const unreadableManifest = recordingOptions({ preservedBy: 'unreadable-manifest' });
-    expect(await retireOntologyRagMcpServer(dir, unreadableManifest.options)).toEqual({
+    const unreadableManifest = optionsOf({ preservedBy: 'unreadable-manifest' });
+    expect(await retireOntologyRagMcpServer(dir, unreadableManifest)).toEqual({
       status: 'kept',
       reason: 'manifest-unreadable',
     });
-    const dry = recordingOptions({ dryRun: true });
-    expect(await retireOntologyRagMcpServer(dir, dry.options)).toEqual({ status: 'would-remove' });
+    const dry = optionsOf({ dryRun: true });
+    expect(await retireOntologyRagMcpServer(dir, dry)).toEqual({ status: 'would-remove' });
 
     expect(await readFile(mcpPath(), 'utf-8')).toBe(ORIGINAL);
-    const runs = [first, preserved, unreadableManifest, dry];
-    expect(runs.map(({ calls }) => calls.backups.length)).toEqual([0, 0, 0, 0]);
+    expect(await readdir(dir)).toEqual(['.mcp.json']);
   });
 
   it('lets the preserve settings win over a dry run', async () => {
     await writeFile(mcpPath(), ORIGINAL);
-    const settings = recordingOptions({ dryRun: true, preservedBy: 'preserve-settings' });
-    expect(await retireOntologyRagMcpServer(dir, settings.options)).toEqual({
+    const settings = optionsOf({ dryRun: true, preservedBy: 'preserve-settings' });
+    expect(await retireOntologyRagMcpServer(dir, settings)).toEqual({
       status: 'kept',
       reason: 'preserved',
     });
-    const manifest = recordingOptions({ dryRun: true, preservedBy: 'unreadable-manifest' });
-    expect(await retireOntologyRagMcpServer(dir, manifest.options)).toEqual({
+    const manifest = optionsOf({ dryRun: true, preservedBy: 'unreadable-manifest' });
+    expect(await retireOntologyRagMcpServer(dir, manifest)).toEqual({
       status: 'kept',
       reason: 'manifest-unreadable',
     });
@@ -281,7 +268,7 @@ describe('retireOntologyRagMcpServer', () => {
 
   it('reports malformed JSON as unreadable and leaves it', async () => {
     await writeFile(mcpPath(), '{"mcpServers": {');
-    const outcome = await retireOntologyRagMcpServer(dir, recordingOptions().options);
+    const outcome = await retireOntologyRagMcpServer(dir, optionsOf());
     expect(outcome?.status).toBe('unreadable');
     expect(await readFile(mcpPath(), 'utf-8')).toBe('{"mcpServers": {');
   });
@@ -296,20 +283,20 @@ describe('retireOntologyRagMcpServer', () => {
       Buffer.from('"}}}\n'),
     ]);
     await writeFile(mcpPath(), bytes);
-    const recorded = recordingOptions();
+    const recorded = optionsOf();
 
-    expect(await retireOntologyRagMcpServer(dir, recorded.options)).toEqual({
+    expect(await retireOntologyRagMcpServer(dir, recorded)).toEqual({
       status: 'unreadable',
       detail: 'not valid UTF-8',
     });
     expect((await readFile(mcpPath())).equals(bytes)).toBe(true);
-    expect(recorded.calls.backups).toHaveLength(0);
+    expect(await readdir(dir)).toEqual(['.mcp.json']);
   });
 
   it('keeps a UTF-8 BOM in the text, so a file with one stays unreadable', async () => {
     const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ORIGINAL)]);
     await writeFile(mcpPath(), bytes);
-    const outcome = await retireOntologyRagMcpServer(dir, recordingOptions().options);
+    const outcome = await retireOntologyRagMcpServer(dir, optionsOf());
     expect(outcome?.status).toBe('unreadable');
     expect((await readFile(mcpPath())).equals(bytes)).toBe(true);
   });
@@ -318,7 +305,7 @@ describe('retireOntologyRagMcpServer', () => {
     const target = join(dir, 'real-mcp.json');
     await writeFile(target, ORIGINAL);
     await symlink(target, mcpPath());
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toEqual({
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toEqual({
       status: 'kept',
       reason: 'not-regular',
     });
@@ -326,25 +313,25 @@ describe('retireOntologyRagMcpServer', () => {
     expect((await lstat(mcpPath())).isSymbolicLink()).toBe(true);
 
     await writeFile(target, '{ broken');
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toBeNull();
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toBeNull();
   });
 
   it('ignores a .mcp.json directory', async () => {
     await mkdir(mcpPath());
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toBeNull();
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toBeNull();
   });
 
   it('reports an unreadable file and an unreadable project directory as failed', async () => {
     await writeFile(mcpPath(), ORIGINAL);
     await chmod(mcpPath(), 0o000);
-    expect(await retireOntologyRagMcpServer(dir, recordingOptions().options)).toEqual({
+    expect(await retireOntologyRagMcpServer(dir, optionsOf())).toEqual({
       status: 'failed',
       detail: 'cannot read .mcp.json',
     });
     await chmod(mcpPath(), 0o644);
 
     await chmod(dir, 0o000);
-    const outcome = await retireOntologyRagMcpServer(dir, recordingOptions().options);
+    const outcome = await retireOntologyRagMcpServer(dir, optionsOf());
     await chmod(dir, 0o755);
     expect(outcome?.status).toBe('failed');
   });
@@ -353,30 +340,25 @@ describe('retireOntologyRagMcpServer', () => {
     await writeFile(mcpPath(), ORIGINAL);
     const outcome = await retireOntologyRagMcpServer(
       dir,
-      recordingOptions({
-        backup: async () => {
-          throw new Error('disk full');
-        },
-      }).options
+      optionsOf({}, async () => {
+        throw new Error('disk full');
+      })
     );
-    expect(outcome).toEqual({ status: 'failed', detail: 'backup failed: disk full' });
+    expect(outcome).toEqual({
+      status: 'failed',
+      detail: 'it may hold your edits and could not be backed up (disk full)',
+    });
     expect(await readFile(mcpPath(), 'utf-8')).toBe(ORIGINAL);
   });
 
   it('keeps a file that changed during the backup and discards the backup', async () => {
     await writeFile(mcpPath(), ORIGINAL);
-    const recorded = recordingOptions();
-    const backup = recorded.options.backup;
-    recorded.options.backup = async (original, mode) => {
-      const made = await backup(original, mode);
-      await writeFile(mcpPath(), `${ORIGINAL} `);
-      return made;
-    };
-    expect(await retireOntologyRagMcpServer(dir, recorded.options)).toEqual({
+    const options = optionsOf({}, () => writeFile(mcpPath(), `${ORIGINAL} `));
+    expect(await retireOntologyRagMcpServer(dir, options)).toEqual({
       status: 'kept',
       reason: 'changed',
     });
-    expect(recorded.calls.discarded).toBe(1);
+    expect(await readdir(dir)).toEqual(['.mcp.json']);
     expect(await readFile(mcpPath(), 'utf-8')).toBe(`${ORIGINAL} `);
   });
 
@@ -385,40 +367,30 @@ describe('retireOntologyRagMcpServer', () => {
     // The link target has the very same bytes, so only the lstat().isFile() guard keeps it.
     const target = join(dir, 'linked-mcp.json');
     await writeFile(target, ORIGINAL);
-    const recorded = recordingOptions();
-    const backup = recorded.options.backup;
-    recorded.options.backup = async (original, mode) => {
-      const made = await backup(original, mode);
+    const options = optionsOf({}, async () => {
       await unlink(mcpPath());
       await symlink(target, mcpPath());
-      return made;
-    };
-
-    expect(await retireOntologyRagMcpServer(dir, recorded.options)).toEqual({
-      status: 'kept',
-      reason: 'changed',
     });
-    expect(recorded.calls.discarded).toBe(1);
+
+    const outcome = await retireOntologyRagMcpServer(dir, options);
+    expect(outcome).toMatchObject({ status: 'kept', reason: 'changed' });
     expect((await lstat(mcpPath())).isSymbolicLink()).toBe(true);
     expect(await readFile(target, 'utf-8')).toBe(ORIGINAL);
-    expect((await readdir(dir)).sort()).toEqual(['.mcp.json', 'backup', 'linked-mcp.json']);
+    // The old file has no other name any more, and a program can have it open
+    const { backupPath = '' } = outcome as { backupPath?: string };
+    expect(await readFile(backupPath, 'utf-8')).toBe(ORIGINAL);
   });
 
   it('reports a failed rewrite, removes its temporary file and discards the backup', async () => {
     await writeFile(mcpPath(), ORIGINAL);
-    const recorded = recordingOptions();
-    const backup = recorded.options.backup;
-    recorded.options.backup = async (original, mode) => {
-      const made = await backup(original, mode);
-      await chmod(dir, 0o555);
-      return made;
-    };
-    const outcome = await retireOntologyRagMcpServer(dir, recorded.options);
-    await chmod(dir, 0o755);
+    const options = optionsOf();
+    // What an earlier run left that was killed goes too
+    await writeFile(`${mcpPath()}.omcustom-1-0123456789ab.tmp`, 'x');
+    const spy = spyOn(fsPromises, 'rename').mockRejectedValue(new Error('EIO: simulated'));
+    const outcome = await retireOntologyRagMcpServer(dir, options).finally(() => spy.mockRestore());
     expect(outcome?.status).toBe('failed');
-    expect(recorded.calls.discarded).toBe(1);
     expect(await readFile(mcpPath(), 'utf-8')).toBe(ORIGINAL);
-    expect((await readdir(dir)).sort()).toEqual(['.mcp.json', 'backup']);
+    expect((await readdir(dir)).filter((name) => !isBackup(name))).toEqual(['.mcp.json']);
   });
 });
 

@@ -1,10 +1,10 @@
 ---
 name: omcustom:agent-eval-framework
-description: 4-metric agent evaluation (correctness/step_ratio/tool_call_ratio/latency_ratio). Use to measure efficiency, compare variants, or gate new agents.
+description: 4-metric agent evaluation. Use to measure efficiency, compare variants, gate new agents, or score the manual 15-task SE benchmark
 scope: harness
 version: 1.0.0
 user-invocable: true
-argument-hint: "<measure|compare|gate> <agent-name> [task-id]"
+argument-hint: "<measure|compare|gate> <agent-name> [task-id] | benchmark [all|quick|<task>]"
 ---
 
 # Agent Eval Framework
@@ -15,10 +15,10 @@ Provides **quantitative, trajectory-based evaluation** for oh-my-customcode agen
 
 | Skill | Coverage | Gap |
 |-------|----------|-----|
-| harness-eval | SE benchmark task quality (15 tasks) | No efficiency metrics |
+| SE benchmark (`benchmark`) | Task quality (15 tasks) | No efficiency metrics |
 | evaluator-optimizer | Qualitative rubric loop | No quantitative gate |
 | deep-verify | Release quality (structural/correctness) | No step/latency ratios |
-| multi-model-verification | Code correctness across models | No trajectory comparison |
+| `dev-review --multi` | Code correctness across models | No trajectory comparison |
 
 This skill adds **efficiency measurement** — not just "did the agent succeed?" but "how efficiently did it succeed relative to an ideal trajectory?"
 
@@ -102,7 +102,7 @@ Reference: R006/R010 sensitive-path handling (CC v2.1.121+), #1101.
 
 **Consumers of this workflow**:
 - **mgr-creator**: candidate consumer — opt-in for new agents requiring quantitative gating before deployment
-- **worker-reviewer-pipeline**: gate review cycles — efficiency regression = re-review trigger
+- **evaluator-optimizer** (code preset): gate review cycles — efficiency regression = re-review trigger
 - **deep-verify**: optional quantitative dimension for release quality checks
 
 ## Tracing Infrastructure (LangSmith Alternative)
@@ -130,7 +130,7 @@ Baseline annotations and observed trajectories can be persisted to eval-core's S
 
 | Skill | Integration Mode | How |
 |-------|-----------------|-----|
-| harness-eval | Additive | After harness-eval runs 15 SE tasks, apply 4-metric layer to each result |
+| SE benchmark (`benchmark`) | Additive | After the 15 SE tasks have run, apply 4-metric layer to each result |
 | evaluator-optimizer | Additive | After rubric loop converges, run efficiency gate as final check |
 | deep-verify | Optional | Add `--quantitative` flag awareness; deep-verify can invoke this skill |
 | mgr-creator | Gate | New agent creation includes Phase 1 correctness check before agent is deployed |
@@ -141,6 +141,7 @@ Baseline annotations and observed trajectories can be persisted to eval-core's S
 /omcustom:agent-eval-framework measure <agent-name> <task-id>
 /omcustom:agent-eval-framework compare <variant-a> <variant-b>
 /omcustom:agent-eval-framework gate <agent-name>  # correctness → efficiency
+/omcustom:agent-eval-framework benchmark [all|quick|<task>]
 ```
 
 **measure**: Runs a single agent against a single task, outputs all 4 metrics.
@@ -148,6 +149,8 @@ Baseline annotations and observed trajectories can be persisted to eval-core's S
 **compare**: Runs two agent variants against the same task set, produces side-by-side ratio table.
 
 **gate**: Full two-phase gate — Phase 1 correctness check, then Phase 2 efficiency if Phase 1 passes. Returns `PASS` or `FAIL` with metric breakdown.
+
+**benchmark**: Scores 15 software engineering tasks by hand; there is no runner. With `benchmark`, Read `.claude/skills/agent-eval-framework/se-benchmark.md` first and follow it. If it cannot be read, say so and stop.
 
 ### Example Output
 

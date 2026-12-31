@@ -1,7 +1,7 @@
 ---
 title: lang-kotlin-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/lang-kotlin-expert.md
 related:
@@ -22,21 +22,20 @@ Expert Kotlin developer for writing idiomatic, concise, null-safe Kotlin code fo
 
 `lang-kotlin-expert` handles Kotlin language work across all targets — JVM (Android, Spring Boot), Multiplatform, and native. Expertise includes writing idiomatically null-safe code, designing type-safe APIs leveraging Kotlin's type system, functional programming with higher-order functions and extension functions, coroutines for async programming, and applying Kotlin-specific design patterns (sealed classes, data classes, object declarations).
 
-Uses `kotlin-best-practices` skill and `guides/kotlin/`.
+Reads `guides/kotlin/` first for the Kotlin guidelines; it lists no skill.
 
 ## Key Details
 
 - **Model**: claude-sonnet-5-6
 - **Domain**: backend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
-- **Skills**: `kotlin-best-practices`
 - **Memory**: local (`.claude/agent-memory-local/lang-kotlin-expert/`, git-untracked)
 - **Effort**: high
 - **Permission Mode**: bypassPermissions
 
 ## Relationships
 
-- **Depends on**: `kotlin-best-practices` skill, `guides/kotlin/`
+- **Depends on**: `guides/kotlin/`
 - **Used by**: `dev-lead-routing` skill (Kotlin task routing), R010 delegation table ("Kotlin/Spring")
 - **See also**: [[be-springboot-expert]] (Kotlin + Spring Boot), [[lang-java-expert]] (Java alternative), [[fe-flutter-agent]] (Dart/Flutter for mobile), [[lang-golang-expert]], [[lang-python-expert]], [[lang-rust-expert]], [[lang-typescript-expert]]
 

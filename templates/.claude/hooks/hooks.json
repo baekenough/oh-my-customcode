@@ -151,7 +151,7 @@
         "description": "Interactive oh-my-customcode update check at session start (#752)"
       },
       {
-        "matcher": "startup|resume|clear",
+        "matcher": "startup|resume|clear|fork",
         "hooks": [
           {
             "type": "command",
@@ -263,13 +263,9 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/task-outcome-recorder.sh\""
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/r007-r008-drift-advisor.sh\""
           }
         ],
-        "description": "Record agent outcomes + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
+        "description": "Record agent outcomes on subagent completion — never continues or blocks the workflow (#1631, #1880)"
       }
     ],
     "PreCompact": [
@@ -327,7 +323,7 @@
             "continueOnBlock": true
           }
         ],
-        "description": "Detect repetitive failure loops and advise recovery strategies"
+        "description": "Stop a loop of identical successful calls — the third same edit or command in a row gets exit 2 and advice; the call itself has already run"
       },
       {
         "matcher": "tool == \"Read\" || tool == \"Write\"",
@@ -367,7 +363,7 @@
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/playwright-compress.sh\""
           }
         ],
-        "description": "Layer 4: Compress Playwright/Chrome MCP output via Haiku summarization"
+        "description": "Layer 4: Summarize long Playwright/Chrome MCP output via Haiku (opt-in: OMCUSTOM_PLAYWRIGHT_COMPRESS=1)"
       }
     ],
     "Stop": [
@@ -412,6 +408,16 @@
           }
         ],
         "description": "Advise on failed Agent/Task spawns via additionalContext (e.g. unknown subagent_type). Advisory only (additionalContext); the script's only explicit exit is exit 0 (#1775)"
+      },
+      {
+        "matcher": "tool == \"Edit\" || tool == \"Write\" || tool == \"Bash\"",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/repeated-failure-advisor.sh\""
+          }
+        ],
+        "description": "Say once when the same call keeps failing with the same error"
       }
     ]
   }

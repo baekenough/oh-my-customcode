@@ -1,0 +1,90 @@
+      - Delegations that build or replace an evaluation/test harness or a production code path
+        (fixtures, ablation lanes, scoring/oracle logic) MUST require bidirectional proof, not
+        a single-direction pass: (a) positive AND negative fixtures — a fixture set that can
+        both pass and fail, and for a replaced code path, invalid-input fixtures compared
+        against the original's rc/stderr, not just valid-input stdout parity; (b) a control —
+        the change MUST be measured before AND after together with the SAME harness (대조군:
+        변경 전후를 함께 측정, #1721 찐빠 #1) — this before/after measurement is MANDATORY, not
+        an example; reverting the change to confirm the result flips, or a synthetic
+        positive-control input returning a non-zero candidate/hit count, are additional means
+        of proving the harness can detect an effect at all, not substitutes for the before/after
+        measurement; (c) no working around a discovered product or measurement defect to force
+        a pass — halt and report instead (R023 「Conditional-Output Verification」 양성/음성 짝
+        원칙 확장, #1721 찐빠 #1, #1727 찐빠 #2, #1728 찐빠 #2).
+      - Delegations that change code behaviour MUST require, as a completion item, mutation proof
+        for every branch they changed: for EACH changed branch, one mutant made on a COPY that
+        reverts only that branch to the old behaviour, which a NEW test must kill (the test fails
+        and the report names the failing test); a surviving mutant means the test is not proof.
+        The same proof covers (a) the input-domain cases of any newly introduced operation (e.g.
+        for a path-resolving call: a relative path, a nonexistent path, a link loop, an empty
+        string) and (b) mutants that break a contract stated in a comment or JSDoc that the diff
+        adds, modifies, or affects through a changed operation (including a pre-existing contract,
+        e.g. "never memoised"). For a chain of proof steps that fails closed
+        (including filter conditions), each step needs a single-defect fixture that fails only
+        that step, plus a line-level mutant of that step. For path logic (HOME, cwd, realpath,
+        startsWith, relative paths), probe in two locations, the symlinked form (the default
+        `mktemp -d` location, e.g. `/var/folders` on macOS; on Linux build it with a `ln -s`
+        fixture) and the realpath form, and state the expected value per form in the prompt.
+        변이 writer와 adversarial reviewer는 매 실행 뒤 sandbox 경로의 자기 프로세스를
+        pgrep로 확인하고 자기 프로세스만 정리한 뒤 잔존 수를 기록하십시오. scratch를 지우기
+        전에 명령줄 소유권을 확인하십시오. 실제 서버가 가능한 경로는 임시 projectRoot와
+        실제 production spawn 미호출 단언으로 밀폐하십시오. dispatcher는 매 변이 보고의
+        projectRoot/spawn/정리 증거를 읽고 누락이면 proof로 받지 마십시오(#1823 H3).
+        Exempt: an equivalent mutant (one whose behaviour is identical to the original in the
+        test environment; the report states why) and documentation-only or yaml-only changes
+        (#1811 제안 2·제안 1, #1814 제안 1, #1803 제안 2).
+      - A delegation that hardens an existing test (adds assertions, or closes a review finding
+        with a test change) MUST carry two more completion items: (1) a reviewer mutation-harness
+        RED/GREEN table of raw test outputs, with three rows per target — original GREEN, mutant
+        RED, equivalent mutant GREEN; (2) for every universal assertion (∀, e.g. "no line contains X")
+        the paired existence assertion (∃, e.g. "at least one line was checked"), so that an empty
+        input cannot satisfy the universal assertion vacuously and replace an existence check
+        the test already had. The prompt also states the scope of a static YAML or text test:
+        it does not close shell semantics (quoting, expansion, exit codes), which are verified by
+        running the block (테스트 강화 위임 완료 조건에 리뷰어 변이 하네스 + 존재 단언(∃) 병기,
+        #1968 찐빠 #1).
+      - A delegation that REWRITES a guard, classifier or security-control script (a new
+        addition or a documentation-only edit is out of scope) MUST put two items in its FIRST
+        delegation prompt's completion criteria: (1) a differential corpus against the previous
+        version ("old=2 ⇒ new=2": every input the old version blocked is still blocked, with the
+        allowed-exception list stated explicitly) and (2) a structure in which any form the
+        rewrite does not model falls back to the previous verdict (fail-closed) instead of
+        defaulting to allow. A target under `.claude/hooks/**` stays subject to the unattended
+        split in scope-selection Step 3; this item does not authorize editing it (#1789 찐빠 #1,
+        제안 1).
+      - CI·훅 게이트의 분기를 고치는 위임은 그 분기가 실제로 발화한 CI run 1건 이상(run ID와 로그 줄)과
+        판정할 수 없을 때 실패로 끝나는 기본값(fail-closed)을 완료 조건에 넣으십시오. 사용자 선택지에
+        "(권장)"을 붙이기 전에는 그 선택이 게이트를 보존하는지 소규모 프로브로 측정하십시오(#1984 #14·#15).
+      - A delegation that adds an item to an existing list or loop (e.g. a sync-file list) MUST
+        require, as a completion item, citing with file:line how that list handles preserveFiles,
+        protection and backup contracts, and judging whether the new item is consistent with the
+        other components in the same run (#1786 찐빠 #1).
+      - A delegation that writes migration/upgrade tests MUST require, as a completion item, that
+        every "old state" fixture be derived from that version's generator output (or real tagged
+        artifacts; cite the call used), never hand-written from source expressions (#1786 찐빠 #2).
+      - Delegations (research or implementation) that design or fix test isolation or module
+        mocking MUST include in their completion criteria a before/after coverage comparison
+        of the target src file(s) AND the All-files total, measured with the SAME harness
+        (a fix that passes an order experiment can still drop coverage below the gate,
+        #1778 찐빠 #5). 동일 하네스의 측정 가능한 uncovered line 집합과 파일별 function
+        deficit를 기준선과 비교하고 새 미커버 line·function deficit 증가가 없어야 합니다.
+        isolation 수정 뒤의 touched 파일 결과는 전체 suite에서 읽으십시오. FN/FNDA identity가
+        실제 제공되는 하네스에서만 함수 식별자 집합을 비교하십시오. 현재 LCOV가 DA 및 FNF/FNH만
+        제공하면 exact uncovered lines와 파일별 FNF-FNH를 기록하고 함수 identity 동일성은
+        미검증이라고 명시하십시오. deficit 계수로 identity 보존을 증명했다고 말하지 마십시오.
+        작아진 denominator만으로 생긴 percentage 하락은 실패 근거가 아니며 새 파일은 baseline이
+        없어 측정 가능한 전체 uncovered lines/deficit를 보고하십시오. 직접 src 변경이 없는
+        global test 수정도 All-files 비교를 면제하지 말고 대상 src 집합이 빈 이유를 적으십시오
+        (#1807 제안 3, 현재 하네스 관측 한계).
+      - Delegations that inject faults / modify-then-restore files — not limited to harness
+        builds — MUST back up the original file under `bak/<repo-relative-path>` (the full
+        repo-relative path, not filename-only) nested under the session scratchpad or `$TMPDIR`
+        (not inside the repo, to stay consistent with constraint (h) above), and a checksum
+        comparison after restore is MANDATORY. A `git diff`-based patch approach is also allowed.
+        `git stash` is otherwise allowed EXCEPT when parallel delegations share the working tree
+        (R009 「File-Disjoint ≠ Independent (Local Git State)」), where it MUST NOT be used
+        (#1733 코멘트 찐빠 #8).
+      - 저장소 복사본 실험이나 훅 재현을 위임할 때는 실행 전에 복사본에서
+        `git -C <copy> config --local --get core.worktree`를 확인하게 하십시오. 값이 있으면 복사본
+        경로로 바꾸거나 제거한 뒤 실행하고, 실제 훅(`.husky/pre-commit` 등) 실행은 위임서가 명시적으로
+        지시할 때만 하게 하십시오(#1984 #13).

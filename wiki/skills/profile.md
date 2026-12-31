@@ -1,7 +1,7 @@
 ---
 title: Profile
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/profile/SKILL.md
 related:
@@ -18,15 +18,14 @@ Load a skill profile to switch active plugin set for a specific workflow context
 
 ## Overview
 
-Switches the active plugin set in `~/.claude/settings.json` to match a named workflow profile, reducing per-spawn skill enumeration overhead. Four built-in profiles cover common contexts: web-app, data-eng, harness-dev, and minimal. Profile changes take effect after session restart. Addresses #1041 hypothesis A (token overhead from full plugin enumeration).
+Switches the active plugin set in `~/.claude/settings.json` to match a named workflow profile, reducing per-spawn skill enumeration overhead. Four profiles cover common contexts: web-app, data-eng, harness-dev, and minimal. They exist only in the oh-my-customcode source repository (`omcustom init` and `update` do not install `.claude/profiles/`). Profile changes take effect after session restart. Addresses #1041 hypothesis A (token overhead from full plugin enumeration).
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/profile <profile-name> | list | current`
 - **Argument hint**: `<profile-name> | list | current`
-- **Allowed tools**: Read, Bash, Edit, Write
 
 ## Commands
 
@@ -35,7 +34,7 @@ Switches the active plugin set in `~/.claude/settings.json` to match a named wor
 | `/profile list` | Show all available profiles and currently active one |
 | `/profile current` | Show currently active profile |
 | `/profile load <name>` | Activate a profile (requires session restart) |
-| `/profile reset` | Remove active profile marker (restores full plugin set) |
+| `/profile reset` | Remove the active profile marker only (plugins stay as they are) |
 
 ## Built-in Profiles
 
@@ -50,9 +49,10 @@ Switches the active plugin set in `~/.claude/settings.json` to match a named wor
 
 - Profile JSON files live in `.claude/profiles/*.json`
 - Active profile marker stored in `.claude/profiles/.active`
-- All `.claude/` writes use direct Write/Edit/Bash under the `bypassPermissions` permission mode (CC v2.1.121+, [[r010]] sensitive-path relaxation) — the legacy `/tmp/*.sh` bypass wrapper is deprecated
+- Writes in the project's `.claude/` use direct Write/Edit/Bash under the `bypassPermissions` permission mode (CC v2.1.121+, [[r010]] sensitive-path relaxation) — the legacy `/tmp/*.sh` bypass wrapper is deprecated
 - `/profile reset` deletes the marker via `Bash: [ -e .claude/profiles/.active ] && rm .claude/profiles/.active` (no `-f`, no `/bin/rm`; an `rm` that resolves to a safety wrapper is used as is)
-- `enabledPlugins` in `~/.claude/settings.json` is updated with per-plugin boolean flags
+- `~/.claude/settings.json` applies to every project, so `/profile load` writes it only after the user has seen the diff and approved it in that call ([[r002]]); declined or unattended runs write nothing. The file is read again before writing (a changed value shows a new diff) and after writing; the marker is read back too, and a partial result is reported as such
+- `enabledPlugins` there is updated with per-plugin boolean flags
 - Plugins not listed in a profile retain their current state; changes apply only after session restart
 
 ## Relationships
@@ -65,3 +65,5 @@ Switches the active plugin set in `~/.claude/settings.json` to match a named wor
 ## Sources
 
 - `.claude/skills/profile/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, after review): settings and marker are verified after writing.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.

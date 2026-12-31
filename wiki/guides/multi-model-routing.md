@@ -20,7 +20,7 @@ Model specification is 3-tier — see [[r006]] "3-tier model specification" (the
 
 | Tier | Where valid | Values |
 |------|-------------|--------|
-| 1. CC native alias | Frontmatter `model:` AND Agent tool `model` param | `sonnet` \| `opus` \| `haiku` \| `opusplan` \| `inherit` — resolved by CC itself |
+| 1. CC native alias | Frontmatter `model:`; the four names also in the Agent tool `model` param | `sonnet` \| `opus` \| `haiku` \| `fable` \| `inherit` — resolved by CC itself. `opusplan` is a model setting of the main conversation, not an agent value |
 | 2. Full model ID | Frontmatter `model:` only (recommended) | `claude-sonnet-5-6` \| `claude-sonnet-5-5` \| `claude-sonnet-5` \| `claude-haiku-5-5` \| `claude-opus-5-6` \| `claude-opus-5-5` \| `claude-opus-5` \| `claude-haiku-4-5` \| `claude-opus-4-6` \| `claude-opus-4-8` \| `claude-fable-5` \| `claude-fable-5-1` (previous generation) \| `claude-fable-5-2` (default Fable model since v2.1.321; 1M context, $8/$40 per Mtok, $0.20/Mtok cache reads) (+ optional `[1m]` suffix) |
 | 3. Agent tool `model` param (enum) | Agent tool call only | `sonnet` \| `opus` \| `haiku` \| `fable` — exactly these 4 |
 
@@ -51,7 +51,7 @@ To go back to 5.5, edit `model:` in the frontmatter of each affected `.claude/ag
 
 ## Escalation Pattern (Agent-tool spawn, Tier 3)
 
-When a lower-tier model fails, escalate: `haiku → sonnet → opus` (de-escalation: `opus → sonnet → haiku`; `opus` is the top tier, so no further escalation target exists above it). This operates at Agent-tool spawn time, so it uses the Tier-3 enum (`sonnet`\|`opus`\|`haiku`\|`fable`) — not full model IDs, and not `sonnet5`/`opus5`. There is no agent-frontmatter switch for escalation, and since v2.0.51 no hook advises it: `model-escalation-advisor.sh` was removed because the outcome recorder writes success only, so its escalation advisory could not be reached. The orchestrator decides when to escalate; see the [[model-escalation]] skill.
+When a lower-tier model fails, escalate: `haiku → sonnet → opus` (de-escalation: `opus → sonnet → haiku`; `opus` is the top tier, so no further escalation target exists above it). This operates at Agent-tool spawn time, so it uses the Tier-3 enum (`sonnet`\|`opus`\|`haiku`\|`fable`) — not full model IDs, and not `sonnet5`/`opus5`. There is no agent-frontmatter switch for escalation, and since v2.0.51 no hook advises it: `model-escalation-advisor.sh` was removed because the outcome recorder writes success only, so its escalation advisory could not be reached. The orchestrator counts the failures it observes and decides; the criteria are in [[stuck-recovery]], "Moving an agent to a higher model".
 
 ## PROJECT Override (frontmatter, Tier 2)
 
@@ -71,7 +71,7 @@ Fast Mode (`/fast`) normally uses the same model at ~2.5x output speed by reduci
 ## Relationships
 
 - **Rules**: [[r006]] (model aliases, frontmatter), [[r008]] (agent:model format in tool identification)
-- **See also**: [[skill-bundle-design]], model-escalation skill
+- **See also**: [[skill-bundle-design]], [[stuck-recovery]]
 
 ## Sources
 

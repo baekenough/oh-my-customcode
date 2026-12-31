@@ -1,6 +1,6 @@
 # Delegation Context Pack (L2)
 
-이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev.yaml` implement Rules의 「Standard delegation-prompt block」도 함께 따릅니다. 항목 끝 `(R0NN 「heading」)`은 세부 위치입니다.
+이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`(Standard delegation-prompt block)도 따릅니다. 항목 끝 `(R0NN 「heading」)`은 세부 위치입니다.
 
 ## 1. 위임서에 적는 사실은 실측값
 
@@ -46,7 +46,7 @@
 - 병렬 스폰은 각 Agent `description`이 `[N]`(1-indexed, Running display와 일치)로 시작하고 단일 스폰에는 `[N]`을 쓰지 않습니다. announce는 `[secretary][opus] → Spawning:` 다음에 줄 시작 `[1] lang-golang-expert:sonnet → Go code review`. 금지: 번호 앞 리스트 마커·백틱, `Spawning` 뒤 콜론 생략, 화살표 대신 콜론 연결. (R008 「Parallel Spawn Prefix Rule」 외)
 - 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다.
 - SendMessage로 에이전트를 재개할 때 announce에는 실측한 에이전트 타입을 쓰고, 타입을 실측하지 못했으면 「(타입 미확인)」으로 표기합니다 — 추정 타입을 쓰고 사후 정정하지 않습니다. (#1968 찐빠 #4, R008·R015)
-- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 라우팅 없음 `claude (default)`, 라우팅 `claude ({routing-skill})`, 스킬 호출 `claude → {skill-name}`. (R008 「Multi-Turn Self-Check (MANDATORY)」 외)
+- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 호출 없음 `claude (default)`, 호출한 라우팅 `claude ({routing-skill})`, 스킬 `claude → {skill-name}`. (R008 「Multi-Turn Self-Check (MANDATORY)」 외)
 - 결과 집계는 `[Summary] {succeeded}/{total} tasks completed`. 완료 알림에 보고 본문이 없으면 한 턴 기다리고, 그래도 없으면 산출물을 실측한 뒤 SendMessage로 재요청합니다. (R009 「Result Aggregation」)
 
 ## 6. 위임 전 능력 사전 점검
@@ -155,11 +155,11 @@ Single agent spawns do NOT use the `[N]` prefix.
 (R009 「Parallel Feature Integration Gate」)
 
 ### moved-r006.md
-- The Agent tool's `model` parameter accepts ONLY `sonnet` | `opus` | `haiku` | `fable`. It does NOT accept full model IDs (Tier 2) and does NOT accept `sonnet5`/`opus5`/`opus48` (never valid anywhere — retire these names). Note `fable` is valid HERE (Tier 3) but is NOT a Tier-1 frontmatter alias — Fable 5 in frontmatter requires the Tier-2 full ID `claude-fable-5`. (R006 「Model Specification — 3 Tiers」)
+- The Agent tool's `model` parameter accepts ONLY `sonnet` | `opus` | `haiku` | `fable`. It does NOT accept full model IDs (Tier 2) and does NOT accept `sonnet5`/`opus5`/`opus48` (never valid anywhere — retire these names). `fable` names the current Fable model, here and in frontmatter; to pin Fable 5 in frontmatter use the Tier-2 full ID `claude-fable-5`. (R006 「Model Specification — 3 Tiers」)
 - Skill/rule text instructing "spawn with `model: opus`" refers to this tier — always the bare 4-value alias, never a full ID. (R006 「Model Specification — 3 Tiers」)
 - Example: `Agent(subagent_type: "...", model: "opus", mode: "bypassPermissions", prompt: "...")` (R006 「Model Specification — 3 Tiers」)
 - Fable 5는 high effort가 기본값이며, `xhigh`는 capability-sensitive 작업(최고난도 아키텍처/추론)에 한정합니다 — 불필요한 `xhigh` 남용은 지양합니다(R005 비용/지연 인식). Fable 5/Mythos 5 프롬프팅 상세: `guides/claude-code/16-fable5-prompting.md`. (R006 「Model Specification — 3 Tiers」)
-- Canonical source: R010 (MUST-orchestrator-coordination.md) "Universal bypassPermissions". Below CC 2.1.212 pass `mode: "bypassPermissions"` explicitly (default `acceptEdits`); from 2.1.212 the `mode` parameter is ignored (parent mode inherited; frontmatter `permissionMode`, table below, may override). Keep passing `mode`; see R010's version table and self-check. Modes: `default` CC decides per-tool prompting; `acceptEdits` auto-accept file edits, prompt for others; `bypassPermissions` skip all permission prompts; `plan` require plan approval; `dontAsk` non-interactive, deny unapproved; `auto` AI decides safety. (R006 「Permission Mode Guidance」)
+- Canonical source: R010 (MUST-orchestrator-coordination.md) "Universal bypassPermissions". Below CC 2.1.212 pass `mode: "bypassPermissions"` explicitly (default `acceptEdits`); from 2.1.212 the `mode` parameter is ignored (parent mode inherited; agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Keep passing `mode`; see R010's version table and self-check. Modes: `default` CC decides per-tool prompting; `acceptEdits` auto-accept file edits, prompt for others; `bypassPermissions` skip all permission prompts; `plan` require plan approval; `dontAsk` non-interactive, deny unapproved; `auto` AI decides safety. (R006 「Permission Mode Guidance」)
 - `omitClaudeMd: true` — 서브에이전트가 CLAUDE.md/룰을 전혀 로드하지 않고 실행(비용 절감용; managed policy 파일은 계속 로드); 그렇게 스폰된 에이전트는 R007/R008/R010을 보지 못하므로 오케스트레이터는 그 출력을 rule-unaware로 취급합니다. (R006 「Optional Frontmatter」)
 - Skills persist output to `.claude/outputs/sessions/{YYYY-MM-DD}/{skill-name}-{HHmmss}.md`. Opt-in, git-untracked. Final subagent writes (R010). Observed (#1858, CC 2.1.296/2.1.310): a subagent Write of a report-named file (`report-*.md`) was refused; trigger unmeasured [가설]. Fixed in CC 2.1.347+; the fallback below is for older versions only. Measured on 2.1.351, 2026-12-17: report-, summary-, findings-, analysis- named .md writes all succeeded. On refusal the subagent returns the content as text and reports the refusal; if a downstream agent needs a file, the orchestrator delegates a separate writer with a filename outside report/summary/findings/analysis names [가설]. The orchestrator confirms every file deliverable with its own `ls -la`. (R006 「Artifact Output Convention」)
 - CC v2.1.121+: `bypassPermissions`에서 `.claude/**`(templates 미러 포함)·`.git/`·`.vscode/` 직접 Write/Edit/Bash 허용 — 레거시 `/tmp/*.sh` 우회는 폐기(#1101). 파괴적 셸 작업은 별도 가드가 차단합니다. (R006 「Sensitive Path Handling」)
@@ -172,7 +172,7 @@ Single agent spawns do NOT use the `[N]` prefix.
 - Spawn announce literal: forbidden are a list marker or backtick before the number, omitting the colon after `Spawning`, and joining description with a colon instead of an arrow — all three fail to match the advisor regex. (R008 「Spawn Announce 리터럴 — advisor 정규식 정합」)
 - Agent tool format: `subagent_type:model → description`; `subagent_type` MUST match the actual Agent tool parameter; custom names are not allowed. Models: `opus` (reasoning) / `sonnet` (default) / `haiku` (fast). (R008 「Agent Tool Format」)
 - Tier-3 interaction tools (AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode) require the prefix; only Skill is exempt (identified by the R007 integrated header `claude → {skill-name}`). (R008 「Tier-3 Interaction Tool Prefix (MANDATORY)」)
-- Routing identification contexts: no routing = `claude (default)`; secretary/dev-lead/de-lead/qa-lead-routing = `claude ({routing-skill})`; skill invocation = `claude → {skill-name}`, integrated in the header, not a separate tool call. (R007 「Routing & Skill Context」)
+- Routing identification contexts: no routing skill called = `claude (default)`; a called secretary/dev-lead/de-lead/qa-lead-routing = `claude ({routing-skill})`; skill invocation = `claude → {skill-name}`, integrated in the header, not a separate tool call. (R007 「Routing & Skill Context」)
 
 ### moved-r010.md
 - prod/특권 자원을 건드리는 위임: Anti-pattern "Delegate a prod/privileged-touching task with no scope or forbidden-line in the prompt" → Required: State in the prompt: the approved action(s), explicit forbidden actions (e.g. "do NOT delete files, do NOT query prod DB, do NOT read SMS/messages"), and the authorization scope tied back to the user request. (R010 「Pre-Delegation Privileged-Scope Boundary (proactive)」)
@@ -291,7 +291,7 @@ git branch --list
 ### Pre-trim visible body (10,462 chars, superseded by the compressed visible text above)
 # Delegation Context Pack (L2)
 
-이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev.yaml` implement Rules의 「Standard delegation-prompt block」도 함께 따릅니다. 항목 끝 `(R0NN 「heading」)`은 규칙 파일의 세부 위치입니다.
+이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`(Standard delegation-prompt block)도 따릅니다. 항목 끝 `(R0NN 「heading」)`은 규칙 파일의 세부 위치입니다.
 
 ## 1. 위임서에 적는 사실은 실측값
 
@@ -331,7 +331,7 @@ git branch --list
 - 병렬 스폰은 각 Agent `description`이 `[N]`(1-indexed, Running display와 일치)로 시작하고 단일 스폰에는 `[N]`을 쓰지 않습니다. 예: `Agent(description: "[1] Go code review", subagent_type: "lang-golang-expert")`. announce는 `[secretary][opus] → Spawning:` 다음에 줄 시작 `[1] lang-golang-expert:sonnet → Go code review`. 금지: 번호 앞 리스트 마커·백틱, `Spawning` 뒤 콜론 생략, 화살표 대신 콜론 연결. (R008 「Parallel Spawn Prefix Rule」, 「Spawn Announce 리터럴」, R009 「Display Format」)
 - 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다. (R008 「Agent Tool Format」)
 - SendMessage로 에이전트를 재개할 때 announce에는 실측한 에이전트 타입을 쓰고, 타입을 실측하지 못했으면 「(타입 미확인)」으로 표기합니다 — 추정 타입을 쓰고 사후 정정하지 않습니다. (#1968 찐빠 #4, R008·R015)
-- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 라우팅 없음 `claude (default)`, 라우팅 `claude ({routing-skill})`, 스킬 호출 `claude → {skill-name}`. (R008 「Tier-3 Interaction Tool Prefix」, R007 「Routing & Skill Context」)
+- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 호출 없음 `claude (default)`, 호출한 라우팅 `claude ({routing-skill})`, 스킬 `claude → {skill-name}`. (R008 「Tier-3 Interaction Tool Prefix」, R007 「Routing & Skill Context」)
 - 결과 집계는 `[Summary] {succeeded}/{total} tasks completed`. 완료 알림에 보고 본문이 없으면 한 턴 기다리고, 그래도 없으면 산출물을 실측한 뒤 SendMessage로 재요청합니다. (R009 「Result Aggregation」)
 
 ## 6. 위임 전 능력 사전 점검

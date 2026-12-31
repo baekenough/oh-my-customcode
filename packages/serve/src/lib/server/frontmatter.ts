@@ -5,25 +5,23 @@ export interface ParsedFile {
 	body: string;
 }
 
+// Both delimiters are whole lines: "---oops" closes nothing.
+const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+
 export function parseFrontmatter(content: string): ParsedFile {
 	const trimmed = content.trimStart();
-
-	if (!trimmed.startsWith('---')) {
+	const match = trimmed.match(FRONTMATTER);
+	if (!match) {
 		return { frontmatter: {}, body: content };
 	}
 
-	const end = trimmed.indexOf('\n---', 3);
-	if (end === -1) {
-		return { frontmatter: {}, body: content };
-	}
-
-	const yamlBlock = trimmed.slice(3, end).trim();
-	const body = trimmed.slice(end + 4).trimStart();
+	// Blank lines go, the indentation of the first line stays: it can be a Markdown code block.
+	const body = trimmed.slice(match[0].length).replace(/^(?:[ \t]*\r?\n)+/, '');
 
 	let frontmatter: Record<string, unknown> = {};
 	try {
-		const parsed = parseYaml(yamlBlock);
-		if (parsed && typeof parsed === 'object') {
+		const parsed = parseYaml(match[1] ?? '');
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
 			frontmatter = parsed as Record<string, unknown>;
 		}
 	} catch {

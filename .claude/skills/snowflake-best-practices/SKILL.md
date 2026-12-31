@@ -31,7 +31,7 @@ user-invocable: false
 ### Result Caching
 - 24-hour cache for identical queries
 - Use SHOW PARAMETERS to check cache status
-- Bypass cache with query hint: `/*+ NO_RESULT_CACHE */`
+- Disable result reuse for the session with `ALTER SESSION SET USE_CACHED_RESULT = FALSE`
 
 ### Materialized Views
 - For repeated aggregations
@@ -63,4 +63,4 @@ user-invocable: false
 - Fail-safe: 7 days (not configurable)
 
 ## References
-- [Snowflake Best Practices](https://docs.snowflake.com/en/user-guide/best-practices)
+- [Optimizing query performance](https://docs.snowflake.com/en/user-guide/performance-query-options)

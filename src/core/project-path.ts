@@ -1,25 +1,12 @@
 /**
- * Where a path of a project folder really leads (#2128), and the writes that depend on it. A link that stays inside the project is
+ * Where a path of a project folder really leads (#2128). A link that stays inside the project is
  * followed; nothing is written through one that leads out of it.
  */
 
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants, type Stats } from 'node:fs';
-import {
-  access,
-  chmod,
-  lstat,
-  mkdir,
-  readFile,
-  readlink,
-  realpath,
-  rename,
-  stat,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
-import { dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
-import { warn } from '../utils/logger.js';
+import { access, lstat, mkdir, readlink, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 
 /** Upper bound on the links followed from one path. */
 const MAX_LINKS = 40;
@@ -75,11 +62,49 @@ export async function followPath(path: string, visit?: VisitPlace): Promise<stri
  */
 export async function realPlace(path: string): Promise<string> {
   const real = await realpath(path).catch(() => null);
-  if (real !== null) return real;
+  if (real !== null && !(await hasOtherNames(real))) return real;
   const place = await followPath(path);
+  if (real !== null) {
+    // On macOS, `realpath` can return any name of a hard link
+    const name = join(await realpath(dirname(place)), basename(place));
+    return isSameSpelling(real, name) ? real : name;
+  }
   // A file system that ignores case knows the right spelling of what exists
   const existing = await nearestExisting(place);
   return join(await realpath(existing), relative(existing, place));
+}
+
+/** The way from a path to its file when that was read. Equal later: the path still means the same file. */
+export interface FilePlace {
+  /** Every link on the way, with its text */
+  chain: { place: string; target: string }[];
+  /** The real place, which may not exist */
+  real: string;
+  /** Equal for two names of one file; the real place when nothing is there */
+  identity: string;
+}
+
+export async function identityOf(path: string): Promise<string> {
+  const found = await stat(path, { bigint: true }).catch(() => null);
+  return found === null ? realPlace(path) : `${found.dev}:${found.ino}`;
+}
+
+/** Look at the way to `path`. Throws for a link that leads back to itself. */
+export async function placeOfFile(path: string): Promise<FilePlace> {
+  const chain: FilePlace['chain'] = [];
+  const real = await realPlace(path);
+  await followPath(path, (place, target) => {
+    if (target !== null) chain.push({ place, target });
+  });
+  return { chain, real, identity: await identityOf(real) };
+}
+
+const isSameSpelling = (one: string, other: string): boolean =>
+  one.normalize().toLowerCase() === other.normalize().toLowerCase();
+
+async function hasOtherNames(path: string): Promise<boolean> {
+  const found = await stat(path).catch(() => null);
+  return found?.isFile() === true && found.nlink > 1;
 }
 
 async function nearestExisting(path: string): Promise<string> {
@@ -99,16 +124,18 @@ export async function linkedPathOf(targetDir: string, dest: string): Promise<str
   if (real === '..' || real.startsWith(`..${sep}`) || isAbsolute(real)) return null;
   const path = relative(targetDir, dest);
   // A file system that ignores case can spell the same path differently
-  const isSame = real.normalize().toLowerCase() === path.normalize().toLowerCase();
-  return isSame ? null : real.split(sep).join('/');
+  return isSameSpelling(real, path) ? null : real.split(sep).join('/');
 }
+
+/** A project-relative path in a message. The one of the project folder itself is empty: `.` names it. */
+export const shownPath = (path: string): string => (path === '' ? '.' : path);
 
 /** Why nothing may be written through the link at `path`, or null when it stays in the project. */
 export async function outsideLinkReason(targetDir: string, path: string): Promise<string | null> {
   const name = relative(targetDir, path).split(sep).join('/');
   const target = await readlink(path);
-  const real = await realpath(path).catch(() => null);
-  if (real === null) return `${name} is a broken link to ${target}`;
+  if ((await stat(path).catch(() => null)) === null) return `${name} is a broken link to ${target}`;
+  const real = await realPlace(path);
   // Both real, so that a project reached through a link (/tmp on macOS) compares as itself
   const root = await realpath(targetDir);
   if (real === root || real.startsWith(root + sep)) return null;
@@ -147,13 +174,18 @@ export interface WritePlace {
 /**
  * The one decision about where a write to a project file goes. A link that stays in the project
  * stays, and the file it leads to is written, also one that does not exist yet; its real folder is
- * then inside too. A link that leads out gives way. Throws when a folder on the way leads out.
+ * then inside too. A link that leads out gives way, with `replaceLinks` every one. Throws when a
+ * folder on the way leads out.
  */
-export async function placeToWrite(targetDir: string, path: string): Promise<WritePlace> {
+export async function placeToWrite(
+  targetDir: string,
+  path: string,
+  replaceLinks = false
+): Promise<WritePlace> {
   const reason = await outsideFolderReason(targetDir, dirname(path));
   if (reason !== null) throw new Error(reason);
   if (!(await lstatOrNull(path))?.isSymbolicLink()) return { file: path, replacedLink: null };
-  return (await leadsOutside(targetDir, path))
+  return replaceLinks || (await leadsOutside(targetDir, path))
     ? { file: path, replacedLink: await readlink(path) }
     : { file: await realPlace(path), replacedLink: null };
 }
@@ -176,33 +208,47 @@ export async function assertFolderWritable(dir: string): Promise<void> {
   await access(await nearestExisting(dir), fsConstants.W_OK | fsConstants.X_OK);
 }
 
+/** A name beside `file` that nothing has. What a killed run leaves is found by this form. */
+export const nameBeside = (file: string, ending: string): string =>
+  `${file}.omcustom-${process.pid}-${randomBytes(6).toString('hex')}.${ending}`;
+
+/** A name beside `file` for its next content. */
+export const temporaryNameFor = (file: string): string => nameBeside(file, 'tmp');
+
 /**
- * Replace `file` in one step: `make` writes the new one beside it, and a rename puts it in place,
- * so a failure or a full disk leaves the old one as it was. `check` runs right before the rename.
+ * Error codes of `link` that mean "no hard link here, copy instead": another file system (EXDEV),
+ * a file system without hard links or a policy that forbids them (EPERM, ENOTSUP, EOPNOTSUPP,
+ * ENOSYS), a file at its link limit (EMLINK). Any other code is a real failure.
+ */
+const NO_HARD_LINK_CODES: ReadonlySet<string> = new Set([
+  'EXDEV',
+  'EPERM',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'ENOSYS',
+  'EMLINK',
+]);
+
+/** Whether `err`, thrown by `link`, says that a copy has to do instead. */
+export const hasNoHardLinks = (err: unknown): boolean => NO_HARD_LINK_CODES.has(codeOf(err) ?? '');
+
+/**
+ * Replace a record of omcustom that no user edits, as the registry in the home folder, in one step:
+ * `make` writes the new one beside it, and a rename puts it in place, so a failure or a full disk
+ * leaves the old one as it was. Every file that a user can have open goes through `user-file.ts`.
  */
 export async function swapFile(
   file: string,
-  make: (temporary: string) => Promise<void>,
-  check?: () => Promise<void>
+  make: (temporary: string) => Promise<void>
 ): Promise<void> {
-  const temporary = `${file}.omcustom-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
+  const temporary = temporaryNameFor(file);
   try {
     await make(temporary);
-    await check?.();
     await rename(temporary, file);
   } catch (err) {
     await unlink(temporary).catch(() => undefined);
     throw err;
   }
-}
-
-export interface ProjectWriteOptions {
-  /** Only find out whether it can be written: every check, no write */
-  preview?: boolean;
-  /** Permission bits of the user's file that the content comes from; an existing one may be stricter */
-  mode?: number;
-  /** Permission bits to make a new file with, less what the umask takes; `mode` goes first */
-  createMode?: number;
 }
 
 /**
@@ -214,56 +260,6 @@ export function stricterMode(old: number, next: number): number {
   if (was === wanted) return was;
   const bits = (was & wanted) | 0o600;
   return bits | (wanted & 0o111 & (bits >> 2));
-}
-
-/**
- * Write a file whose new content was made from the old one, so that nothing has to be saved: the
- * config, settings, `.gitignore`. The caller has read the old one; when it cannot be read, nothing
- * is written. Anything else is written by `ReplaceGuard`. A link that leads to a file outside the
- * project gives way to a regular file, which is named; that outside file is not touched. Returns
- * whether the file changed.
- */
-export async function writeProjectFile(
-  targetDir: string,
-  path: string,
-  content: string | Buffer,
-  { preview = false, mode, createMode }: ProjectWriteOptions = {}
-): Promise<boolean> {
-  const { file, replacedLink } = await placeToWrite(targetDir, path);
-  const bytes = Buffer.from(content);
-  const old = await readFile(file).catch((err: unknown) => {
-    if (replacedLink !== null || codeOf(err) === 'ENOENT') return null;
-    throw err;
-  });
-  // The content may come from a private file: the copy is not readable for more people
-  const found = await stat(file).catch(() => null);
-  let bits = mode;
-  if (found !== null) {
-    bits = mode === undefined ? found.mode & 0o777 : stricterMode(found.mode, mode);
-    if (replacedLink !== null) bits |= 0o600;
-    else if (old?.equals(bytes) && bits === (found.mode & 0o777)) return false;
-  }
-  await assertReplaceable(file);
-  if (preview) return true;
-  await mkdir(dirname(file), { recursive: true });
-  await swapFile(file, async (temporary) => {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: bits ?? createMode });
-    if (bits !== undefined) await chmod(temporary, bits);
-  });
-  if (replacedLink !== null) {
-    const name = relative(targetDir, path).split(sep).join('/');
-    warn('fs.link_replaced', { path: name, target: replacedLink });
-  }
-  return true;
-}
-
-/** {@link writeProjectFile} for a settings file, `<project>/.claude/<name>`. */
-export async function writeSettingsFile(
-  path: string,
-  content: string | Buffer,
-  options?: ProjectWriteOptions
-): Promise<boolean> {
-  return writeProjectFile(dirname(dirname(path)), path, content, options);
 }
 
 /** Make a folder of the project; throws when it would be made outside of it. */

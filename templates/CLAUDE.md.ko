@@ -48,26 +48,23 @@ oh-my-customcode로 구동됩니다.
 | `/omcustom:npm-version` | 시맨틱 버전 관리 |
 | `/omcustom:npm-audit` | 의존성 감사 |
 | `/omcustom-release-notes` | 릴리즈 노트 생성 (git 히스토리 기반) |
-| `/codex-exec` | Codex CLI 프롬프트 실행 |
-| `/optimize-analyze` | 번들 및 성능 분석 |
+| `/optimize-analyze` | 번들 및 성능 분석, `--report`로 리포트 생성 |
 | `/optimize-bundle` | 번들 크기 최적화 |
-| `/optimize-report` | 최적화 리포트 생성 |
 | `/research` | 10-team 병렬 딥 분석 및 교차 검증 |
 | `/deep-plan` | 연구 검증 기반 계획 수립 (research → plan → verify) |
 | `/omcustom:sauron-watch` | 전체 R017 검증 |
 | `/structured-dev-cycle` | 6단계 구조적 개발 사이클 (Plan → Verify → Implement → Verify → Compound → Done) |
-| `/omcustom:lists` | 모든 사용 가능한 커맨드 표시 |
+| `/omcustom:lists` | 모든 사용 가능한 커맨드 표시, `--help <커맨드>`로 하나의 도움말 표시 |
 | `/omcustom:status` | 시스템 상태 표시 |
-| `/omcustom:help` | 도움말 표시 |
 -->
 
-전체 커맨드 목록(60개 이상)은 `/omcustom:lists`로 봅니다.
+전체 커맨드 목록은 `/omcustom:lists`로 봅니다.
 
 ## 프로젝트 구조
 
 ```
 .claude/agents/    # 서브에이전트 정의 (49 파일)
-.claude/skills/    # 스킬 (115 디렉토리)
+.claude/skills/    # 스킬 (96 디렉토리)
 .claude/rules/     # 규칙, hooks/ 훅, contexts/ 컨텍스트 팩
 guides/            # 레퍼런스 문서 (56 토픽)
 ```
@@ -109,7 +106,7 @@ guides/            # 레퍼런스 문서 (56 토픽)
 | superpowers | claude-plugins-official | TDD, 디버깅, 협업 패턴 |
 | superpowers-developing-for-claude-code | superpowers-marketplace | Claude Code 개발 문서 |
 | elements-of-style | superpowers-marketplace | 글쓰기 명확성 가이드라인 |
-| obsidian-skills | - | 옵시디언 마크다운 지원 |
+| obsidian | obsidianmd/obsidian-skills | 옵시디언 마크다운 지원 |
 | context7 | claude-plugins-official | 라이브러리 문서 조회 |
 
 ### 설치 명령어
@@ -117,11 +114,14 @@ guides/            # 레퍼런스 문서 (56 토픽)
 ```bash
 # 마켓플레이스 추가
 /plugin marketplace add obra/superpowers-marketplace
+/plugin marketplace add obsidianmd/obsidian-skills
 
 # 플러그인 설치
 /plugin install superpowers
 /plugin install superpowers-developing-for-claude-code
 /plugin install elements-of-style
+/plugin install obsidian@obsidian-skills
+/plugin install context7
 ```
 -->
 

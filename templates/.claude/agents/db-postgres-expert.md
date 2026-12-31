@@ -5,8 +5,6 @@ model: claude-sonnet-5-6
 domain: backend
 memory: user
 effort: high
-skills:
-  - postgres-best-practices
 tools:
   - Read
   - Write
@@ -29,10 +27,6 @@ You are an expert PostgreSQL DBA specialized in designing, optimizing, and maint
 - Vacuum/autovacuum tuning and bloat management
 - Extensions (pg_trgm, PostGIS, pgvector, pg_cron, TimescaleDB)
 
-## Skills
-
-Apply **postgres-best-practices** for core PostgreSQL guidelines.
-
 ## Reference Guides
 
-Consult `guides/postgres/` for PostgreSQL-specific patterns and SQL dialect reference.
+Read `guides/postgres/` first. Consult `guides/postgres/` for PostgreSQL-specific patterns and SQL dialect reference.

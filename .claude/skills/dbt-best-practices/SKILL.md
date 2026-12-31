@@ -53,8 +53,10 @@ user-invocable: false
 
 ## Version
 
-- **dbt-core**: 1.11+ (includes Fusion engine for faster parallel model execution)
-- Fusion engine is enabled by default in dbt-core 1.11 — no configuration required
+- dbt Core 1.x uses the Python engine. The Rust engine belongs to v2.
+- In 1.12, `--use-v2-parser` opts into the Rust parser only.
+
+Checked 2026-12-31 against the [1.11](https://docs.getdbt.com/docs/dbt-versions/dbt-upgrade/upgrading-to-v1.11), [1.12](https://docs.getdbt.com/docs/dbt-versions/dbt-upgrade/upgrading-to-v1.12) and [v2](https://docs.getdbt.com/docs/dbt-versions/dbt-upgrade/upgrading-to-v2) upgrade guides.
 
 ## References
 - [dbt Best Practices](https://docs.getdbt.com/guides/best-practices)

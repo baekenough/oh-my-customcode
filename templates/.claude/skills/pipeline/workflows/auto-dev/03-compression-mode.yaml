@@ -1,0 +1,195 @@
+  - name: compression-mode-eval
+    prompt: |
+      Evaluate the pipeline compression mode (G6). Three tiers exist:
+      docs-only (heaviest compression) → lite (intermediate) → standard (no compression).
+
+      ## Reference
+
+      .claude/skills/pipeline/labels.md — "Compression Eligibility" section
+
+      ## Tier 1 — docs-only
+
+      Conditions (BOTH must hold):
+      1. scope size ≤ 3 (number of issues in release manifest)
+      2. ALL scoped issues have labels ∩ {documentation, automated, claude-code-release, enhancement-yaml-only} ≠ ∅
+
+      If met → set compression_mode=docs-only
+        - triage step: skip professor-triage skill; perform direct manifest summary instead
+        - plan step: skip release-plan skill; single-response plan instead
+        - deep-plan step: skip deep-plan skill; single-response implementation notes instead
+          (except when scope contains a security/availability issue or an issue that
+          preserves/merges/replaces/migrates user-owned files (#2001 #12) — see the Cross-tier
+          「Lightweight Skill-Mode Substitution」 restriction below, which forbids this
+          substitution for such issues)
+        - deep-verify step: skip deep-verify skill; perform self-review checklist instead
+          — 단, 구조 표면(`.claude/rules/**`, agents/skills frontmatter 등)의 유무와 무관하게 self-review로
+          대체하지 않고 mgr-sauron:watch를 **단일 목표 위임으로 필수 1회 실행**합니다(재실행 금지 목록 동봉;
+          커밋 전에 실행하는 commit gate이며, 구조 표면이 없다는 것은 생략 사유가 아닙니다. push는 release
+          step 1.h의 push gate watch가 따로 막습니다, #1993).
+          모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이
+          deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(Origin: v1.1.58 세션 — docs-only 티어였으나
+          sauron이 R002/R010 모순 advisory 1건을 포착; #1799 제안 1).
+          범위에 CC-note 초안이 있으면 이 self-review 체크리스트도 implement Rules의 「개수 문장
+          스윕」을 적용합니다(첫 리뷰가 위임이 아니라 체크리스트이기 때문입니다, #1903 AH-1).
+        - Wiki resync + manifest reseed (R022) run AFTER the deep-verify substitute for this tier (self-review checklist, plus the mandatory mgr-sauron:watch single-goal delegation, which runs in every tier) and any resulting corrections have landed — never in parallel with it; 이는 implement의 Early wiki result classification and handoff를 Tier 1에도 적용하는 순서입니다(#1688). Wiki pages summarize the rules, so a review-driven rule fix invalidates any wiki written earlier (v1.1.66: 3 pages reworked; v1.1.67 with review-first ordering: 0 rework — #1688 Iteration 3 #2).
+        - Log: "[compression-mode] docs-only compression activated (scope={n}, all docs/yaml labels)"
+        - ⚠ Analysis artifacts only. Every step's state-change side effect (milestone create/assign,
+          label add/remove, issue assign/comment/close) still runs in full — see "Cross-tier —
+          State-Change Side Effects Are NEVER Compressed" below.
+
+      ## Tier 2 — lite (intermediate)
+
+      Evaluate ONLY if docs-only NOT met. Conditions (ALL must hold):
+      1. scope size ≤ 7
+      2. ALL scoped issues are low-risk: for EVERY issue,
+         labels ∩ {documentation, automated, claude-code-release, feedback, professor, enhancement, improvement} ≠ ∅
+      3. NO scoped issue carries a breaking-change or decision-needed label
+      4. No code logic change is expected — work is docs/rule/skill/config/script-centric
+         (verify against each issue body; if any issue implies application code logic change, FAIL the lite check)
+
+      If met → set compression_mode=lite
+        - triage step: MAY replace professor-triage skill spawn with orchestrator integrated analysis
+        - plan step: MAY replace release-plan skill spawn with orchestrator integrated analysis
+        - deep-plan step: MAY replace deep-plan skill spawn with orchestrator integrated analysis
+          (except when scope contains a security/availability issue or an issue that
+          preserves/merges/replaces/migrates user-owned files (#2001 #12) — see the Cross-tier
+          「Lightweight Skill-Mode Substitution」 restriction below, which forbids this
+          substitution for such issues)
+        - deep-verify step: perform via mgr-sauron R017 structural verification + core self-check (split standard: see the deep-verify step description — R017 spawn + change-type adversarial review, one single-goal delegation each)
+          (instead of full deep-verify skill spawn). If the change set has NO structural surface
+          (no agent/skill/guide/rule frontmatter changed — e.g. a workflow-yaml-only or docs-only change),
+          the mgr-sauron:watch spawn is still NOT skippable: run exactly one single-goal delegation before
+          the commit (the commit gate; every push is gated separately by the release step 1.h push-gate watch, #1993), with a do-not-rerun list for the items already measured
+          (template-sync + md5 multi-copy + counts + bun test); "no structural surface" is not a reason to skip.
+          Log: "[compression-mode] lite deep-verify — mgr-sauron:watch single-goal delegation run once (no structural surface does not waive it)".
+          (#1311, extends #1309 substitution principle; #1799 proposal 1.)
+        - wiki resync/reseed는 Tier 1과 같은 review-first 순서를 따르십시오. implement의 Early wiki result classification and handoff는 혼합 범위를 포함한 모든 티어에 적용되며, 분류된 기존 문서 drift만 source Sauron 뒤로 넘기고 새 entity 누락 및 runtime/I/O/infra 실패는 즉시 HALT하십시오(#1688).
+        - implement / verify-build / release / ci-check / post-release-followup: execute normally (no compression)
+        - MANDATORY justification log (REQUIRED whenever a skill stage is replaced by integrated analysis):
+          "[compression-mode] lite — skill 단계 통합 분석 대체. 정당화: scope={n}, 모든 이슈 저위험(라벨 {labels}), 구현 대상 이슈 본문 명시 {issue_refs}"
+        - If the justification cannot be stated concretely (e.g., a stage cannot be safely integrated),
+          do NOT compress that stage — fall back to full skill spawn for it.
+        - ⚠ "통합 분석 대체" replaces analysis output ONLY. Every step's state-change side effect
+          (milestone create/assign, label add/remove, issue assign/comment/close) still runs in full
+          — see "Cross-tier — State-Change Side Effects Are NEVER Compressed" below.
+
+      ## Tier 3 — standard (fallback)
+
+      If neither docs-only nor lite met → set compression_mode=standard
+        - All pipeline steps execute normally with full skill spawns — EXCEPT the two
+          Cross-tier exceptions below ("Pre-Existing Converged Artifact Substitution" and
+          "Lightweight Skill-Mode Substitution"), which stay available under standard mode too
+          when their own conditions are met ("Independent of the tier selected above").
+        - Log: "[compression-mode] standard mode (scope={n}, mixed/high-risk labels, large scope, or code logic change)"
+
+      ## Cross-tier — State-Change Side Effects Are NEVER Compressed
+
+      Compression (docs-only / lite) substitutes ANALYSIS ARTIFACTS ONLY. A step's
+      STATE-CHANGE SIDE EFFECTS — milestone create/assign, label add/remove, issue
+      assign, issue comment, issue/milestone close — are NOT analysis output and MUST
+      be performed regardless of compression mode. "통합 분석 대체" replaces how the
+      step THINKS, never what the step CHANGES.
+
+      A step is not a monolith: "skip the professor-triage skill spawn" does NOT
+      authorize skipping that step's gh state mutations. Before compressing any step,
+      consult the inventory below and execute every side effect it lists.
+
+      ### Step side-effect inventory (state changes; MUST run in every compression mode)
+
+      | Step | State-change side effects (MANDATORY regardless of compression_mode) |
+      |------|---------------------------------------------------------------------|
+      | pre-triage | nothing on GitHub. In the local repository: `git fetch` of origin and, when the branch is behind and clean, `git pull --ff-only` delegated to mgr-gitnerd |
+      | scope-selection | After all checks (Step 4): create missing labels `in-progress` / `verify-ready` / `needs-review`. Milestone 3-branch state machine (Steps 0 and 4): closed → HALT / open → reuse / absent → `gh api repos/{owner}/{repo}/milestones --method POST`. Then: assign every scoped issue to that milestone. |
+      | compression-mode-eval | none (pure evaluation + justification logs) |
+      | triage | `verify-ready` added to manifest issues selected by professor-triage when it runs inside this step (NOT `triage-complete`) — analysis output is compressible, this label side effect is not; when triage is skipped (docs-only) or substituted (lite integrated-analysis, lightweight mode), no separate label action is required here — the implement step's per-issue success path (row below: "On success: remove in-progress, add verify-ready") already adds `verify-ready` to each processed issue before this release completes |
+      | plan | none (analysis only) — compressible |
+      | deep-plan | none (analysis only) — compressible |
+      | implement | `gh issue edit <N> --add-label in-progress --add-assignee @me`; `gh issue comment <N>` (start notice); on success remove in-progress + add verify-ready; on failure remove in-progress + add needs-review + `gh issue comment <N> --body-file <file>` via the implement 「Failure comment file channel」 preflight |
+      | verify-build | `git add -N` (intent-to-add) of THIS release's new untracked paths only, delegated to mgr-gitnerd and serialized (#1954 찐빠 #3); otherwise gate only |
+      | deep-verify | analysis output only is compressible; correction/wiki file edits and Post-wiki deterministic verification results are not waived; no new GitHub mutation is authorized here |
+      | release | PR body MUST carry `Closes #N` for every resolved issue (auto-tag.yml greps the PR body); non-auto-tag projects additionally: `gh api .../milestones/{n} --method PATCH --field state=closed`, `gh issue close {n}`, label needs-review issues "Deferred from v{version}" |
+      | ci-check | `gh issue edit <N> --remove-label in-progress` for stale labels; `gh issue edit <N> --remove-label verify-ready` for THIS release's CLOSED scoped issues only (past closed issues excluded, #1734) |
+      | post-release-followup | new issue registration for release follow-ups (genuine defects of Medium severity or higher auto-registered, no-ask per R016; lower ones stay in the retrospective) |
+
+      Only the rows marked "none (analysis only)" are compressible. Any step with a
+      non-empty side-effect cell executes those effects in FULL under docs-only and lite.
+
+      Origin: #1553 찐빠 #3 — v1.1.41 릴리즈에서 lite 압축이 scope-selection의
+      "마일스톤 미존재 → 생성" 분기까지 함께 생략해 마일스톤이 만들어지지 않았다.
+      압축 대상은 분석 산출물이었으나 상태 변경 분기가 동반 생략됐다.
+
+      ## Cross-tier — Pre-Existing Converged Artifact Substitution
+
+      Independent of the tier selected above, an INDIVIDUAL planning/verification step (triage / plan / deep-plan / deep-verify) MAY be satisfied by a pre-existing converged artifact instead of a fresh skill spawn — even in standard mode — when ALL of the following hold for that step:
+      1. A scoped issue carries (in its body or a linked artifact) a CONVERGED research/plan output equivalent to the step's skill — e.g. a `/research` multi-team analysis that explicitly converged, a `/deep-plan` artifact, or a prior `professor-triage`/`release-plan` output.
+      2. The artifact covers the scoped issues' domain (not stale or unrelated).
+      3. The substitution is for a PLANNING/VERIFICATION step ONLY — never for implement, verify-build, release, or ci-check.
+      4. When the artifact is a SAME-SESSION triage/plan output substituting for `deep-plan` (or `plan`),
+         every implement-stage delegation prompt MUST instruct the agent to re-locate targets by ANCHOR
+         (function name / unique string) and treat any line numbers in the issue body or artifact as
+         reference only (anchors taken from issue text are searched through the shell-rule channels
+         (b) or (c), never typed into a command). Line numbers go stale across release commits — v1.1.60: #1647 cited lines
+         346-348 from v1.1.59, but the script had grown 608→733 lines and two agents had to re-search
+         (#1652 #3-1/#3-2). The justification log MUST name the artifact AND state that anchor-based
+         re-measurement was included in the delegation prompts.
+
+      If substituted, emit a MANDATORY justification log naming the artifact:
+        "[compression-mode] step '{step}' satisfied by converged artifact {ref} (substitution); skill spawn skipped"
+      If the artifact's convergence or domain coverage cannot be concretely asserted, do NOT substitute — spawn the skill.
+
+      This authorizes, under an audit log, a substitution that would otherwise be a standard-mode contract deviation. Origin: #1309 (a converged `/research` artifact was used in place of triage/plan/deep-plan under standard mode without an authorizing rule).
+
+      ## Cross-tier — Lightweight Skill-Mode Substitution
+
+      Independent of the tier selected above, the triage / plan / deep-plan skill spawns MAY be
+      replaced by orchestrator-integrated analysis — a lightweight mode — even in standard mode,
+      ONLY when ALL of the following hold. deep-verify is NOT eligible for this lightweight-mode
+      substitution (see NEVER list below) — it remains eligible only for the separate
+      pre-existing-converged-artifact substitution described above (a full prior skill spawn's
+      output reused, not orchestrator-integrated shortcutting).
+      1. Scope size ≤ 3 issues (이슈에 코드 근거가 있고 범위가 이슈 3건 이하이면 경량 모드,
+         #1721 제안 4 — 사용자 결정: 상한 3건).
+      2. For EVERY scoped issue in this substitution, EITHER the issue body cites concrete code
+         evidence (a file path AND an anchor — function name / unique string, not just a claim),
+         OR the orchestrator has recorded the measured root cause together with the exact
+         command used to measure it (scope=1 + 오케스트레이터 실측 원인 확정 조건의 감사 로그
+         대체 조항, #1727 찐빠 #1).
+      3. A MANDATORY justification log line is emitted naming the step and the evidence basis:
+         "[compression-mode] lightweight skill-mode substitution — step '{step}', scope={n},
+         evidence={file:anchor or measured-cause+command}".
+      4. The resulting artifact explicitly states its own mode (`mode: full` or
+         `mode: lightweight`) so downstream steps and reviewers can tell it apart from a full
+         skill spawn (결과물에 모드를 표시, #1721 제안 4).
+
+      Additional restriction — security/availability scope (#1733 찐빠 #9): if ANY scoped issue
+      carries the `security` label, OR its title/body explicitly states a security/availability
+      concern (e.g. rate limiting, resource exhaustion, injection, denial-of-service — this repo
+      has no separate `availability` label; measured via `gh label list --limit 1000`, so an availability
+      concern must be asserted in the issue text, not inferred from a label), this lightweight
+      substitution is FORBIDDEN for deep-plan on that issue — AND compression-mode-eval Tier 2
+      lite's deep-plan integrated-analysis substitution is also FORBIDDEN for it; deep-plan MUST
+      run as a full skill spawn. Because deep-plan is a single release-scoped step (not run
+      per-issue), when ANY scoped issue qualifies, this restriction applies to the whole
+      release's deep-plan step. The entry-point audit for such an issue MUST include an
+      "executions per request (amplification)" check — how many downstream operations a single
+      request can trigger (e.g. GraphQL alias batching, N+1 fan-out) — not only a per-call
+      timeout/rate-limit check. (GraphQL document fuzz testing is OUT of scope here.)
+      The same full-spawn requirement applies to an issue whose change preserves, merges, replaces
+      or migrates user-owned files (e.g. init/update handling of a user's existing files): neither
+      this lightweight substitution nor the Tier 2 lite integrated analysis may replace deep-plan
+      for it (#2001 #12).
+
+      This substitution is NEVER available for implement, verify-build, release, ci-check, or
+      deep-verify.
+      It replaces analysis output ONLY — every step's state-change side effect still runs in
+      full regardless of substitution (see "Cross-tier — State-Change Side Effects Are NEVER
+      Compressed" above).
+
+      If any condition above cannot be concretely asserted, do NOT substitute — spawn the skill.
+
+      ## Output
+
+      compression_mode ∈ {docs-only, lite, standard} as pipeline state for downstream steps.
+    description: "Evaluate compression tier (docs-only/lite/standard); set compression_mode state"
+    depends_on: scope-selection
+

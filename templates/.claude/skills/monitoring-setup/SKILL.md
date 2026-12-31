@@ -25,6 +25,8 @@ Claude Code 2.1.282부터 project·local 설정 파일(`.claude/settings.json`, 
 
 **버전 비교 방법**: `claude --version` 출력에서 맨 앞의 `X.Y.Z` 버전 문자열을 추출합니다. `X`·`Y`·`Z`를 각각 정수로 변환해 `2`·`1`·`282`와 구성요소별로 수치 비교합니다. 문자열 사전식 비교는 사용하지 않습니다.
 
+**쓰기와 완료 보고**: 설정 파일 쓰기는 담당 에이전트(예: `mgr-updater`)에 위임합니다(R010). `~/.claude/settings.json`은 모든 프로젝트에 적용되므로 이번 호출에서 사용자가 명시적으로 승인한 뒤에만 위임합니다. 승인이 없거나 명령만 안내했으면 `[Done]`이 아니라 `[Pending]`으로 보고합니다. `[Done]`에는 쓰기 뒤에 파일을 다시 읽어 확인한 위치와 값만 적습니다.
+
 ### enable (default)
 
 **CC 버전 확인**: 먼저 `claude --version`으로 설치된 버전을 확인하고, 위 「CC 버전 분기 안내」의 버전 비교 방법으로 2.1.282 기준을 판정합니다.
@@ -72,18 +74,25 @@ project·local 설정에 적힌 OTel 변수는 무시되므로 `.claude/settings
 2. 두 가지 배치 옵션을 제시합니다:
    - **User-scope 설정**: `~/.claude/settings.json`의 `env` 필드에 위 블록을 추가
    - **셸 export**: `claude` 실행 전에 `export CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_METRICS_EXPORTER=console OTEL_LOGS_EXPORTER=console`
-3. 사용자가 이번 호출에서 명시적으로 승인한 경우에만 `~/.claude/settings.json`을 직접 씁니다 — 프로젝트 범위를 벗어난 파일이므로 사전 승인 없이는 쓰지 않습니다(R002).
+3. 사용자가 이번 호출에서 명시적으로 승인한 경우에만 `~/.claude/settings.json` 쓰기를 위임합니다 — 프로젝트 범위를 벗어난 파일이므로 사전 승인 없이는 쓰지 않습니다(R002).
 4. 셸 export를 선택하면 파일을 쓰지 않고 위 명령을 사용자에게 그대로 전달합니다.
-5. Report:
+5. Report. 파일을 쓰고 값을 다시 읽어 확인한 경우:
    ```
    [Done] OpenTelemetry Console Monitoring enabled (user scope)
 
-   Configured in: ~/.claude/settings.json (or shell export, per user's choice)
+   Configured in: ~/.claude/settings.json
    Metrics: sessions, cost, tokens, LOC, commits, PRs, active time
    Events: tool results, API requests, tool decisions
 
    Note: project/local settings.json no longer carry these variables on 2.1.282+.
    To disable: /monitoring-setup disable
+   ```
+   셸 명령만 안내했거나 승인을 받지 못한 경우:
+   ```
+   [Pending] OpenTelemetry Console Monitoring is not enabled yet
+
+   To do: run the export above in the shell that starts `claude`, or approve the change of ~/.claude/settings.json
+   Check: /monitoring-setup status
    ```
 
 ### disable
@@ -109,14 +118,20 @@ project·local 설정에 적힌 OTel 변수는 무시되므로 `.claude/settings
 #### 2.1.282 이상
 
 1. `.claude/settings.local.json`에 레거시 OTel 변수가 남아 있으면(마스터 스위치가 무시되어 전송 자체가 꺼지므로 결과적으로 무효하지만) 정리를 제안합니다.
-2. 실제 활성화 지점인 user-scope 설정(`~/.claude/settings.json`)의 `env`에서 OTel 관련 키를 제거하도록 안내하거나, 사용자 승인 후 직접 제거합니다.
+2. 실제 활성화 지점인 user-scope 설정(`~/.claude/settings.json`)의 `env`에서 OTel 관련 키를 제거하도록 안내하거나, 사용자 승인 후 제거를 위임합니다.
 3. 셸 `export`로 설정한 경우 해당 셸 세션에서 `unset CLAUDE_CODE_ENABLE_TELEMETRY OTEL_METRICS_EXPORTER OTEL_LOGS_EXPORTER`를 안내합니다.
-4. Report:
+4. Report. 제거한 뒤 다시 읽어 확인한 파일만 적습니다:
    ```
    [Done] OpenTelemetry Monitoring disabled
 
-   Removed from: ~/.claude/settings.json (or unset in shell), plus any legacy .claude/settings.local.json entries
+   Removed from: {files that were changed and checked}
    Takes effect on next session restart.
+   ```
+   `unset`이나 파일 수정을 안내만 한 경우:
+   ```
+   [Pending] OpenTelemetry Monitoring is still enabled
+
+   To do: {the unset command or the keys to remove, with the file}
    ```
 
 ### status
@@ -187,15 +202,17 @@ project·local 설정에 적힌 OTel 변수는 무시되므로 `.claude/settings
 
 ## Upgrade Path
 
-For production monitoring, upgrade from console to OTLP:
+For production monitoring, upgrade from console to OTLP. From Claude Code 2.1.282 on, project and local settings files are ignored for this, so use the shell that starts `claude`, or the `env` field of `~/.claude/settings.json` after approval (see `enable`):
 
 ```bash
-# In settings.local.json env:
-OTEL_METRICS_EXPORTER=otlp
-OTEL_LOGS_EXPORTER=otlp
-OTEL_EXPORTER_OTLP_PROTOCOL=grpc
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_METRICS_EXPORTER=otlp
+export OTEL_LOGS_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 ```
+
+Before 2.1.282, the `env` field of `.claude/settings.local.json` works too.
 
 ## Advanced OTel Configuration
 
@@ -206,6 +223,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 | `code_edit_tool.decision` | Edit tool accept/reject decisions | count |
 
 ### Exporter Configuration
+
+The same as an `env` field, for the settings file named in "Upgrade Path":
 
 ```json
 {
@@ -224,22 +243,20 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `OTEL_LOG_TOOL_DETAILS` | Include tool input/output in logs. Since Claude Code 2.1.348, cost, token and API request data sent while signed in to Claude names third-party plugins and their skills; set `OTEL_LOG_TOOL_DETAILS=0` to keep those names out | `false` |
-| `OTEL_METRICS_INCLUDE_TOOL_NAME` | Include tool name dimension | `true` |
-| `OTEL_METRICS_INCLUDE_MODEL` | Include model dimension | `true` |
 
 ### Multi-Exporter Syntax
 
 ```bash
 # Send metrics to both console and OTLP
-OTEL_METRICS_EXPORTER=console,otlp
-OTEL_LOGS_EXPORTER=console,otlp
+export OTEL_METRICS_EXPORTER=console,otlp
+export OTEL_LOGS_EXPORTER=console,otlp
 ```
 
 ### Prometheus Exporter
 
 ```bash
-OTEL_METRICS_EXPORTER=prometheus
-OTEL_EXPORTER_PROMETHEUS_PORT=9464
+export OTEL_METRICS_EXPORTER=prometheus
+export OTEL_EXPORTER_PROMETHEUS_PORT=9464
 ```
 
 ## Data Privacy
@@ -294,103 +311,3 @@ claude-inspector
 ```
 
 Claude Inspector is external to oh-my-customcode and does not require any project configuration changes.
-
-## Agent Trajectory Export Mode
-
-Toggle: `/monitoring-setup trajectory-otel on|off`
-
-When enabled, agent-eval-framework 4-metric data is emitted as OpenTelemetry spans for external analysis.
-
-### trajectory-otel on
-
-1. Read `.claude/settings.local.json` (create if not exists)
-2. Add or update `env` field with trajectory export configuration:
-   ```json
-   {
-     "env": {
-       "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-       "OTEL_METRICS_EXPORTER": "console",
-       "OTEL_LOGS_EXPORTER": "console",
-       "CLAUDE_TRAJECTORY_OTEL": "1"
-     }
-   }
-   ```
-3. If `OTEL_EXPORTER_OTLP_ENDPOINT` is set in the environment, also add:
-   ```json
-   {
-     "env": {
-       "OTEL_TRACES_EXPORTER": "otlp"
-     }
-   }
-   ```
-   Otherwise default to `"OTEL_TRACES_EXPORTER": "console"`.
-4. Preserve all existing settings
-5. Report:
-   ```
-   [Done] Agent Trajectory Export enabled
-
-   Configured in: .claude/settings.local.json
-   Span exporter: console (default) | otlp (if OTEL_EXPORTER_OTLP_ENDPOINT set)
-   Metrics: correctness, step_ratio, tool_call_ratio, latency_ratio
-   Events: tool_call (tool_name, duration_ms, exit_code)
-
-   Note: Takes effect on next `claude` session restart.
-   To disable: /monitoring-setup trajectory-otel off
-   ```
-
-### trajectory-otel off
-
-1. Read `.claude/settings.local.json`
-2. Remove trajectory-related keys from `env`:
-   - `CLAUDE_TRAJECTORY_OTEL`
-   - `OTEL_TRACES_EXPORTER`
-3. Report:
-   ```
-   [Done] Agent Trajectory Export disabled
-
-   Removed from: .claude/settings.local.json
-   Takes effect on next session restart.
-   ```
-
-### Span Schema
-
-```
-operation: agent.invocation
-attributes:
-  agent.type: string          // e.g. "lang-golang-expert"
-  agent.model: string         // e.g. "claude-sonnet-4-6"
-  task.id: string             // eval task identifier
-  task.capability: string     // research | implement | review | debug | manage
-  metric.correctness: bool
-  metric.step_ratio: float
-  metric.tool_call_ratio: float
-  metric.latency_ratio: float
-events:
-  - tool_call
-      attrs: tool_name (string), duration_ms (int), exit_code (int)
-duration: total wall clock time of agent invocation
-```
-
-### Activation Notes
-
-- Independent from the existing console monitoring mode (`enable`/`disable`). Both can be active simultaneously.
-- `trajectory-otel on` does NOT implicitly call `enable` — console metrics monitoring remains a separate toggle.
-- Console exporter (default): prints span JSON to stdout for local dev / debugging.
-- OTLP exporter (optional): activated when `OTEL_EXPORTER_OTLP_ENDPOINT` env var is set. Compatible with Grafana, Datadog, Honeycomb, and any OTLP-compliant collector. No LangSmith dependency.
-- Actual OTEL SDK emission is handled by the Claude Code telemetry layer. This skill configures the env vars that activate the trajectory span pipeline.
-- 2.1.282부터 이 절의 `env` 설정도 project/local 범위에서 무시되므로, 위 enable/disable 절의 2.1.282 이상 분기와 동일하게(사용자 승인 후 user-scope 설정 또는 셸 export) 적용합니다
-
-### status (extended)
-
-When `trajectory-otel` is active, `status` command output includes:
-
-```
-[Monitoring Status]
-├── Enabled: Yes/No
-├── Metrics exporter: console / otlp / none
-├── Logs exporter: console / otlp / none
-├── Trajectory export: Yes/No
-├── Traces exporter: console / otlp / none
-└── Config: .claude/settings.local.json
-```
-

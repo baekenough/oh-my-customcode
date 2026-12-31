@@ -1,35 +1,37 @@
 ---
 title: Help
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/help/SKILL.md
 related:
   - [[lists]]
-  - [[status]]
 ---
 
 # Help
 
-Show help information for commands, agents, and skills.
+Moved in v2.0.52 to `/omcustom:lists --help`.
 
 ## Overview
 
-Displays contextual help for the oh-my-customcode system. Shows available slash commands with their argument hints and descriptions. Provides quick-start examples and links to relevant guides. Can be invoked with a specific command name to show detailed help for that command.
+The old command `/omcustom:help` holds only a notice: it tells the user the new name and what to type with the same arguments, does not start the successor, and names any agent file that still lists the old name in `skills:`. The five notices go in a later release.
+
+## Where the function is now
+
+Help for one command is `/omcustom:lists --help <command>`; lists of commands, agents and rules come from the same skill ([[lists]]).
 
 ## Key Details
 
-- **Scope**: harness
+- **Scope**: package
 - **User-invocable**: yes
-- **Command**: `/omcustom:help`
 - **Effort**: not specified
 
 ## Relationships
 
-- **Used by agents**: orchestrator
-- **Related skills**: [[lists]], [[status]]
-- **See also**: guides/
+- **Successor**: [[lists]]
+- **See also**: [skill reference](../../docs/reference/skills.md) (names that changed in v2.0.52)
 
 ## Sources
 
-- `.claude/skills/help/SKILL.md` — skill definition
+- `.claude/skills/help/SKILL.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): replaced by a moved-name notice.

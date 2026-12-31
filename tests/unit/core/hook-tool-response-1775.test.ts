@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
-// #1775: PostToolUse carries `tool_response`, never `tool_output` (probe: CC 2.1.310,
-// `claude -p`, one run). The hook must read tool_response first and keep tool_output
-// only as a legacy fallback.
+// #1775: PostToolUse carries `tool_response`, never `tool_output` (probe: CC 2.1.310, `claude -p`, one
+// run), and no error flag. Since v2.0.52 the hook looks at the call only: neither shape of the result
+// decides anything, and no text of it is stored. Failures: repeated-failure-advisor.test.ts.
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
 const STUCK = resolve(SCRIPTS_DIR, 'stuck-detector.sh');
 
@@ -41,7 +41,7 @@ function lastEntry(): Record<string, string> {
   return JSON.parse(lines[lines.length - 1]);
 }
 
-const bashInput = { command: 'git grep -n foo' };
+const bashInput = { command: 'cat absent' };
 // Probe-shaped Bash tool_response (keys as measured in the PostToolUse dump).
 const bashResponse = (stdout: string) => ({
   interrupted: false,
@@ -51,7 +51,7 @@ const bashResponse = (stdout: string) => ({
   stdout,
 });
 
-describe('#1775 stuck-detector.sh reads tool_response', () => {
+describe('#1775 stuck-detector.sh and the result of a call', () => {
   beforeEach(() => {
     rt = mkdtempSync(join(tmpdir(), 'omcc-1775-'));
     for (const d of ['home', 'tmp']) mkdirSync(join(rt, d));
@@ -59,62 +59,47 @@ describe('#1775 stuck-detector.sh reads tool_response', () => {
   });
   afterEach(() => rmSync(rt, { recursive: true, force: true }));
 
-  it('F1 probe-shaped Bash tool_response: preview comes from stdout', () => {
-    const r = runStuck({
-      tool_name: 'Bash',
-      tool_input: bashInput,
-      tool_response: bashResponse('hello from stdout'),
+  const edit = { file_path: '/x.ts', old_string: 'a' };
+  it.each([
+    ['the measured shape of Bash', 'Bash', bashInput, { tool_response: bashResponse('RESULT') }],
+    ['the shape of Write', 'Write', edit, { tool_response: { type: 'update', content: 'RESULT' } }],
+    [
+      'a flag in tool_response',
+      'Bash',
+      bashInput,
+      { tool_response: { is_error: true, stdout: 'RESULT' } },
+    ],
+    [
+      'a flag in tool_output',
+      'Bash',
+      bashInput,
+      { tool_output: { is_error: true, output: 'RESULT' } },
+    ],
+    ['a text', 'Bash', bashInput, { tool_response: 'RESULT' }],
+    ['a number', 'Bash', bashInput, { tool_response: 42 }],
+    ['a list', 'Bash', bashInput, { tool_response: ['RESULT'] }],
+    ['a boolean', 'Bash', bashInput, { tool_response: true }],
+  ])('%s: the entry describes the call, not its result', (_label, tool_name, tool_input, result) => {
+    const r = runStuck({ tool_name, tool_input, ...result });
+    expect([r.status, r.stdout, r.stderr]).toEqual([0, '', '']);
+    expect(readFileSync(historyFile, 'utf-8')).not.toContain('RESULT');
+    expect(lastEntry()).toEqual({
+      timestamp: expect.any(String),
+      tool: tool_name,
+      path: tool_name === 'Bash' ? bashInput.command : edit.file_path,
+      edit_hash: tool_name === 'Bash' ? '' : '1#a',
+      readonly: tool_name === 'Bash' ? 'true' : 'false',
     });
-    expect(r.status).toBe(0);
-    expect(lastEntry().preview).toBe('hello from stdout');
   });
 
-  it('F2 legacy tool_output payload still works', () => {
-    const r = runStuck({
-      tool_name: 'Bash',
-      tool_input: bashInput,
-      tool_output: { is_error: true, output: 'legacy boom' },
-    });
-    expect(r.status).toBe(0);
-    const e = lastEntry();
-    expect(e.preview).toBe('legacy boom');
-    expect(e.is_error).toBe('true');
-  });
-
-  it('F3 tool_response.is_error is honoured (non-Bash shapes)', () => {
-    runStuck({
-      tool_name: 'Edit',
-      tool_input: { file_path: '/x.ts', old_string: 'a' },
-      tool_response: { is_error: true },
-    });
-    expect(lastEntry().is_error).toBe('true');
-  });
-
-  it('F4 string tool_response is used as the preview text (legacy path)', () => {
-    const r = runStuck({ tool_name: 'Bash', tool_input: bashInput, tool_response: 'plain text' });
-    expect(r.status).toBe(0);
-    expect(lastEntry().preview).toBe('plain text');
-  });
-
-  for (const [name, value] of [
-    ['number', 42],
-    ['array', [1, 2]],
-    ['boolean', true],
-  ] as const) {
-    it(`F5 non-object tool_response (${name}) does not crash`, () => {
-      const r = runStuck({ tool_name: 'Bash', tool_input: bashInput, tool_response: value });
-      expect(r.status).toBe(0);
-      expect(lastEntry().preview).toBe('');
-    });
-  }
-
-  it('F6 Write-shaped tool_response (no stdout) yields empty preview, rc 0', () => {
-    const r = runStuck({
-      tool_name: 'Write',
-      tool_input: { file_path: '/x.ts', content: 'c' },
-      tool_response: { content: 'c', filePath: '/x.ts', type: 'update', userModified: false },
-    });
-    expect(r.status).toBe(0);
-    expect(lastEntry().preview).toBe('');
+  it('five equal flagged failures of a read-only command neither block nor advise', () => {
+    for (let i = 0; i < 5; i++) {
+      const r = runStuck({
+        tool_name: 'Bash',
+        tool_input: bashInput,
+        tool_response: { is_error: true, stdout: 'the same error' },
+      });
+      expect([r.status, r.stdout, r.stderr]).toEqual([0, '', '']);
+    }
   });
 });

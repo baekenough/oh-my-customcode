@@ -8,8 +8,12 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
 
 const AUTO_TAG_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/auto-tag.yml');
 
@@ -367,6 +371,82 @@ describe('CONTRIBUTING.md — hotfix documentation consistency', () => {
     // should NOT appear in the hotfix section (it should only appear in the release section)
     expect(hotfixSection).not.toContain(
       'After merge, `auto-tag` automatically creates the tag and triggers npm publish.'
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Release branch deletion: the `run:` block executed with a fake `git`
+// ---------------------------------------------------------------------------
+
+describe('auto-tag.yml — release branch deletion', () => {
+  const FAKE_GIT = `#!/bin/bash
+echo "$1" >> "$STATE/calls"
+case "$1" in
+  ls-remote) [ "$LS_RC" -ne 0 ] && [ "$LS_RC" -ne 2 ] && echo 'fatal: could not read' >&2; exit "$LS_RC" ;;
+  push) [ "$PUSH_RC" -ne 0 ] && printf 'remote: 100%% denied\\nerror: failed to push\\n' >&2; exit "$PUSH_RC" ;;
+esac
+`;
+
+  function run(lsRc: number, pushRc: number) {
+    const workflow = parse(readFileSync(AUTO_TAG_WORKFLOW, 'utf-8')) as {
+      jobs: { 'auto-tag': { steps: { name?: string; run?: string }[] } };
+    };
+    const script = workflow.jobs['auto-tag'].steps.find(
+      (s) => s.name === 'Delete merged release branch'
+    )?.run;
+    if (!script) throw new Error('branch deletion step not found');
+    const dir = mkdtempSync(join(tmpdir(), 'auto-tag-'));
+    try {
+      writeFileSync(join(dir, 'git'), FAKE_GIT);
+      chmodSync(join(dir, 'git'), 0o755);
+      writeFileSync(join(dir, 'calls'), '');
+      const result = spawnSync('bash', ['-e', '-c', script], {
+        encoding: 'utf-8',
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH}`,
+          STATE: dir,
+          BRANCH: 'release/v9.9.9',
+          LS_RC: String(lsRc),
+          PUSH_RC: String(pushRc),
+        },
+      });
+      const calls = readFileSync(join(dir, 'calls'), 'utf-8').split('\n').filter(Boolean);
+      return { status: result.status, output: result.stdout + result.stderr, calls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('does not push when the branch is already gone, and does not warn', () => {
+    const r = run(2, 0);
+    expect(r.status).toBe(0);
+    expect(r.calls).toEqual(['ls-remote']);
+    expect(r.output).toContain('already gone');
+    expect(r.output).not.toContain('::warning::');
+  });
+
+  it('deletes an existing branch', () => {
+    const r = run(0, 0);
+    expect(r.status).toBe(0);
+    expect(r.calls).toEqual(['ls-remote', 'push']);
+    expect(r.output).not.toContain('::warning::');
+  });
+
+  it("warns with git's message and does not push when the query fails", () => {
+    const r = run(128, 0);
+    expect(r.status).toBe(0);
+    expect(r.calls).toEqual(['ls-remote']);
+    expect(r.output).toContain('::warning::Could not query branch');
+    expect(r.output).toContain('fatal: could not read');
+  });
+
+  it("warns with git's whole message when the deletion is refused, without failing", () => {
+    const r = run(0, 1);
+    expect(r.status).toBe(0);
+    expect(r.output).toContain(
+      '::warning::Failed to delete branch release/v9.9.9: remote: 100%25 denied%0Aerror: failed to push'
     );
   });
 });

@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'fs/promises';
 import { join } from 'path';
-import { findTaskOutcomeFiles, readOwnedStateFile } from './state-file.js';
+import { type DataGaps, isoTime, NO_GAPS, readKnownCalls, type SessionTotal } from './calls.js';
 
 // ---------------------------------------------------------------------------
 // Public interfaces
@@ -24,7 +24,7 @@ export interface SkillInvocation {
 	count: number;
 }
 
-export interface AnalyticsData {
+export interface AnalyticsData extends DataGaps {
 	sessions: SessionStats;
 	agentInvocations: AgentInvocation[];
 	skillInvocations: SkillInvocation[];
@@ -33,94 +33,35 @@ export interface AnalyticsData {
 }
 
 // ---------------------------------------------------------------------------
-// Internal types
-// ---------------------------------------------------------------------------
-
-interface TaskOutcomeRecord {
-	timestamp: string;
-	agent_type: string;
-	model: string;
-	outcome: string;
-	pattern_used: string;
-	skill: string;
-	description: string;
-	error_summary: string;
-}
-
-interface AgentAccumulator {
-	count: number;
-	successCount: number;
-	lastUsed: string;
-}
-
-// ---------------------------------------------------------------------------
-// JSONL file discovery — <state dir>/.claude-task-outcomes-<PPID> (state dir = OMCUSTOM_STATE_DIR or
-// the per-user omcustom-state-<uid> directory, #2048), or only OMCUSTOM_TASK_OUTCOMES_FILE when set
-// (#2021; see state-file.ts)
-// ---------------------------------------------------------------------------
-
-function findOutcomeFiles(): string[] {
-	return findTaskOutcomeFiles();
-}
-
-// ---------------------------------------------------------------------------
-// JSONL parsing
-// ---------------------------------------------------------------------------
-
-function parseRecord(line: string): TaskOutcomeRecord | null {
-	const trimmed = line.trim();
-	if (!trimmed) return null;
-	try {
-		const parsed = JSON.parse(trimmed) as unknown;
-		if (!parsed || typeof parsed !== 'object') return null;
-		const r = parsed as Record<string, unknown>;
-		return {
-			timestamp: typeof r.timestamp === 'string' ? r.timestamp : '',
-			agent_type: typeof r.agent_type === 'string' ? r.agent_type : '',
-			model: typeof r.model === 'string' ? r.model : '',
-			outcome: typeof r.outcome === 'string' ? r.outcome : '',
-			pattern_used: typeof r.pattern_used === 'string' ? r.pattern_used : '',
-			skill: typeof r.skill === 'string' ? r.skill : '',
-			description: typeof r.description === 'string' ? r.description : '',
-			error_summary: typeof r.error_summary === 'string' ? r.error_summary : ''
-		};
-	} catch {
-		return null;
-	}
-}
-
-function readOutcomeFile(filePath: string): TaskOutcomeRecord[] {
-	// null = refused (FIFO, symlink, hard link, foreign owner, oversized) or unreadable
-	const content = readOwnedStateFile(filePath);
-	if (content === null) return [];
-	return content
-		.split('\n')
-		.map(parseRecord)
-		.filter((r): r is TaskOutcomeRecord => r !== null);
-}
-
-// ---------------------------------------------------------------------------
 // Date window helpers
 // ---------------------------------------------------------------------------
 
 interface DateWindows {
-	todayStart: Date;
-	weekStart: Date;
-	monthStart: Date;
+	now: number;
+	todayStart: number;
+	weekStart: number;
+	monthStart: number;
 }
 
+/**
+ * The calendar day, week and month of now, in the time zone of the server. A week starts on Monday
+ * (ISO 8601). Each period ends now: a later start comes from a wrong clock and is in no period.
+ */
 function getDateWindows(): DateWindows {
 	const now = new Date();
-	const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-	const weekStart = new Date(todayStart);
-	weekStart.setDate(weekStart.getDate() - 7);
-	const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-	return { todayStart, weekStart, monthStart };
+	const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
+	const daysSinceMonday = (now.getDay() + 6) % 7;
+	return {
+		now: now.getTime(),
+		todayStart: new Date(year, month, day).getTime(),
+		weekStart: new Date(year, month, day - daysSinceMonday).getTime(),
+		monthStart: new Date(year, month, 1).getTime()
+	};
 }
 
 // ---------------------------------------------------------------------------
 // MEMORY.md Metrics table parsing
-// Format: | Agent Type | Tasks | Success Rate | Avg Model | Last Used |
+// Format: | Agent Type | Tasks | Success Rate | Avg Model | Last Used | (R011, "Metrics Section Format")
 // ---------------------------------------------------------------------------
 
 interface MemoryMetricRow {
@@ -131,7 +72,8 @@ interface MemoryMetricRow {
 }
 
 function parseMetricsTable(content: string): MemoryMetricRow[] {
-	const metricsMatch = content.match(/^## Metrics.*$([\s\S]*?)(?=^## |\s*$)/m);
+	// (?![\s\S]) is the end of the text: with the m flag, $ would already match after the heading.
+	const metricsMatch = content.match(/^## Metrics.*$([\s\S]*?)(?=^## |(?![\s\S]))/m);
 	if (!metricsMatch) return [];
 
 	const rows: MemoryMetricRow[] = [];
@@ -139,7 +81,7 @@ function parseMetricsTable(content: string): MemoryMetricRow[] {
 
 	for (const line of tableLines) {
 		// Match table data rows: | agent-type | 12 | 92% | sonnet | 2026-03-15 |
-		const cellMatch = line.match(/^\|\s*([^|]+?)\s*\|\s*(\d+)\s*\|\s*(\d+(?:\.\d+)?)%?\s*\|/);
+		const cellMatch = line.match(/^\|\s*([^|]+?)\s*\|\s*(\d+)\s*\|\s*(\d+(?:\.\d+)?)(%?)\s*\|/);
 		if (!cellMatch) continue;
 
 		const agentType = cellMatch[1].trim();
@@ -149,7 +91,8 @@ function parseMetricsTable(content: string): MemoryMetricRow[] {
 		const count = parseInt(cellMatch[2], 10);
 		const successRateRaw = parseFloat(cellMatch[3]);
 		// Handle both "92" (percent) and "0.92" (ratio)
-		const successRate = successRateRaw > 1 ? successRateRaw / 100 : successRateRaw;
+		const isPercent = cellMatch[4] === '%' || successRateRaw > 1;
+		const successRate = isPercent ? successRateRaw / 100 : successRateRaw;
 
 		// Extract last used date from last column if present
 		const lastUsedMatch = line.match(/\|\s*(\d{4}-\d{2}-\d{2})\s*\|?\s*$/);
@@ -163,97 +106,52 @@ function parseMetricsTable(content: string): MemoryMetricRow[] {
 	return rows;
 }
 
+// sys-memory-keeper has the memory scope "local" since v1.1.13; before that it was "project".
+const MEMORY_SCOPES = ['agent-memory-local', 'agent-memory'];
+
 async function readMemoryMetrics(root: string): Promise<MemoryMetricRow[]> {
-	const memoryBaseDir = join(root, '.claude', 'agent-memory');
-	let agentDirs: string[];
-	try {
-		agentDirs = await readdir(memoryBaseDir);
-	} catch {
-		return [];
-	}
-
-	const allRows: MemoryMetricRow[] = [];
-	for (const agentDir of agentDirs) {
-		const memoryPath = join(memoryBaseDir, agentDir, 'MEMORY.md');
+	// Per agent, the first scope with a table counts: an old project copy must not be added to it.
+	const rowsByAgentDir = new Map<string, MemoryMetricRow[]>();
+	for (const scope of MEMORY_SCOPES) {
+		const memoryBaseDir = join(root, '.claude', scope);
+		let agentDirs: string[];
 		try {
-			const content = await readFile(memoryPath, 'utf-8');
-			const rows = parseMetricsTable(content);
-			allRows.push(...rows);
+			agentDirs = await readdir(memoryBaseDir);
 		} catch {
-			// No MEMORY.md or unreadable — skip
-		}
-	}
-
-	return allRows;
-}
-
-// ---------------------------------------------------------------------------
-// Aggregation from JSONL records
-// ---------------------------------------------------------------------------
-
-interface JsonlAggregation {
-	sessions: SessionStats;
-	agentMap: Map<string, AgentAccumulator>;
-	skillMap: Map<string, number>;
-	totalInvocations: number;
-	totalSuccess: number;
-}
-
-async function aggregateFromJsonl(): Promise<JsonlAggregation> {
-	const files = findOutcomeFiles();
-	const { todayStart, weekStart, monthStart } = getDateWindows();
-
-	const sessions: SessionStats = { today: 0, thisWeek: 0, thisMonth: 0 };
-	const agentMap = new Map<string, AgentAccumulator>();
-	const skillMap = new Map<string, number>();
-	let totalInvocations = 0;
-	let totalSuccess = 0;
-
-	for (const file of files) {
-		const records = readOutcomeFile(file);
-		if (records.length === 0) continue;
-
-		// Each file = one session; use earliest timestamp for date bucketing
-		const earliest = records.reduce(
-			(min, r) => (r.timestamp < min ? r.timestamp : min),
-			records[0].timestamp
-		);
-		const sessionDate = new Date(earliest);
-		if (!isNaN(sessionDate.getTime())) {
-			if (sessionDate >= todayStart) sessions.today++;
-			if (sessionDate >= weekStart) sessions.thisWeek++;
-			if (sessionDate >= monthStart) sessions.thisMonth++;
+			continue; // No memory of this scope
 		}
 
-		for (const record of records) {
-			totalInvocations++;
-			const isSuccess = record.outcome === 'success';
-			if (isSuccess) totalSuccess++;
-
-			// Agent accumulation
-			if (record.agent_type && record.agent_type !== 'unknown') {
-				const existing = agentMap.get(record.agent_type);
-				if (existing) {
-					existing.count++;
-					if (isSuccess) existing.successCount++;
-					if (record.timestamp > existing.lastUsed) existing.lastUsed = record.timestamp;
-				} else {
-					agentMap.set(record.agent_type, {
-						count: 1,
-						successCount: isSuccess ? 1 : 0,
-						lastUsed: record.timestamp
-					});
-				}
-			}
-
-			// Skill accumulation
-			if (record.skill) {
-				skillMap.set(record.skill, (skillMap.get(record.skill) ?? 0) + 1);
+		for (const agentDir of agentDirs) {
+			if (rowsByAgentDir.has(agentDir)) continue;
+			try {
+				const content = await readFile(join(memoryBaseDir, agentDir, 'MEMORY.md'), 'utf-8');
+				const rows = parseMetricsTable(content);
+				if (rows.length > 0) rowsByAgentDir.set(agentDir, rows);
+			} catch {
+				// No MEMORY.md or unreadable — skip
 			}
 		}
 	}
 
-	return { sessions, agentMap, skillMap, totalInvocations, totalSuccess };
+	return [...rowsByAgentDir.values()].flat();
+}
+
+/** A session belongs to the period in which it started. An unknown start is in none. */
+function countPeriods(sessions: Iterable<SessionTotal>): SessionStats {
+	const { now, todayStart, weekStart, monthStart } = getDateWindows();
+	const stats: SessionStats = { today: 0, thisWeek: 0, thisMonth: 0 };
+	for (const { startedAt } of sessions) {
+		if (startedAt === null || startedAt > now) continue;
+		if (startedAt >= todayStart) stats.today++;
+		if (startedAt >= weekStart) stats.thisWeek++;
+		if (startedAt >= monthStart) stats.thisMonth++;
+	}
+	return stats;
+}
+
+/** Most calls first. The name makes the order repeatable. */
+function byCount<T extends { count: number }>(name: (item: T) => string): (a: T, b: T) => number {
+	return (a, b) => b.count - a.count || (name(a) < name(b) ? -1 : 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -261,32 +159,37 @@ async function aggregateFromJsonl(): Promise<JsonlAggregation> {
 // ---------------------------------------------------------------------------
 
 export async function getAnalytics(root: string): Promise<AnalyticsData> {
+	// A later error must not erase what the numbers lack.
+	let gaps = NO_GAPS;
 	try {
-		const jsonl = await aggregateFromJsonl();
+		const known = readKnownCalls();
+		const { partial, databaseProblem, matchedByGuess } = known;
+		gaps = { partial, databaseProblem, matchedByGuess };
 
+		const sessions = countPeriods(known.sessions.values());
+		const agents = [...known.agents];
 		let agentInvocations: AgentInvocation[];
 		let skillInvocations: SkillInvocation[];
-		let totalInvocations: number;
+		let totalInvocations = agents.reduce((sum, [, agent]) => sum + agent.count, 0);
 		let successRate: number;
-		const sessions = jsonl.sessions;
 
-		if (jsonl.totalInvocations > 0) {
-			// Live JSONL data available — use as primary source
-			agentInvocations = Array.from(jsonl.agentMap.entries())
-				.map(([agentType, acc]): AgentInvocation => ({
+		if (totalInvocations > 0) {
+			agentInvocations = agents
+				.filter(([agentType]) => agentType && agentType !== 'unknown')
+				.map(([agentType, { count, successCount, lastUsed }]): AgentInvocation => ({
 					agentType,
-					count: acc.count,
-					successRate: acc.count > 0 ? acc.successCount / acc.count : 0,
-					lastUsed: acc.lastUsed
+					count,
+					successRate: successCount / count,
+					lastUsed: lastUsed === null ? '' : isoTime(lastUsed)
 				}))
-				.sort((a, b) => b.count - a.count);
+				.sort(byCount((agent) => agent.agentType));
 
-			skillInvocations = Array.from(jsonl.skillMap.entries())
+			skillInvocations = [...known.skills]
 				.map(([skill, count]): SkillInvocation => ({ skill, count }))
-				.sort((a, b) => b.count - a.count);
+				.sort(byCount((row) => row.skill));
 
-			totalInvocations = jsonl.totalInvocations;
-			successRate = jsonl.totalSuccess / jsonl.totalInvocations;
+			successRate =
+				agents.reduce((sum, [, agent]) => sum + agent.successCount, 0) / totalInvocations;
 		} else {
 			// Fallback to MEMORY.md metrics written by sys-memory-keeper
 			const memoryRows = await readMemoryMetrics(root);
@@ -310,14 +213,22 @@ export async function getAnalytics(root: string): Promise<AnalyticsData> {
 			successRate = totalInvocations > 0 ? totalSuccessFromMemory / totalInvocations : 0;
 		}
 
-		return { sessions, agentInvocations, skillInvocations, totalInvocations, successRate };
+		return {
+			...gaps,
+			sessions,
+			agentInvocations,
+			skillInvocations,
+			totalInvocations,
+			successRate
+		};
 	} catch {
-		return emptyAnalytics();
+		return emptyAnalytics(gaps);
 	}
 }
 
-function emptyAnalytics(): AnalyticsData {
+function emptyAnalytics(gaps: DataGaps): AnalyticsData {
 	return {
+		...gaps,
 		sessions: { today: 0, thisWeek: 0, thisMonth: 0 },
 		agentInvocations: [],
 		skillInvocations: [],

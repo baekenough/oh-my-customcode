@@ -33,14 +33,16 @@ Thread.ofVirtual().name("vt-worker").start(() -> processRequest());
 ThreadFactory factory = Thread.ofVirtual().name("worker-", 0).factory();
 ```
 
-### Structured Concurrency (JEP 453, Preview)
+### Structured Concurrency (JEP 505, Preview)
+
+JDK 25 requires `--enable-preview` for this API. Checked 2026-12-31 against the [JDK 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) and [release notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html).
 
 ```java
-try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
-    Future<String> user   = scope.fork(() -> fetchUser(id));
-    Future<String> orders = scope.fork(() -> fetchOrders(id));
+try (var scope = StructuredTaskScope.open(StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow())) {
+    StructuredTaskScope.Subtask<String> user   = scope.fork(() -> fetchUser(id));
+    StructuredTaskScope.Subtask<String> orders = scope.fork(() -> fetchOrders(id));
 
-    scope.join().throwIfFailed();
+    scope.join();
 
     return new UserProfile(user.get(), orders.get());
 }
@@ -48,15 +50,17 @@ try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
 
 ### Pinning Avoidance
 
-Virtual Threads are **pinned** (cannot unmount) inside `synchronized` blocks. Prefer `ReentrantLock`:
+On JDK 21–23, blocking inside `synchronized` can pin a virtual thread to its carrier. Consider `ReentrantLock` for frequent, long blocking operations. From JDK 24, `synchronized` avoids pinning in nearly all cases. Native methods and foreign functions can still pin virtual threads.
+
+Checked 2026-12-31 against the [JDK 21 guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html), [JDK 24 release notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) and [JDK 25 guide](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html).
 
 ```java
-// Avoid (causes pinning)
+// May pin on JDK 21–23
 synchronized (lock) {
     callBlockingIO();
 }
 
-// Prefer
+// Alternative for frequent, long blocking operations on those JDKs
 private final ReentrantLock lock = new ReentrantLock();
 lock.lock();
 try {

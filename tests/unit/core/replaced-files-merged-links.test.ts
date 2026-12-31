@@ -16,8 +16,8 @@ import {
   unlink,
 } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { ensureAgentTeamsEnv } from '../../../src/core/agent-teams-env.js';
-import { install } from '../../../src/core/installer.js';
+import { printReplacedFiles } from '../../../src/cli/replaced-files.js';
+import { type InstallOptions, install } from '../../../src/core/installer.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 import {
   type Command,
@@ -38,21 +38,22 @@ describe('a file that the tool merges is a link', () => {
   const named = (path: string): string => `Replaced the link ${path} `;
 
   type Name = 'init' | 'snapshot' | 'update' | 'update --force' | 'install' | 'agent teams';
+  const installWith =
+    (options: Partial<InstallOptions>): Command =>
+    (project) =>
+      lab.run(project, async () => {
+        const { success, replacedFiles } = await install({ targetDir: project, ...options });
+        expect(success).toBe(true);
+        printReplacedFiles(replacedFiles);
+      });
   const commandOf = (name: Name): Command =>
     ({
       init: lab.init,
       snapshot: lab.snapshot,
       update: lab.update(),
       'update --force': lab.update({ force: true }),
-      install: (project: string) =>
-        lab.run(project, async () => {
-          expect((await install({ targetDir: project, force: true })).success).toBe(true);
-        }),
-      'agent teams': (project: string) =>
-        lab.run(project, async () => {
-          const { status } = await ensureAgentTeamsEnv(join(project, SHARED_SETTINGS));
-          expect(status).toBe('merged');
-        }),
+      install: installWith({ force: true }),
+      'agent teams': installWith({ agentTeams: true }),
     })[name];
   const rows: [string, Name][] = [
     [LOCKFILE, 'init'],
@@ -78,6 +79,10 @@ describe('a file that the tool merges is a link', () => {
       await put(project, path, 'node_modules\n');
     }
     if (path === SHARED_SETTINGS) await put(project, path, '{"model": "MINE"}\n');
+    if (path === CONFIG) {
+      const config = JSON.parse(await text(project, path));
+      await put(project, path, JSON.stringify({ ...config, version: '2.0.40' }));
+    }
     if (path === LOCAL) {
       const settings = JSON.parse(await text(project, path));
       delete settings.statusLine.refreshInterval;
@@ -111,9 +116,7 @@ describe('a file that the tool merges is a link', () => {
       if (path === LOCAL || path === SHARED_SETTINGS) {
         expect(await text(project, path)).toContain('MINE');
       }
-      // The lockfile is named in the list of replaced links
-      const lines = path === LOCKFILE ? [`  - ${path} -> ${target}`] : [named(path)];
-      const isNamed = (line: string): boolean => lines.some((text) => line.includes(text));
+      const isNamed = (line: string): boolean => line.includes(`  - ${path} -> ${target}`);
       expect(output.filter(isNamed)).toEqual([expect.stringContaining(target)]);
       expect((await lab.update()(project)).output.filter(isNamed)).toEqual([]);
     },
@@ -170,7 +173,7 @@ describe('a file that the tool merges is a link', () => {
   it.skipIf(asRoot)(
     'an outside config that is read-only, or private, does not stop the run or become readable',
     async () => {
-      const project = await lab.project('older');
+      const project = await projectFor(CONFIG);
       const target = join(dirname(project), 'outside.json');
       const before = await moveTo(project, CONFIG, target);
       await chmod(target, 0o400);

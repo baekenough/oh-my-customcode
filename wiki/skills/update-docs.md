@@ -1,7 +1,7 @@
 ---
 title: Update Docs
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/update-docs/SKILL.md
 related:
@@ -16,7 +16,7 @@ Synchronize project structure documentation with the actual codebase state.
 
 ## Overview
 
-Syncs CLAUDE.md and related documentation with actual agent/skill/guide counts and listings. Reads current file counts, compares against documentation, and updates CLAUDE.md agent table, skill list, and command table to match reality. Run as part of R017 verification workflow. Delegated to `mgr-updater`.
+Reads the actual agent, skill and guide files and compares them with the documentation. It changes only the counts in `CLAUDE.md`. Everything else is reported: the structure diagram, command list, summary tables and other text for `arch-documenter`, and wrong references in agent and skill files for `mgr-creator` ([[r010]] Protected Paths). Run as part of the R017 verification workflow; delegated to `mgr-updater`.
 
 ## Key Details
 
@@ -34,3 +34,4 @@ Syncs CLAUDE.md and related documentation with actual agent/skill/guide counts a
 ## Sources
 
 - `.claude/skills/update-docs/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, after review): only counts are written; other findings are reported to their owners.

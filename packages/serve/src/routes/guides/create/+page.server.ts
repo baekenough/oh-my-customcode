@@ -1,24 +1,38 @@
-import { fail, redirect } from '@sveltejs/kit';
-import { writeFile, mkdir, access } from 'fs/promises';
-import { join, resolve } from 'path';
+import { error, fail, redirect } from '@sveltejs/kit';
+import { projectLink } from '#lib/project-link.js';
 import type { Actions, PageServerLoad } from './$types';
-import { getProjectRoot, getGuides } from '#lib/server/data.js';
-import { parseGuideNaturalLanguage, sanitizeGuideName } from '#lib/server/guide-generator.js';
+import { getGuides } from '#lib/server/data.js';
+import { parseGuideNaturalLanguage } from '#lib/server/guide-generator.js';
+import {
+	checkName,
+	checkTarget,
+	createFolder,
+	projectToWrite,
+	saveLocked,
+	saveTarget
+} from '#lib/server/save-definition.js';
 import { isClaudeAvailable, generateGuideWithClaude } from '#lib/server/claude-cli.js';
 
-export const load: PageServerLoad = async ({ parent }) => {
-	const { root } = await parent();
+export const load: PageServerLoad = async ({ url }) => {
+	const project = await projectToWrite(url);
+	if (project.refusal) error(project.refusal.status, project.refusal.error);
+
+	const { root } = project;
 	const guides = await getGuides(root);
 	const claudeAvailable = await isClaudeAvailable();
+	const { outside = '' } = await saveTarget(root, 'guides');
 	return {
 		guideNames: guides.map((g) => g.name),
-		claudeAvailable
+		claudeAvailable,
+		root,
+		folder: `${root}/guides`,
+		outside
 	};
 };
 
 export const actions: Actions = {
 	// Parse natural language and return structured data (no file write)
-	analyze: async ({ request }) => {
+	analyze: async ({ request, url }) => {
 		const data = await request.formData();
 		const input = String(data.get('input') ?? '').trim();
 
@@ -26,12 +40,16 @@ export const actions: Actions = {
 			return fail(400, { error: 'Input is required' });
 		}
 
-		const root = await getProjectRoot();
+		const project = await projectToWrite(url);
+		if (project.refusal) {
+			return fail(project.refusal.status, { error: project.refusal.error });
+		}
+
 		const claudeAvailable = await isClaudeAvailable();
 
 		if (claudeAvailable) {
 			try {
-				const rawOutput = await generateGuideWithClaude(input, root);
+				const rawOutput = await generateGuideWithClaude(input, project.root);
 
 				// Extract name from keyword parser (heading is unused)
 				const keywordGuide = parseGuideNaturalLanguage(input);
@@ -66,49 +84,35 @@ export const actions: Actions = {
 	},
 
 	// Save guide file
-	save: async ({ request }) => {
+	save: async ({ request, url }) => {
 		const data = await request.formData();
-		const rawName = String(data.get('name') ?? '').trim();
-		const body = String(data.get('body') ?? '').trim();
+		const body = String(data.get('body') ?? '');
+		const { name, error: nameError } = checkName(String(data.get('name') ?? ''), 'Guide', 'react-hooks');
 
-		// Sanitize name — kebab-case only
-		const name = sanitizeGuideName(rawName);
-
-		if (!name) {
-			return fail(400, { error: 'Guide name is required' });
+		if (nameError) {
+			return fail(400, { error: nameError });
 		}
-		if (!body) {
+		if (!body.trim()) {
 			return fail(400, { error: 'Guide content is required' });
 		}
 
-		// Validate name format (single-char names must also pass regex)
-		if (!/^[a-z][a-z0-9-]*[a-z0-9]$/.test(name) && name.length >= 1) {
-			return fail(400, { error: `Invalid guide name: "${name}". Use kebab-case (e.g., react-hooks)` });
+		const project = await projectToWrite(url, String(data.get('root') ?? ''));
+		if (project.refusal) {
+			return fail(project.refusal.status, { error: project.refusal.error });
+		}
+		const refusal = await saveLocked(project.root, async () => {
+			const target = await saveTarget(project.root, 'guides');
+			const reason = checkTarget(target, String(data.get('outside') ?? ''));
+			if (reason) return reason;
+			const created = await createFolder(target.dir, name, 'README.md', body);
+			return created
+				? undefined
+				: { error: `Guide "${name}" already exists. Choose a different name.` };
+		});
+		if (refusal) {
+			return fail(409, refusal);
 		}
 
-		const root = await getProjectRoot();
-		const allowedDir = resolve(root, 'guides');
-		const guideDir = join(allowedDir, name);
-		const guidePath = join(guideDir, 'README.md');
-
-		// Path containment check — prevent directory traversal
-		if (!resolve(guideDir).startsWith(allowedDir + '/') && resolve(guideDir) !== allowedDir) {
-			return fail(400, { error: 'Invalid path' });
-		}
-
-		// Check for existing directory
-		try {
-			await access(guideDir);
-			// Directory exists
-			return fail(409, { error: `Guide "${name}" already exists. Choose a different name.` });
-		} catch {
-			// Directory does not exist — safe to create
-		}
-
-		// Create directory and write file
-		await mkdir(guideDir, { recursive: true });
-		await writeFile(guidePath, body + '\n', 'utf-8');
-
-		throw redirect(303, `/guides/${name}`);
+		throw redirect(303, projectLink(`/guides/${name}`, project.slug));
 	}
 };

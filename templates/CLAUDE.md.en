@@ -48,26 +48,23 @@ The hook `context-pack-injector.sh` injects 2 event packs once per session and a
 | `/omcustom:npm-version` | Manage semantic versions |
 | `/omcustom:npm-audit` | Audit dependencies |
 | `/omcustom-release-notes` | Generate release notes from git history |
-| `/codex-exec` | Execute Codex CLI prompts |
-| `/optimize-analyze` | Analyze bundle and performance |
+| `/optimize-analyze` | Analyze bundle and performance; `--report` for a report |
 | `/optimize-bundle` | Optimize bundle size |
-| `/optimize-report` | Generate optimization report |
 | `/research` | 10-team parallel deep analysis and cross-verification |
 | `/deep-plan` | Research-validated planning (research → plan → verify) |
 | `/omcustom:sauron-watch` | Full R017 verification |
 | `/structured-dev-cycle` | 6-stage structured development cycle (Plan → Verify → Implement → Verify → Compound → Done) |
-| `/omcustom:lists` | Show all available commands |
+| `/omcustom:lists` | Show all available commands; `--help <command>` for one command |
 | `/omcustom:status` | Show system status |
-| `/omcustom:help` | Show help information |
 -->
 
-For the full command list (60+ commands), run `/omcustom:lists`.
+For the full command list, run `/omcustom:lists`.
 
 ## Project Structure
 
 ```
 .claude/agents/    # Subagent definitions (49 files)
-.claude/skills/    # Skills (115 directories)
+.claude/skills/    # Skills (96 directories)
 .claude/rules/     # Rules; hooks/ hooks; contexts/ context packs
 guides/            # Reference docs (56 topics)
 ```
@@ -109,19 +106,22 @@ Install via `/plugin install <name>`:
 | superpowers | claude-plugins-official | TDD, debugging, collaboration patterns |
 | superpowers-developing-for-claude-code | superpowers-marketplace | Claude Code development documentation |
 | elements-of-style | superpowers-marketplace | Writing clarity guidelines |
-| obsidian-skills | - | Obsidian markdown support |
+| obsidian | obsidianmd/obsidian-skills | Obsidian markdown support |
 | context7 | claude-plugins-official | Library documentation lookup |
 
 ### Setup Commands
 
 ```bash
-# Add marketplace
+# Add marketplaces
 /plugin marketplace add obra/superpowers-marketplace
+/plugin marketplace add obsidianmd/obsidian-skills
 
 # Install plugins
 /plugin install superpowers
 /plugin install superpowers-developing-for-claude-code
 /plugin install elements-of-style
+/plugin install obsidian@obsidian-skills
+/plugin install context7
 ```
 -->
 

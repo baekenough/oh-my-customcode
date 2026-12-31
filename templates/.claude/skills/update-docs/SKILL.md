@@ -24,21 +24,20 @@ Ensures all documentation (AGENT.md, SKILL.md, index.yaml, CLAUDE.md) accurately
 ```
 1. Scan project structure
    ├── .claude/agents/
-   ├── .claude/skills/
-   ├── templates/guides/
-   └── commands/
+   ├── .claude/skills/ (user-invocable skills are the slash commands)
+   └── guides/
 
 2. Validate consistency
    ├── Check agent files exist
    ├── Check skill references exist
    ├── Check guide references exist
-   └── Check command definitions match files
+   └── Check that every documented command has a skill
 
 3. Update documentation
    ├── Verify all .claude/agents/*.md files
    ├── Verify all .claude/skills/*/SKILL.md files
-   ├── Update CLAUDE.md summary
-   └── Update inter-agent references
+   ├── Update the counts in CLAUDE.md (report other text changes for arch-documenter)
+   └── Report wrong references in agent and skill files for mgr-creator (R010)
 
 4. Ensure organic integration
    ├── Verify agent → skill mappings
@@ -60,12 +59,11 @@ Ensures all documentation (AGENT.md, SKILL.md, index.yaml, CLAUDE.md) accurately
 - References are valid
 
 ### CLAUDE.md
-- Project structure diagram
 - Agent/skill/guide counts
-- Command list
-- Summary tables
+- Only reported, for arch-documenter (R010): the project structure diagram, the command list, summary tables and other text
 
 ### Individual Agent/Skill Files
+Only reported, for mgr-creator (R010 Protected Paths):
 - Skill references in agent files
 - Guide references in agent files
 - Cross-agent references
@@ -80,7 +78,7 @@ agent_skill_mapping:
 
 agent_guide_mapping:
   - Each agent declares valid guides
-  - Guides exist in templates/guides/
+  - Guides exist in guides/
   - Paths are relative and correct
 
 command_agent_mapping:
@@ -107,13 +105,13 @@ Skills:
 
 Guides:
   ✓ 12 guides declared
-  ✗ Orphan: templates/guides/old-guide/ (exists but not referenced)
+  ✗ Orphan: guides/old-guide/ (exists but not referenced)
 
 CLAUDE.md:
   ✗ Agent count outdated (shows 14, actual 15)
 
 Issues Found: 3
-Run "/update-docs" to fix.
+Run "/update-docs" to fix the count. For mgr-creator: 1 reference, 1 orphan.
 ```
 
 ### Update Mode
@@ -123,20 +121,19 @@ Run "/update-docs" to fix.
 Syncing documentation with project structure...
 
 [1/3] Verifying agents
-  - Removed reference: lang-java-expert (not found)
-  ✓ 15 → 14 agents
+  ! For mgr-creator: the reference to lang-java-expert (not found)
+  ✓ 15 agents
 
 [2/3] Verifying skills
   ✓ No changes needed
 
 [3/3] Updating CLAUDE.md
   - Updated agent count: 14 → 15
-  - Updated summary table
-  ✓ Synced
+  ! For arch-documenter: the summary table lists lang-java-expert
+  ✓ Counts synced
 
 Summary:
   Modified: 1 file
-  Removed: 1 reference
-
-All documentation synced successfully.
+  For mgr-creator: 1 reference
+  For arch-documenter: 1 text change
 ```

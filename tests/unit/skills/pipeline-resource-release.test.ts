@@ -1,21 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 
-// The "Standard delegation-prompt block" of auto-dev.yaml carries the resource
-// release duty (R009) into every delegation of the pipeline, in all four copies.
-
-const REPO_ROOT = resolve(import.meta.dir, '../../..');
-const COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
-];
+// The "Standard delegation-prompt block" of auto-dev carries the resource
+// release duty (R009) into every delegation of the pipeline, in both copies.
 
 describe('standard delegation-prompt block: resource release', () => {
-  test.each(COPIES)('%s carries the resource item inside the block', (rel) => {
-    const text = readFileSync(resolve(REPO_ROOT, rel), 'utf8');
+  test.each([...AUTO_DEV_TREES])('%s carries the resource item inside the block', (rel) => {
+    const text = readAutoDev(rel);
     const start = text.indexOf('- Standard delegation-prompt block');
     const item = text.indexOf('자원 항목(R009):');
     const next = text.indexOf('## Local CI-mimic verification');

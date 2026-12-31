@@ -88,6 +88,7 @@ function versionOf(value: unknown): string | null {
 /**
  * Compare two semver strings numerically.
  * Returns a positive number if a > b, negative if a < b, 0 if equal.
+ * Not the one of self-update.ts: records are read without pre-release, so an rc CLI would refuse its own project.
  */
 export function compareSemver(a: string, b: string): number {
   const pa = a.split('.').map(Number);

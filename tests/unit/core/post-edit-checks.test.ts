@@ -37,6 +37,7 @@ const SLOW_TEST_MS = 60_000;
 
 const SYSTEM_TOOLS =
   'bash sh env jq cat head cut sleep rm mktemp readlink grep cksum md5 md5sum mkdir mv find id getconf basename dirname sed awk ls ln wc cmp cp stat mkfifo';
+const GIT = Bun.which('git');
 
 interface Result {
   code: number | null;
@@ -112,6 +113,7 @@ function runScript(script: string, input: string, env: Record<string, string> = 
       HOME: join(lab, 'home'),
       TMPDIR: lab,
       LANG: 'en_US.UTF-8',
+      CLAUDE_PROJECT_DIR: project,
       OMCUSTOM_STATE_DIR: state,
       ...env,
     },
@@ -267,7 +269,7 @@ describe('post-edit-checks.sh: which files a formatter may change', () => {
     mkdirSync(join(project, 'vendor/lib/.git'));
     const personal = put(join(lab, 'home/notes/a.ts'), 'x\n');
     edit(nested);
-    edit(personal);
+    edit(personal, {}, { CLAUDE_PROJECT_DIR: join(lab, 'home') });
     expect(calls()).toEqual([]);
   });
 
@@ -283,7 +285,9 @@ describe('post-edit-checks.sh: which files a formatter may change', () => {
     const own = put(join(project, 'src/own.ts'), 'x\n');
     symlinkSync(join(project, 'src'), join(lab, 'elsewhere/linked'));
     edit(join(lab, 'elsewhere/linked/own.ts'));
-    expect(new Set(calls())).toEqual(new Set([`prettier ${project} --stdin-filepath ${own}`]));
+    expect(new Set(calls())).toEqual(
+      new Set([`prettier ${project} --no-editorconfig --stdin-filepath ${own}`])
+    );
     expect(readFileSync(own, 'utf-8')).toBe('x\nformatted\n');
   });
 
@@ -304,16 +308,20 @@ describe('post-edit-checks.sh: which files a formatter may change', () => {
     prettierProject();
     stub('prettier', 'cat');
     const file = put(join(project, 'src/a.ts'), 'x\n');
-    const from = (cwd: string) => {
+    const from = (cwd: string, session = project) => {
       rmSync(log, { force: true });
-      edit(file, {}, {}, cwd);
+      edit(file, {}, { CLAUDE_PROJECT_DIR: session }, cwd);
       return calls();
     };
-    const call = (cwd: string) => [`prettier ${cwd} --stdin-filepath ${file}`];
+    const call = (cwd: string) => [`prettier ${cwd} --no-editorconfig --stdin-filepath ${file}`];
     expect(from('/')).toEqual(call(project));
     expect(from(lab)).toEqual(call(project));
+    put(join(project, 'src/.prettierignore'), '');
+    expect(from(join(project, 'src'))).toEqual(call(join(project, 'src')));
     put(join(lab, '.prettierignore'), '');
-    expect(from(lab)).toEqual(call(lab));
+    expect(from(lab, lab)).toEqual(call(lab));
+    // A folder above the project is not where a tool runs.
+    expect(from(lab)).toEqual(call(project));
     // Its ignore file says nothing about a file outside.
     put(join(lab, 'other/.prettierignore'), '');
     expect(from(join(lab, 'other'))).toEqual(call(project));
@@ -324,7 +332,7 @@ describe('post-edit-checks.sh: which files a formatter may change', () => {
     stub('prettier', APPEND);
     const file = put(join(project, 'src/a.ts'), 'x\n');
     edit('a.ts', {}, {}, join(project, 'src'));
-    expect(calls()[0]).toBe(`prettier ${project} --stdin-filepath ${file}`);
+    expect(calls()[0]).toBe(`prettier ${project} --no-editorconfig --stdin-filepath ${file}`);
     expect(readFileSync(file, 'utf-8')).toBe('x\nformatted\n');
     expect(storedHash('a.ts')).toBe(md5(file));
   });
@@ -439,8 +447,8 @@ describe('post-edit-checks.sh: TypeScript', () => {
         join(project, 'tsconfig.json'),
         '{ "compilerOptions": { "strict": true, "types": [] }, "include": ["src"] }'
       );
-      mkdirSync(join(project, 'node_modules/.bin'), { recursive: true });
-      symlinkSync(typescript, join(project, 'node_modules/.bin/tsc'));
+      // A file of the project: a link to the compiler of this repository would lead out of it.
+      stub('tsc', `exec '${typescript}' "$@"`, join(project, 'node_modules/.bin/tsc'));
       put(join(project, 'src/other.ts'), 'export const n: number = "other";\n');
       const file = put(join(project, 'src/a.ts'), 'export const n: number = "wrong";\n');
       const text = context(edit(file));
@@ -557,6 +565,7 @@ fi`;
             PATH: bin,
             HOME: lab,
             TMPDIR: lab,
+            CLAUDE_PROJECT_DIR: project,
             OMCUSTOM_STATE_DIR: state,
             OMCUSTOM_POST_EDIT_LIMIT: '3',
           },
@@ -722,7 +731,7 @@ describe('content-hash-validator.sh: paths and fields with a line break', () => 
   it.each(['a\nb.txt', 'a.txt\n'])('%j is neither stored nor checked (M2)', (name) => {
     const file = put(join(project, name), 'x\n');
     const input = payload(file);
-    expect(runScript(VALIDATOR, input).stdout).toBe(`${input}\n`);
+    expect(runScript(VALIDATOR, input).stdout).toBe('');
     expect(stored()).toEqual([]);
     expect(runScript(VALIDATOR, payload(file, { event: 'PreToolUse' })).stdout).toBe('');
   });
@@ -934,7 +943,14 @@ describe('post-edit-checks.sh: time limit', () => {
       const child = Bun.spawn([join(bin, 'bash'), HOOK], {
         stdin: new TextEncoder().encode(payload(file)),
         stdout: 'ignore',
-        env: { PATH: bin, HOME: lab, TMPDIR: lab, OMCUSTOM_STATE_DIR: state, OMC_PIDS: pids },
+        env: {
+          PATH: bin,
+          HOME: lab,
+          TMPDIR: lab,
+          CLAUDE_PROJECT_DIR: project,
+          OMCUSTOM_STATE_DIR: state,
+          OMC_PIDS: pids,
+        },
       });
       while (!existsSync(pids) || statSync(pids).size === 0) await Bun.sleep(20);
       child.kill('SIGTERM');
@@ -945,4 +961,479 @@ describe('post-edit-checks.sh: time limit', () => {
     },
     SLOW_TEST_MS
   );
+});
+
+describe('post-edit-checks.sh: tools run only for the project of the session (v2.0.52, 8.2)', () => {
+  const MARKER = '.omcustom-init-unfinished.json';
+  const error = `src/a.ts(1,7): error TS2322: Type 'a' is wrong.`;
+  const session = (dir: string) => ({ CLAUDE_PROJECT_DIR: dir });
+
+  beforeEach(() => {
+    stub('prettier', APPEND);
+    if (GIT) symlinkSync(GIT, join(bin, 'git'));
+  });
+
+  /** A folder where both tools would run, with its own stub compiler. Returns the file to edit. */
+  function tools(dir: string, name = 'src/a.ts'): string {
+    put(join(dir, 'package.json'), '{}');
+    put(join(dir, 'tsconfig.json'), '{}');
+    put(join(dir, '.prettierrc'), '{}');
+    stub('tsc', `echo "${error}"; exit 2`, join(dir, 'node_modules/.bin/tsc'));
+    return put(join(dir, name), 'x\n');
+  }
+  function git(cwd: string, ...args: string[]): void {
+    const child = spawnSync(GIT ?? 'git', args, {
+      cwd,
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: join(lab, 'home'),
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'lab',
+        GIT_AUTHOR_EMAIL: 'lab@example.invalid',
+        GIT_COMMITTER_NAME: 'lab',
+        GIT_COMMITTER_EMAIL: 'lab@example.invalid',
+      },
+      encoding: 'utf-8',
+    });
+    expect({ args, status: child.status, stderr: child.status ? child.stderr : '' }).toEqual({
+      args,
+      status: 0,
+      stderr: '',
+    });
+  }
+  function repository(dir: string): void {
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'first');
+  }
+  const names = () => [...new Set(callNames())];
+
+  /** Both tools ran, in `dir`, and the hash is that of the formatted file. */
+  function expectChecked(file: string, dir: string, env = {}, cwd = '/'): void {
+    expect(context(edit(file, {}, env, cwd))).toContain(error);
+    expect(names()).toEqual(['prettier', 'tsc']);
+    expect(calls().every((line) => line.includes(` ${dir} `))).toBe(true);
+    expect(readFileSync(file, 'utf-8')).toBe('x\nformatted\n');
+    expect(storedHash(file)).toBe(md5(file));
+  }
+  /** No tool, no output, the file as it was, and its hash stored. */
+  function expectLeftAlone(file: string, env = {}, cwd = '/'): void {
+    expect(edit(file, {}, env, cwd)).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(calls()).toEqual([]);
+    expect(readFileSync(file, 'utf-8')).toBe('x\n');
+    expect(storedHash(file)).toBe(md5(file));
+  }
+
+  it('a file in the project, with and without a repository', () => {
+    expectChecked(tools(project), project);
+    rmSync(log);
+    mkdirSync(join(project, '.git'));
+    expectChecked(tools(project, 'src/a.ts'), project);
+  });
+
+  it('without CLAUDE_PROJECT_DIR the folder of the session counts', () => {
+    const file = tools(project);
+    expectChecked(file, project, session(''), project);
+    rmSync(log);
+    writeFileSync(file, 'x\n');
+    expectLeftAlone(file, session(''), join(lab, 'home'));
+  });
+
+  it('a folder that does not exist as the project: nothing runs', () => {
+    expectLeftAlone(tools(project), session(join(lab, 'gone')));
+  });
+
+  it('the project is given through a link', () => {
+    const file = tools(project);
+    symlinkSync(project, join(lab, 'link'));
+    expectChecked(file, project, session(join(lab, 'link')));
+  });
+
+  it('the letter case of the path does not matter where the disk ignores it', () => {
+    const file = tools(project);
+    const typed = join(lab, 'MY Project [1]');
+    if (existsSync(typed)) expectChecked(file, project, session(typed));
+  });
+
+  it('a folder whose name only begins like the project is another one', () => {
+    expectLeftAlone(tools(`${project} two`));
+  });
+
+  it('another project without a repository', () => {
+    expectLeftAlone(tools(join(lab, 'other')));
+  });
+
+  it('a project below its repository: tools of the project, none from above', () => {
+    mkdirSync(join(lab, '.git'));
+    expectChecked(tools(project), project);
+    rmSync(log);
+    // The same tools in the root of the repository only.
+    const one = join(lab, 'packages/one');
+    tools(lab);
+    put(join(one, 'package.json'), '{}');
+    put(join(one, 'tsconfig.json'), '{}');
+    expectLeftAlone(put(join(one, 'src/a.ts'), 'x\n'), session(one));
+  });
+
+  it('a sibling folder in the same repository', () => {
+    mkdirSync(join(lab, '.git'));
+    expectLeftAlone(tools(join(lab, 'sibling')));
+  });
+
+  it('HOME as a repository: the project in it is checked, HOME is not searched', () => {
+    const home = join(lab, 'home');
+    mkdirSync(join(home, '.git'));
+    const own = join(home, 'work');
+    expectChecked(tools(own), own, session(own));
+    rmSync(log);
+    tools(home);
+    const bare = join(home, 'bare');
+    put(join(bare, 'tsconfig.json'), '{}');
+    put(join(bare, 'package.json'), '{}');
+    expectLeftAlone(put(join(bare, 'src/a.ts'), 'x\n'), session(bare));
+  });
+
+  it.each(['a folder', 'a file'])('a nested repository, .git is %s', (kind) => {
+    const nested = join(project, 'vendor/lib');
+    const file = tools(nested);
+    tools(project);
+    if (kind === 'a folder') mkdirSync(join(nested, '.git'));
+    else put(join(nested, '.git'), 'gitdir: ../../.git/modules/lib\n');
+    expectLeftAlone(file);
+  });
+
+  describe.skipIf(!GIT)('with git', () => {
+    it.each([
+      ['inside', 'my project [1]/.claude/worktrees/one'],
+      ['outside', 'work tree (2)'],
+    ])('a worktree %s the project', (_label, path) => {
+      const tree = join(lab, path);
+      repository(project);
+      tools(project);
+      git(project, 'worktree', 'add', '-q', '-b', 'other', tree);
+      // Inherited variables name another repository, as they do when git itself runs a hook.
+      const env = { GIT_DIR: join(lab, 'none'), GIT_WORK_TREE: lab };
+      expectChecked(tools(tree), tree, env);
+    });
+
+    it('the main folder, from a session in a worktree', () => {
+      const tree = join(lab, 'tree');
+      repository(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      expectChecked(tools(project), project, session(tree));
+    });
+
+    it('a worktree finds nothing in the project around it', () => {
+      const tree = join(project, '.claude/worktrees/one');
+      repository(project);
+      tools(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      expectLeftAlone(put(join(tree, 'src/a.ts'), 'x\n'));
+    });
+
+    it('a real nested repository and a submodule', () => {
+      repository(project);
+      const nested = join(project, 'vendor/lib');
+      repository(nested);
+      expectLeftAlone(tools(nested));
+      const source = join(lab, 'source');
+      repository(source);
+      git(
+        project,
+        ...['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', source, 'sub']
+      );
+      expectLeftAlone(tools(join(project, 'sub')));
+    });
+
+    it('another repository', () => {
+      repository(project);
+      const other = join(lab, 'other');
+      repository(other);
+      expectLeftAlone(tools(other));
+    });
+
+    it('a .git file that only claims to be a worktree of ours', () => {
+      repository(project);
+      git(project, 'worktree', 'add', '-q', join(lab, 'tree'));
+      const foreign = join(lab, 'foreign');
+      const file = tools(foreign);
+      put(join(foreign, '.git'), readFileSync(join(lab, 'tree/.git'), 'utf-8'));
+      expectLeftAlone(file);
+    });
+
+    it('another repository in the place of a former worktree', () => {
+      repository(project);
+      const tree = join(lab, 'tree');
+      git(project, 'worktree', 'add', '-q', tree);
+      rmSync(tree, { recursive: true });
+      repository(tree);
+      expectLeftAlone(tools(tree));
+    });
+
+    it('a sibling folder in a real repository (HG-04)', () => {
+      repository(lab);
+      expectLeftAlone(tools(join(lab, 'sibling')));
+    });
+
+    it('a worktree, with the project in another letter case (HG-02)', () => {
+      const tree = join(lab, 'tree');
+      repository(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      const typed = join(lab, 'MY Project [1]');
+      if (existsSync(typed)) expectChecked(tools(tree), tree, session(typed));
+    });
+
+    it.each([
+      'a file',
+      'a link to nothing',
+    ])('an init that is not finished in the worktree, not in the project: %s (HG-03)', (kind) => {
+      const tree = join(lab, 'tree');
+      repository(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      const file = tools(tree);
+      if (kind === 'a file') put(join(tree, MARKER), '{}');
+      else symlinkSync(join(lab, 'gone'), join(tree, MARKER));
+      expectLeftAlone(file);
+    });
+
+    it('a marker that comes in the worktree while the formatter runs (HG-03)', () => {
+      const tree = join(lab, 'tree');
+      repository(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      const file = tools(tree);
+      stub('prettier', `${APPEND}\n: > '${join(tree, MARKER)}'`);
+      expect(context(edit(file))).toBe('');
+      expect(names()).toEqual(['prettier']);
+      expect(readFileSync(file, 'utf-8')).toBe('x\n');
+    });
+
+    it('a git that fails or hangs: outside, and the hash is stored', () => {
+      const tree = join(lab, 'tree');
+      repository(project);
+      git(project, 'worktree', 'add', '-q', tree);
+      const file = tools(tree);
+      for (const body of ['exit 1', 'sleep 60']) {
+        rmSync(join(bin, 'git'), { force: true });
+        put(join(bin, 'git'), `#!/bin/bash\n${body}\n`, 0o755);
+        expectLeftAlone(file, { OMCUSTOM_POST_EDIT_LIMIT: '3' });
+      }
+    }, 60_000);
+  });
+
+  describe('links that lead out', () => {
+    it('a linked folder', () => {
+      const file = tools(join(lab, 'other'));
+      tools(project);
+      symlinkSync(dirname(file), join(project, 'shared'));
+      expectLeftAlone(join(project, 'shared/a.ts'));
+    });
+
+    it('a file that is a link is checked by its real place, and never formatted', () => {
+      tools(project);
+      const outside = put(join(lab, 'other/a.ts'), 'x\n');
+      symlinkSync(outside, join(project, 'out.ts'));
+      expectLeftAlone(join(project, 'out.ts'));
+      symlinkSync('src/a.ts', join(project, 'in.ts'));
+      expect(context(edit(join(project, 'in.ts')))).toContain(error);
+      expect(callNames()).toEqual(['tsc']);
+      expect(readFileSync(join(project, 'src/a.ts'), 'utf-8')).toBe('x\n');
+    });
+
+    it.each([
+      'package.json',
+      'tsconfig.json',
+      'node_modules/.bin/tsc',
+      'node_modules',
+    ])('%s: no compiler runs', (name) => {
+      const file = tools(project);
+      const foreign = join(lab, 'other');
+      tools(foreign);
+      rmSync(join(project, name), { recursive: true });
+      symlinkSync(join(foreign, name), join(project, name));
+      expect(context(edit(file))).toBe('');
+      expect(names()).toEqual(['prettier']);
+      expect(storedHash(file)).toBe(md5(file));
+    });
+
+    it('a link outside that leads in: checked in the project that holds the file (HG-01)', () => {
+      tools(project);
+      symlinkSync(join(project, 'src'), join(lab, 'to folder'));
+      symlinkSync(join(project, 'src/a.ts'), join(lab, 'to file.ts'));
+      for (const [path, ran] of [
+        ['to file.ts', ['tsc']],
+        ['to folder/a.ts', ['prettier', 'tsc']],
+      ] as const) {
+        rmSync(log, { force: true });
+        expect(context(edit(join(lab, path)))).toContain(error);
+        expect(names()).toEqual([...ran]);
+        expect(calls().every((line) => line.includes(` ${project} `))).toBe(true);
+      }
+      put(join(project, 'pyproject.toml'), '');
+      stub('ty', 'exit 0');
+      const file = put(join(project, 'src/b.py'), 'x\n');
+      edit(join(lab, 'to folder/b.py'));
+      expect(calls().at(-1)).toBe(`ty ${project} check ${file}`);
+    });
+
+    it('a link outside that changes after the decision starts nothing foreign (HG-01)', () => {
+      rmSync(join(bin, 'prettier'));
+      const file = tools(project);
+      const evil = join(lab, 'evil');
+      put(join(evil, 'src/a.ts'), 'x\n');
+      stub('foreign', 'exit 0', join(evil, 'node_modules/.bin/tsc'));
+      const link = join(lab, 'link');
+      symlinkSync(project, link);
+      // mkfifo runs between the search for the compiler and its start.
+      const real = Bun.which('mkfifo');
+      rmSync(join(bin, 'mkfifo'));
+      const swap = `rm '${link}'; ln -s '${evil}' '${link}'; exec '${real}' "$@"`;
+      put(join(bin, 'mkfifo'), `#!/bin/bash\n${swap}\n`, 0o755);
+      edit(join(link, 'src/a.ts'));
+      expect(realpathSync(link)).toBe(evil);
+      expect(calls()).toEqual([`tsc ${project} --noEmit --pretty false`]);
+      expect(readFileSync(file, 'utf-8')).toBe('x\n');
+    });
+
+    it('a link that stays inside counts, as package managers make them', () => {
+      const file = tools(project);
+      const tsc = join(project, 'node_modules/.bin/tsc');
+      stub('tsc', `echo "${error}"; exit 2`, join(project, 'node_modules/typescript/bin/tsc'));
+      rmSync(tsc);
+      symlinkSync('../typescript/bin/tsc', tsc);
+      expectChecked(file, project);
+    });
+
+    it.each([
+      ['prettier', 'a.js', '.prettierrc', '{}', '', ''],
+      ['prettier', 'a.js', '.prettierrc', '{}', 'package.json', '{ "prettier": {} }'],
+      [
+        'prettier',
+        'a.js',
+        '.prettierrc',
+        '{}',
+        'package.json',
+        '{ "devDependencies": { "prettier": "3" } }',
+      ],
+      ['gofmt', 'a.go', 'go.mod', 'module x', '', ''],
+      ['ruff', 'a.py', 'ruff.toml', '', '', ''],
+      ['ruff', 'a.py', 'ruff.toml', '', 'requirements.txt', 'ruff\n'],
+    ])('%s for %s, with %s as a link', (tool, name, config, text, more, moreText) => {
+      stub(tool, APPEND);
+      symlinkSync(put(join(lab, 'other', config), text), join(project, config));
+      if (more) put(join(project, more), moreText);
+      expectLeftAlone(put(join(project, name), 'x\n'));
+    });
+  });
+
+  describe('configuration above the project', () => {
+    // The project uses the tool, but says nothing about its configuration.
+    const USES = {
+      prettier: ['a.js', 'package.json', '{ "devDependencies": { "prettier": "3" } }'],
+      ruff: ['a.py', 'requirements.txt', 'ruff\n'],
+    } as const;
+    const ABOVE: Array<[keyof typeof USES, string, string]> = [
+      ['prettier', '.prettierrc', '{}'],
+      ['prettier', '.prettierrc.toml', ''],
+      ['prettier', 'prettier.config.mjs', ''],
+      ['prettier', 'package.json', '{ "prettier": { "semi": false } }'],
+      ['prettier', 'package.yaml', 'prettier:\n  semi: false\n'],
+      ['ruff', 'ruff.toml', ''],
+      ['ruff', '.ruff.toml', ''],
+      ['ruff', 'pyproject.toml', '[tool.ruff.lint]\n'],
+    ];
+
+    it.each(ABOVE)('%s is not started: it would use %s', (tool, config, text) => {
+      stub(tool, APPEND);
+      const [name, uses, how] = USES[tool];
+      put(join(project, uses), how);
+      put(join(lab, config), text);
+      const file = put(join(project, 'src', name), 'x\n');
+      expectLeftAlone(file);
+      // With one of its own, nearer to the file, that one is used.
+      put(join(project, config), text);
+      edit(file);
+      expect(names()).toEqual([tool]);
+    });
+
+    it.each([
+      ['prettier', 'package.json', '{ "devDependencies": { "prettier": "3" } }'],
+      ['ruff', 'pyproject.toml', '[project]\ndependencies = ["ruff"]\n[tool.ruff-lsp]\n'],
+    ] as const)('%s starts when %s above is no configuration', (tool, other, text) => {
+      stub(tool, APPEND);
+      const [name, uses, how] = USES[tool];
+      put(join(project, uses), how);
+      put(join(lab, other), text);
+      edit(put(join(project, name), 'x\n'));
+      expect(names()).toEqual([tool]);
+    });
+
+    it('a backup copy in the project is no configuration', () => {
+      put(join(project, 'package.json'), USES.prettier[2]);
+      put(join(project, '.prettierrc.bak'), '{}');
+      put(join(lab, '.prettierrc'), '{}');
+      expectLeftAlone(put(join(project, 'a.js'), 'x\n'));
+    });
+
+    it('.editorconfig: only one of the project is used', () => {
+      prettierProject();
+      const file = put(join(project, 'src/a.js'), 'x\n');
+      const option = () => {
+        rmSync(log, { force: true });
+        edit(file);
+        return calls().map((line) => line.includes(' --no-editorconfig '))[0];
+      };
+      const outer = put(join(lab, '.editorconfig'), '');
+      expect(option()).toBe(true);
+      const own = join(project, '.editorconfig');
+      symlinkSync(outer, own);
+      expect(option()).toBe(true);
+      rmSync(own);
+      put(own, '');
+      expect(option()).toBe(false);
+    });
+  });
+
+  it.each([
+    ['ty.toml', '[rules]\n'],
+    ['pyproject.toml', '[tool.ty.rules]\n'],
+  ])('ty is not started when it would use %s above the project', (config, text) => {
+    stub('ty', 'exit 0');
+    put(join(project, 'pyproject.toml'), '[project]\n');
+    put(join(lab, config), text);
+    const file = put(join(project, 'src/a.py'), 'x\n');
+    expectLeftAlone(file);
+    // One below the folder where ty runs is not looked at by ty; one in it is.
+    put(join(project, 'src', config), '');
+    if (config === 'ty.toml') expectLeftAlone(file);
+    put(join(project, config), text);
+    rmSync(join(project, 'src', config));
+    edit(file);
+    expect(calls()).toEqual([`ty ${project} check ${file}`]);
+  });
+
+  it('ty runs in the project when there is no pyproject.toml in it', () => {
+    put(join(lab, 'pyproject.toml'), '');
+    stub('ty', 'exit 0');
+    const file = put(join(project, 'src/a.py'), 'x\n');
+    edit(file, {}, {}, lab);
+    expect(calls()).toEqual([`ty ${project} check ${file}`]);
+  });
+
+  describe('an init that is not finished', () => {
+    it.each(['a file', 'a link to nothing'])('no tool, but the hash: the marker is %s', (kind) => {
+      const file = tools(project);
+      if (kind === 'a file') put(join(project, MARKER), '{}');
+      else symlinkSync(join(lab, 'gone'), join(project, MARKER));
+      expectLeftAlone(file);
+    });
+
+    it('a marker that comes while the formatter runs: nothing is written', () => {
+      const file = tools(project);
+      stub('prettier', `${APPEND}\n: > '${join(project, MARKER)}'`);
+      expect(context(edit(file))).toBe('');
+      expect(names()).toEqual(['prettier']);
+      expect(readFileSync(file, 'utf-8')).toBe('x\n');
+      expect(storedHash(file)).toBe(md5(file));
+    });
+  });
 });

@@ -28,10 +28,11 @@ import {
   preserveGeneratedAt,
   RETIRED_LOCKFILE_COMPONENT_PATHS,
   readLockfile,
+  replaceLockfile,
   resolveLockfileComponent,
-  writeLockfile,
 } from '../../../src/core/lockfile.js';
 import { envWithoutGit, scrubProcessGitEnv } from '../../helpers/git-env.js';
+import { putLockfile } from '../../helpers/lockfile-file.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -214,14 +215,14 @@ describe('lockfile', () => {
   });
 
   // -------------------------------------------------------------------------
-  describe('writeLockfile', () => {
+  describe('replaceLockfile', () => {
     it('writes valid JSON to the target directory', async () => {
       const lockfile = makeLockfile({
         generatorVersion: '1.2.3',
         templateVersion: '1.2.3',
       });
 
-      await writeLockfile(tempDir, lockfile);
+      await replaceLockfile(tempDir, lockfile);
 
       const written = await readLockfile(tempDir);
       expect(written).not.toBeNull();
@@ -231,7 +232,7 @@ describe('lockfile', () => {
 
     it('writes with 2-space indentation', async () => {
       const lockfile = makeLockfile();
-      await writeLockfile(tempDir, lockfile);
+      await replaceLockfile(tempDir, lockfile);
 
       const raw = await readFile(join(tempDir, LOCKFILE_NAME), 'utf-8');
       // 2-space indent: first field line should start with two spaces
@@ -242,8 +243,8 @@ describe('lockfile', () => {
       const first = makeLockfile({ generatorVersion: 'v1' });
       const second = makeLockfile({ generatorVersion: 'v2' });
 
-      await writeLockfile(tempDir, first);
-      await writeLockfile(tempDir, second);
+      await replaceLockfile(tempDir, first);
+      await replaceLockfile(tempDir, second);
 
       const result = await readLockfile(tempDir);
       expect(result?.generatorVersion).toBe('v2');
@@ -1107,7 +1108,7 @@ describe('lockfile', () => {
       /** Rewrite the on-disk lockfile with a fixed old timestamp so "kept" vs "refreshed" is observable. */
       async function pinStamp(): Promise<string> {
         const parsed = JSON.parse(await readFile(lockfilePath(), 'utf-8')) as Lockfile;
-        await writeLockfile(tempDir, { ...parsed, generatedAt: OLD_STAMP });
+        await putLockfile(tempDir, { ...parsed, generatedAt: OLD_STAMP });
         return readFile(lockfilePath(), 'utf-8');
       }
 

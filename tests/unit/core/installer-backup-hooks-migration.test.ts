@@ -1,10 +1,8 @@
 /**
  * Tests for the hook-command migration on the `omcustom init --backup` restore path (#1767).
  *
- * With `--backup`, install() writes fresh anchored hook commands into settings.local.json and
- * then restores the user's OLD settings.local.json over it via deepMerge (preserved values win,
- * arrays are replaced). Per-event hook arrays from the old file therefore bring back the old
- * cwd-relative commands. install() must migrate them again after the restore step.
+ * With `--backup`, install() writes the user's OLD settings.local.json again, with the changes of
+ * this release. Hook arrays from the old file hold old cwd-relative commands, which it migrates.
  *
  * Runs install() for real against a temp project. Only the Codex installer is replaced
  * (they would shell out to package managers); the originals are re-registered in afterAll so
@@ -26,7 +24,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { convertHooksJson, type RawHooksJson } from '../../../src/core/hooks-settings.js';
-import type { InstallResult } from '../../../src/core/installer.js';
 
 const CODEX_MODULE = '../../../src/core/codex-installer.js';
 
@@ -159,7 +156,7 @@ describe('installer --backup restore: hook command migration (#1767)', () => {
     expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 2));
   });
 
-  // The restore step (mergeJsonFile) keeps the old file's newline/BOM convention (#1776), so the
+  // The settings are written with the old file's newline/BOM convention (settings-file.ts, #1776), so the
   // end-to-end cases below observe those bytes through install(). The cases after them call the
   // migration directly on a seeded file to isolate its own byte-convention behaviour.
   it('keeps the old trailing newline through install({ backup: true }) (#1776)', async () => {
@@ -305,23 +302,11 @@ describe('installer --backup restore: hook command migration (#1767)', () => {
     expect(generatedGroups).toHaveLength(0);
   });
 
-  function newInstallResult(): InstallResult {
-    return {
-      success: false,
-      installedPath: tempDir,
-      installedComponents: [],
-      skippedComponents: [],
-      backedUpPaths: [],
-      warnings: [],
-    };
-  }
-
   it('keeps the trailing newline of settings.local.json when it rewrites the file', async () => {
     const settingsPath = await seedOldSettings({ trailingNewline: true });
-    const { migrateRestoredHookCommands } = await import('../../../src/core/installer.js');
-    const result = newInstallResult();
+    const { install } = await import('../../../src/core/installer.js');
 
-    await migrateRestoredHookCommands(tempDir, result);
+    const result = await install({ targetDir: tempDir, backup: true });
 
     const raw = await readFile(settingsPath, 'utf-8');
     expect(result.warnings).toEqual([]);
@@ -332,9 +317,9 @@ describe('installer --backup restore: hook command migration (#1767)', () => {
 
   it('does not add a trailing newline when the original had none', async () => {
     const settingsPath = await seedOldSettings();
-    const { migrateRestoredHookCommands } = await import('../../../src/core/installer.js');
+    const { install } = await import('../../../src/core/installer.js');
 
-    await migrateRestoredHookCommands(tempDir, newInstallResult());
+    await install({ targetDir: tempDir, backup: true });
 
     const raw = await readFile(settingsPath, 'utf-8');
     expect(raw.endsWith('\n')).toBe(false);
@@ -343,10 +328,9 @@ describe('installer --backup restore: hook command migration (#1767)', () => {
 
   it('migrates a settings.local.json that starts with a UTF-8 BOM and preserves the BOM', async () => {
     const settingsPath = await seedOldSettings({ bom: true });
-    const { migrateRestoredHookCommands } = await import('../../../src/core/installer.js');
-    const result = newInstallResult();
+    const { install } = await import('../../../src/core/installer.js');
 
-    await migrateRestoredHookCommands(tempDir, result);
+    const result = await install({ targetDir: tempDir, backup: true });
 
     const raw = await readFile(settingsPath, 'utf-8');
     expect(result.warnings).toEqual([]);

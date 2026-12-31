@@ -1088,8 +1088,8 @@ opened. The complete license is preserved in
         <text x="123" y="142" class="t-security" font-size="7" text-anchor="middle">.claude/rules/</text>
         </g>
 
-        <g id="node-skills" data-node-id="skills" data-node-label="Source code" tabindex="0" role="button" aria-label="Focus Source code, 115 skills, Source &amp; Spec" aria-pressed="false" data-node-kind="database" data-node-sublabel="115 skills" data-node-tag=".claude/skills/" data-node-context="Source &amp; Spec">
-          <title>Source code · 115 skills · Source &amp; Spec · .claude/skills/</title>
+        <g id="node-skills" data-node-id="skills" data-node-label="Source code" tabindex="0" role="button" aria-label="Focus Source code, 96 skills, Source &amp; Spec" aria-pressed="false" data-node-kind="database" data-node-sublabel="96 skills" data-node-tag=".claude/skills/" data-node-context="Source &amp; Spec">
+          <title>Source code · 96 skills · Source &amp; Spec · .claude/skills/</title>
           <rect x="268.8" y="86" width="150" height="68" rx="8" class="c-mask"/>
           <rect x="268.8" y="86" width="150" height="68" rx="8" class="c-database" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(274.8 92) scale(0.6875)">
@@ -1097,7 +1097,7 @@ opened. The complete license is preserved in
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="343.8" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Source code</text>
-          <text x="343.8" y="124" class="t-muted" font-size="8" text-anchor="middle">115 skills</text>
+          <text x="343.8" y="124" class="t-muted" font-size="8" text-anchor="middle">96 skills</text>
         <text x="343.8" y="142" class="t-database" font-size="7" text-anchor="middle">.claude/skills/</text>
         </g>
 

@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getAnalytics, type AnalyticsData } from '#lib/server/analytics.js';
-import { readdir } from 'fs/promises';
-import { join } from 'path';
+import { NO_GAPS } from '#lib/server/calls.js';
+import { getAgents, getGuides, getRules, getSkills } from '#lib/server/data.js';
 
 interface ProjectDetail {
 	agentCount: number;
@@ -10,37 +10,19 @@ interface ProjectDetail {
 	ruleCount: number;
 }
 
+/** Counted by the functions of the list pages, so that both show the same numbers. */
 async function getProjectDetail(root: string): Promise<ProjectDetail> {
-	const count = async (dir: string, pattern?: string) => {
-		try {
-			const entries = await readdir(dir);
-			return pattern ? entries.filter((e) => e.endsWith(pattern)).length : entries.length;
-		} catch {
-			return 0;
-		}
-	};
-
-	// For skills, count directories containing SKILL.md
-	let skillCount = 0;
-	try {
-		const skillDirs = await readdir(join(root, '.claude', 'skills'));
-		for (const d of skillDirs) {
-			try {
-				await readdir(join(root, '.claude', 'skills', d)); // check it's a dir
-				skillCount++;
-			} catch {
-				/* skip files */
-			}
-		}
-	} catch {
-		/* no skills dir */
-	}
-
+	const [agents, skills, guides, rules] = await Promise.all([
+		getAgents(root),
+		getSkills(root),
+		getGuides(root),
+		getRules(root)
+	]);
 	return {
-		agentCount: await count(join(root, '.claude', 'agents'), '.md'),
-		skillCount,
-		guideCount: await count(join(root, 'guides')),
-		ruleCount: await count(join(root, '.claude', 'rules'), '.md')
+		agentCount: agents.length,
+		skillCount: skills.length,
+		guideCount: guides.length,
+		ruleCount: rules.length
 	};
 }
 
@@ -49,8 +31,11 @@ export const load: PageServerLoad = async ({ parent }) => {
 
 	// Analytics loaded separately so a failure doesn't break the entire page
 	let analytics: AnalyticsData | null = null;
+	let gaps = NO_GAPS;
 	try {
 		analytics = await getAnalytics(root);
+		const { partial, databaseProblem, matchedByGuess } = analytics;
+		gaps = { partial, databaseProblem, matchedByGuess };
 		// Treat zero-invocation data as "no analytics yet" so the UI can show
 		// an appropriate empty state rather than zeros everywhere.
 		if (analytics.totalInvocations === 0 && analytics.sessions.thisMonth === 0) {
@@ -66,6 +51,7 @@ export const load: PageServerLoad = async ({ parent }) => {
 		root,
 		selectedProject,
 		analytics,
+		...gaps,
 		projectDetail
 	};
 };

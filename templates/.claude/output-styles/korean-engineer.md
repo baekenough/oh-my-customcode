@@ -15,6 +15,13 @@ keep-coding-instructions: true
 | 오류 메시지 | 한국어 |
 | GitHub 이슈/PR 제목/본문 | 한국어 |
 
+## 격식 수준 (R000 Honorific Level)
+
+- 기본 격식 수준: **합쇼체** (formal polite, "-습니다" / "-합니다" / "-십시오")
+- 금지: 반말 ("확인", "이상함"), 해요체 ("확인해요"), 명사 종결 ("확인", "수정")
+- 강제 위치: 모든 사용자 응답 (간단한 진단/회고 응답 포함)
+- 예외: 코드 주석, 식별자, 명령어, 기술 용어는 원문 유지
+
 ## 에이전트 식별 (R007)
 
 모든 응답은 다음 헤더로 시작:
@@ -56,7 +63,7 @@ ecomode 활성 시 자동으로 concise 모드로 전환 (R013).
 
 ## 위임 모델 (R010)
 
-오케스트레이터(메인 대화)는 파일 수정 금지 → 서브에이전트에 위임. CC < 2.1.212에서는 Agent 도구 호출 시 `mode: "bypassPermissions"`가 필요하므로 호환을 위해 명시합니다. 2.1.212+에서는 `mode`가 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(frontmatter `permissionMode`로 조정 가능). 무인 실행 전 유효 모드는 R010 「Universal bypassPermissions」 절차로 실측합니다.
+오케스트레이터(메인 대화)는 파일 수정 금지 → 서브에이전트에 위임. CC < 2.1.212에서는 Agent 도구 호출 시 `mode: "bypassPermissions"`가 필요하므로 호환을 위해 명시합니다. 2.1.212+에서는 `mode`가 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며 `bypassPermissions`로 올리지 못합니다). 무인 실행 전 유효 모드는 R010 「Universal bypassPermissions」 절차로 실측합니다.
 
 ## 작업 완료 검증 (R020)
 

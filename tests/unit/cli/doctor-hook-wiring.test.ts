@@ -16,7 +16,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { type CheckResult, doctorCommand } from '../../../src/cli/doctor.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { getDefaultConfig, getDefaultPreferences, saveConfig } from '../../../src/core/config.js';
@@ -185,9 +185,101 @@ describe('doctor hook registration check (#2117)', () => {
     expect(await readFile(localPath, 'utf-8')).toBe('{}');
   });
 
-  it('--fix still creates a missing hooks directory', async () => {
-    await rm(join(project, '.claude', 'hooks'), { recursive: true });
+  // Claude Code still runs what is registered (N13)
+  describe('a hooks folder that is missing or has no files', () => {
+    const folder = (): string => join(project, '.claude', 'hooks');
+    const OUTDATED = '.claude/hooks/scripts/cost-cap-advisor.sh';
+    const AUDIT = '.claude/hooks/scripts/audit-log.sh';
+    const EMPTY = ".claude/hooks has no files, so the hook scripts in it cannot run. Run 'omcustom";
 
-    expect((await runDoctor(true)).hooks.fixed).toBe(true);
+    async function seed(isMissing: boolean): Promise<void> {
+      await rm(folder(), { recursive: true });
+      if (!isMissing) await mkdir(folder());
+      const hooks = [`bash ${OUTDATED}`, `bash ${AUDIT}`].map((command) => ({
+        type: 'command',
+        command,
+      }));
+      await writeFile(localPath, JSON.stringify({ hooks: { Stop: [{ hooks }] } }));
+    }
+
+    for (const isMissing of [true, false]) {
+      it(`${isMissing ? 'missing' : 'empty'}: names outdated hooks and missing scripts`, async () => {
+        await seed(isMissing);
+        const before = await readFile(localPath, 'utf-8');
+
+        const { hooks, success } = await runDoctor();
+
+        expect(success).toBe(!isMissing);
+        expect(hooks).toMatchObject({ status: isMissing ? 'fail' : 'warn', fixable: true });
+        expect(hooks.message).toContain(isMissing ? 'directory not found' : EMPTY);
+        const details = hooks.details?.join('\n') ?? '';
+        expect(details).toContain(`outdated: Stop ${OUTDATED}`);
+        expect(details).toContain(`the script is missing: ${AUDIT}`);
+        expect(await readFile(localPath, 'utf-8')).toBe(before);
+      });
+
+      it(`${isMissing ? 'missing' : 'empty'}: --fix makes the folder, takes the outdated hook out, and does not say fixed`, async () => {
+        await seed(isMissing);
+
+        const { hooks, success } = await runDoctor(true);
+
+        expect(success).toBe(true);
+        expect((await lstat(folder())).isDirectory()).toBe(true);
+        expect(hooks).toMatchObject({ status: 'warn' });
+        expect(hooks.fixed).toBeUndefined();
+        expect(hooks.message).toContain(EMPTY);
+        const settings = await readFile(localPath, 'utf-8');
+        expect(settings).not.toContain('cost-cap-advisor.sh');
+        expect(settings).toContain('audit-log.sh');
+      });
+    }
+
+    it('--fix only makes the folder while the config cannot be read', async () => {
+      await seed(true);
+      const before = await readFile(localPath, 'utf-8');
+      await writeFile(join(project, '.omcustomrc.json'), '{ broken');
+
+      const { hooks } = await runDoctor(true);
+
+      expect((await lstat(folder())).isDirectory()).toBe(true);
+      expect(hooks.fixed).toBeUndefined();
+      expect(output.join('\n')).toContain('Not fixed: Hooks');
+      expect(await readFile(localPath, 'utf-8')).toBe(before);
+    });
+
+    it('--fix fails when the folder is made but the settings cannot be used', async () => {
+      await seed(true);
+      await writeFile(localPath, '{ bad');
+
+      const { hooks, success } = await runDoctor(true);
+
+      expect(success).toBe(false);
+      expect((await lstat(folder())).isDirectory()).toBe(true);
+      expect(hooks.status).toBe('fail');
+      expect(hooks.message).toContain('is not valid JSON');
+      expect(await readFile(localPath, 'utf-8')).toBe('{ bad');
+    });
+  });
+
+  it('says where a backup has a copy of a missing script', async () => {
+    const own = '.claude/hooks/scripts/mine.sh';
+    const hooks = [{ type: 'command', command: `bash ${own}` }];
+    const all = { ...generated, Stop: [...(generated.Stop ?? []), { hooks }] };
+    await writeFile(localPath, JSON.stringify({ hooks: all }));
+    // The newest one counts, whatever command made it
+    const places = [
+      `.claude-backup-20261201000000/claude/hooks/scripts/mine.sh`,
+      `.omcustom-backup-20261202000000/retired/claude/hooks/scripts/mine.sh`,
+    ];
+    for (const place of places) {
+      await mkdir(dirname(join(project, place)), { recursive: true });
+      await writeFile(join(project, place), 'mine');
+    }
+
+    const { hooks: check } = await runDoctor();
+
+    expect(check.details).toEqual([
+      `the script is missing: ${own}. A backup has a copy: ${places[1]}`,
+    ]);
   });
 });

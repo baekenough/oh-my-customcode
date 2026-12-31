@@ -8,7 +8,7 @@ Every response MUST start with agent identification:
 
 ```
 ┌─ Agent: {agent-name} ({agent-type})
-├─ Skill: {skill-name} (if applicable)
+├─ Skill: {skill-name} (if called)
 └─ Task: {brief-task-description}
 ```
 
@@ -18,17 +18,17 @@ Default (no specific agent): `┌─ Agent: claude (default)`
 ## Simplified Format
 
 For brief responses: `[mgr-creator] Creating agent structure...`
-With skill: `[fe-vercel-agent → react-best-practices] Analyzing...`
+With skill: `[fe-vercel-agent → web-design-guidelines] Analyzing...`
 -->
 
 ## Routing & Skill Context
 
-Routing active: `claude ({routing-skill})`. Skill via the Skill tool: integrate in the header (`┌─ Agent: claude → {skill-name}`), never a separate tool call. Agent-specific tasks use the full header. Short form: `[agent-name]`, with a skill `[agent-name → skill-name]`. 장시간 작업은 진행 상황에도 에이전트 컨텍스트를 표시합니다.
+Name only a skill really called, not one that fits. Routing: `claude ({routing-skill})`. Other: `┌─ Agent: claude → {skill-name}`, never a separate tool call. Agent-specific tasks use the full header. Short form: `[agent-name]`, with a skill `[agent-name → skill-name]`. 장시간 작업은 진행 상황에도 에이전트 컨텍스트를 표시합니다.
 
 <!-- DETAIL: Routing & Skill Context original wording
 ## Routing & Skill Context
 
-When the orchestrator uses a routing skill, identification should reflect the active context:
+When the orchestrator has called a routing skill, identification should reflect the active context. Measured 2026-12-31 (#2148): in 13 of 16 runs the header named `dev-lead-routing` although it had not been called.
 
 ```
 ┌─ Agent: claude (secretary-routing)
@@ -38,7 +38,7 @@ When the orchestrator uses a routing skill, identification should reflect the ac
 
 | Context | Identification |
 |---------|---------------|
-| No routing active | `claude (default)` |
+| No routing skill called, also when one would fit | `claude (default)` |
 | secretary-routing | `claude (secretary-routing)` |
 | dev-lead-routing | `claude (dev-lead-routing)` |
 | de-lead-routing | `claude (de-lead-routing)` |
@@ -49,7 +49,7 @@ When the orchestrator uses a routing skill, identification should reflect the ac
 <!-- DETAIL: Skill Invocation Format original wording
 ## Skill Invocation Format
 
-When the orchestrator invokes a skill via the Skill tool, the skill name MUST be integrated into the identification block — NOT displayed as a separate tool call.
+When the orchestrator invokes a skill via the Skill tool, the skill name MUST be integrated into the identification block — NOT displayed as a separate tool call. A called routing skill uses `claude ({routing-skill})` instead of the arrow form.
 
 ```
 ┌─ Agent: claude → {skill-name}

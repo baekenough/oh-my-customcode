@@ -102,11 +102,11 @@ Skills:
     ✓ go-best-practices
     ✓ python-best-practices
     ✓ rust-best-practices
-    ✓ kotlin-best-practices
+    ✓ java-best-practices
     ✓ typescript-best-practices
-    ✓ react-best-practices
+    ✓ flutter-best-practices
     ✓ web-design-guidelines
-    ✓ vercel-deploy
+    ✓ impeccable-design
 
   backend/
     ✓ fastapi-best-practices
@@ -124,7 +124,7 @@ Guides:
   ✓ docker, aws
 
 Commands:
-  system:    lists, status, help
+  system:    lists, status
   manager:   create-agent, update-docs, update-external, audit-agents, fix-refs
   dev:       dev-review, dev-refactor
 

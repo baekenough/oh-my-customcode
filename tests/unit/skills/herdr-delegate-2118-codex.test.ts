@@ -41,6 +41,13 @@ describe('codex: the folder-trust dialog is answered once, by default', () => {
     );
   });
 
+  // Recorded for codex: turn 0 at the dialog. Only agy has a start that counts as a turn.
+  test('codex past turn 0 is left to a person', async () => {
+    const lab = newLab();
+    const r = await launchCodex(lab, { gets: [codexGet(lab.repo, CODEX_TRUST, { turn: 1 })] });
+    expectRefused(lab, r, /the terminal is past turn 0/);
+  });
+
   const accepted: Array<[string, (l: Lab) => Parameters<typeof launchCodex>[1]]> = [
     [
       'a linked worktree made by git: codex trusts the main checkout, and the output says so',

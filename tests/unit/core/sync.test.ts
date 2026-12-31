@@ -2,17 +2,13 @@
  * Unit tests for the sync module (drift detection and snapshot export)
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import {
-  LOCKFILE_NAME,
-  LOCKFILE_VERSION,
-  type Lockfile,
-  writeLockfile,
-} from '../../../src/core/lockfile.js';
+import { LOCKFILE_NAME, LOCKFILE_VERSION, type Lockfile } from '../../../src/core/lockfile.js';
 import { exportSnapshot, syncCheck } from '../../../src/core/sync.js';
+import { putLockfile } from '../../helpers/lockfile-file.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -79,10 +75,10 @@ describe('sync', () => {
       await writeFile(join(rulesDir, 'MUST-safety.md'), '# Safety', 'utf-8');
 
       // Write a lockfile that was generated from the same state
-      // We use writeLockfile (via the core module) after generating it
+      // We use putLockfile after generating it
       const { generateLockfile } = await import('../../../src/core/lockfile.js');
       const lockfile = await generateLockfile(tempDir, '0.72.0', '0.72.0');
-      await writeLockfile(tempDir, lockfile);
+      await putLockfile(tempDir, lockfile);
 
       const result = await syncCheck(tempDir);
 
@@ -101,7 +97,7 @@ describe('sync', () => {
 
       const { generateLockfile } = await import('../../../src/core/lockfile.js');
       const lockfile = await generateLockfile(tempDir, '0.72.0', '0.72.0');
-      await writeLockfile(tempDir, lockfile);
+      await putLockfile(tempDir, lockfile);
 
       // Modify the file after recording the lockfile
       await writeFile(join(rulesDir, 'MUST-safety.md'), 'modified content', 'utf-8');
@@ -127,7 +123,7 @@ describe('sync', () => {
 
         const { generateLockfile } = await import('../../../src/core/lockfile.js');
         const lockfile = await generateLockfile(tempDir, '0.72.0', '0.72.0', { templateRoot });
-        await writeLockfile(tempDir, lockfile);
+        await putLockfile(tempDir, lockfile);
 
         // Add a template-owned file that was not tracked at install time
         await writeFile(join(rulesDir, 'MUST-new.md'), '# New rule', 'utf-8');
@@ -152,7 +148,7 @@ describe('sync', () => {
 
       const { generateLockfile } = await import('../../../src/core/lockfile.js');
       const lockfile = await generateLockfile(tempDir, '0.72.0', '0.72.0');
-      await writeLockfile(tempDir, lockfile);
+      await putLockfile(tempDir, lockfile);
 
       // Remove one of the tracked files
       await rm(join(rulesDir, 'MUST-permissions.md'));
@@ -217,7 +213,7 @@ describe('sync', () => {
 
         const { generateLockfile } = await import('../../../src/core/lockfile.js');
         const lockfile = await generateLockfile(tempDir, '0.72.0', '0.72.0', { templateRoot });
-        await writeLockfile(tempDir, lockfile);
+        await putLockfile(tempDir, lockfile);
 
         const result = await syncCheck(tempDir, { templateRoot });
 
@@ -246,7 +242,7 @@ describe('sync', () => {
       await mkdir(rulesDir, { recursive: true });
       await writeFile(join(rulesDir, 'MUST-safety.md'), '# Safety', 'utf-8');
       const { generateLockfile } = await import('../../../src/core/lockfile.js');
-      await writeLockfile(
+      await putLockfile(
         tempDir,
         await generateLockfile(tempDir, '0.72.0', '0.72.0', { templateRoot })
       );
@@ -372,6 +368,49 @@ describe('sync', () => {
         }
       });
     }
+
+    it('leaves files of customComponents out on both sides, with and without --reference', async () => {
+      const mine = '.claude/skills/mine/SKILL.md';
+      const gone = '.claude/skills/mine/gone.md';
+      const theirs = 'guides/a.md';
+      const reference = await mkdtemp(join(tmpdir(), 'omcustom-sync-ref-'));
+      const templates = await makeTemplateRoot([mine, theirs, gone]);
+      onTestFinished(async () => {
+        for (const dir of [reference, templates]) await rm(dir, { recursive: true, force: true });
+      });
+      for (const path of [mine, theirs]) {
+        await mkdir(dirname(join(tempDir, path)), { recursive: true });
+        await writeFile(join(tempDir, path), 'edited');
+      }
+      const entry = { templateHash: 'a'.repeat(64), size: 1, component: 'skills' };
+      const files = { [mine]: entry, [gone]: entry, [theirs]: entry };
+      for (const dir of [tempDir, reference]) await writeTestLockfile(dir, { files });
+      const check = async (options: Parameters<typeof syncCheck>[1]) => {
+        const { modified, removed, totalTracked } = await syncCheck(tempDir, options);
+        return { modified: modified.sort(), removed, totalTracked };
+      };
+      const cases = [{ templateRoot: templates }, { reference }];
+      for (const options of cases) {
+        expect(await check(options)).toEqual({
+          modified: [mine, theirs],
+          removed: [gone],
+          totalTracked: 2,
+        });
+      }
+
+      const component = { path: '.claude/skills/mine/', managed: false };
+      await writeFile(
+        join(tempDir, '.omcustomrc.json'),
+        JSON.stringify({ customComponents: [component] })
+      );
+      for (const options of cases) {
+        expect(await check(options)).toEqual({
+          modified: [theirs],
+          removed: [],
+          totalTracked: 1,
+        });
+      }
+    });
 
     it('reports why when the current snapshot cannot be generated', async () => {
       await install();

@@ -119,7 +119,7 @@ The `/pipeline` skill runs YAML-defined pipelines by name. Bundled pipeline defi
 /pipeline status [name]     # Show pipeline state (changes nothing)
 ```
 
-Use `.claude/skills/pipeline/workflows/auto-dev.yaml` as the reference for the file format.
+Use `.claude/skills/pipeline/workflows/auto-dev.yaml` (index) and its parts in `auto-dev/` as the reference for the file format. A small pipeline can hold its texts in `prompt:` and needs no parts.
 
 ## Linking Skills to Agents
 

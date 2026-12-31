@@ -55,7 +55,9 @@ describe('anything else is left to a person (exit 9, no key)', () => {
   const other = (l: Lab, over: Record<string, unknown>) => ({
     foreground: { argv: ['agy'], cwd: l.wt, name: 'agy', pid: agy.pid, ...over },
   });
-  const cases: Array<[string, (lab: Lab) => void, RegExp]> = [
+  const TURN_MOVED = /the turn changed after the dialog appeared/;
+  type Case = [string, (lab: Lab) => void, RegExp];
+  const cases: Case[] = [
     [
       'the process changed after the launch',
       (l) => answers(l, 'get', agyGet(l.wt, 1, { status: null }), get(l.wt)),
@@ -99,11 +101,40 @@ describe('anything else is left to a person (exit 9, no key)', () => {
       (l) => answers(l, 'get', get(l.wt, { pid: 1 })),
       /not the process this launch started/,
     ],
-    ['not turn 0', (l) => answers(l, 'get', get(l.wt, { turn: 1 })), /past turn 0/],
+    [
+      'past the start',
+      (l) => answers(l, 'get', get(l.wt, { turn: 3 })),
+      /past its start \(turn 3\)/,
+    ],
+    ...[true, '1', null, -1, 1.5].map(
+      (turn): Case => [
+        `a turn that is no count: ${JSON.stringify(turn)}`,
+        (l) => answers(l, 'get', get(l.wt, { turn })),
+        /past its start/,
+      ]
+    ),
     [
       'the turn changed right before the key',
       (l) => answers(l, 'get', get(l.wt), get(l.wt, { turn: 1 })),
-      /past turn 0/,
+      TURN_MOVED,
+    ],
+    [
+      'the turn changed right before the key, from 1',
+      (l) => answers(l, 'get', get(l.wt, { turn: 1 }), get(l.wt, { turn: 2 })),
+      TURN_MOVED,
+    ],
+    [
+      'the turn went back right before the key',
+      (l) => answers(l, 'get', get(l.wt, { turn: 1 }), get(l.wt)),
+      TURN_MOVED,
+    ],
+    [
+      'another turn between two answers with the same one',
+      (l) => {
+        const at = (turn: number) => get(l.wt, { turn });
+        answers(l, 'get', at(1), at(2), at(1));
+      },
+      TURN_MOVED,
     ],
     [
       'another kind of block (sign-in)',

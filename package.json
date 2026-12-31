@@ -3,7 +3,7 @@
   "workspaces": [
     "packages/*"
   ],
-  "version": "2.0.51",
+  "version": "2.0.52",
   "description": "Batteries-included agent harness for Claude Code",
   "type": "module",
   "bin": {
@@ -85,7 +85,7 @@
   },
   "homepage": "https://github.com/baekenough/oh-my-customcode#readme",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.13.0"
   },
   "omcustomMinClaudeCode": "2.1.121",
   "omcustomMinClaudeCodeReason": "Sensitive-path direct Write/Edit on .claude/** under bypassPermissions (R010 deprecation, #1101)",

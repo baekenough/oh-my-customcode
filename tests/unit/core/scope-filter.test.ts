@@ -1,12 +1,69 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getAgentDomain,
   getSkillScope,
+  KNOWN_DOMAINS,
+  listSkippedAgents,
+  normalizeDomain,
   shouldInstallAgent,
   shouldInstallSkill,
 } from '../../../src/core/scope-filter.js';
+
+describe('normalizeDomain', () => {
+  test('keeps a known domain and says nothing', () => {
+    const unknown: string[] = [];
+    for (const domain of KNOWN_DOMAINS) {
+      expect(normalizeDomain(domain, (name) => unknown.push(name))).toBe(domain);
+    }
+    for (const none of [undefined, '', 'all']) {
+      expect(normalizeDomain(none, (name) => unknown.push(name))).toBeUndefined();
+    }
+    expect(unknown).toEqual([]);
+  });
+
+  test('an unknown one is no filter, and is told', () => {
+    const unknown: string[] = [];
+    for (const name of ['Backend', 'universal', 'ios']) {
+      expect(normalizeDomain(name, (found) => unknown.push(found))).toBeUndefined();
+    }
+    expect(unknown).toEqual(['Backend', 'universal', 'ios']);
+  });
+});
+
+describe('listSkippedAgents', () => {
+  test('names the agents outside the domain that the project does not have', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'omcustom-domain-'));
+    try {
+      const [src, dest] = [join(root, 'src'), join(root, 'dest')];
+      mkdirSync(join(src, 'souls'), { recursive: true });
+      mkdirSync(dest);
+      for (const [name, domain] of [
+        ['a', 'backend'],
+        ['b', 'backend'],
+        ['c', 'frontend'],
+        ['d', 'universal'],
+      ]) {
+        writeFileSync(join(src, `${name}.md`), `---\ndomain: ${domain}\n---\n`);
+      }
+      writeFileSync(join(src, 'e.md'), 'no frontmatter');
+      writeFileSync(join(dest, 'b.md'), 'an old version');
+
+      expect(await listSkippedAgents(src, dest, 'frontend')).toEqual(['a.md']);
+      expect(await listSkippedAgents(src, dest, 'backend')).toEqual(['c.md']);
+      expect(await listSkippedAgents(src, dest, undefined)).toEqual([]);
+      expect(await listSkippedAgents(src, join(root, 'none'), 'devops')).toEqual([
+        'a.md',
+        'b.md',
+        'c.md',
+      ]);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+});
 
 describe('scope-filter', () => {
   test('returns core for missing scope field', () => {

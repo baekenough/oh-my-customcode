@@ -1,37 +1,9 @@
 /**
  * What omcustom changes in the `hooks` of a settings file, as pure functions.
  *
- * `init`, `update`, `doctor --fix` and `sync:hooks --local`: {@link refreshHooks} takes out omcustom's own outdated registrations and puts
- * in their successors, {@link addUnregisteredHooks} adds what is missing. Everything the user wrote
- * stays, also inside a group of omcustom's.
- *
- * {@link mergeHookBlocks}, described below (#1768), is only used by the `preserveUserHooks` option of
- * `mergeHooksIntoSettings`, which no command sets any more.
- *
- * `mergeHooksIntoSettings` used to replace the whole `hooks` value, which deleted hooks the
- * user had added to settings. {@link mergeHookBlocks} instead rebuilds the block as
- * "generated omcustom groups + whatever the user owns". It is pure (no I/O, no mutation) and
- * lives in its own module so callers can import it without pulling in hooks-settings.ts.
- *
- * Ownership rules. Something is omcustom-owned (and therefore replaced by the freshly
- * generated groups) only when it is positively recognized:
- *   1. A matcher group with an array-valued `hooks` whose `description` equals a generated
- *      group description or a retired one ({@link LEGACY_OMCUSTOM_DESCRIPTIONS}). This is the
- *      only way prompt/agent hooks are recognized. The whole owned group is replaced, including
- *      any user commands appended inside it, without a per-command warning (#1784 A-M2).
- *      Keep personal hooks in a separate unowned group instead of editing an owned group.
- *   2. A single `command` hook that, under the SAME event AND inside a group with the SAME
- *      `matcher` (absent and `''` count as the same), either equals a generated command string
- *      or is a standalone call of a script the generated groups of that event+matcher ship
- *      (`[bash ]<anchored|./|bare>.claude/hooks/<script>.sh`, quotes balanced). Both the old
- *      cwd-relative and the `${CLAUDE_PROJECT_DIR:-.}`-anchored forms are accepted. A user
- *      group reusing a shipped script under another matcher is the user's own wiring and kept.
- *   3. Retired RTK standalone commands are removed only under PreToolUse/Bash. The old
- *      RTK description never owns a whole group: user-added sibling hooks survive retirement.
- * Shape limits (#1784 A-L3): a non-object top-level `hooks` value and a non-array value on a
- * generated event are replaced by the generated blocks. Non-array values on other events and
- * unknown matcher-group shapes are retained. Within event arrays, groups and hooks that are
- * not positively recognized as owned are kept; ownership is never inferred from an odd shape.
+ * `init`, `update`, `doctor --fix` and `sync:hooks --local`: {@link refreshHooks} takes out
+ * omcustom's own outdated registrations and puts in their successors, {@link addUnregisteredHooks}
+ * adds what is missing. Everything the user wrote stays, also inside a group of omcustom's.
  */
 
 import { isDeepStrictEqual } from 'node:util';
@@ -42,66 +14,6 @@ import {
   type RetiredHook,
 } from './retired-hooks.js';
 
-/**
- * Descriptions of omcustom groups that were generated in past releases and no longer are.
- * Append-only: a retired group stays recognizable so upgrades do not leave it behind as a
- * "user" hook next to its replacement.
- *
- * Found with (41 tags v1.1.53..v1.1.93; v1.1.53 is the first release that wrote hooks into
- * settings.local.json, #1623): for every tag, `git show <tag>:templates/.claude/hooks/hooks.json`,
- * collect group descriptions and keep those absent from `HEAD`. The SubagentStop prompt hook
- * came from `git log --oneline -S'auto-continue workflow' -- templates/.claude/hooks/hooks.json`
- * (11e33c3e, #556).
- */
-export const LEGACY_OMCUSTOM_DESCRIPTIONS: readonly string[] = [
-  // SubagentStop incl. the auto-continue `prompt` hook; present in v1.1.53..v1.1.55.
-  'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory on subagent completion (autonomous-loop re-entry, #1545)',
-  // SessionStart re-inject group; present in v1.1.53..v1.1.56, superseded by a reworded one.
-  'Re-inject project CLAUDE.md into model context on session start/resume/clear and compact re-entry — matcher "*" covers all SessionStart sources including "compact" (#1617)',
-  // PreToolUse dev-server group; description reworded in v2.0.8 (#1856, now a non-blocking advisory: always exit 0, additionalContext only).
-  'Block dev servers outside tmux - ensures you can access logs',
-  // PreToolUse .md/.txt group; description reworded in v2.0.8 (#1856, honest non-blocking notice).
-  'Block creation of random .md files - keeps docs consolidated',
-  // SubagentStop group; description reworded in v2.0.8 (#1880): auto-continue/failure advisory wording dropped, failure advisor moved to PostToolUseFailure.
-  'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory + failure advisory on subagent completion (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook)',
-  // FileChanged group; description reworded in v2.0.8 (#1775) together with its matcher ("*" registered a literal file named "*").
-  'Validate externally modified files — advisory staleness warning (v2.1.83+)',
-  // PreToolUse .md/.txt group; description reworded in v2.0.32 (#2009): exit 1 -> exit 0 with additionalContext.
-  'Non-blocking notice on new .md/.txt files (exit 1) - keeps docs consolidated',
-  // SessionStart re-inject group; present in v1.1.57..v2.0.47, reworded when the text became opt-in (#2133).
-  'Re-inject project CLAUDE.md into model context on compact re-entry only — CC already natively auto-loads CLAUDE.md on startup/resume/clear, so re-injecting there is pure duplication (~13.8KB/session); matcher narrowed to "compact" to keep the original #1617 purpose (post-compact amnesia defense) without the startup double-injection (#1626)',
-];
-
-/**
- * Full-string match of a standalone omcustom script call with balanced quotes. Group 1 is
- * the script for the quoted form, group 2 for the unquoted form (`./` or bare relative only).
- * Anchoring on both ends keeps pipelines, arguments, other interpreters and absolute paths out.
- */
-const STANDALONE_SCRIPT_COMMAND =
-  /^(?:bash )?(?:"(?:\$\{CLAUDE_PROJECT_DIR:-\.\}\/|\.\/)?\.claude\/hooks\/((?:scripts\/)?[A-Za-z0-9._-]+\.sh)"|(?:\.\/)?\.claude\/hooks\/((?:scripts\/)?[A-Za-z0-9._-]+\.sh))$/;
-
-/** Finds every shipped script referenced anywhere inside a generated command string. */
-const SCRIPT_REFERENCE = /\.claude\/hooks\/((?:scripts\/)?[A-Za-z0-9._-]+\.sh)/g;
-
-const RETIRED_RTK_DESCRIPTION =
-  'RTK auto-intercept — transparently rewrites CLI commands through RTK proxy when available (R013 advisory)';
-
-interface MatcherOwnership {
-  /** Exact generated command strings of the event+matcher. */
-  commands: Set<string>;
-  /** Scripts (`scripts/x.sh`) referenced by the generated commands of the event+matcher. */
-  scripts: Set<string>;
-}
-
-/** Generated command ownership of one event, keyed by {@link matcherKey}. */
-type EventOwnership = Map<string, MatcherOwnership>;
-
-interface Ownership {
-  /** Generated group descriptions plus {@link LEGACY_OMCUSTOM_DESCRIPTIONS}. */
-  descriptions: Set<string>;
-  events: Map<string, EventOwnership>;
-}
-
 /** Normalizes a group `matcher` so a missing matcher and `''` compare equal. */
 function matcherKey(group: Record<string, unknown>): string {
   return typeof group.matcher === 'string' ? group.matcher : '';
@@ -109,121 +21,6 @@ function matcherKey(group: Record<string, unknown>): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Records the exact command and every referenced shipped script of one generated hook. */
-function addHookOwnership(hook: unknown, owned: MatcherOwnership): void {
-  if (!isRecord(hook) || typeof hook.command !== 'string') {
-    return;
-  }
-  owned.commands.add(hook.command);
-  for (const match of hook.command.matchAll(SCRIPT_REFERENCE)) {
-    owned.scripts.add(match[1] as string);
-  }
-}
-
-/** Records the description and hooks of one generated matcher group; odd shapes own nothing. */
-function addGroupOwnership(group: unknown, owned: EventOwnership, descriptions: Set<string>): void {
-  if (!isRecord(group)) {
-    return;
-  }
-  const key = matcherKey(group);
-  let forMatcher = owned.get(key);
-  if (forMatcher === undefined) {
-    forMatcher = { commands: new Set(), scripts: new Set() };
-    owned.set(key, forMatcher);
-  }
-  if (typeof group.description === 'string') {
-    descriptions.add(group.description);
-  }
-  if (Array.isArray(group.hooks)) {
-    for (const hook of group.hooks) {
-      addHookOwnership(hook, forMatcher);
-    }
-  }
-}
-
-function collectOwnership(generated: Record<string, unknown[]>): Ownership {
-  const descriptions = new Set<string>(LEGACY_OMCUSTOM_DESCRIPTIONS);
-  const events = new Map<string, EventOwnership>();
-  for (const [event, groups] of Object.entries(generated)) {
-    const owned: EventOwnership = new Map();
-    events.set(event, owned);
-    for (const group of groups) {
-      addGroupOwnership(group, owned, descriptions);
-    }
-  }
-  return { descriptions, events };
-}
-
-function isOwnedCommand(hook: unknown, owned: MatcherOwnership | undefined): boolean {
-  if (owned === undefined || !isRecord(hook) || hook.type !== 'command') {
-    return false;
-  }
-  const command = hook.command;
-  if (typeof command !== 'string') {
-    return false;
-  }
-  if (owned.commands.has(command)) {
-    return true;
-  }
-  const match = STANDALONE_SCRIPT_COMMAND.exec(command);
-  const script = match?.[1] ?? match?.[2];
-  return script !== undefined && owned.scripts.has(script);
-}
-
-/** Retired ownership stays independent of the scripts in the new generated hook set. */
-function isRetiredRtkCommand(hook: unknown, event: string, matcher: string): boolean {
-  if (
-    event !== 'PreToolUse' ||
-    matcher !== 'Bash' ||
-    !isRecord(hook) ||
-    hook.type !== 'command' ||
-    typeof hook.command !== 'string'
-  ) {
-    return false;
-  }
-  const match = STANDALONE_SCRIPT_COMMAND.exec(hook.command);
-  return (match?.[1] ?? match?.[2]) === 'scripts/rtk-intercept.sh';
-}
-
-/** Removes only retired RTK commands, retaining every other hook and group property. */
-function retireRtkGroup(group: unknown, event: string): unknown[] {
-  if (!isRecord(group) || !Array.isArray(group.hooks)) {
-    return [group];
-  }
-  const remaining = group.hooks.filter(
-    (hook) => !isRetiredRtkCommand(hook, event, matcherKey(group))
-  );
-  if (remaining.length === group.hooks.length) {
-    return [group];
-  }
-  return remaining.length === 0 ? [] : [{ ...group, hooks: remaining }];
-}
-
-/**
- * Retires RTK wiring without applying generated or legacy ownership to unrelated groups.
- * Pure and idempotent; malformed/unknown shapes and untouched values keep their references.
- * Unlike mergeHookBlocks, this does not regenerate hooks or remove legacy description groups.
- */
-export function retireRtkHookBlocks(existing: unknown): unknown {
-  if (!isRecord(existing)) {
-    return existing;
-  }
-  const updates: Record<string, unknown> = {};
-  for (const [event, value] of Object.entries(existing)) {
-    if (!Array.isArray(value)) {
-      continue;
-    }
-    const residual = value.flatMap((group) => retireRtkGroup(group, event));
-    if (
-      residual.length !== value.length ||
-      residual.some((group, index) => group !== value[index])
-    ) {
-      updates[event] = residual;
-    }
-  }
-  return Object.keys(updates).length === 0 ? existing : { ...existing, ...updates };
 }
 
 export const RTK_SCRIPT = '.claude/hooks/scripts/rtk-intercept.sh';
@@ -252,13 +49,16 @@ function projectPrefixes(projectDirs: readonly string[]): string {
 /**
  * The regex source of a whole command that runs only the project script. Quotes must pair:
  * unquoted, the whole path quoted (`"$DIR/x"`), or only the directory part quoted (`"$DIR"/x`).
- * A lone quote is a broken command and is not the script's wiring.
+ * A lone quote is a broken command and is not the script's wiring. In single quotes the shell
+ * expands no variable, so only a relative path or the project folder itself can lead to the script.
  */
 function projectCommandSource(script: string, projectDirs: readonly string[]): string {
   const prefixes = projectPrefixes(projectDirs);
   const tail = escapeRegExp(script);
   const bare = `(?:(?:${prefixes})\\/|\\.\\/)?${tail}`;
-  return `(?:"${bare}"|"(?:${prefixes})"\\/${tail}|${bare})`;
+  const literal = projectDirs.map((dir) => escapeRegExp(dir.replace(/\/+$/, '')));
+  const quoted = `'(?:(?:${[...literal, '\\.'].join('|')})\\/)?${tail}'`;
+  return `(?:"${bare}"|"(?:${prefixes})"\\/${tail}|${quoted}|${bare})`;
 }
 
 /**
@@ -345,11 +145,15 @@ function runsScript(
 }
 
 /** Names a hook in messages; never its command, which can carry secrets. */
-export interface HookLabel {
-  file: keyof SettingsHooks;
+export interface HookName {
   event: string;
   /** Path of the script the hook runs, else the group description. */
   label: string;
+}
+
+/** {@link HookName} with the settings file that the hook is in. */
+export interface HookLabel extends HookName {
+  file: keyof SettingsHooks;
 }
 
 /** The hooks a settings refresh is about, by settings file. */
@@ -389,17 +193,44 @@ interface PlacedHook {
   hook: Record<string, unknown>;
 }
 
-/** The hooks of a `hooks` value by identity; anything that is not in the shape of one is left out. */
-function indexHooks(hooks: unknown): Map<string, PlacedHook> {
-  const found = new Map<string, PlacedHook>();
+/** Every hook of a `hooks` value; anything that is not in the shape of one is left out. */
+function* placedHooks(hooks: unknown): Generator<PlacedHook> {
   for (const [event, groups] of isRecord(hooks) ? Object.entries(hooks) : []) {
     for (const group of Array.isArray(groups) ? groups.filter(isRecord) : []) {
       for (const hook of Array.isArray(group.hooks) ? group.hooks.filter(isRecord) : []) {
-        found.set(hookIdentity(event, group.matcher, hook), { event, group, hook });
+        yield { event, group, hook };
       }
     }
   }
-  return found;
+}
+
+/** {@link placedHooks} by identity. */
+function indexHooks(hooks: unknown): Map<string, PlacedHook> {
+  return new Map(
+    [...placedHooks(hooks)].map((placed) => [
+      hookIdentity(placed.event, placed.group.matcher, placed.hook),
+      placed,
+    ])
+  );
+}
+
+/** The name of a hook that omcustom generated. */
+function nameOf({ event, group, hook }: PlacedHook): HookName {
+  const [script] = toHookRecord(group, hook).scripts;
+  return { event, label: script === undefined ? labelOf(group) : `.claude/hooks/${script}` };
+}
+
+/** Every hook that calls a retired script, also inside a longer command, by that script. */
+export function findRetiredCalls(
+  settings: SettingsHooks,
+  { scripts, projectDirs }: Pick<HookRetirement, 'scripts' | 'projectDirs'>
+): HookLabel[] {
+  return (['shared', 'local'] as const).flatMap((file) =>
+    [...placedHooks(settings[file])].flatMap(({ event, hook }) => {
+      const label = scripts.find((script) => runsScript(hook, [script], projectDirs));
+      return label === undefined ? [] : [{ file, event, label }];
+    })
+  );
 }
 
 /** What happens to one registered hook. */
@@ -485,18 +316,22 @@ const first = ([key]: [string, PlacedHook]): string => key;
 
 /**
  * `local` without the generated hooks that `shared` registers as well: Claude Code loads both files.
- * For the settings of this repository, whose settings.json is generated.
+ * For the settings of this repository, whose settings.json is generated. `dropped` names them.
  */
 export function dropSharedHooks(
   { shared, local }: SettingsHooks,
   generated: GeneratedHooks
-): unknown {
+): { hooks: unknown; dropped: HookName[] } {
   const [current, registered] = [indexHooks(generated), indexHooks(shared)];
-  return filterHooks(local, (event, group, hook) => {
+  const dropped: HookName[] = [];
+  const hooks = filterHooks(local, (event, group, hook) => {
     if (!isRecord(hook)) return true;
     const identity = hookIdentity(event, group.matcher, hook);
-    return !(current.has(identity) && registered.has(identity));
+    const isShared = current.has(identity) && registered.has(identity);
+    if (isShared) dropped.push(nameOf({ event, group, hook }));
+    return !isShared;
   });
+  return { hooks, dropped };
 }
 
 /**
@@ -546,9 +381,13 @@ export function findOwnHooks(
 /**
  * The hooks of a hooks.json without those that must not be registered from it: retired ones, and
  * whatever runs a retired script. A replaced one stays, unless its successor is declared as well: the
- * file is what the user keeps.
+ * file is what the user keeps. `onDropped` is told the name of each.
  */
-export function dropRetiredDeclarations(declared: unknown, retirement: HookRetirement): unknown {
+export function dropRetiredDeclarations(
+  declared: unknown,
+  retirement: HookRetirement,
+  onDropped?: (name: HookName, hook: unknown) => void
+): unknown {
   const { hooks, keptScripts, goneScripts, projectDirs } = retirement;
   const present = indexHooks(declared);
   return filterHooks(declared, (event, group, hook) => {
@@ -559,15 +398,20 @@ export function dropRetiredDeclarations(declared: unknown, retirement: HookRetir
     const isRetired =
       retired !== undefined &&
       (retired.replacedBy === undefined || present.has(retired.replacedBy));
-    return !isRetired && !runsScript(hook, goneScripts, projectDirs);
+    const isDropped = isRetired || runsScript(hook, goneScripts, projectDirs);
+    if (isDropped && isRecord(hook)) onDropped?.(nameOf({ event, group, hook }), hook);
+    return !isDropped;
   });
 }
 
 /** What is known about the content of a settings file after a run. */
 export type SettingsContent =
   | { path: string; settings: unknown }
-  /** Not usable as JSON: the text, or null when it cannot be read at all */
-  | { path: string; text: string | null };
+  /**
+   * Not usable as JSON: the text, or null when it cannot be read at all. Then everything may be
+   * named there, or with the scope `hooks` every hook script
+   */
+  | { path: string; text: string | null; scope?: 'all' | 'hooks' };
 
 /**
  * The files that a settings file still names, with the settings files: such a file must not be moved
@@ -604,16 +448,16 @@ function namesIn(file: SettingsContent): (path: string) => boolean {
 }
 
 /**
- * Project hook scripts that a registered command calls first, with or without arguments; not a path
- * that `..` leads away from.
+ * Project scripts of hooks and skills that a registered command calls first, with or without
+ * arguments; not a path that `..` leads away from.
  */
 export function findCalledScripts(
   { shared, local }: SettingsHooks,
   projectDirs: readonly string[]
 ): string[] {
-  const path = '\\.claude\\/hooks\\/[A-Za-z0-9._/-]+\\.sh';
+  const path = '\\.claude\\/(?:hooks|skills)\\/[A-Za-z0-9._/-]+\\.sh';
   const call = new RegExp(
-    `^(?:bash )?"?(?:(?:${projectPrefixes(projectDirs)})"?\\/|\\.\\/)?(${path})(?=["\\s]|$)`
+    `^(?:bash )?["']?(?:(?:${projectPrefixes(projectDirs)})"?\\/|\\.\\/)?(${path})(?=["'\\s]|$)`
   );
   const found = [...indexHooks(shared).values(), ...indexHooks(local).values()].flatMap(
     ({ hook }) => (typeof hook.command === 'string' ? (call.exec(hook.command)?.[1] ?? []) : [])
@@ -691,75 +535,9 @@ export function findRtkInterceptMentions(
   return findScriptMentions(hooks, RTK_SCRIPT, projectDirs);
 }
 
-/** Returns the part of one existing group that the user owns (0 or 1 group). */
-function userResidual(
-  group: unknown,
-  event: string,
-  owned: EventOwnership | undefined,
-  ownership: Ownership
-): unknown[] {
-  if (!isRecord(group) || !Array.isArray(group.hooks)) {
-    return [group];
-  }
-  const matcher = matcherKey(group);
-  if (group.description === RETIRED_RTK_DESCRIPTION) {
-    return retireRtkGroup(group, event);
-  }
-  if (typeof group.description === 'string' && ownership.descriptions.has(group.description)) {
-    return [];
-  }
-  const ownedForMatcher = owned?.get(matcher);
-  const remaining = group.hooks.filter(
-    (hook) => !isRetiredRtkCommand(hook, event, matcher) && !isOwnedCommand(hook, ownedForMatcher)
-  );
-  if (remaining.length === group.hooks.length) {
-    return [group];
-  }
-  return remaining.length === 0 ? [] : [{ ...group, hooks: remaining }];
-}
-
-/**
- * Builds the new `hooks` value: the generated groups of every event (generated order), then
- * the user's residual groups of each existing event appended after them. Events that exist
- * only in `existing` follow the generated events. Idempotent:
- * `merge(merge(x, g), g)` equals `merge(x, g)`.
- *
- * @param existing - The current `settings.hooks` value (any JSON; non-objects are ignored)
- * @param generated - The freshly generated omcustom hooks, event -> matcher groups
- */
-export function mergeHookBlocks(
-  existing: unknown,
-  generated: Record<string, unknown[]>
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const [event, groups] of Object.entries(generated)) {
-    result[event] = [...groups];
-  }
-  if (!isRecord(existing)) {
-    return result;
-  }
-  const ownership = collectOwnership(generated);
-  for (const [event, value] of Object.entries(existing)) {
-    if (!Array.isArray(value)) {
-      if (!ownership.events.has(event)) {
-        result[event] = value;
-      }
-      continue;
-    }
-    const owned = ownership.events.get(event);
-    const residual = value.flatMap((group) => userResidual(group, event, owned, ownership));
-    if (residual.length === 0) {
-      continue;
-    }
-    const current = result[event];
-    result[event] = Array.isArray(current) ? [...current, ...residual] : residual;
-  }
-  return result;
-}
-
 // ---------------------------------------------------------------------------
-// Adding missing registrations (#2117): `update` and `doctor --fix`. Unlike mergeHookBlocks, this
-// only ever adds: nobody asked for the settings to be rebuilt.
+// Adding missing registrations (#2117): `update` and `doctor --fix`. This only ever adds: nobody
+// asked for the settings to be rebuilt.
 //
 // A generated hook counts as registered when, under the same event (in either settings file):
 //   a. Script call: a command mentions the same `.claude/hooks/….sh` path, however it is spelled,

@@ -1,7 +1,7 @@
 ---
 title: Hada Scout
 type: skill
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - .claude/skills/hada-scout/SKILL.md
 related:
@@ -21,7 +21,7 @@ hada-scout replaces the v1.0 keyword-regex filter with context-aware LLM pre-sco
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **Version**: 2.0.0
 - **User-invocable**: yes (`/hada-scout`)
 - **Arguments**: `[--limit N] [--threshold N]`
@@ -30,7 +30,7 @@ hada-scout replaces the v1.0 keyword-regex filter with context-aware LLM pre-sco
 
 1. **Fetch and parse** - WebFetch the feed (`https://feeds.feedburner.com/geeknews-feed`), parse title, URL and date, default to the latest 50 items (`--limit` or `HADA_SCOUT_LIMIT`).
 2. **Pre-scout (haiku batch)** - one haiku agent receives all titles, judges each against the project's domains (agent orchestration, harness/eval, Claude Code and MCP, workflow automation), and returns a 0-100 score with a one-line reason. Items scoring 60 or more pass (`--threshold` or `HADA_SCOUT_THRESHOLD`).
-3. **Scout dispatch** - deduplicate against existing `hada-scout` issues, then run `/scout` on each passing item (max 5 per run, `MAX_SCOUT_PER_RUN`), 4 in parallel by default, hard cap 5 ([[R009]]). Scores and reasons are shown before dispatch ([[R015]]).
+3. **Scout dispatch** - deduplicate against all `hada-scout` issues, closed SKIP ones included, by the hada topic id (`news.hada.io/topic?id=N`), or by the whole URL when an item has none (dispatch stops if the query fails or reaches 1000 issues), then run `/scout` (when installed; otherwise compare with WebFetch and report without an issue) on each passing item (max 5 per run, `MAX_SCOUT_PER_RUN`), 4 in parallel by default, hard cap 5 ([[R009]]). Scores and reasons are shown before dispatch ([[R015]]).
 
 ## Label Scheme
 
@@ -54,3 +54,6 @@ The v1.0 design ran as an external K8s CronJob with a keyword-regex layer. That 
 - `.claude/skills/hada-scout/SKILL.md` - skill definition
 - Related: [[scout]] performs the per-article analysis in phase 3.
 - Content-drift resync 2026-12-02 (v2.0.32): the source's sample project description now reads "50 agents, 115 skills" (was 114); no behavior change.
+- Content-drift resync 2026-12-31 (v2.0.52): duplicate check covers closed issues, compares exact URLs and fails closed.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): duplicates are found by topic id, else by the whole URL.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`; `/scout` is used only when installed.

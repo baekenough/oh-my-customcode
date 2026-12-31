@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -20,7 +20,7 @@ oh-my-customcode is a meta-layer for Claude Code that structures AI agent behavi
 
 ## Overview
 
-The system contains **49 agents**, **115 skills**, **23 rules**, and **56 guides** organized across four directories under `.claude/` and `guides/`. Every component has a single clear responsibility, and interactions between them are governed by explicit delegation rules.
+The system contains **49 agents**, **96 skills**, **23 rules**, and **56 guides** organized across four directories under `.claude/` and `guides/`. Every component has a single clear responsibility, and interactions between them are governed by explicit delegation rules.
 
 The core philosophy is the **compilation metaphor**: skills are source code, agents are build artifacts, rules are the compiler spec, routing skills are the linker, and guides are the standard library. This isn't merely decorative — it drives every architectural decision about where knowledge lives and how components evolve.
 
@@ -29,14 +29,14 @@ The core philosophy is the **compilation metaphor**: skills are source code, age
 | Layer | Contents | Purpose |
 |-------|----------|---------|
 | **Rules** (`.claude/rules/`) | 23 files, IDs through R023 | Behavioral constraints and enforcement policy |
-| **Skills** (`.claude/skills/`) | 115 skill definitions | Reusable, composable instructions |
+| **Skills** (`.claude/skills/`) | 96 skill definitions | Reusable, composable instructions |
 | **Agents** (`.claude/agents/`) | 49 specialist definitions | Skills composed into executable experts |
 
 Supporting this structure are `guides/` (56 reference topic directories) and `.claude/hooks/` (enforcement scripts).
 
 ## Component Roles
 
-**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection (`CLAUDE.md` and the always-loaded rules, which Claude Code reloads after compaction) and a small number of hard-blocking PreToolUse hooks. See [[rule-system]] for the enforcement model.
+**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection (`CLAUDE.md` and the always-loaded rules, which Claude Code reloads after compaction) and a small number of hard-blocking PreToolUse hooks. 14 rules are always loaded; the other 9 carry `paths:` frontmatter and load only when a matching file is read or written. See [[rule-system]] for the enforcement model.
 
 **Skills** are the "source code" of the system. A skill lives at `.claude/skills/{name}/SKILL.md` and contains reusable workflow instructions. Skills are stateless and domain-specific. Agents reference skills by name; the same skill can be used by multiple agents.
 
@@ -46,14 +46,14 @@ Supporting this structure are `guides/` (56 reference topic directories) and `.c
 
 ## Orchestration Layer
 
-The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents: subagents through the Agent tool, or herdr children through [[herdr-delegate]]. No subagent spawns other subagents. See [[orchestration]] for the full model.
+The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents: subagents through the Agent tool, or herdr children through [[herdr-delegate]]. When no expert matches, `mgr-creator` creates one. No subagent spawns other subagents. See [[orchestration]] for the full model.
 
 ## File System Map
 
 ```
 .claude/
 ├── agents/          # 49 agent definitions
-├── skills/          # 115 skill directories (each with SKILL.md)
+├── skills/          # 96 skill directories (each with SKILL.md)
 ├── rules/           # R000-R023 rule files
 ├── hooks/           # PreToolUse/PostToolUse enforcement scripts
 ├── contexts/        # 5 context files (dev, review, research; L2 packs: delegation, commit-release)
@@ -79,3 +79,4 @@ guides/              # 56 reference topic directories
 - Content-drift resync 2026-12-24 (v2.0.44): the `ecomode` context file was removed; `.claude/contexts/` holds 5 context files (plus `index.yaml`).
 - Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.
 - Content-drift resync 2026-12-28 (#2139): delegation covers subagents and herdr children.
+- Inventory 2026-12-31 (v2.0.52, #2148): 96 skills; 77 of them (`core` and `harness`) go into a new installation.

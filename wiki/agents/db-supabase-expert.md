@@ -1,7 +1,7 @@
 ---
 title: db-supabase-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/db-supabase-expert.md
 related:
@@ -16,7 +16,7 @@ Supabase and PostgreSQL expert for schema design, query optimization, Row-Level 
 
 ## Overview
 
-`db-supabase-expert` is the go-to agent for Supabase projects, handling both the Supabase platform layer and the underlying PostgreSQL database. Key competencies include schema design with proper normalization and indexing, query optimization with `EXPLAIN`, multi-tenant RLS policy design, PgBouncer connection pooling, migration strategies, and monitoring with `pg_stat_statements`.
+`db-supabase-expert` is the go-to agent for Supabase projects, handling both the Supabase platform layer and the underlying PostgreSQL database. Key competencies include schema design with proper normalization and indexing, query optimization with `EXPLAIN`, multi-tenant RLS policy design, connection pooling and scaling (shared Supavisor, in transaction mode without prepared statements for serverless/edge functions; dedicated PgBouncer on paid plans, Pro and above), migration strategies, and monitoring with `pg_stat_statements`.
 
 Uses `supabase-postgres-best-practices` skill and consults `guides/supabase-postgres/`. Memory is `user`-scoped for cross-project Supabase knowledge.
 

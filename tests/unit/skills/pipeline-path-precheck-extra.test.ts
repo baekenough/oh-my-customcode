@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 deterministic checks for the two path-precheck blocks in auto-dev.yaml
+// Tier-1 deterministic checks for the two path-precheck blocks in auto-dev
 // (extraction block and channel (c) file block). The blocks are extracted from the
 // YAML text and run as written against a throwaway git repository under
 // os.tmpdir(), with a fake `gh` first on PATH (no network). Every child process
@@ -17,7 +18,6 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-const AUTO_DEV = '.claude/skills/pipeline/workflows/auto-dev.yaml';
 
 type Mutation = 'tr' | 'tail' | 'literal' | 'dirname';
 
@@ -37,7 +37,7 @@ function mutate(block: string, kind: Mutation): string {
 }
 
 function extractBlock(name: string): string {
-  const lines = readFileSync(resolve(REPO_ROOT, AUTO_DEV), 'utf8').split('\n');
+  const lines = readAutoDev('.claude').split('\n');
   const begin = lines.findIndex((l) => l.trim().startsWith(`# BEGIN ${name} (ONE Bash call)`));
   const end = lines.findIndex((l) => l.trim() === `# END ${name}`);
   expect(begin).toBeGreaterThanOrEqual(0);

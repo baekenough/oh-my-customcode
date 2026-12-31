@@ -17,11 +17,10 @@ import { dirname, join } from 'node:path';
 //
 // The hooks keep their state files in a per-user directory (#2048: <base>/omcustom-state-<uid>, e.g.
 // .claude-task-outcomes-<PPID>). The directory is private (0700), but a file inside it may still be
-// planted or swapped, so state files are read only through readOwnedStateFile(): it never throws
-// and never blocks. The directory itself is resolved read-only by resolveStateDir().
+// planted or swapped, so both readers use the same guarded open. The directory itself is
+// resolved read-only by resolveStateDir().
 //
-// This module imports Node built-ins only. The same logic (tab-indented) lives in
-// packages/serve/src/lib/server/state-file.ts; the two packages do not depend on each other.
+// This module uses only Node built-ins. Keep the eval-core and serve copies in sync.
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_MAX_STATE_BYTES = 1_048_576;
@@ -32,21 +31,28 @@ const OUTCOME_FILE_NAME = /^\.claude-task-outcomes-\d+$/;
 
 const RETRY = Symbol('retry');
 
-type Attempt = string | null | typeof RETRY;
+type StateRead = { text: string; partial: boolean };
+type Attempt = StateRead | null | typeof RETRY;
+
+interface ReadOptions {
+  maxBytes: number;
+  tail: boolean;
+  seam: StateFileSeam;
+}
 
 /** The parts of fs.Stats that the parent-directory check reads. */
 export type ParentStat = Pick<Stats, 'isDirectory' | 'mode' | 'uid'>;
 
 /**
- * TEST-ONLY seam for readOwnedStateFileWithSeam(). Production code calls readOwnedStateFile(),
- * which passes an empty seam. The seam lets a test reach states that need a second uid or a race:
- * a parent directory owned by someone else, and a swap between the lstat and the open.
+ * TEST-ONLY seam for both readers. Production callers pass no overrides.
  */
 export interface StateFileSeam {
   /** Replaces statSync for the parent directory; the real owner/sticky rule still runs on it. */
   statParent?: (dir: string) => ParentStat;
   /** Called between the lstat and the open of attempt number `tries` (0, then 1 after a retry). */
   afterLstat?: (tries: number) => void;
+  /** Called after checking the open file, before reading its recorded byte range. */
+  afterFstat?: (tries: number) => void;
 }
 
 // Empty counts as unset, like the hooks' `${VAR:-default}`.
@@ -199,33 +205,28 @@ function isUsable(stat: Stats, uid: number, maxBytes: number): boolean {
   return stat.isFile() && stat.uid === uid && stat.nlink === 1 && stat.size <= maxBytes;
 }
 
-function readAll(fd: number, size: number): string {
-  const buffer = Buffer.allocUnsafe(size);
-  let offset = 0;
-  while (offset < size) {
-    const bytes = readSync(fd, buffer, offset, size - offset, null);
-    if (bytes === 0) break;
-    offset += bytes;
-  }
-  return buffer.toString('utf8', 0, offset);
-}
+function readPinned(fd: number, size: number, maxBytes: number): Attempt {
+  const partial = size > maxBytes;
+  // Include the preceding byte: an LF there means the first line fits exactly.
+  const length = partial ? maxBytes + 1 : size;
+  const buffer = Buffer.allocUnsafe(length);
+  if (readSync(fd, buffer, 0, length, size - length) !== length) return RETRY;
+  if (!partial) return { text: buffer.toString('utf8'), partial };
 
-function readPinned(fd: number, before: Stats, uid: number, maxBytes: number): Attempt {
-  const after = fstatSync(fd);
-  if (after.dev !== before.dev || after.ino !== before.ino) return RETRY;
-  if (!isUsable(after, uid, maxBytes)) return RETRY;
-  return readAll(fd, after.size);
+  // Discard a split line as bytes, since the cut can fall inside a UTF-8 character.
+  const lf = buffer.indexOf(0x0a);
+  return { text: lf < 0 ? '' : buffer.toString('utf8', lf + 1), partial };
 }
 
 function attempt(
   path: string,
   uid: number,
-  maxBytes: number,
   tries: number,
-  seam: StateFileSeam
+  { maxBytes, tail, seam }: ReadOptions
 ): Attempt {
+  const limit = tail ? Infinity : maxBytes;
   const before = lstatSync(path);
-  if (!isUsable(before, uid, maxBytes)) return null;
+  if (!isUsable(before, uid, limit)) return null;
   seam.afterLstat?.(tries);
   let fd: number;
   try {
@@ -234,7 +235,11 @@ function attempt(
     return RETRY; // ELOOP (swapped to a symlink) or a vanished name
   }
   try {
-    return readPinned(fd, before, uid, maxBytes);
+    const after = fstatSync(fd);
+    if (after.dev !== before.dev || after.ino !== before.ino) return RETRY;
+    if (!isUsable(after, uid, limit)) return RETRY;
+    seam.afterFstat?.(tries);
+    return readPinned(fd, after.size, maxBytes);
   } finally {
     try {
       closeSync(fd);
@@ -264,12 +269,38 @@ export function readOwnedStateFileWithSeam(
   maxBytes: number,
   seam: StateFileSeam
 ): string | null {
+  return guardedRead(path, { maxBytes, tail: false, seam })?.text ?? null;
+}
+
+/**
+ * Read at most maxBytes of complete ledger lines, keeping a final line without an LF.
+ * Where eval-core is available, the Stop hook runs `collect` after every response, so what the cut
+ * omits is in the database already, unless one response added more than maxBytes.
+ */
+export function readOwnedStateTail(
+  path: string,
+  maxBytes: number = DEFAULT_MAX_STATE_BYTES
+): StateRead | null {
+  return readOwnedStateTailWithSeam(path, maxBytes, {});
+}
+
+/** Same as readOwnedStateTail() with test-only hooks for file changes during a read. */
+export function readOwnedStateTailWithSeam(
+  path: string,
+  maxBytes: number,
+  seam: StateFileSeam
+): StateRead | null {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return null;
+  return guardedRead(path, { maxBytes, tail: true, seam });
+}
+
+function guardedRead(path: string, options: ReadOptions): StateRead | null {
   try {
     if (typeof process.getuid !== 'function') return null;
     const uid = process.getuid();
-    if (!hasSafeParent(path, uid, seam.statParent)) return null;
+    if (!hasSafeParent(path, uid, options.seam.statParent)) return null;
     for (let tries = 0; tries < 2; tries++) {
-      const result = attempt(path, uid, maxBytes, tries, seam);
+      const result = attempt(path, uid, tries, options);
       if (result !== RETRY) return result;
     }
     return null;

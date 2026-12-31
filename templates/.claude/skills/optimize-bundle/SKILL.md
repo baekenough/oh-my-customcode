@@ -14,7 +14,7 @@ Apply bundle size optimizations to reduce build output and improve performance.
 ## Options
 
 ```
---dry-run        Show what would be changed without applying
+--dry-run        Show what would be changed; no file is written, nothing is handed over
 --safe           Only apply safe, reversible optimizations
 ```
 
@@ -24,11 +24,13 @@ Apply bundle size optimizations to reduce build output and improve performance.
 1. Run full bundle analysis
 2. Identify optimization opportunities
 3. Prioritize by impact and risk
-4. Apply recommended changes (or show dry-run)
-5. Rebuild if changes applied
+4. Hand over the change list (with --dry-run: show it and stop)
+5. Rebuild after the changes are in
 6. Verify improvements
 7. Report before/after metrics
 ```
+
+tool-optimizer does these steps but does not make the changes, because it must not modify source code: the orchestrator delegates the list from step 4 to the specialist for the project's language or framework (for example lang-typescript-expert or fe-vercel-agent), and then sends tool-optimizer back for steps 5-7.
 
 ## Optimization Levels
 
@@ -57,13 +59,15 @@ Apply bundle size optimizations to reduce build output and improve performance.
 
 ## Examples
 
-```bash
+These are calls of this skill in Claude Code, not shell commands:
+
+```text
 # Apply all safe optimizations
-optimize-bundle
+/optimize-bundle
 
 # Preview changes without applying
-optimize-bundle --dry-run
+/optimize-bundle --dry-run
 
 # Only apply safe optimizations
-optimize-bundle --safe
+/optimize-bundle --safe
 ```

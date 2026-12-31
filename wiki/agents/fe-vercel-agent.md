@@ -1,7 +1,7 @@
 ---
 title: fe-vercel-agent
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/fe-vercel-agent.md
 related:
@@ -19,16 +19,16 @@ Frontend specialist for React/Next.js optimization, web design review (accessibi
 
 ## Overview
 
-`fe-vercel-agent` is an external agent derived from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (v1.0.0). It covers React/Next.js optimization (40+ rules), web design review with 100+ accessibility and UX/UI rules (ARIA, dark mode, i18n), and automated Vercel deployment with auto-detection for 40+ frameworks.
+`fe-vercel-agent` is an external agent derived from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (v1.0.0). It covers React/Next.js optimization (32 rules), web design review for accessibility (44 rules) and UX/UI (ARIA, dark mode, i18n), and Vercel deployment with the Vercel CLI, on request.
 
-The agent combines four specialized skills: `react-best-practices` and `web-design-guidelines` for code/UX review, `vercel-deploy` for deployment automation, and `impeccable-design` (AI design language covering typography, color, motion, layout, UX writing) for production-grade UI steering — making it the all-in-one frontend deployment agent.
+The agent uses two skills: `web-design-guidelines` for UI/UX review and `impeccable-design` (AI design language covering typography, color, motion, layout, UX writing) for UI steering.
 
 ## Key Details
 
 - **Model**: claude-sonnet-5-6
 - **Domain**: frontend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
-- **Skills**: `react-best-practices`, `web-design-guidelines`, `vercel-deploy`, `impeccable-design`
+- **Skills**: `web-design-guidelines`, `impeccable-design`
 - **Memory**: local
 - **Effort**: medium
 - **Permission mode**: bypassPermissions
@@ -36,7 +36,7 @@ The agent combines four specialized skills: `react-best-practices` and `web-desi
 
 ## Relationships
 
-- **Depends on**: `react-best-practices` skill, `web-design-guidelines` skill, `vercel-deploy` skill, `impeccable-design` skill
+- **Depends on**: `web-design-guidelines` skill, `impeccable-design` skill
 - **Used by**: `dev-lead-routing` skill (React/Next.js/Vercel task routing), R010 delegation table
 - **See also**: [[lang-typescript-expert]] (TypeScript), [[fe-design-expert]] (aesthetic quality), [[tool-optimizer]] (bundle size), [[db-supabase-expert]] (Supabase backend)
 

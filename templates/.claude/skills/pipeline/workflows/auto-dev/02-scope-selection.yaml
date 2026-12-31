@@ -1,0 +1,232 @@
+  - name: scope-selection
+    prompt: |
+      Select a single bounded release scope (3-7 issues) for THIS pipeline run.
+
+      ## Step 0 — Milestone state pre-check (G3)
+
+      Before anything else for version vX.Y.Z (this step only reads; the milestone is created in Step 4):
+      1. Query all milestones (open and closed):
+         # BEGIN milestone-state (ONE Bash call)
+         existing=$(gh api 'repos/{owner}/{repo}/milestones?state=all&per_page=100' --paginate --jq '.[] | select(.title == "vX.Y.Z") | "\(.number)|\(.state)"') || { echo "[scope-selection] HALT: milestone query failed, so nothing may be created" >&2; exit 1; }
+         printf '%s\n' "${existing:-absent}"
+         # END milestone-state
+      2. Evaluate:
+         - If existing && state=closed:
+           HALT with "[scope-selection] BLOCKED: milestone vX.Y.Z already exists and is closed. Bump version or reopen milestone manually."
+         - If existing && state=open:
+           Use existing milestone as-is (do not create new)
+         - If the block printed `absent`:
+           Step 4 creates the milestone
+         - If the query failed: HALT. A failed query is not `absent`
+
+      ⚠ Steps 0 and 4 are a 3-BRANCH STATE MACHINE (closed → HALT / open → reuse / absent → CREATE),
+        NOT a gate-only pre-check. The "absent → create" branch is a STATE CHANGE and is therefore
+        NEVER skipped by compression (see "Cross-tier — State-Change Side Effects Are NEVER
+        Compressed" in compression-mode-eval). Reading this as "just a milestone existence gate"
+        and skipping it under lite/docs-only leaves the release with no milestone (#1553 찐빠 #3).
+
+      ## Step 1 — Label-based filtering (G4)
+
+      Reference label semantics: .claude/skills/pipeline/labels.md
+
+      Apply filter rules:
+      - EXCLUDE: blocked_by_decision == true OR labels ∩ {decision-needed, needs-review, triage-complete, manual-action, in-progress} ≠ ∅
+      - EXCLUDE (author trust, additional; label semantics above unchanged): trusted == false (pre-triage Phase 1 step 2), unless the user explicitly confirmed that issue in THIS session. The confirmation exception applies ONLY to this trust exclusion, never to the exclusions on the line above.
+      - EXCLUDE: an issue that an open PR of this repository closes (the numbers printed by the block below). Report it as "[scope-selection] excluded #N: closed by an open PR"
+      - INCLUDE (preferred): labels ∩ {verify-ready, claude-code-release, documentation} ≠ ∅
+      - INCLUDE (standard): P1/P2/P3 issues not in excluded set
+      - INCLUDE (standard, as P3): `upstream-release` issues — automated upstream release notices opened by `app/github-actions` (the upstream release monitor; the body holds only tag, date and URL), not in the excluded set (#1989)
+      - Tie-break: P1 > P2 > P3 > unclassified
+
+      The open-PR check belongs to the selection, so it runs in every compression mode and before any
+      change on GitHub, and no later step changes the scope because of it. If the block fails, HALT: an
+      empty result would take an issue twice.
+      # BEGIN issues-closed-by-open-prs (ONE Bash call)
+      repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || exit 1
+      prs=$(gh pr list --state open --limit 1000 --json number,closingIssuesReferences) || exit 1
+      printf '%s' "$prs" | jq -r --arg repo "$repo" '[.[].closingIssuesReferences[] | select("\(.repository.owner.login)/\(.repository.name)" == $repo) | .number] | unique | .[]'
+      # END issues-closed-by-open-prs
+
+      ## Step 2 — Selection rules
+
+      1. Determine release tier:
+         - No tags yet → v0.1.0
+         - Otherwise: highest-priority open tier (bug → chore → feature)
+      2. Apply Step 1 filter (label-based exclusion and preference)
+      3. Sort by dependency: prerequisites before dependents
+      4. Cap at 7 issues; if priority issues < 7, stop at that priority (don't mix tiers) —
+         EXCEPT the batch-size fill and fairness override in rule 6, which take precedence at their stated thresholds.
+      5. Minimum 1 issue; if 0 eligible, halt with "no eligible issues for auto-dev run"
+      6. Batch-size norm (fill exception to "don't mix tiers"): if the top tier has fewer than
+         3 eligible issues, fill from the next tiers in order (bug → chore → feature, then
+         preferred-label / retrospective-proposal issues) until the scope is 3-7 issues. Tier
+         mixing is allowed ONLY for this fill. A 1-2 issue release is permitted ONLY when the
+         eligible total across ALL tiers is < 3. Issues split off or deferred pending approval
+         or a decision (`.claude/hooks/**` unattended split in Step 3, decision-needed, etc.)
+         do NOT count toward the eligible total. Because the Step 3 split happens AFTER this
+         step, re-evaluate this fill after the Step 3 split: if the remaining scope is below 3
+         and eligible issues remain, fill again from the next tiers, then re-run the Step 3 path
+         pre-check on any newly added issue. When the scope has multiple issues, issue
+         implementation delegations in parallel (R009) unless their target files overlap, or one
+         delegation depends on another's in-release implementation choice (see the implement
+         step's R009 「File-Disjoint ≠ Independent」 document-implementation variant); local git
+         state changes (per-issue lifecycle commits via mgr-gitnerd) remain serialized, one at a
+         time (R009 「File-Disjoint ≠ Independent (Local Git State)」).
+         Rationale: the fixed per-release cost (review rounds, CI, release.yml) must not be
+         carried by 1-2 issues; consecutive top-tier-only runs also starve lower tiers.
+         Origin: user feedback 2026-10-05 ("이슈를 너무 조금씩 해결한다"); #1814 harness proposal R3
+         (lower-tier starvation).
+         Fairness override (#1814 R3): maintain the count of consecutive releases whose scope
+         contains only bug-tier issues in the pipeline/FSD iteration state. After 3 such
+         releases, if an eligible preferred-label or retrospective-proposal issue remains,
+         reserve one slot in the NEXT scope for it even when the bug tier has 3 or more issues.
+         Choose that issue using Step 1's preference and priority ordering, then oldest creation
+         time as the tie-break. Fill the remaining slots using rules 1-6, keeping the cap of 7.
+         This is a second explicit exception to the no-tier-mixing rule; it does not waive author
+         trust, approval, decision, dependency, or path checks. If the reserved issue is deferred
+         by Step 3, try the next eligible candidate; if none remains, keep the counter and report
+         that fairness admission is pending. Reset the counter only after a release actually
+         includes a lower-tier issue. Record the counter and reserved issue at each iteration
+         boundary so an inline FSD loop or a resumed loop applies the same rule.
+      7. Plan-stage admission (same tier only): a defect of the SAME tier as the current scope
+         that the planning step observes may be admitted into the scope BEFORE the implement
+         delegation starts. It counts toward the cap of 7 in rule 4 and never mixes tiers;
+         lower-tier issues enter only through rule 6's fill or fairness override. On admission,
+         check first and change last: pass the issue through the author trust filter block, apply
+         the exclusions of Step 1, run the Step 3 path pre-check including the unattended
+         `.claude/hooks/**` split, and re-evaluate the rule 6 fill. Only an issue that passed all
+         of them gets the milestone (Step 4), the `in-progress` label and the start comment
+         (implement lifecycle steps 1-2). After implement has begun, the mid-run scope additions
+         bullet of the implement step applies instead. These side effects (milestone, label,
+         start comment) are NOT compressible; see "Cross-tier — State-Change Side Effects Are
+         NEVER Compressed" below.
+
+      ## Step 3 — Approval-required path pre-check (R010)
+
+      For each scoped issue, extract target file/directory paths from its title+body (explicit
+      paths, backtick-quoted paths, or clearly named targets) and measure them in ONE command that
+      reads the text from `gh` itself (shell rule channel (b); never retype the title/body into a
+      command). The block runs in a subshell pinned to the repository root, so the result does
+      not depend on the current directory, and it has no cap on the path count. It keeps a token
+      only when a path component names a top-level directory or root file that `git ls-files`
+      lists, so a prefixed form (an absolute path, `../<repo>/...`, `$VAR/...`) is cut to its
+      repo-relative path; a token starting with `~` (a home path) is discarded.
+
+      HALT handling: if the block writes `[path-precheck] HALT` to stderr (the `gh` call or the
+      extraction failed), the issue's paths were NOT measured. Do not treat that issue as
+      measured and do not read the empty stdout as "no paths". Re-run the block once; if it
+      still prints HALT, exclude that issue from this scope and report it.
+
+      Known limits (measure these through channel (c) below): a path with a character outside
+      `[A-Za-z0-9_./+-]` (e.g. a tracked `[name]` dynamic-route path) is cut to its parent
+      directory; a path under a top-level name that is not yet tracked, and a new root file
+      (e.g. a new `README.<lang>.md`), are not extracted. A bare top-level directory name
+      without a slash is not extracted either. The block uses process substitution, so it runs
+      under bash or zsh only (not dash).
+
+      Prefix trade-off (intended): the block cuts a token at the first component that names a
+      tracked top-level entry, so a path from another repository whose later component matches
+      one (for example `<other-repo>/src/<file>`) is reported as this repository's `src/<file>`.
+      Measured: body text `see foo/src/index.ts` printed `src/index.ts tracked=1 dir=no parent=yes`,
+      and the previous block printed the same path for that input. The cut is kept on purpose,
+      because it keeps the hooks-approval and unattended-split gates from missing a path behind
+      `${CLAUDE_PROJECT_DIR:-.}/`, an absolute repository path, `../<repo>/` or `$VAR/`, and
+      the tokenizer removes `$`, `{` and `}`, so a foreign prefix and a variable prefix cannot be
+      told apart by the characters alone. A wrong cut makes the gate stricter, not looser.
+      Read such a line against the issue text before relying on it. [가설] Other foreign-prefix
+      shapes behave the same way; only the `foo/src/index.ts` input was measured.
+
+      `<N>` is the issue number; the block prints one line per path:
+      # BEGIN path-precheck (ONE Bash call)
+      set -o pipefail
+      ( root=$(git rev-parse --show-toplevel) && cd "$root" && tracked=$(git -c core.quotepath=false ls-files -z | tr '\000' '\n') && gh issue view <N> --json title,body --jq '.title + "\n" + (.body // "")' | tr -d '\000' | tr -c 'A-Za-z0-9_./+~-' '\n' | sed -e 's#^\./##' -e 's#[./-]*$##' | awk 'NR==FNR{i=index($0,"/"); if(i) top[substr($0,1,i-1)]=1; else rootf[$0]=1; next} substr($0,1,1)=="~"{next} {n=split($0,c,"/"); for(k=1;k<=n;k++) if(c[k] in top){o=c[k]; for(m=k+1;m<=n;m++) o=o "/" c[m]; if(k<n) print o; next} if($0 in rootf) print; else if(n>1 && (c[n] in rootf)) print c[n]}' <(printf '%s\n' "$tracked") - | sort -u | awk 'FILENAME==ARGV[1]{f=$0; c[f]++; n=length(f); for(i=1;i<=n;i++) if(substr(f,i,1)=="/") c[substr(f,1,i-1)]++; next} {print $0, "tracked=" (c[$0]+0)}' <(printf '%s\n' "$tracked") - | while IFS=' ' read -r p t; do if [ -d "$p" ]; then d=yes; else d=no; fi; case "$p" in */*) pd=${p%/*};; *) pd=.;; esac; if [ -d "$pd" ]; then pp=yes; else pp=no; fi; printf '%s %s dir=%s parent=%s\n' "$p" "$t" "$d" "$pp"; done )
+      rc=$?
+      [ "$rc" -eq 0 ] || echo "[path-precheck] HALT: extraction failed (rc=$rc); paths NOT measured" >&2
+      [ "$rc" -eq 0 ]
+      # END path-precheck
+      A target the block above cannot extract (a path with a character outside the set, a path
+      under a top-level name that is not tracked, a new root file, a bare file name) is read from
+      the issue by the model and measured through channel (c): the candidate paths (values
+      read from the issue body) travel to a delegated agent inside a nonce data block (shell
+      rule channel (a); instructions stay outside the block), and that agent writes the
+      candidate paths, one per
+      line, to a file with the Write tool and runs the block below with `<path-file>`
+      replaced once by the absolute path of that file; the orchestrator reads the raw output
+      and exit code.
+      The block reads the file line by line, keeps a last line
+      without a trailing newline, skips blank lines, never executes a path string, and runs in a
+      subshell pinned to the repository root. Each tracked-path lookup is checked with pipefail;
+      a lookup failure returns non-zero with HALT, and any partial output is NOT a completed
+      measurement. It prints the same one line per path.
+      # BEGIN path-precheck-file (ONE Bash call)
+      ( set -o pipefail; root=$(git rev-parse --show-toplevel) && cd "$root" && while IFS= read -r p || [ -n "$p" ]; do [ -n "$p" ] || continue; n=$(git --literal-pathspecs ls-files -- "$p" | wc -l | tr -d ' ') || { echo "[path-precheck] HALT: tracked path lookup failed; paths NOT measured" >&2; exit 1; }; printf '%s tracked=%s dir=%s parent=%s\n' "$p" "$n" "$([ -d "$p" ] && echo yes || echo no)" "$([ -d "$(dirname -- "$p")" ] && echo yes || echo no)"; done < <path-file> )
+      # END path-precheck-file
+
+      `tracked=` is the `git ls-files` count NOW, before scope is committed — do not
+      defer this to implement time — but ONLY for a target the issue treats as an EXISTING
+      file (edit/refactor of a path the issue claims already exists). If such a path is absent
+      from this repo (tracked=0, e.g. it belongs to a different repository), route that issue to
+      decision-needed or exclude it from this scope immediately (scope-selection 단계에서
+      이슈가 가리키는 경로의 `git ls-files` 실측을 선행, #1725 찐빠 #4). For a target the issue
+      is CREATING (a new file), this absence check does not apply — a new file is by
+      definition untracked (R010 「Required Checks」: 신규 생성 대상은 path-existence 확인에서
+      제외); instead confirm the parent directory exists (parent=yes), and do NOT exclude the issue solely
+      because the new file path itself is absent.
+
+      Check against `.claude/rules/MUST-orchestrator-coordination.md` "Protected Paths":
+      - `.claude/hooks/**` → EXCLUDED from mgr-creator routing; requires EXPLICIT USER APPROVAL
+        (security-critical). If any scoped issue targets this path, request approval for the
+        FULL scoped set NOW, before proceeding — do not let a later step (e.g. compression-mode-
+        eval) discover it mid-run after scope is already committed (#1574 찐빠 #5).
+      - `.claude/agents/*.md`, `.claude/skills/*/SKILL.md`, `guides/*/` (new dirs) → route to
+        mgr-creator at implement time (delegation requirement, not a HALT).
+
+      If approval was already granted THIS session for the same category+target, do not
+      re-request (R015 directive persistence).
+
+      무인 실행(`/fsd` 등 사용자가 실시간 응답할 수 없는 루프)에서는 `.claude/hooks/**` 대상 이슈를
+      이번 스코프에서 **분리·이월**하고 나머지 적격 이슈로 진행하며, 반복 경계(homework 게이트)에서
+      승인 질문을 **1회** 묶어 제시한다. 승인을 받으면 R015 directive persistence로 세션 내 동일
+      카테고리에 지속 적용. 유인 모드에서는 기존대로 즉시 승인 요청. 무인 판별은 pre-triage Phase 0.6이 실측한
+      `unattended_mode` 상태를 사용한다(마커
+      `<state dir>/.claude-fsd-$PPID` 또는 env `OMCUSTOM_UNATTENDED=1`; #1650 C). 산문 추론("/fsd로 진입한 것
+      같다")으로 무인 여부를 판정하지 않는다.
+
+      Output approval_required_paths (list, empty if none) for this conversation only, not for the state file.
+
+      After an unattended split, re-evaluate the Step 2 rule 6 batch-size fill against the
+      remaining scope (split-off issues do not count) before assigning the milestone.
+
+      ## Step 4 — Changes on GitHub (only after Steps 0-3)
+
+      The scope is final now: every issue in it passed the author trust, label, decision and path
+      checks. Only then:
+      1. Create the labels that do not exist. Existing labels keep their color and description:
+         # BEGIN ensure-labels (ONE Bash call, run literally as written: no loop, #1743 찐빠 #1)
+         have=$(gh label list --limit 1000 --json name --jq '.[].name') || { echo "[scope-selection] HALT: label query failed, so nothing may be created" >&2; exit 1; }
+         fail=0
+         printf '%s\n' "$have" | command grep -qixF in-progress || gh label create in-progress --color "FBCA04" --description "Work in progress" || fail=1
+         printf '%s\n' "$have" | command grep -qixF verify-ready || gh label create verify-ready --color "0E8A16" --description "Ready for verification" || fail=1
+         printf '%s\n' "$have" | command grep -qixF needs-review || gh label create needs-review --color "D93F0B" --description "Needs manual review" || fail=1
+         ( exit "$fail" )
+         # END ensure-labels
+         Do not hide their errors (R005): if one fails, report its error text.
+      2. Create the milestone if Step 0 printed `absent`:
+         gh api repos/{owner}/{repo}/milestones --method POST --field title="vX.Y.Z"
+      3. Post-condition — MANDATORY: run the milestone-state block of Step 0 again. The milestone
+         MUST exist and be open. If it prints `absent`, the create branch did not take effect —
+         HALT; do NOT assign issues to an unverified milestone.
+         `--paginate` is REQUIRED: with 100+ milestones in the repo a single page silently drops
+         the newest entries, so a just-created milestone can read back as absent.
+      4. Assign scoped issues to milestone.
+
+      Output markdown release manifest:
+        | order | # | title | prerequisite | effort | labels | author | trusted |
+
+      Persist manifest as pipeline state for subsequent steps: `outputs.version` is vX.Y.Z and
+      `outputs.issues` holds the issue numbers. Only these two are saved in
+      the state file. After a resume, run the author trust filter block and the Step 3 path pre-check
+      again on these numbers.
+    description: "Milestone state pre-check, label filter, pick 3-7 issues as v{X.Y.Z} scope, R010 approval-required path pre-check"
+    depends_on: pre-triage
+

@@ -4,7 +4,7 @@
  * The script is a Stop hook:
  * - Reads Stop-hook JSON from stdin
  * - Spawns a background worker to analyse the session transcript
- * - Immediately echoes stdin back to stdout (pass-through) and exits 0
+ * - Prints nothing on stdout and exits 0
  *
  * ── Transcript schema (this is the part that was previously wrong) ──────────────────────
  * Measured 2026-08-05 against real transcripts (#1553): JSONL lines carry NO top-level
@@ -379,12 +379,52 @@ describe('session-reflection.sh — file existence', () => {
 // Pass-through protocol
 // ════════════════════════════════════════════════════════════════
 
-describe('session-reflection.sh — Stop hook pass-through', () => {
-  it('echoes stdin unchanged and exits 0 (no transcript)', async () => {
+describe('session-reflection.sh — an init that is not finished', () => {
+  const MARKER = '.omcustom-init-unfinished.json';
+
+  it.each([
+    'a file',
+    'a link to nothing',
+  ])('the marker is %s: the worker makes no folder and writes nothing; without it, it does', async (kind) => {
+    const lines = [...userTurn('hi'), ...assistantTurn([{ type: 'text', text: 'no header' }])];
+    const log = await writeTranscript('marker', lines);
+    await rm(join(tmpRoot, '.claude'), { recursive: true });
+    if (kind === 'a file') await writeFile(join(tmpRoot, MARKER), '{}');
+    else symlinkSync(join(tmpRoot, 'gone'), join(tmpRoot, MARKER));
+    const result = await runScript(stopInput('marker'), testEnv());
+    expect(result).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+    await waitForWorkers();
+    expect(existsSync(join(tmpRoot, '.claude'))).toBe(false);
+    rmSync(join(tmpRoot, MARKER));
+    await runScript(stopInput('marker'), testEnv());
+    expect(await waitForLog(log, 'R007 violations')).toContain('**R007 violations**: 1');
+  });
+
+  it('the worker looks right before it writes, not before the analysis', async () => {
+    const log = await writeTranscript('late', userTurn('hi'));
+    await rm(join(tmpRoot, '.claude'), { recursive: true });
+    // `date` runs in the worker before the analysis: the marker comes there.
+    const bin = join(tmpRoot, 'bin');
+    await mkdir(bin);
+    const marker = join(tmpRoot, MARKER);
+    const real = Bun.which('date') ?? 'date';
+    await writeFile(join(bin, 'date'), `#!/bin/bash\n: > '${marker}'\nexec '${real}' "$@"\n`, {
+      mode: 0o755,
+    });
+    await runScript(stopInput('late'), { ...testEnv(), PATH: `${bin}:${process.env.PATH}` });
+    await waitForWorkers();
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(log)).toBe(false);
+    expect(existsSync(join(tmpRoot, '.claude'))).toBe(false);
+  });
+});
+
+describe('session-reflection.sh — Stop hook output', () => {
+  it('prints nothing and exits 0 (no transcript)', async () => {
     const input = stopInput('nonexistent-xyz');
     const r = await runScript(input);
     expect(r.exitCode).toBe(0);
-    expect(r.stdout.trim()).toBe(input);
+    expect(r.stdout).toBe('');
   });
 
   it('exits 0 when jq is absent (PATH stripped)', async () => {
@@ -397,7 +437,7 @@ describe('session-reflection.sh — Stop hook pass-through', () => {
     const input = JSON.stringify({ stop_reason: 'end_turn' });
     const r = await runScript(input);
     expect(r.exitCode).toBe(0);
-    expect(r.stdout.trim()).toBe(input);
+    expect(r.stdout).toBe('');
   });
 });
 
@@ -453,7 +493,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       const input = stopInput(sid);
       const result = await runScript(input, env);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe(`${input}\n`);
+      expect(result.stdout).toBe('');
       expect(result.stderr).toBe('');
       expect(spawned.some((s) => workerScripts(s).length > 0)).toBe(true);
       expect(existsSync(logPath)).toBe(false);
@@ -487,7 +527,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     const input = stopInput(sid);
     const result = await runScript(input, await workerJqEnv('fail'));
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe(`${input}\n`);
+    expect(result.stdout).toBe('');
     expect(result.stderr).toBe('');
     const log = await waitForLog(logPath, '**Session crons (#1196)**');
     // This transcript has a violation: "0 violations in 0 turns" would be a false statement.
@@ -569,7 +609,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const input = stopInput(sid);
     const result = await runScript(input, env);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe(`${input}\n`);
+    expect(result.stdout).toBe('');
     const log = await waitForLog(logPath, 'Total assistant turns analyzed: 1');
     expect(log).toContain('**R007 violations**: 0');
     await waitForWorkers();
@@ -586,7 +626,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const input = stopInput(sid);
     const result = await runScript(input, env);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe(`${input}\n`);
+    expect(result.stdout).toBe('');
     const log = await waitForLog(logPath, 'Total assistant turns analyzed: 1');
     expect(log).toContain('**R007 violations**: 0');
     await waitForWorkers();
@@ -659,7 +699,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
       const input = stopInput(sid);
       const result = await runScript(input, env);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe(`${input}\n`);
+      expect(result.stdout).toBe('');
       expect(result.stderr).toBe('');
       const workers = readdirSync(dir).filter((n) => n.startsWith('.claude-reflection-worker-'));
       expect(workers).toEqual([]);
@@ -836,14 +876,14 @@ describe('session-reflection.sh — Fixture 4: opt-out', () => {
     expect(existsSync(logPath)).toBe(false);
   });
 
-  it('passes stdin through unchanged when opt-out active', async () => {
+  it('prints nothing when opt-out active', async () => {
     const input = stopInput('opt-out-pass');
     const r = await runScript(input, {
       ...testEnv(),
       OMCUSTOM_SESSION_REFLECTION: 'off',
     });
     expect(r.exitCode).toBe(0);
-    expect(r.stdout.trim()).toBe(input);
+    expect(r.stdout).toBe('');
   });
 });
 

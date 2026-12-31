@@ -9,7 +9,7 @@ user-invocable: true
 
 # NPM Version Management Skill
 
-Manage semantic versions for npm packages with automatic changelog and git integration.
+Manage semantic versions for npm packages with git integration.
 
 ## Arguments
 
@@ -23,7 +23,7 @@ patch            Bump patch version (0.0.x)
 
 ```
 --no-tag         Skip git tag creation
---no-commit      Skip commit creation (only update files)
+--no-commit      Only update files: no commit and no tag
 ```
 
 ## Workflow
@@ -31,11 +31,32 @@ patch            Bump patch version (0.0.x)
 ```
 1. Analyze current version from package.json
 2. Determine version bump type
-3. Update package.json version field
-4. Update CHANGELOG.md if exists
-5. Create version commit
-6. Create git tag (optional)
+3. Update the version in every version file (see "Version Files")
+4. Update CHANGELOG.md only if the project still keeps it (see "CHANGELOG Check")
+5. Run the version check (see "Version Files"). If it fails: stop and report. No commit, no tag
+6. With --no-commit: stop here and list the changed files
+7. Create version commit
+8. Create git tag, only if step 7 succeeded; not with --no-tag, and not where a workflow creates
+   the tag (see "Release Branch Integration")
 ```
+
+This skill does not push. A push comes after the commit and needs the full check first (see "Release Workflow").
+
+### Version Files
+
+`npm version` changes `package.json` only. This repository has three version files that must agree:
+
+| File | How to change it |
+|------|------------------|
+| `package.json` | `.version` |
+| `templates/manifest.json` | `.version` only; never overwrite the file |
+| `.omcustom.lock.json` | Not by hand: run `bun run build` after both files above are changed |
+
+Then run `CI=true bash .github/scripts/verify-version-sync.sh`. It must exit 0 before the version commit; with any other exit code there is no commit. Without `CI=true` the script only warns when `jq` or the lock file is missing, and still exits 0. In another project, look for its own version files first; `package.json` may be the only one.
+
+### CHANGELOG Check
+
+Read the top of `CHANGELOG.md` before writing to it. If it says that it is deprecated, do not add an entry. In this repository it is deprecated since v1.1.14: the release notes come from GitHub Releases.
 
 ## Output Format
 
@@ -47,7 +68,7 @@ Previous: 1.2.3
 Current:  1.2.4
 
 Changes:
-  - package.json updated
+  - package.json, templates/manifest.json, .omcustom.lock.json updated
   - Commit: "chore: bump version to 1.2.4"
   - Tag: v1.2.4
 ```
@@ -62,18 +83,20 @@ Hint: Ensure clean git working directory
 
 ## Examples
 
-```bash
+These are calls of this skill in Claude Code, not shell commands:
+
+```text
 # Bump patch version (1.2.3 -> 1.2.4)
-npm-version patch
+/omcustom:npm-version patch
 
 # Bump minor version (1.2.3 -> 1.3.0)
-npm-version minor
+/omcustom:npm-version minor
 
 # Bump major version (1.2.3 -> 2.0.0)
-npm-version major
+/omcustom:npm-version major
 
 # Update version without creating git tag
-npm-version patch --no-tag
+/omcustom:npm-version patch --no-tag
 ```
 
 ## Release Branch Integration
@@ -88,17 +111,23 @@ When working with `auto-tag.yml` (automatic tag creation on release PR merge):
 
 ```
 1. Create release branch: release/vX.Y.Z
-2. Run version bump (npm version / manual edit)  ← no local tag created
-3. Build dist, commit, push
-4. Create PR → merge to develop
-5. auto-tag.yml creates vX.Y.Z tag on merge commit  ← correct tag target
-6. release.yml triggers on tag → GitHub Release + npm publish
+2. Bump all version files (npm version / manual edit)  ← no local tag created
+3. Build dist, run `CI=true bash .github/scripts/verify-version-sync.sh`, commit
+4. Run the full mgr-sauron:watch on that clean commit; continue only on PASS (R017)
+5. Push that same HEAD
+6. Create PR → merge to develop
+7. auto-tag.yml creates vX.Y.Z tag on merge commit  ← correct tag target
+8. release.yml triggers on tag → GitHub Release + npm publish
 ```
 
 ### Troubleshooting
 
-If a tag already exists on remote (from a previous failed attempt):
+If the tag already exists on the remote, stop and report. Do not delete or move it: something may be published from it, and a merged pull request cannot be merged again. Report these facts:
+
 ```bash
-git push origin :refs/tags/vX.Y.Z   # delete remote tag
-# Then re-merge or let auto-tag.yml handle it
+git ls-remote --tags origin "refs/tags/v{version}*"
+gh release view "v{version}" --json isDraft,publishedAt,targetCommitish
+npm view "{package}@{version}" version
 ```
+
+The repair is a separate task: the user approves it for this tag, and mgr-gitnerd does it (R001, R010). Usually the next patch version is the simple way out.

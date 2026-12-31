@@ -1,11 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsp from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { reportProjectUpdateResult } from '../../../src/cli/update.js';
 import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
 import { getProviderLayout } from '../../../src/core/layout.js';
 import { update } from '../../../src/core/updater.js';
+import { i18n } from '../../../src/i18n/index.js';
 import { fileExists, resolveTemplatePath } from '../../../src/utils/fs.js';
+import { backupFolders, contentsBelow, lab, useLossLab } from '../../helpers/loss-lab.js';
 
 describe('updateEntryDoc via update()', () => {
   let tempDir: string;
@@ -204,5 +208,111 @@ describe('updateEntryDoc via update()', () => {
     // Entry doc should not be modified when specific components are listed
     const content = await readFile(entryPath, 'utf-8');
     expect(content).toBe(originalContent);
+  });
+});
+
+describe('a CLAUDE.md that update cannot or need not merge', () => {
+  useLossLab();
+
+  const START = '<!-- omcustom:start -->';
+  const END = '<!-- omcustom:end -->';
+  const DOC = 'CLAUDE.md';
+  const read = (project: string): Promise<string> => readFile(join(project, DOC), 'utf-8');
+  const said = (lines: string): string => i18n.t('entryDocUnclear', { lines });
+
+  it.each([
+    ['two regions', (doc: string) => `${START}\nMY TEXT\n${END}\n${doc}`],
+    ['a lone start marker', (doc: string) => doc.replace(END, 'MY TEXT')],
+    ['a lone end marker', (doc: string) => doc.replace(START, 'MY TEXT')],
+    ['a block without an end', (doc: string) => doc.replace(START, `${START}\n~~~\nMY TEXT`)],
+  ])('with %s stays as it is, and every run says so', async (_name, change) => {
+    const project = await lab.project('installed');
+    await lab.update()(project);
+    const broken = change((await read(project)).replaceAll('\n', '\r\n'));
+    await writeFile(join(project, DOC), broken);
+    const before = await contentsBelow(project);
+
+    // `force` replaces a document as well, but not one in which nobody can tell whose text is whose
+    const forced = { force: true };
+    for (const options of [{}, forced, { dryRun: true }, { ...forced, dryRun: true }]) {
+      const { failure, output } = await lab.update(options)(project);
+      expect(failure).toBeNull();
+      expect(output.filter((line) => line.startsWith('CLAUDE.md was not updated'))).toHaveLength(1);
+      expect(await contentsBelow(project)).toEqual(before);
+    }
+  });
+
+  it.each([
+    {},
+    { force: true },
+  ])('that gets unclear during the run is left alone and named (%j)', async (options) => {
+    const project = await lab.project('older');
+    const unclear = `${START}\nMINE\n`;
+    const original = fsp.readFile;
+    let isDone = false;
+    const spy = spyOn(fsp, 'readFile').mockImplementation((async (
+      path: string,
+      ...rest: never[]
+    ) => {
+      const content = await original(path, ...rest);
+      // After the first look at it, long before it is written
+      if (path === join(project, DOC) && !isDone) {
+        isDone = true;
+        await writeFile(path, unclear);
+      }
+      return content;
+    }) as typeof fsp.readFile);
+    const { output } = await lab
+      .update(options)(project)
+      .finally(() => spy.mockRestore());
+    expect(await read(project)).toBe(unclear);
+    expect(output).toContain(said('1'));
+  });
+
+  it('names the lines, and for --all the folder to run the command in', async () => {
+    const project = await lab.project('installed');
+    await writeFile(join(project, DOC), `mine\n${END}\n\nmine\n${START}\n`);
+
+    const { output } = await lab.run(project, async () => {
+      const result = await update({ targetDir: project, batch: true });
+      expect(result.unclearEntryDoc).toEqual([2, 5]);
+      reportProjectUpdateResult({ name: 'p', version: null, path: project }, result, '9.9.9');
+    });
+
+    const command = "'omcustom update'";
+    expect(said('2, 5')).toContain(command);
+    expect(output).toContain(said('2, 5').replace(command, `'cd ${project} && omcustom update'`));
+  });
+
+  it('once it has one region again, a plain update merges it and keeps the text around it', async () => {
+    const project = await lab.project('installed');
+    const shipped = await read(project);
+    await writeFile(join(project, DOC), `# Mine\n${START}\nold\n${END}\n${START}\nMine too\n`);
+    await lab.update()(project);
+    await writeFile(join(project, DOC), `# Mine\n${START}\nold\n${END}\nMine too\n`);
+
+    const { failure, output } = await lab.update()(project);
+
+    expect(failure).toBeNull();
+    expect(await read(project)).toBe(`# Mine\n${shipped}\nMine too\n`);
+    expect(output.join('\n')).not.toContain('was not updated');
+  });
+
+  it.each([{}, { force: true }])('every replaced one is in the backup (%j)', async (options) => {
+    const project = await lab.project('installed');
+    const mine = Buffer.concat([
+      Buffer.from(`# Mine\n${START}\nold\n${END}\n`),
+      // Not UTF-8: a merge cannot carry it over
+      Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]),
+    ]);
+    await writeFile(join(project, DOC), mine);
+
+    const { failure, output } = await lab.update(options)(project);
+
+    expect(failure).toBeNull();
+    const [folder = ''] = await backupFolders(project);
+    const kept = await readFile(join(project, folder, 'retired/CLAUDE.md.backup'));
+    expect(kept.equals(mine)).toBe(true);
+    expect(output).toContain(`  - ${DOC} -> CLAUDE.md.backup`);
   });
 });

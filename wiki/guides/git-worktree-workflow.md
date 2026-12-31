@@ -1,7 +1,7 @@
 ---
 title: "Git Worktree Workflow Guide"
 type: guide
-updated: 2026-04-14
+updated: 2026-12-31
 sources:
   - guides/git-worktree-workflow/README.md
 related:
@@ -27,7 +27,7 @@ Git worktrees allow checking out multiple branches in separate sibling directori
 ## Relationships
 
 - **Used by agents**: [[mgr-gitnerd]]
-- **Related skills**: [[superpowers:using-git-worktrees]]
+- **Related skills**: `superpowers:using-git-worktrees`
 - **See also**: [[claude-code]], [[skill-bundle-design]]
 
 ## Sources

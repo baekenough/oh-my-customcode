@@ -1,7 +1,7 @@
 ---
 title: Go Backend Best Practices
 type: skill
-updated: 2026-11-09
+updated: 2026-12-31
 sources:
   - .claude/skills/go-backend-best-practices/SKILL.md
 related:
@@ -26,9 +26,10 @@ Reference patterns for Go backend services: HTTP handler structure, middleware p
 ## Relationships
 
 - **Used by agents**: [[be-go-backend-expert]]
-- **Related skills**: [[go-best-practices]], [[docker-best-practices]], [[postgres-best-practices]]
+- **Related skills**: [[go-best-practices]], [[docker-best-practices]], [[guides/postgres]]
 - **See also**: guides/go-backend-best-practices/
 
 ## Sources
 
 - `.claude/skills/go-backend-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

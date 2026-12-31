@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -1786,11 +1786,11 @@ describe('content-hash-validator.sh', () => {
   });
 
   for (const tool of ['Read', 'Edit', 'Write'] as const) {
-    it(`PostToolUse ${tool} stores the hash (line 1) and path (line 2) and echoes stdin`, async () => {
+    it(`PostToolUse ${tool} stores the hash (line 1) and path (line 2) and prints nothing`, async () => {
       const input = post(tool);
       const result = await runHookScript(CONTENT_HASH_SCRIPT, input);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
       expect(result.stderr).toBe('');
       expect(readEntry(filePath).slice(0, 2)).toEqual([md5Of('original content\n'), filePath]);
     });
@@ -1893,11 +1893,11 @@ describe('content-hash-validator.sh', () => {
     });
 
     for (const tool of ['Read', 'Write'] as const) {
-      it(`${tool} stores and echoes stdin`, async () => {
+      it(`${tool} stores and prints nothing`, async () => {
         const input = noEvent(tool);
         const result = await runHookScript(CONTENT_HASH_SCRIPT, input);
         expect(result.exitCode).toBe(0);
-        expect(result.stdout.trim()).toBe(input);
+        expect(result.stdout).toBe('');
         expect(result.stderr).toBe('');
         expect(readEntry(filePath).slice(0, 2)).toEqual([md5Of('original content\n'), filePath]);
       });
@@ -2935,13 +2935,10 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
     'task-outcome-recorder.sh',
   ];
 
-  // #1885: these three PreToolUse advisors no longer echo stdin. For a well-formed object with
-  // nothing to advise they print nothing; the rest of HARDENED_SCRIPTS still pass stdin through
-  // (content-hash-validator.sh too: its PostToolUse Read/Edit/Write store path still echoes stdin).
+  // No hook repeats its input (#1885 for these PreToolUse advisors, v2.0.52 for all others). They
+  // must also keep stderr empty for a well-formed object with nothing to advise.
   const ADVISORY_CONTEXT_SCRIPTS = new Set(['agent-teams-advisor.sh', 'schema-validator.sh']);
-  const PASSTHROUGH_SCRIPTS = HARDENED_SCRIPTS.filter(
-    (name) => !ADVISORY_CONTEXT_SCRIPTS.has(name)
-  );
+  const OTHER_SCRIPTS = HARDENED_SCRIPTS.filter((name) => !ADVISORY_CONTEXT_SCRIPTS.has(name));
 
   const NON_OBJECT_INPUTS: Array<[string, string]> = [
     ['non-JSON text', 'not json'],
@@ -2965,10 +2962,10 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
     }
   }
 
-  // --- Positive cases: a well-formed object still passes through unchanged ---
+  // --- Positive cases: nothing is printed for a well-formed object ---
 
-  for (const scriptName of PASSTHROUGH_SCRIPTS) {
-    it(`${scriptName}: passes a well-formed object through unchanged`, async () => {
+  for (const scriptName of OTHER_SCRIPTS) {
+    it(`${scriptName}: prints nothing for a well-formed object`, async () => {
       const input = JSON.stringify({
         tool_name: 'Read',
         agent_type: 'general-purpose',
@@ -2979,7 +2976,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
       });
       const result = await runHookScript(join(SCRIPTS_DIR, scriptName), input);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
     });
   }
 
@@ -3006,7 +3003,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
 
   // --- Positive case: scalar-shaped tool_input/tool_output must not crash jq ---
 
-  for (const scriptName of PASSTHROUGH_SCRIPTS) {
+  for (const scriptName of OTHER_SCRIPTS) {
     it(`${scriptName}: survives scalar-shaped tool_input/tool_output without crashing`, async () => {
       const input = JSON.stringify({
         tool_name: 'Read',
@@ -3017,7 +3014,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
       });
       const result = await runHookScript(join(SCRIPTS_DIR, scriptName), input);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
       expect(result.stderr).not.toContain('Cannot index');
     });
   }
@@ -3174,7 +3171,7 @@ describe('Issue #1650 B: non-object stdin swallow (exit 0, no stdout)', () => {
     });
     const result = await runHookScript(join(SCRIPTS_DIR, 'task-outcome-recorder.sh'), input);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(input);
+    expect(result.stdout).toBe('');
   });
 });
 
@@ -3218,7 +3215,7 @@ describe('secret-filter.sh: private-key detection (leading-dash grep bypass)', (
     const result = await runHookScript(join(SCRIPTS_DIR, 'secret-filter.sh'), input);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).not.toContain('private key');
-    expect(result.stdout.trim()).toBe(input);
+    expect(result.stdout).toBe('');
   });
 });
 
@@ -3262,7 +3259,6 @@ describe('secret-filter.sh: private-key detection (leading-dash grep bypass)', (
 describe('PostToolUse `tool_response` payload field (measured shape)', () => {
   const SECRET_FILTER = join(SCRIPTS_DIR, 'secret-filter.sh');
   const AUDIT_LOG = join(SCRIPTS_DIR, 'audit-log.sh');
-  const PLAYWRIGHT_COMPRESS = join(SCRIPTS_DIR, 'playwright-compress.sh');
 
   const AWS_KEY = 'AKIAIOSFODNN7EXAMPLE';
   const GH_PAT = `ghp_${'a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ'.slice(0, 36)}`;
@@ -3372,7 +3368,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
     const result = await runHookScript(SECRET_FILTER, input);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).not.toContain('[Security]');
-    expect(result.stdout.trim()).toBe(input);
+    expect(result.stdout).toBe('');
   });
 
   // ---------------- secret-filter.sh: legacy fallback must keep working -----
@@ -3407,7 +3403,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
       const input = JSON.stringify(payload);
       const result = await runHookScript(AUDIT_LOG, input, { HOME: auditHome });
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
       const raw = await readFile(join(auditHome, '.claude', 'audit.jsonl'), 'utf-8');
       const lines = raw.trim().split('\n').filter(Boolean);
       return JSON.parse(lines[lines.length - 1]) as Record<string, unknown>;
@@ -3454,78 +3450,7 @@ describe('PostToolUse `tool_response` payload field (measured shape)', () => {
     });
   });
 
-  // ---------------- playwright-compress.sh: must actually compress ----------
-
-  describe('playwright-compress.sh compression path', () => {
-    let stubDir: string;
-    const STUB_SUMMARY = 'STUBBED-HAIKU-SUMMARY: page with interactive elements';
-
-    beforeAll(async () => {
-      stubDir = join(tmpdir(), `claude-stub-${process.pid}`);
-      await mkdir(stubDir, { recursive: true });
-      // Offline stub for `claude -p --model haiku` so the compression branch is
-      // deterministic and never reaches the network.
-      await writeFile(
-        join(stubDir, 'claude'),
-        `#!/bin/bash\ncat >/dev/null\nprintf '%s\\n' '${STUB_SUMMARY}'\n`,
-        { mode: 0o755 }
-      );
-    });
-
-    afterAll(async () => {
-      await rm(stubDir, { recursive: true, force: true });
-    });
-
-    /** >3000 chars of page-like text carrying a ref= attribute. */
-    function bigPage(): string {
-      return `<button ref="e42">Submit</button>\n${'lorem ipsum dolor sit amet '.repeat(150)}`;
-    }
-
-    it('compresses a large measured `.tool_response` payload', async () => {
-      const page = bigPage();
-      expect(page.length).toBeGreaterThan(3000);
-      const input = JSON.stringify({
-        hook_event_name: 'PostToolUse',
-        tool_name: 'mcp__claude-in-chrome__read_page',
-        tool_response: { content: [{ type: 'text', text: page }] },
-      });
-      const result = await runHookScript(PLAYWRIGHT_COMPRESS, input, {
-        PATH: `${stubDir}:${process.env.PATH}`,
-      });
-      expect(result.exitCode).toBe(0);
-      const out = JSON.parse(result.stdout) as Record<string, unknown>;
-      expect(String(out.updatedMCPToolOutput)).toContain(STUB_SUMMARY);
-      // ref= values must survive the summarisation
-      expect(String(out.updatedMCPToolOutput)).toContain('ref="e42"');
-    });
-
-    it('still compresses a large legacy `.tool_output` payload (fallback)', async () => {
-      const page = bigPage();
-      const input = JSON.stringify({
-        tool_name: 'mcp__claude-in-chrome__read_page',
-        tool_output: page,
-      });
-      const result = await runHookScript(PLAYWRIGHT_COMPRESS, input, {
-        PATH: `${stubDir}:${process.env.PATH}`,
-      });
-      expect(result.exitCode).toBe(0);
-      const out = JSON.parse(result.stdout) as Record<string, unknown>;
-      expect(String(out.updatedMCPToolOutput)).toContain(STUB_SUMMARY);
-    });
-
-    it('passes a small `.tool_response` payload through untouched', async () => {
-      const input = JSON.stringify({
-        hook_event_name: 'PostToolUse',
-        tool_name: 'mcp__claude-in-chrome__read_page',
-        tool_response: { content: [{ type: 'text', text: 'tiny page' }] },
-      });
-      const result = await runHookScript(PLAYWRIGHT_COMPRESS, input, {
-        PATH: `${stubDir}:${process.env.PATH}`,
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
-    });
-  });
+  // playwright-compress.sh: playwright-compress.test.ts
 });
 
 // -------------------------------------------------------------------

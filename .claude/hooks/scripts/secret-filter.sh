@@ -2,7 +2,7 @@
 # Secret Output Filter Hook — tell the model when tool output looks like it holds a secret
 # Trigger: PostToolUse on Bash, Read, Grep
 # Protocol: stdin JSON -> scan -> stdout is ONE JSON object (hookSpecificOutput.additionalContext)
-#   when something was found, else the unchanged stdin. stderr repeats the kinds, but at exit 0 nobody sees it.
+#   when something was found, else nothing. stderr repeats the kinds, but at exit 0 nobody sees it.
 # Always exits 0. It only tells: the tool has already run, so nothing here hides or blocks output.
 #
 # The report names the kind, the field and the line of the first hit, never the value or the text
@@ -11,8 +11,8 @@
 
 set -euo pipefail
 
-# Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Dependency check: without jq read stdin to its end (else its writer gets a broken pipe) and stop
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 input=$(cat)
 
@@ -90,7 +90,6 @@ report=$(printf '%s\n' "$input" | jq -r '
 ' 2>/dev/null) || report=""
 
 if [ -z "$report" ]; then
-  printf '%s\n' "$input"
   exit 0
 fi
 

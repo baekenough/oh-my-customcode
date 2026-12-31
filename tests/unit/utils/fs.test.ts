@@ -27,7 +27,6 @@ import {
   stringifyJson,
   validatePreserveFilePath,
   writeJsonFile,
-  writeTextFile,
 } from '../../../src/utils/fs.js';
 
 describe('fs utilities', () => {
@@ -445,35 +444,6 @@ describe('fs utilities', () => {
       const filePath = join(tempDir, 'nonexistent.txt');
 
       await expect(readTextFile(filePath)).rejects.toThrow();
-    });
-  });
-
-  describe('writeTextFile', () => {
-    it('should write text file', async () => {
-      const filePath = join(tempDir, 'output.txt');
-
-      await writeTextFile(filePath, 'Test content');
-
-      const content = await readFile(filePath, 'utf-8');
-      expect(content).toBe('Test content');
-    });
-
-    it('should create parent directories if needed', async () => {
-      const filePath = join(tempDir, 'nested', 'dir', 'output.txt');
-
-      await writeTextFile(filePath, 'Test content');
-
-      const content = await readFile(filePath, 'utf-8');
-      expect(content).toBe('Test content');
-    });
-
-    it('should handle UTF-8 content', async () => {
-      const filePath = join(tempDir, 'unicode.txt');
-
-      await writeTextFile(filePath, '한글 콘텐츠 ✨');
-
-      const content = await readFile(filePath, 'utf-8');
-      expect(content).toBe('한글 콘텐츠 ✨');
     });
   });
 

@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { collect } from '../collect/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { getDefaultConfig } from '../types/config.js';
+import { isoDate } from './options.js';
 
 interface CollectCliOptions {
   since?: string;
@@ -12,7 +13,7 @@ interface CollectCliOptions {
 
 export const collectCommand = new Command('collect')
   .description('Import the hook outcome ledger into the eval DB')
-  .option('--since <date>', 'Only import ledger records at or after this time (ISO 8601)')
+  .option('--since <date>', 'Only import ledger records at or after this time (ISO 8601)', isoDate)
   .option('--ppid <pid>', 'Import the outcome ledger of this session PPID')
   .option('--db-path <path>', 'Database file path')
   .option('--dry-run', 'Report what would be imported without writing to the DB')
@@ -46,4 +47,9 @@ export const collectCommand = new Command('collect')
         `${result.sessions} new sessions (${result.sessionsUpdated} updated), ` +
         `${result.projects} new projects`
     );
+    if (result.partial) {
+      console.log(
+        'Only the newest 1 MiB of the ledger was read. Older entries are missing, and session counts and start times can be wrong.'
+      );
+    }
   });

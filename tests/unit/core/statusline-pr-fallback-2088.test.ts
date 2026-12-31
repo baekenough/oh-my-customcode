@@ -104,9 +104,8 @@ function uniqueSleep(): string {
   return `9.${process.pid}${seq}`;
 }
 
-function settle(ms: number): void {
-  spawnSync('/bin/sleep', [String(ms / 1000)]);
-}
+/** Time for killed processes to disappear: below the script's 2 s gh timeout, which ends leftovers. */
+const GONE_MS = 1500;
 
 /** Poll every 20 ms until `done()` holds or `ms` elapses; the caller asserts the outcome. */
 async function until(done: () => boolean, ms: number): Promise<void> {
@@ -133,45 +132,45 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
     expect(readFileSync(templatePath, 'utf8')).toBe(readFileSync(scriptPath, 'utf8'));
   });
 
-  test('slow gh is cut at about 2s and nothing outlives the call', () => {
+  test('slow gh is cut at about 2s and nothing outlives the call', async () => {
     const s = uniqueSleep();
     writeGh(`exec /bin/sleep ${s}`);
     const { cache, ms } = run(scriptPath);
     expect(cache).toBe('feat-x\t');
     expect(ms).toBeGreaterThanOrEqual(1500);
     expect(ms).toBeLessThan(4000);
-    settle(200);
+    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
     expect(pgrepCount(`sleep ${s}`)).toBe(0);
   });
 
-  test('gh with a grandchild holding stdout is cut at about 2s, grandchild killed', () => {
+  test('gh with a grandchild holding stdout is cut at about 2s, grandchild killed', async () => {
     const s = uniqueSleep();
     writeGh(`/bin/sleep ${s} &\nwait`);
     const { cache, ms } = run(scriptPath);
     expect(cache).toBe('feat-x\t');
     expect(ms).toBeLessThan(4000);
-    settle(200);
+    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
     expect(pgrepCount(`sleep ${s}`)).toBe(0);
   });
 
-  test('gh that exits but leaves a grandchild holding stdout returns at once', () => {
+  test('gh that exits but leaves a grandchild holding stdout returns at once', async () => {
     const s = uniqueSleep();
     writeGh(`/bin/sleep ${s} &\necho 77`);
     const { cache, ms } = run(scriptPath);
     expect(cache).toBe('feat-x\t77');
     expect(ms).toBeLessThan(1500);
-    settle(200);
+    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
     expect(pgrepCount(`sleep ${s}`)).toBe(0);
   });
 
-  test('gh that ignores SIGTERM is SIGKILLed after the grace period', () => {
+  test('gh that ignores SIGTERM is SIGKILLed after the grace period', async () => {
     const s = uniqueSleep();
     writeGh(`trap '' TERM\nexec /bin/sleep ${s}`);
     const { cache, ms } = run(scriptPath);
     expect(cache).toBe('feat-x\t');
     expect(ms).toBeGreaterThanOrEqual(1500);
     expect(ms).toBeLessThan(4000);
-    settle(200);
+    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
     expect(pgrepCount(`sleep ${s}`)).toBe(0);
   });
 
@@ -221,18 +220,17 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
       expect(pgrepCount(`sleep ${s}`)).toBe(1);
       child.kill(sig);
       await exited;
-      // The bound stays below the script's 2 s gh timeout, so only the watch on the dead
-      // statusline can clear the processes in time.
-      await until(() => pgrepCount(`sleep ${s}`) === 0 && pgrepCount(root) === 0, 1500);
+      // Only the watch on the dead statusline can clear the processes in time.
+      await until(() => pgrepCount(`sleep ${s}`) === 0 && pgrepCount(root) === 0, GONE_MS);
       expect(pgrepCount(`sleep ${s}`)).toBe(0);
       expect(pgrepCount(root)).toBe(0);
     });
   }
 
-  test('fast gh leaves no helper process behind', () => {
+  test('fast gh leaves no helper process behind', async () => {
     writeGh(`echo 7 # ${marker}`);
     run(scriptPath);
-    settle(300);
+    await until(() => pgrepCount(marker) === 0 && pgrepCount(root) === 0, GONE_MS);
     expect(pgrepCount(marker)).toBe(0);
     expect(pgrepCount(root)).toBe(0);
   });

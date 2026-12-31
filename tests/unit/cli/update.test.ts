@@ -915,7 +915,7 @@ describe('update command', () => {
         for (const name of ['a', 'b']) {
           expect(logs).toContain(heading(name));
           expect(logs).toContain(`  - ${name}/removed.md`);
-          expect(logs).toContain(`  - ${name}/kept.md (user-modified file)`);
+          expect(logs).toContain(`Kept ${name}/kept.md: user-modified file`);
         }
         expect(exitCode).toBeUndefined();
       });

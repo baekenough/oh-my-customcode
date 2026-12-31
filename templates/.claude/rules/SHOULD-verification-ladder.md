@@ -32,8 +32,8 @@ paths:
 | Tier | 도구 | 비용·속도 |
 |------|------|-----------|
 | **1: Deterministic** | hooks, linters, type-check, JSON schema | $0, <1s |
-| **2: Cheap LLM** | haiku skills (`dev-review`, `action-validator`) | $, <30s |
-| **3: Expensive LLM** | `deep-verify`, `adversarial-review`, `multi-model-verification`, `evaluator-optimizer` | $$$, 1-5분 |
+| **2: Cheap LLM** | haiku skills (`dev-review`) | $, <30s |
+| **3: Expensive LLM** | `deep-verify`, `adversarial-review`, `dev-review --multi`, `evaluator-optimizer` | $$$, 1-5분 |
 | **4: Human** | maintainer review | hours-days |
 
 Tier 3 검증은 background agent로 실행될 수 있어 반환이 착수 신호일 뿐입니다 — 통과 판정 전 실제 완료를 실측합니다(R020).
@@ -44,11 +44,13 @@ Tier 3 검증은 background agent로 실행될 수 있어 반환이 착수 신�
 | Tier | 도구 | 비용 | 속도 | 적용 시점 |
 |------|------|------|------|-----------|
 | **1: Deterministic** | hooks, linters, type-check, JSON schema | $0 | <1s | Pre-write, write-time |
-| **2: Cheap LLM** | haiku-based skills (`dev-review`, `action-validator`) | $ | <30s | Per-file review |
-| **3: Expensive LLM** | sonnet/opus skills (`deep-verify`, `adversarial-review`, `multi-model-verification`, `evaluator-optimizer`) | $$$ | 1-5분 | Pre-commit, PR review |
+| **2: Cheap LLM** | haiku-based skills (`dev-review`) | $ | <30s | Per-file review |
+| **3: Expensive LLM** | sonnet/opus skills (`deep-verify`, `adversarial-review`, `dev-review --multi`, `evaluator-optimizer`) | $$$ | 1-5분 | Pre-commit, PR review |
 | **4: Human** | maintainer review | time | hours-days | Final gate, contested decisions |
 
 Tier 3 검증은 background agent로 실행될 수 있어 반환이 착수 신호일 뿐이다 — 통과 판정 전 실제 완료를 실측한다(R020).
+
+(주: v2.0.52에서 통합된 스킬의 이름만 새 이름으로 바꾸었습니다.)
 -->
 
 <!-- DETAIL: v2.1.232 background-agent note, original wording
@@ -79,7 +81,9 @@ R013 (SHOULD-ecomode)의 출력 토큰 절약 원칙(Compact Output — 중간 �
 <!-- DETAIL: 기존 자산 매핑, original wording
 ## 기존 자산 매핑
 
-T1: hooks, `mgr-sauron`, linters. T2: `dev-review`, `action-validator`, `pre-generation-arch-check`. T3: `deep-verify`, `adversarial-review`, `multi-model-verification`, `evaluator-optimizer`, `worker-reviewer-pipeline`. T4: maintainer review.
+T1: hooks, `mgr-sauron`, linters. T2: `dev-review`, `structured-dev-cycle`(생성 전 아키텍처 검사). T3: `deep-verify`, `adversarial-review`, `dev-review --multi`, `evaluator-optimizer`. T4: maintainer review.
+
+(주: v2.0.52에서 통합된 스킬의 이름만 새 이름으로 바꾸었습니다.)
 -->
 
 <!-- DETAIL: 기존 자산 매핑 table, original wording
@@ -89,14 +93,14 @@ T1: hooks, `mgr-sauron`, linters. T2: `dev-review`, `action-validator`, `pre-gen
 | **Tier 1** | `mgr-sauron` (R017 구조 검증) | 에이전트/스킬/가이드 frontmatter 검증 |
 | **Tier 1** | pre-commit configs, linters | 코드 품질 정적 검사 |
 | **Tier 2** | `dev-review` | 파일 단위 haiku 코드 리뷰 |
-| **Tier 2** | `action-validator` | CI/CD 액션 구문 검증 |
-| **Tier 2** | `pre-generation-arch-check` | 생성 전 아키텍처 lite 점검 |
+| **Tier 2** | `structured-dev-cycle` 「Architecture check before generation」 | 생성 전 아키텍처 lite 점검 |
 | **Tier 3** | `deep-verify` | 다단계 품질 검증 (sonnet) |
 | **Tier 3** | `adversarial-review` | 공격자 시각 보안 리뷰 (opus) |
-| **Tier 3** | `multi-model-verification` | 복수 모델 교차 검증 |
-| **Tier 3** | `evaluator-optimizer` | 평가-개선 반복 루프 |
-| **Tier 3** | `worker-reviewer-pipeline` | 구현-리뷰 파이프라인 |
+| **Tier 3** | `dev-review --multi` | 복수 모델 교차 검증 |
+| **Tier 3** | `evaluator-optimizer` | 평가-개선 반복 루프, 코드 프리셋은 구현-리뷰 |
 | **Tier 4** | maintainer manual review | PR approval, final gate |
+
+(주: v2.0.52에서 통합된 스킬의 이름과 행만 바꾸었습니다.)
 -->
 
 ## R021과의 관계
@@ -204,7 +208,7 @@ lint·typecheck·테스트 통과만으로 문구의 사실 정확성을 확정�
 -->
 
 <!-- DETAIL: Safety-Signal trailing paragraph, original wording
-하나라도 불확실하면 **먼저 carve-out을 명시(Tier 1 우선 해결)**하고, 그래도 불확실하면 Tier 3 적대적 검증(`adversarial-review`, `multi-model-verification`)을 통과시킨 뒤 release한다 (ladder 순서 유지). 이는 R023 shift-left 원칙(저렴한 tier 우선)을 룰 작성 자체에 적용한 것이며, R016 룰 작성 워크플로우의 Tier-1 품질 게이트로 동작한다 (R016은 위반 후 룰 업데이트 소유, R023 carve-out은 안전-신호 룰 작성 시 사전 점검 — 직교). Closes #1353.
+하나라도 불확실하면 **먼저 carve-out을 명시(Tier 1 우선 해결)**하고, 그래도 불확실하면 Tier 3 적대적 검증(`adversarial-review`, `dev-review --multi`)을 통과시킨 뒤 release한다 (ladder 순서 유지). 이는 R023 shift-left 원칙(저렴한 tier 우선)을 룰 작성 자체에 적용한 것이며, R016 룰 작성 워크플로우의 Tier-1 품질 게이트로 동작한다 (R016은 위반 후 룰 업데이트 소유, R023 carve-out은 안전-신호 룰 작성 시 사전 점검 — 직교). Closes #1353.
 -->
 
 ## Deprecated-Platform-Feature Staleness Check (Origin: #1433 #3)
@@ -237,7 +241,7 @@ staleness/audit 검증은 model ID·placeholder·TBD뿐 아니라 **폐기된 �
 
 **리서치 위임의 결론 수치는 표에서 재계산해 병기**: 완료 조건에 jq/awk 재계산·병기를 명시합니다.
 
-**오케스트레이터가 전달하는 보고 수치도 재계산 의무**: 다음 위임서로 옮기기 전 `git diff --stat`/`grep -c`로 1회 재계산합니다. 배선: auto-dev.yaml deep-plan·implement 스텝(4사본).
+**오케스트레이터가 전달하는 보고 수치도 재계산 의무**: 다음 위임서로 옮기기 전 `git diff --stat`/`grep -c`로 1회 재계산합니다. 배선: auto-dev.yaml deep-plan·implement 스텝(2사본).
 
 <!-- DETAIL: Sample-Value Assembly Local Verification (Origin: #1455 #1), original wording
 ## Sample-Value Assembly Local Verification (Origin: #1455 #1)
@@ -263,6 +267,8 @@ staleness/audit 검증은 model ID·placeholder·TBD뿐 아니라 **폐기된 �
 
 배선: auto-dev.yaml deep-plan 스텝 (4사본), 「Delegated Verification Floor」와 동일 방식.
 
+(주: 4사본은 당시 기준입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
+
 **오케스트레이터가 전달하는 보고 수치도 재계산 의무**: 다음 위임서로 옮기기 전 재계산한다(`git diff --stat`/`grep -c` 등).
 
 | Anti-pattern | Required |
@@ -270,6 +276,8 @@ staleness/audit 검증은 model ID·placeholder·TBD뿐 아니라 **폐기된 �
 | 에이전트 보고 수치를 재계산 없이 다음 위임서에 그대로 전달 | 옮겨 적기 전 `git diff --stat`/`grep -c` 등으로 1회 재계산 후 기재 |
 
 배선: auto-dev.yaml implement 스텝 (4사본).
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 <!-- DETAIL: Sample-Value Assembly main paragraph, original wording
@@ -298,6 +306,8 @@ Origin: #1455 #1 (Session 127 회고 찐빠 #1) — cc-release-monitor PR #1449 
 
 <!-- DETAIL: 배선 note, original wording
 배선: auto-dev.yaml deep-plan 스텝 description (4사본) — 「Delegated Verification Floor」 상한선 조항과 같은 방식입니다.
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 <!-- DETAIL: 오케스트레이터 재계산 의무 paragraph, original wording
@@ -306,6 +316,8 @@ Origin: #1455 #1 (Session 127 회고 찐빠 #1) — cc-release-monitor PR #1449 
 
 <!-- DETAIL: 배선 note 2, original wording
 배선: auto-dev.yaml implement 스텝 표준 제약 블록 (4사본).
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 ## Delegated Verification Floor — CI 잡 목록에서 도출 (Origin: #1574)
@@ -512,7 +524,7 @@ Origin: #1512 (v1.1.27 세션 회고 찐빠 #2) — Workflow `args`를 JSON 객�
 
 Cross-cutting facts unverifiable from primary source MUST be supplied as explicit ground-truth.
 
-Cross-reference: R009 (giant-prompt decomposition), `worker-reviewer-pipeline` skill.
+Cross-reference: R009 (giant-prompt decomposition), `evaluator-optimizer` skill (code preset).
 -->
 
 <!-- DETAIL: Verifier Ground-Truth paragraph, original wording

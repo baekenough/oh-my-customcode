@@ -19,4 +19,8 @@ public class User {
 
     @Enumerated(EnumType.STRING)
     private UserStatus status;
+
+    public User(String email) {
+        this.email = email;
+    }
 }

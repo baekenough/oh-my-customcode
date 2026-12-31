@@ -9,44 +9,45 @@ related:
   - [[r016]]
   - [[mgr-creator]]
   - [[mgr-sauron]]
-  - [[harness-eval]]
   - [[agent-eval-framework]]
   - [[harness-engineering]]
 ---
 
 # Adaptive Harness
 
-Auto-detects a target project's tech stack and optimizes the oh-my-customcode harness to fit it — deactivating agents the project doesn't need, flagging missing experts as gaps, and persisting a project profile that drives future activation decisions.
+Auto-detects a target project's tech stack and recommends how the oh-my-customcode harness fits it: it lists agents without a match, flags missing experts as gaps, and keeps a project profile with the recommendations. It switches no agent off and moves or deletes no agent file.
 
 ## Overview
 
-The skill (`/omcustom:adaptive-harness`, scope `harness`, `effort: high`) writes and maintains `.claude/project-profile.yaml` in the TARGET project (never the harness itself), merging new detections into any manual edits rather than overwriting.
+The skill (`/omcustom:adaptive-harness`, scope `harness`, `effort: high`) only recommends. Claude Code also reads the subfolders of `.claude/agents/`, so a moved agent would stay active, and `omcustom update` puts missing shipped files back.
 
 | Flag | Effect |
 |------|--------|
-| `--scan` | Read/Glob/Grep only, no writes — matches manifest files to a fixed indicator table, records `detection_evidence` with confidence, writes/merges the profile |
-| `--optimize` | Diffs `active_agents` (profile) against `.claude/agents/*.md`; moves non-active, non-protected agents to `.claude/agents/.inactive/` (delegated per R010); flags missing active agents as gaps |
-| `--learn` | Mines `.claude/outputs/`, `.claude/agent-memory/`, and eval output for `usage_stats`/`failure_patterns`; suggests rule overrides or model escalation |
-| `--export` / `--import` | Bundles/applies the profile + active-agent list across projects |
+| `--scan` | Read/Glob/Grep only; returns the detected stack with `detection_evidence`, writes nothing |
+| `--optimize` | Compares the installed agents with the project; lists agents without a match, gaps, and leftovers in `.claude/agents/.inactive/` (older versions moved files there). Writes nothing |
+| `--learn` | Mines outputs, agent memory and eval data for `usage_stats`/`failure_patterns`, then saves the profile |
+| `--export` / `--import` | Bundles a profile; import shows recommendations, then saves |
 
-Default (no flag) runs `--scan` then `--optimize`. `--dry-run` suppresses all writes. `--optimize --restore` reverses the last deactivation. Manager/system agents (`mgr-creator`, `mgr-gitnerd`, `mgr-sauron`, `mgr-supplier`, `mgr-updater`, `mgr-claude-code-bible`, `sys-memory-keeper`, `sys-naggy`, `arch-documenter`, `arch-speckit-agent`) are unconditionally protected from deactivation.
+Default (no flag) runs `--scan`, `--optimize`, then Save Profile (a delegated write of `.claude/project-profile.yaml`, merged with manual entries, plus a record in `.claude/outputs/harness-adaptations/`). `--dry-run` writes nothing. Manager, system, `tracker-checkpoint` and `wiki-curator` agents are never listed as without a match.
 
 ## Relationships
 
-- **Invoked by**: [[analysis]] (`/omcustom:analysis` calls `--scan` after its own tech-stack pass)
-- **Triggered by**: the user or `/omcustom:analysis`; no hook checks the profile since v2.0.51, so run `/omcustom:adaptive-harness --scan` on first use or after project manifests change
-- **Delegates gaps to**: [[mgr-creator]] when `--optimize` finds an active agent missing from `.claude/agents/`
-- **Followed by**: [[mgr-sauron]] structural verification (R017) after `--optimize` moves files
+- **Invoked by**: [[analysis]] (`/omcustom:analysis` offers the default run after its own tech-stack pass)
+- **Triggered by**: the user or `/omcustom:analysis`; no hook checks the profile since v2.0.51, so run `/omcustom:adaptive-harness` on first use or after project manifests change
+- **Gaps**: suggests `omcustom update` for a shipped agent, [[mgr-creator]] for any other
+- **Followed by**: [[mgr-sauron]] structural verification (R017) after a recommendation was carried out
 - **Feeds**: [[r016]] — failure patterns from `--learn` may trigger rule updates
-- **Data sources for `--learn`**: [[harness-eval]] and [[agent-eval-framework]] output
+- **Data sources for `--learn`**: [[agent-eval-framework]] output, its benchmark included
 - **Positioned in**: [[harness-engineering]] guide, Project Profile Learning perspective
 
 ## Notes
 
-Writes (profile, `.inactive/` moves, `.claude/outputs/harness-adaptations/YYYY-MM-DD.md` log) are direct under the `bypassPermissions` permission mode (CC v2.1.121+) — no `/tmp/*.sh` wrapper needed. `.inactive/` is git-tracked so deactivation history is visible.
+The user decides what to do with a recommendation; a delegated agent makes any change ([[r010]]).
 
 ## Sources
 
 - `.claude/skills/adaptive-harness/SKILL.md` — skill definition
 - Sync check 2026-12-28: `SKILL.md` changed one Execution Rules line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.
 - Content-drift resync 2026-12-31 (v2.0.51): the SessionStart profile check hook was removed (SKILL 1.1.0).
+- Content-drift resync 2026-12-31 (v2.0.52): the skill became recommend-only; it no longer moves agents to `.inactive/` and `--optimize --restore` is gone.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

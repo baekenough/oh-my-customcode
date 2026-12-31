@@ -4,29 +4,38 @@
  */
 
 import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import packageJson from '../../package.json';
 import { printReplacedFiles } from '../cli/replaced-files.js';
 import { i18n } from '../i18n/index.js';
-import { copyDirectory } from '../utils/fs.js';
+import { copyDirectory, ensureDirectory } from '../utils/fs.js';
 import { ensureBackupGitignore } from './backup-layout.js';
 import {
   assertConfigWritable,
   getConfigPath,
   loadConfig,
+  readConfig,
   readUserConfig,
   saveConfig,
 } from './config.js';
+import { RollbackError, type RolledBack, rollbackInit, rolledBackText } from './init-rollback.js';
 import { initRefusal } from './installation.js';
 import { getProviderLayout } from './layout.js';
 import { LOCKFILE_NAME, recordInstalledVersion } from './lockfile.js';
+import { assertOwnFilesSeparate } from './own-files.js';
+import { isLockError, lockProject, refuseUnfinished } from './project-lock-message.js';
+import { lstatOrNull } from './project-path.js';
 import { registerProject } from './registry.js';
 import { ReplaceGuard, RunBackup } from './replace-guard.js';
+import { stateOfTree } from './source-state.js';
 
 /**
  * Options for the init command
  */
 export interface InitOptions {
+  /** Only put the project back that an interrupted `init` left */
+  rollback?: boolean;
   /** Language for templates and messages (en|ko) */
   lang?: 'en' | 'ko';
   /** Whether to overwrite existing files */
@@ -67,6 +76,13 @@ async function refusalOf(targetDir: string, options: InitOptions): Promise<strin
   return options.allowNewer || options.force ? null : refusal;
 }
 
+/** Say that an interrupted `init` was undone, and where what came after it is. */
+export async function sayRolledBack(earlier: RolledBack): Promise<void> {
+  for (const line of [i18n.t('init.rolledBackEarlier'), ...rolledBackText(earlier)])
+    console.log(line);
+  await earlier.told();
+}
+
 /** Say why nothing is installed. */
 function refuse(reason: string): InitResult {
   console.error(reason);
@@ -90,6 +106,45 @@ export async function installFromSnapshot(
     return refuse(`Invalid snapshot: missing ${layout.rootDir}/ directory in ${snapshotPath}`);
   }
 
+  try {
+    await ensureDirectory(targetDir);
+    return await lockProject(
+      targetDir,
+      'init',
+      async () => {
+        const earlier = await rollbackInit(targetDir);
+        if (earlier !== null) await sayRolledBack(earlier);
+        await refuseUnfinished(snapshotPath);
+        return copySnapshot(targetDir, snapshotPath, options);
+      },
+      { marker: 'allow' }
+    );
+  } catch (error) {
+    if (!isLockError(error) && !(error instanceof RollbackError)) throw error;
+    return refuse(error.message);
+  }
+}
+
+/** Every file of the snapshot by its path in the project. */
+async function filesOf(snapshotPath: string, parts: readonly string[]): Promise<string[]> {
+  const found: string[] = [];
+  const visit = async (path: string): Promise<void> => {
+    const at = await lstatOrNull(join(snapshotPath, path));
+    if (at?.isDirectory()) {
+      for (const name of await readdir(join(snapshotPath, path))) await visit(`${path}/${name}`);
+    } else if (at !== null) found.push(path);
+  };
+  for (const part of parts) await visit(part);
+  return found;
+}
+
+/** The installation itself, with the project locked. */
+async function copySnapshot(
+  targetDir: string,
+  snapshotPath: string,
+  options: InitOptions
+): Promise<InitResult> {
+  const layout = getProviderLayout();
   console.log(`Installing from snapshot: ${snapshotPath}`);
   const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, layout.backupDirPrefix), {
     writesToo: async (path) =>
@@ -98,20 +153,21 @@ export async function installFromSnapshot(
 
   // Before the outcome, which is the last line
   const reportReplaced = async (): Promise<void> => {
+    if (guard.replaced?.files.length) await ensureBackupGitignore(targetDir, { guard });
     printReplacedFiles(guard.replaced);
-    if (guard.replaced?.files.length) await ensureBackupGitignore(targetDir);
   };
 
+  const parts = [layout.rootDir, 'guides', layout.entryFile];
   try {
+    await assertOwnFilesSeparate(targetDir, { more: await filesOf(snapshotPath, parts) });
+    const before = await stateOfTree(snapshotPath, parts);
     const refusal = await refusalOf(targetDir, options);
     if (refusal !== null) return refuse(refusal);
 
     // Before the first write, as in init. A snapshot install makes no config of its own
     if ((await readUserConfig(targetDir)) !== null) await assertConfigWritable(targetDir);
 
-    const relativeWithin = [layout.rootDir, 'guides', layout.entryFile].map((name) =>
-      join(snapshotPath, name)
-    );
+    const relativeWithin = parts.map((name) => join(snapshotPath, name));
     // What is replaced is saved first; the rest of the project stays as it is
     await guard.all(async () => {
       for (const name of [layout.rootDir, 'guides']) {
@@ -129,6 +185,11 @@ export async function installFromSnapshot(
         await guard.copyEntry(entry, join(targetDir, layout.entryFile), options);
       }
     });
+
+    // Nobody locks it: it can be a folder that others share
+    if ((await stateOfTree(snapshotPath, parts)) !== before) {
+      throw new Error(`${snapshotPath} changed while it was installed. Run the command again`);
+    }
 
     // The files are in place: a record that cannot be written does not stop the rest, but it is a
     // failure, as in init
@@ -148,8 +209,9 @@ export async function installFromSnapshot(
     // A normal install also records the version in the config; a snapshot install creates none
     await record(basename(getConfigPath(targetDir)), async () => {
       if ((await readUserConfig(targetDir)) === null) return;
-      const config = await loadConfig(targetDir);
-      await saveConfig(targetDir, { ...config, version: packageJson.version });
+      const { config, version } = await readConfig(targetDir);
+      config.version = packageJson.version;
+      await saveConfig(targetDir, config, { version, guard });
     });
 
     // Register project in the local registry (non-blocking)

@@ -1,6 +1,6 @@
 ---
 name: omcustom:analysis
-description: Analyze project and auto-configure agents, skills, rules, and guides
+description: Analyze project, report missing agents and skills, and say how to get them
 scope: harness
 argument-hint: "[target-dir] [--interview]"
 user-invocable: true
@@ -8,7 +8,7 @@ user-invocable: true
 
 # Project Analysis Skill
 
-Scan a project's tech stack, compare against installed agents/skills, and auto-configure missing items.
+Scan a project's tech stack and compare it with the installed agents and skills. For missing items that ship with oh-my-customcode it points to `omcustom update`; for a stack without a shipped agent it delegates the creation of one.
 
 ## Options
 
@@ -66,30 +66,34 @@ Detect tech stack by checking indicator files and dependency manifests.
 | Indicator | Files to Check | Agent | Skill |
 |-----------|---------------|-------|-------|
 | TypeScript | tsconfig.json, *.ts, *.tsx | lang-typescript-expert | typescript-best-practices |
-| React/Next.js | next.config.*, package.json (next dep) | fe-vercel-agent | react-best-practices |
+| React/Next.js | next.config.*, package.json (next dep) | fe-vercel-agent | web-design-guidelines |
 | Vue.js | vue.config.*, *.vue | fe-vuejs-agent | - |
 | Svelte | svelte.config.*, *.svelte | fe-svelte-agent | - |
-| Flutter/Dart | pubspec.yaml, *.dart, lib/main.dart | fe-flutter-agent | - |
+| Flutter/Dart | pubspec.yaml, *.dart, lib/main.dart | fe-flutter-agent | flutter-best-practices |
 | Python | pyproject.toml, requirements.txt, *.py | lang-python-expert | python-best-practices |
 | FastAPI | "fastapi" in imports/deps | be-fastapi-expert | fastapi-best-practices |
+| Django | manage.py, "django" in imports/deps | be-django-expert | django-best-practices |
 | Go | go.mod, *.go | lang-golang-expert | go-best-practices |
 | Go Backend | go.mod + cmd/ or internal/ dirs | be-go-backend-expert | go-backend-best-practices |
 | Rust | Cargo.toml, *.rs | lang-rust-expert | rust-best-practices |
-| Kotlin | *.kt, build.gradle.kts | lang-kotlin-expert | kotlin-best-practices |
-| Java | *.java, pom.xml | lang-java-expert | - |
+| Kotlin | *.kt, build.gradle.kts | lang-kotlin-expert | `guides/kotlin/` |
+| Java | *.java, pom.xml | lang-java-expert | java-best-practices |
 | Spring Boot | spring-boot in deps | be-springboot-expert | springboot-best-practices |
 | Express.js | "express" in deps | be-express-expert | - |
 | NestJS | "@nestjs" in deps | be-nestjs-expert | - |
 | Docker | Dockerfile, compose.yml | infra-docker-expert | docker-best-practices |
 | AWS | CDK/SAM/CloudFormation files | infra-aws-expert | aws-best-practices |
-| PostgreSQL | *.sql, pg in deps | db-postgres-expert | postgres-best-practices |
-| Redis | redis in deps | db-redis-expert | redis-best-practices |
+| PostgreSQL | pg, psycopg or asyncpg in deps, postgres in compose or connection settings | db-postgres-expert | `guides/postgres/` |
+| Alembic | alembic.ini, alembic/, "alembic" in deps | db-alembic-expert | alembic-best-practices |
+| Redis | redis in deps | db-redis-expert | `guides/redis/` |
 | Supabase | supabase in deps/config | db-supabase-expert | supabase-postgres-best-practices |
 | Airflow | dags/*.py, airflow in deps | de-airflow-expert | airflow-best-practices |
 | dbt | dbt_project.yml | de-dbt-expert | dbt-best-practices |
 | Kafka | kafka in deps/config | de-kafka-expert | kafka-best-practices |
 | Spark | spark in deps/config | de-spark-expert | spark-best-practices |
 | Snowflake | snowflake in deps/config | de-snowflake-expert | snowflake-best-practices |
+
+A path below `guides/` in the Skill column means that the agent works with that guide and has no skill of its own. Check in Step 2 that the folder exists; when it is missing, report it under Guides, not as a missing skill.
 
 **Detection logic:**
 
@@ -117,24 +121,26 @@ Compare detected stack against what is already installed.
    - Agents present but no indicator matched → flag for review
 ```
 
-### Step 3: Auto-Configure
+### Step 3: Missing Items
 
-Apply changes for all missing items (skip in --dry-run mode).
+Handle all missing items (skip in --dry-run mode). The main conversation does not write or copy any of these files itself (R010).
 
 ```
 For each missing agent:
-  - If agent exists in templates/.claude/agents/ → copy to .claude/agents/
+  - If the agent is in the Step 1 table, it ships with oh-my-customcode
+    → tell the user to run `omcustom update`, which installs missing shipped files
   - Else → delegate to mgr-creator with detected domain context
 
 For each missing skill:
-  - If skill exists in templates/.claude/skills/ → copy to .claude/skills/
-  - Else → log as "skill not available in templates, manual setup needed"
+  - If the skill is in the Step 1 table, it ships with oh-my-customcode
+    → the same `omcustom update` installs it
+  - Else → log as "skill not shipped with oh-my-customcode, manual setup needed"
 
 Rules:
   - Keep all existing rules (they are universal, never remove)
 
 Guides:
-  - Verify templates/guides/ directory has relevant reference docs
+  - Verify guides/ directory has relevant reference docs
   - Log missing guide topics as suggestions only (no auto-copy)
 ```
 
@@ -151,13 +157,13 @@ Tech Stack Detected:
   - Docker (Dockerfile found)
 
 Agents:
-  + lang-typescript-expert  [added]
-  + fe-vercel-agent          [added]
+  + lang-typescript-expert  [missing: run `omcustom update`]
+  + fe-vercel-agent          [missing: run `omcustom update`]
   ~ infra-docker-expert      [already present, skipped]
 
 Skills:
-  + typescript-best-practices  [added]
-  + react-best-practices        [added]
+  + typescript-best-practices  [missing: run `omcustom update`]
+  + web-design-guidelines       [missing: run `omcustom update`]
   ~ docker-best-practices       [already present, skipped]
 
 Rules:   no changes (universal rules kept as-is)
@@ -170,10 +176,12 @@ Suggestions:
   - infra-aws-expert not detected (no CDK/SAM files found)
   - de-* agents not detected (no pipeline indicators found)
 
-Summary: 2 agents added, 2 skills added, 0 removed
+Summary: 2 agents and 2 skills missing, 0 created by mgr-creator, 0 removed
 ```
 
-**--dry-run output** prefixes all additions with `[would add]` instead of `[added]` and makes no file changes.
+An agent that mgr-creator made in Step 3 is marked `[added]`.
+
+**--dry-run output** marks such an agent `[would add]` instead of `[added]` and makes no file changes.
 
 **--verbose output** adds a Detection section before the report:
 
@@ -189,22 +197,22 @@ Detection Details:
 
 ### Step 5: Adaptive Harness Integration
 
-After analysis completes, offer adaptive-harness optimization:
+After analysis completes, offer the adaptive-harness recommendations:
 
 ```
-[Analysis Complete] Tech stack detected. Optimize harness for this project?
-├── Yes → Run /omcustom:adaptive-harness --optimize (deactivate unused, suggest missing)
-├── Dry-run → Run /omcustom:adaptive-harness --optimize --dry-run (show changes only)
+[Analysis Complete] Tech stack detected. Show harness recommendations for this project?
+├── Yes → Run /omcustom:adaptive-harness (list agents without a match, suggest missing, save the profile)
+├── Dry-run → Run /omcustom:adaptive-harness --dry-run (same lists, saves nothing)
 └── Skip → Keep current harness configuration
 ```
 
-If user selects Yes or Dry-run, invoke the adaptive-harness skill with the analysis results as context. The project profile generated by analysis feeds directly into adaptive-harness optimization.
+If user selects Yes or Dry-run, invoke the adaptive-harness skill with the analysis results as context. adaptive-harness only recommends; it switches no agent off.
 
 ## Integration
 
 | Skill | Integration |
 |-------|-------------|
-| adaptive-harness | Called after analysis to optimize harness based on detected stack |
+| adaptive-harness | Called after analysis to recommend a harness setup for the detected stack |
 
 ## Example Invocation
 

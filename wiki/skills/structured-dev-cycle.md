@@ -1,13 +1,13 @@
 ---
 title: Structured Dev Cycle
 type: skill
-updated: 2026-12-14
+updated: 2026-12-31
 sources:
   - .claude/skills/structured-dev-cycle/SKILL.md
 related:
   - [[skills/deep-plan|deep-plan]]
-  - [[multi-model-verification]]
-  - [[reasoning-sandwich]]
+  - [[dev-review]]
+  - [[evaluator-optimizer]]
   - [[r018]]
   - [[r009]]
   - [[r010]]
@@ -15,29 +15,36 @@ related:
 
 # Structured Dev Cycle
 
-6-stage structured development cycle with stage-based tool restrictions, inspired by the Pi Coding Agent Workflow Extension. The core insight: blocking Write/Edit during planning phases forces analysis before code changes, rather than relying on instruction-based discipline alone.
+6-stage development cycle with stage-based tool restrictions, inspired by the Pi Coding Agent Workflow Extension.
 
 ## Overview
 
-Enforces a disciplined 6-stage cycle: Plan (Read/Glob/Grep/WebSearch/WebFetch only) → Verify Plan (Read-only, different perspective) → Implement (all tools) → Verify Implementation (tests only, no Write/Edit) → Compound (integration testing, tests only) → Done (Read-only summary). Model recommendation follows the [[reasoning-sandwich]] pattern: opus for Plan/Verify Plan, sonnet for Implement/Verify Implementation/Compound, haiku for Done — advisory, the orchestrator may override per task complexity.
+Plan, Verify Plan, Implement, Verify Implementation, Compound, Done. Only stage 3 may Write or Edit: a `PreToolUse` hook reads the stage marker `<state-dir>/.claude-dev-stage-$PPID` and blocks them elsewhere. The hook does not see Bash, so the Bash limits (nothing modifying in stage 1, none in stages 2 and 6, only tests in 4 and 5) are instructions to follow. If the state-directory helper fails, no marker is written and the caller reports it.
 
-Stage transitions are tracked via a PID-scoped marker file, `.claude-dev-stage-$PPID` in the per-user state directory (`<state-dir>`, printed by `omcustom-state-dir.sh`), so concurrent Claude Code sessions do not collide. A PreToolUse hook (`stage-blocker.sh`, registered in `.claude/hooks/hooks.json`) reads the marker and blocks Write/Edit outside the `implement` stage — a safety net beyond prompt-based compliance. The marker lives in the user-private (0700) state directory rather than a shared one; if the helper refuses the directory the marker is not written (no fallback to a shared path), the stage gate fails open and the caller reports it. Sensitive data still must not be stored in it.
+Small fixes skip the cycle, 3 to 10 files use stages 1, 3, 4 and 6, and large, architectural or security-critical work uses all six, with [[dev-review]] `--multi` in the two verify stages.
 
-The skill previously offered a Codex-Exec Hybrid option in Stage 3 (auto-delegating scaffolding to `codex-exec`); this was retired in v0.159.0 alongside the broader codex-exec/gemini-exec/agora deprecation in favor of `codex-plugin-cc`. Stage 3 is now Claude-experts-only. For complex tasks, [[r018]] Agent Teams is preferred when available — Plan/Verify use architect and reviewer agents, Implement uses a domain expert, Compound uses a QA agent; Agent Teams is mandatory when 3+ agents or review→fix cycles are involved. Cycle depth scales with task size: skip for <3 files, abbreviated (stages 1/3/4/6) for 3-10 files, full 6-stage for 10+ files or security-critical code. Agent tool calls made during this skill's execution pass `mode: "bypassPermissions"` for compatibility (required on CC < 2.1.212, ignored on 2.1.212+ where subagents inherit the parent session mode; R010 "Universal bypassPermissions").
+## Model allocation
+
+A stronger model before the action and a balanced or lighter one after it: opus for planning, sonnet for implementing, sonnet or haiku for checking. It can be used without the stages; [[evaluator-optimizer]] and [[skills/deep-plan|deep-plan]] use the same allocation. It replaces the removed reasoning-sandwich skill.
+
+## Architecture check before generation
+
+Stage 1 compares the request and target paths with patterns: skill logic in an agent, agent fields in a skill, reference prose in a skill, rule and code changes mixed (WARN), and writes across agents, skills and guides without `mgr-creator` or by the orchestrator itself (BLOCK). It is advice, without a hook, and replaces the removed pre-generation-arch-check skill.
 
 ## Key Details
 
 - **Scope**: core
 - **User-invocable**: yes
 - **Version**: 1.0.0
-- **Stage marker**: `<state-dir>/.claude-dev-stage-$PPID` (session-scoped by parent PID; all writer commands resolve `<state-dir>` with the helper)
 
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[skills/deep-plan|deep-plan]], [[multi-model-verification]], [[reasoning-sandwich]]
-- **See also**: [[r018]] (Agent Teams), [[r009]] (parallel execution), [[r010]] (bypassPermissions delegation)
+- **Related skills**: [[skills/deep-plan|deep-plan]], [[dev-review]], [[evaluator-optimizer]]
+- **See also**: [[r018]] (Agent Teams), [[r009]], [[r010]], [[guides/compound-ai-workflow]] (plan/work/review/compound workflow design)
 
 ## Sources
 
-- `.claude/skills/structured-dev-cycle/SKILL.md` — skill definition
+- `.claude/skills/structured-dev-cycle/SKILL.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): took over model allocation and the architecture check.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

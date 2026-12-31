@@ -319,6 +319,67 @@ describe('MemoryService.query()', () => {
     expect(results).toHaveLength(3);
   });
 
+  it('returns the newest records first, so that a limit drops the oldest', async () => {
+    const service = new MemoryService(makeDb());
+    const days = ['2026-01-02', '2026-01-03', '2026-01-01'];
+    await service.sync([days.map((day) => makeRecord({ timestamp: `${day}T00:00:00.000Z` }))]);
+
+    const results = await service.query({ limit: 2 });
+    expect(results.map((r) => r.timestamp.slice(0, 10))).toEqual(['2026-01-03', '2026-01-02']);
+  });
+
+  it('orders and filters by the point in time, not by the text', async () => {
+    const service = new MemoryService(makeDb());
+    // From late to early. As text, the order would be another one.
+    const times = [
+      '2026-01-02T10:30:00.987Z',
+      '2026-01-02T10:30:00Z',
+      '2026-01-02T19:00:00+09:00',
+      '2026-01-02 09:00:00',
+      'now',
+      '2026-02-31',
+      '',
+    ];
+    const [last, half, ten, nine, ...unknown] = times;
+    await service.sync([[...times].reverse().map((timestamp) => makeRecord({ timestamp }))]);
+    const query = async (filter: Parameters<MemoryService['query']>[0]) =>
+      (await service.query(filter)).map((r) => r.timestamp);
+
+    expect((await query({})).slice(0, 4)).toEqual([last, half, ten, nine]);
+    expect((await query({})).slice(4).sort()).toEqual(unknown.sort());
+    expect(await query({ limit: 1 })).toEqual([last]);
+    // Bounds are inclusive. A record whose time is unknown is in no period.
+    expect(await query({ fromTimestamp: '2026-01-02T10:00:00Z' })).toEqual([last, half, ten]);
+    expect(await query({ toTimestamp: '2026-01-02T10:30:00Z' })).toEqual([half, ten, nine]);
+    expect(await query({ fromTimestamp: '2026-01-02T19:30:00.500+09:00' })).toEqual([last]);
+  });
+
+  it('finds a record by its own time as both bounds, whatever its precision', async () => {
+    const service = new MemoryService(makeDb());
+    const times = ['2026-02-01T00:00:00.1239Z', '2026-02-01T00:00:01.9999999+09:00'];
+    await service.sync([times.map((timestamp) => makeRecord({ timestamp }))]);
+    for (const time of times) {
+      const found = await service.query({ fromTimestamp: time, toTimestamp: time });
+      expect(found.map((r) => r.timestamp)).toEqual([time]);
+    }
+  });
+
+  it('finds no record whose time goes on after a NUL character', async () => {
+    const service = new MemoryService(makeDb());
+    const time = '2026-02-01T00:00:02Z';
+    await service.sync([[makeRecord({ timestamp: `${time}\u0000x` })]]);
+    expect(await service.query({ fromTimestamp: time, toTimestamp: time })).toEqual([]);
+    expect(await service.query()).toHaveLength(1);
+  });
+
+  it('refuses a bound that is no time instead of returning nothing', async () => {
+    const service = new MemoryService(makeDb());
+    await expect(service.query({ fromTimestamp: 'yesterday' })).rejects.toThrow(
+      'fromTimestamp is not an ISO 8601 time: yesterday'
+    );
+    await expect(service.query({ toTimestamp: '' })).rejects.toThrow('toTimestamp is not');
+  });
+
   it('filters by agent', async () => {
     const db = makeDb();
     const service = new MemoryService(db);

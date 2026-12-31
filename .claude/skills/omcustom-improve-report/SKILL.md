@@ -1,7 +1,7 @@
 ---
 name: omcustom-improve-report
 description: Read-only report of improvement suggestions from eval-core analysis engine
-scope: harness
+scope: package
 user-invocable: true
 ---
 
@@ -23,8 +23,10 @@ Surface actionable improvement suggestions gathered by the eval-core analysis en
 
 ### Step 1: Check eval-core availability
 
+Run from the root of the oh-my-customcode repository. eval-core is a workspace package of that repository; it is not part of the npm package, so other projects do not have it.
+
 ```bash
-command -v eval-core 2>/dev/null || ls node_modules/.bin/eval-core 2>/dev/null
+ls packages/eval-core/src/cli/index.ts
 ```
 
 If not found → skip to Step 4 (fallback).
@@ -32,12 +34,14 @@ If not found → skip to Step 4 (fallback).
 ### Step 2: Run analysis
 
 ```bash
-eval-core analyze --format markdown
+bun run packages/eval-core/src/cli/index.ts analyze --format markdown
 ```
+
+Never add `--save` here: without it the command reads a copy of the database. It creates no database and changes none.
 
 ### Step 3: Data sufficiency check
 
-Count sessions recorded from the output metadata:
+Read the number in the output line `Sessions recorded: {N}`:
 
 | Sessions recorded | Confidence | Behavior |
 |-------------------|------------|----------|
@@ -49,17 +53,25 @@ Count sessions recorded from the output metadata:
 
 If output contains data → display as structured markdown with confidence annotation prepended.
 
-If command not found OR output is empty:
+If Step 1 found no eval-core:
 
 ```
 [omcustom-improve-report] 데이터 없음
-eval-core가 설치되어 있지 않거나 아직 충분한 세션 데이터가 수집되지 않았습니다.
-eval-core를 설치하거나 더 많은 세션을 진행한 후 다시 실행하세요.
+이 프로젝트에는 eval-core가 없습니다. 이 보고서는 oh-my-customcode 저장소에서만 동작합니다.
 ```
+
+If `Sessions recorded: 0` AND there are no suggestions:
+
+```
+[omcustom-improve-report] 데이터 없음
+아직 수집된 세션 데이터가 없습니다. 더 많은 세션을 진행한 후 다시 실행하세요.
+```
+
+If the command fails: show its error. A failure is not "데이터 없음".
 
 ## Notes
 
 - **Read-only**: No file modifications, no GitHub issue creation, no external mutations
 - **R010 compliant**: Only executes Bash for read-only analysis — no write operations delegated
-- **Graceful fallback**: Falls back silently if eval-core or its DB doesn't exist
+- **Graceful fallback**: Shows the message above if eval-core or its DB doesn't exist
 - **Confidence-aware**: Reports data sufficiency alongside results per R011 conventions

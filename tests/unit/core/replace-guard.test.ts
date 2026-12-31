@@ -62,23 +62,21 @@ describe('a replaced file', () => {
     expect(await projectFiles()).toEqual(['.claude/a.md']);
   });
 
-  it('leaves no folder when the content is the same, new, merged or proven shipped', async () => {
+  it('leaves no folder when the content is the same, new or proven shipped', async () => {
     await put(project, 'same.md', 'NEW');
     await put(project, 'shipped.md', 'OLD');
-    await put(project, 'merged.md', 'MINE');
     const g = guard((path, bytes) => path === 'shipped.md' && bytes.equals(Buffer.from('OLD')));
 
     for (const name of ['same.md', 'shipped.md', 'new/deep.md']) {
       await g.copyFile(source, join(project, name));
     }
-    await g.writeText(join(project, 'merged.md'), 'MINE and NEW', { merged: true });
 
     expect(g.replaced).toBeUndefined();
-    expect(await projectFiles()).toEqual(['merged.md', 'new/deep.md', 'same.md', 'shipped.md']);
+    expect(await projectFiles()).toEqual(['new/deep.md', 'same.md', 'shipped.md']);
     expect(await readdir(project)).not.toContainEqual(expect.stringMatching(/backup/));
   });
 
-  it('is saved once per run: what the run wrote itself is not the user’s', async () => {
+  it('a file that the run writes twice keeps both originals, the one of the user first', async () => {
     await put(project, 'a.md', 'MINE');
     const g = guard();
 
@@ -86,9 +84,11 @@ describe('a replaced file', () => {
     await g.writeText(join(project, 'a.md'), 'SECOND');
 
     expect(await text('a.md')).toBe('SECOND');
-    expect(await backupFiles()).toHaveLength(1);
-    expect(await readFile(join(g.backup.dir, 'a.md'), 'utf-8')).toBe('MINE');
-    expect(g.replaced?.files).toHaveLength(1);
+    const kept = (g.replaced?.files ?? []).map(({ backup: stored }) =>
+      readFile(join(g.backup.dir, stored), 'utf-8')
+    );
+    expect(await Promise.all(kept)).toEqual(['MINE', 'FIRST']);
+    expect(await backupFiles()).toHaveLength(2);
   });
 
   it('two files that want one backup name both get one, and both are named', async () => {
@@ -125,7 +125,7 @@ it('a private file stays private while it is being merged', async () => {
   const writeSpy = spyOn(fsPromises, 'writeFile');
   spies.push(writeSpy);
 
-  await guard().writeText(join(project, 'a.md'), 'MINE and NEW', { merged: true });
+  await guard().writeText(join(project, 'a.md'), 'MINE and NEW');
 
   expect(writeSpy.mock.calls.map((call: unknown[]) => call[2])).toEqual([
     { flag: 'wx', mode: 0o600 },
@@ -146,8 +146,23 @@ describe('a step that fails leaves the old file, no copy and no claim', () => {
     expect(await readdir(project)).toEqual(['a.md']);
   }
 
+  /** The original gets no second name, so that a copy is made first */
+  const noLinks = (): void => {
+    spies.push(spyOn(fsPromises, 'link').mockRejectedValue(failure('ENOTSUP')));
+  };
+
+  it('the original gets no second name in the backup', async () => {
+    await put(project, 'a.md', 'MINE');
+    spies.push(spyOn(fsPromises, 'link').mockRejectedValue(failure('ENOSPC')));
+    await expectUntouched(
+      guard(),
+      'a.md: it may hold your edits and could not be backed up (ENOSPC'
+    );
+  });
+
   it('the copy cannot be written', async () => {
     await put(project, 'a.md', 'MINE');
+    noLinks();
     spies.push(
       spyOn(fsPromises, 'writeFile').mockImplementation((async (
         path: string,
@@ -166,6 +181,7 @@ describe('a step that fails leaves the old file, no copy and no claim', () => {
 
   it('the copy does not read back as the original', async () => {
     await put(project, 'a.md', 'MINE');
+    noLinks();
     spies.push(
       spyOn(fsPromises, 'writeFile').mockImplementation((async (
         path: string,
@@ -216,12 +232,12 @@ describe('a step that fails leaves the old file, no copy and no claim', () => {
         path: string,
         ...rest: [BufferEncoding]
       ) => {
-        const content = await realReadFile(path, ...rest);
+        // Looked at in the backup, right before the new file takes over
         if (String(path).includes('-backup-') && !changed) {
           changed = true;
           await put(project, 'a.md', 'MINE, edited meanwhile');
         }
-        return content;
+        return realReadFile(path, ...rest);
       }) as typeof realReadFile)
     );
     const g = guard();
@@ -305,18 +321,20 @@ describe('links', () => {
     }
   });
 
-  it('a file that two paths lead to is saved once and written once', async () => {
+  it('a file that two paths lead to is written by the first one, and the second one fails', async () => {
     await put(project, 'a/f.md', 'MINE');
     await symlink('a', join(project, 'b'));
     const g = guard();
     await g.writeText(join(project, 'b/f.md'), 'FIRST');
-    await g.writeText(join(project, 'a/f.md'), 'SECOND');
+    await expect(g.writeText(join(project, 'a/f.md'), 'SECOND')).rejects.toThrow(
+      'a/f.md: it is one file with b/f.md'
+    );
     // The path that has the file can write it again
     expect(await text('a/f.md')).toBe('FIRST');
     await g.writeText(join(project, 'b/f.md'), 'THIRD');
     expect(await text('a/f.md')).toBe('THIRD');
-    expect(g.replaced?.files).toEqual([{ path: 'b/f.md', backup: 'b/f.md' }]);
-    expect(await backupFiles()).toHaveLength(1);
+    expect(g.replaced?.files.map(({ path }) => path)).toEqual(['b/f.md', 'b/f.md']);
+    expect(await readFile(join(g.backup.dir, 'b/f.md'), 'utf-8')).toBe('MINE');
   });
 
   it('a relative link of the source is copied as it is, or as the place it leads to', async () => {
@@ -404,6 +422,16 @@ describe('the backup folder', () => {
   });
 });
 
+describe('what a killed run left beside the files it wrote', () => {
+  it('goes with the next file that is written into that folder, and nothing else does', async () => {
+    const left = 'a.md.omcustom-123-0123456789ab.tmp';
+    const others = ['a.md.omcustom-123-0123456789ab.aside', 'a.md.omcustom-x.tmp', 'b.tmp'];
+    for (const name of [left, ...others, `other/${left}`]) await put(project, name, 'x');
+    await guard().writeText(join(project, 'b.md'), 'text');
+    expect(await projectFiles()).toEqual([...others, 'b.md', `other/${left}`].sort());
+  });
+});
+
 describe('no other code writes files into a project unseen', () => {
   /**
    * Every direct write, move and delete in src, by file and function, and why it does not go
@@ -412,17 +440,16 @@ describe('no other code writes files into a project unseen', () => {
    */
   const DIRECT: Record<string, { calls: Record<string, number>; why: string }> = {
     'cli/serve.ts': {
-      calls: { link: 2, rename: 2, unlink: 1, writeFile: 4 },
-      why: 'the PID file of the web server, in the home folder',
+      calls: { chmod: 1, link: 2, open: 1, rename: 2, unlink: 1, writeFile: 4 },
+      why: 'the PID file of the web server and its log, in the home folder',
     },
     'core/backup-layout.ts': {
       calls: {
-        copyFile: 1,
         createTempDir: 1,
         link: 1,
         rm: 1,
         symlink: 1,
-        unlink: 3,
+        unlink: 2,
         writeFile: 1,
       },
       why: 'renames instruction files inside a backup folder, never over another file; asks git with a pattern file in a temporary folder',
@@ -431,25 +458,29 @@ describe('no other code writes files into a project unseen', () => {
       calls: { ensureDirectory: 1, unlink: 1 },
       why: 'makes the project folder itself; deleteConfig, a public function that no command calls',
     },
-    'core/file-preservation.ts': {
-      calls: { copyDirectory: 1, copyFile: 1, ensureDirectory: 1, rm: 1 },
-      why: 'init copies settings and memory out to a temporary folder, and removes that folder',
-    },
     'core/hooks-settings-sync.ts': {
-      calls: { mkdtemp: 1, rm: 1, writeTextFile: 1 },
+      calls: { mkdir: 1, mkdtemp: 1, rm: 1, writeFile: 1 },
       why: 'a scratch copy in the temporary folder',
     },
+    'core/init-rollback.ts': {
+      calls: { mkdir: 4, rename: 3, rmdir: 1, swapFile: 1, unlink: 3, writeFile: 2 },
+      why: 'init: moves the old installation into the backup and back, whole; the marker and the record of the run',
+    },
     'core/installer.ts': {
-      calls: { copyDirectory: 3, createTempDir: 1, ensureDirectory: 1, rename: 2 },
-      why: 'copies with the guard as an option; makes the project folder; moves folders into the backup, and a settings file that it cannot read from there back to its empty place',
+      calls: { copyDirectory: 3, ensureDirectory: 1 },
+      why: 'copies with the guard as an option; makes the project folder',
     },
     'core/ontology-rag-retirement.ts': {
-      calls: { chmod: 1, swapFile: 1, writeFile: 1 },
-      why: '.mcp.json: a regular file in the project folder itself, saved first, one rename',
+      calls: { chmod: 1, writeFile: 1 },
+      why: '.mcp.json: makes the new file, which `replaceOriginal` puts in place',
+    },
+    'core/project-lock.ts': {
+      calls: { link: 1, open: 1, rename: 1, unlink: 6, writeFile: 2 },
+      why: 'the lock of the project: files with names of its own, never over another one',
     },
     'core/project-path.ts': {
-      calls: { chmod: 1, mkdir: 2, rename: 1, swapFile: 2, unlink: 2, writeFile: 1 },
-      why: 'the writer for merged files, and the boundary checks',
+      calls: { mkdir: 1, rename: 1, swapFile: 1, unlink: 2 },
+      why: 'the writer for the records of omcustom itself, and the boundary checks',
     },
     'core/registry.ts': {
       calls: { mkdir: 1, swapFile: 1, writeFile: 1 },
@@ -457,42 +488,66 @@ describe('no other code writes files into a project unseen', () => {
     },
     'core/replace-guard.ts': {
       calls: {
-        chmod: 4,
+        chmod: 2,
         copyDirectory: 1,
         copyFile: 1,
-        mkdir: 3,
-        rmdir: 1,
-        swapFile: 1,
+        mkdir: 1,
         symlink: 1,
-        unlink: 1,
         utimes: 1,
-        writeFile: 2,
+        writeFile: 1,
       },
-      why: 'the guard and its backup folder',
+      why: 'the guard: makes the new files, which `user-file.ts` puts in place',
     },
-    'core/rules-index-merge.ts': {
-      calls: { chmod: 3, rename: 3, unlink: 3, writeFile: 3 },
-      why: 'the rules index: read again, saved through the guard when in doubt, one rename',
+    'core/retirement.ts': {
+      calls: { rename: 1 },
+      why: 'moves a retired file or folder into the backup',
+    },
+    'core/run-backup.ts': {
+      calls: { chmod: 2, link: 1, mkdir: 2, rmdir: 1, unlink: 3, writeFile: 2 },
+      why: 'the backup folder of a run, and the notes in it',
     },
     'core/self-update.ts': {
       calls: { mkdirSync: 1, writeFileSync: 1 },
       why: 'its cache in the home folder',
     },
-    'core/snapshot.ts': { calls: { copyDirectory: 1 }, why: 'copies with the guard as an option' },
+    'core/snapshot.ts': {
+      calls: { copyDirectory: 1, ensureDirectory: 1 },
+      why: 'copies with the guard as an option; makes the project folder itself',
+    },
     'core/sync.ts': {
-      calls: { chmod: 1, mkdir: 2 },
-      why: 'makes the folder that the user named for the export, and those above it, after it was checked; gives the owner its bits on a .gitignore made there',
+      calls: { chmod: 1, mkdir: 2, rmdir: 1 },
+      why: 'makes the folder that the user named for the export, and those above it, after it was checked, and removes them, empty, when it is locked; gives the owner its bits on a .gitignore made there',
     },
     'core/updater.ts': {
-      calls: { copyDirectory: 1, copyFile: 2, link: 1, moveFile: 2, rm: 1, rmdir: 1, unlink: 3 },
-      why: 'copies for --backup; moves retired files into the backup and removes emptied folders; deletes RTK files, inside the project only',
+      calls: {
+        copyDirectory: 1,
+        copyFile: 1,
+        ensureDirectory: 2,
+        rmdir: 1,
+      },
+      why: 'makes the project folder itself; copies for --backup; removes the folders that retired files left empty',
+    },
+    'core/user-file.ts': {
+      calls: {
+        chmod: 2,
+        copyFile: 3,
+        link: 3,
+        mkdir: 1,
+        rename: 8,
+        rmdir: 1,
+        symlink: 1,
+        unlink: 3,
+        utimes: 1,
+        writeFile: 1,
+      },
+      why: 'the one way to replace a file, whose original the backup holds then; without hard links the original itself moves there, and back when that fails',
     },
     'utils/fs.ts': {
       calls: {
         copyDirectory: 1,
         copyFile: 4,
         createTempDir: 1,
-        ensureDirectory: 5,
+        ensureDirectory: 4,
         mkdir: 1,
         mkdtemp: 1,
         move: 1,
@@ -502,15 +557,14 @@ describe('no other code writes files into a project unseen', () => {
         symlink: 1,
         unlink: 3,
         utimes: 1,
-        writeFile: 2,
+        writeFile: 1,
         writeJsonFile: 1,
-        writeTextFile: 1,
       },
       why: 'the helpers themselves: each use of one is counted where it is called',
     },
   };
   const WRITES =
-    /\b(appendFile|chmod|chown|copyDirectory|copyFile|cp|createTempDir|createWriteStream|ensureDirectory|link|mkdir|mkdtemp|move|moveFile|open|remove|rename|rm|rmdir|swapFile|symlink|truncate|unlink|utimes|writeFile|writeJsonFile|writeTextFile|(?:appendFile|chmod|copyFile|cp|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile)Sync|Bun\.write)\(/g;
+    /\b(appendFile|chmod|chown|copyDirectory|copyFile|cp|createTempDir|createWriteStream|ensureDirectory|link|mkdir|mkdtemp|move|moveFile|open|remove|rename|rm|rmdir|swapFile|symlink|truncate|unlink|utimes|writeFile|writeJsonFile|(?:appendFile|chmod|copyFile|cp|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile)Sync|Bun\.write)\(/g;
 
   const directWrites = (source: string): Record<string, number> => {
     const code = source

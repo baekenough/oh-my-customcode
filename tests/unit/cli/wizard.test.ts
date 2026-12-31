@@ -5,7 +5,17 @@
  * (#1772).
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { initI18n } from '../../../src/i18n/index.js';
 
 const realClack = { ...(await import('@clack/prompts')) };
@@ -152,6 +162,21 @@ describe('wizard', () => {
         teamMode: false,
         cancelled: false,
       });
+    });
+
+    it('filters nothing for all and for an unknown domain, and names the latter', () => {
+      const warnings: string[] = [];
+      const spy = spyOn(console, 'warn').mockImplementation((line: string) => {
+        warnings.push(line);
+      });
+      try {
+        expect(wizard.getDefaultWizardResult({ domain: 'all' }).domain).toBeUndefined();
+        expect(warnings).toEqual([]);
+        expect(wizard.getDefaultWizardResult({ domain: 'ios' }).domain).toBeUndefined();
+        expect(warnings).toEqual([expect.stringContaining('The domain "ios" is not known')]);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('ignores --yes itself', () => {

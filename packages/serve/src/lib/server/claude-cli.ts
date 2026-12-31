@@ -1,99 +1,49 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { parseFrontmatter } from './frontmatter.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
-export interface ValidationResult {
-	passed: boolean;
-	warnings: string[];
-	errors: string[];
-	raw: string;
-}
+// The text of a web form becomes the prompt of a process in the user's project. Whatever that text
+// asks for, the process may only answer.
+const ANSWER_ONLY = [
+	'--print',
+	// No built-in tool: it cannot read, write, run or fetch anything.
+	'--tools',
+	'',
+	// No tools of MCP servers either.
+	'--strict-mcp-config',
+	// No hooks, plugins, skills or CLAUDE.md of the project or the user: a hook would run commands.
+	'--safe-mode',
+	// Nothing to resume.
+	'--no-session-persistence'
+];
 
-function buildValidationPrompt(type: 'agent' | 'skill' | 'guide', name: string): string {
-	return `You are a validator for oh-my-customcode ${type} files.
+// Measured with 2.1.358: 11 to 17 s for a short request, 71 s for a guide with 15 topics.
+const TIMEOUT_MS = 180_000;
 
-Validate the ${type} "${name}" that was just created.
+async function ask(prompt: string, projectRoot: string): Promise<string> {
+	const running = execFileAsync('claude', ANSWER_ONLY, {
+		timeout: TIMEOUT_MS,
+		maxBuffer: 1024 * 1024,
+		cwd: projectRoot
+	});
+	// The prompt goes through stdin: --tools takes a list and would swallow an argument after it, and
+	// the text stays out of the process list. An early exit of claude is reported by `running`.
+	running.child.stdin?.on('error', () => undefined);
+	running.child.stdin?.end(prompt);
 
-Check:
-1. Frontmatter fields are valid (name, description format)
-2. Referenced skills exist in .claude/skills/
-3. File follows naming conventions
-4. Body has required sections
-5. No obvious issues
-
-Output a JSON object with this exact structure:
-{"passed": true/false, "warnings": ["..."], "errors": ["..."]}
-
-Output ONLY the JSON. No other text.`;
-}
-
-export async function validateWithClaude(
-	type: 'agent' | 'skill' | 'guide',
-	name: string,
-	root: string
-): Promise<ValidationResult> {
-	const prompt = buildValidationPrompt(type, name);
-
-	try {
-		const { stdout } = await execAsync(
-			`claude -p ${escapeShellArg(prompt)} --no-input`,
-			{
-				timeout: 30000,
-				maxBuffer: 1024 * 1024,
-				cwd: root
-			}
-		);
-
-		const raw = stdout.trim();
-		// Strip markdown code-block fences if Claude wrapped the output
-		const stripped = stripCodeBlock(raw);
-
-		try {
-			const parsed = JSON.parse(stripped);
-			return {
-				passed: Boolean(parsed.passed),
-				warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
-				errors: Array.isArray(parsed.errors) ? parsed.errors.map(String) : [],
-				raw
-			};
-		} catch {
-			// JSON parse failed — treat as passing (advisory only)
-			return { passed: true, warnings: [], errors: [], raw };
-		}
-	} catch {
-		// Claude CLI invocation failed — treat as passing (advisory only)
-		return { passed: true, warnings: [], errors: [], raw: '' };
-	}
+	const { stdout } = await running;
+	return stripCodeBlock(stdout.trim());
 }
 
 export async function isClaudeAvailable(): Promise<boolean> {
 	try {
-		await execAsync('which claude');
+		await execFileAsync('which', ['claude']);
 		return true;
 	} catch {
 		return false;
 	}
-}
-
-export async function generateAgentWithClaude(
-	naturalLanguageInput: string,
-	projectRoot: string
-): Promise<string> {
-	const prompt = buildPrompt(naturalLanguageInput);
-
-	const { stdout } = await execAsync(
-		`claude -p ${escapeShellArg(prompt)} --no-input`,
-		{
-			timeout: 60000,
-			maxBuffer: 1024 * 1024,
-			cwd: projectRoot
-		}
-	);
-
-	// Strip markdown code-block fences if Claude wrapped the output
-	const raw = stdout.trim();
-	return stripCodeBlock(raw);
 }
 
 function stripCodeBlock(raw: string): string {
@@ -103,28 +53,56 @@ function stripCodeBlock(raw: string): string {
 	return raw;
 }
 
-function escapeShellArg(arg: string): string {
-	return `'${arg.replace(/'/g, "'\\''")}'`;
+export interface GeneratedDefinition {
+	name: string;
+	/** One line, for the one-line field of the page. */
+	description: string;
+	frontmatter: Record<string, unknown>;
+	body: string;
+	raw: string;
+}
+
+const oneLine = (value: unknown): string =>
+	typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+
+/** Reads an answer that must be an agent or a skill. Throws when it is not usable. */
+export function readDefinition(raw: string): GeneratedDefinition {
+	const { frontmatter, body } = parseFrontmatter(raw);
+	const name = oneLine(frontmatter.name);
+	const description = oneLine(frontmatter.description);
+	if (!name || !description || !body.trim()) {
+		throw new Error('the answer has no name, no description or no body');
+	}
+	return { name, description, frontmatter, body, raw };
+}
+
+/** Reads an answer that must be a guide. Throws when it is not usable. */
+export function readGuide(raw: string): string {
+	if (!/^# \S/.test(raw)) {
+		throw new Error('the answer does not start with a title');
+	}
+	return raw;
+}
+
+export async function generateAgentWithClaude(
+	naturalLanguageInput: string,
+	projectRoot: string
+): Promise<GeneratedDefinition> {
+	return readDefinition(await ask(buildPrompt(naturalLanguageInput), projectRoot));
+}
+
+export async function generateSkillWithClaude(
+	naturalLanguageInput: string,
+	projectRoot: string
+): Promise<GeneratedDefinition> {
+	return readDefinition(await ask(buildSkillPrompt(naturalLanguageInput), projectRoot));
 }
 
 export async function generateGuideWithClaude(
 	naturalLanguageInput: string,
 	projectRoot: string
 ): Promise<string> {
-	const prompt = buildGuidePrompt(naturalLanguageInput);
-
-	const { stdout } = await execAsync(
-		`claude -p ${escapeShellArg(prompt)} --no-input`,
-		{
-			timeout: 60000,
-			maxBuffer: 1024 * 1024,
-			cwd: projectRoot
-		}
-	);
-
-	// Strip markdown code-block fences if Claude wrapped the output
-	const raw = stdout.trim();
-	return stripCodeBlock(raw);
+	return readGuide(await ask(buildGuidePrompt(naturalLanguageInput), projectRoot));
 }
 
 function buildGuidePrompt(input: string): string {
@@ -164,25 +142,6 @@ Rules:
 Output ONLY the markdown content. No explanations, no code blocks wrapping the output.`;
 }
 
-export async function generateSkillWithClaude(
-	naturalLanguageInput: string,
-	projectRoot: string
-): Promise<string> {
-	const prompt = buildSkillPrompt(naturalLanguageInput);
-
-	const { stdout } = await execAsync(
-		`claude -p ${escapeShellArg(prompt)} --no-input`,
-		{
-			timeout: 60000,
-			maxBuffer: 1024 * 1024,
-			cwd: projectRoot
-		}
-	);
-
-	const raw = stdout.trim();
-	return stripCodeBlock(raw);
-}
-
 function buildSkillPrompt(input: string): string {
 	return `You are a skill file generator for oh-my-customcode.
 
@@ -214,7 +173,7 @@ Rules:
 - Use existing naming conventions: *-best-practices for tech expertise, *-routing for orchestration
 - description must be in English, one line
 - scope: core for universal tools, harness for agent/skill management, package for package-specific
-- Add "context: fork" to frontmatter only for routing/orchestration skills
+- Do not add "context: fork" to a skill that routes, delegates or needs the conversation; it fits only self-contained work that gets everything from its arguments and starts no agent
 - Body sections in English
 
 Output ONLY the markdown file content. No explanations, no code blocks.`;

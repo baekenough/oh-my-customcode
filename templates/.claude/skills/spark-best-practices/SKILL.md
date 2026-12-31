@@ -1,11 +1,13 @@
 ---
 name: spark-best-practices
-description: Apache Spark 4.0.2 best practices for PySpark and Scala distributed data processing
+description: Apache Spark 4.x best practices for PySpark and Scala distributed data processing
 scope: core
 user-invocable: false
 ---
 
 # Apache Spark Best Practices
+
+Latest stable release **4.3.0** ([Apache Spark downloads](https://spark.apache.org/downloads.html), checked 2026-12-31).
 
 > **Version**: Spark 4.x. Key changes from Spark 3.x: ANSI mode is now **default** (stricter SQL type coercion and overflow checks), and Spark Connect provides a decoupled client-server protocol for remote Spark access.
 

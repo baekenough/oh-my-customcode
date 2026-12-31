@@ -1,7 +1,7 @@
 ---
 title: "Skill Bundle Design Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/skill-bundle-design/README.md
 related:
@@ -21,7 +21,7 @@ Defines the standard pattern for packaging domain skills, agents, and guides int
 
 - Author/Test/Troubleshoot tri-pattern definition
 - Bundle inventory mapping (Spring Boot, FastAPI, Go, Airflow, React, PostgreSQL, Docker, Kafka, Redis)
-- Checklist for creating a new bundle: best-practices skill + expert agent
+- Checklist for creating a new bundle: best-practices skill + expert agent. The React, PostgreSQL and Redis bundles have no best-practices skill since v2.0.52: they are the expert agent, with `guides/postgres` and `guides/redis` for the two databases
 - Completeness rating system (★★☆ vs ★★★)
 - Integration with routing skills and agent triggers
 - Relationship between skill files, agent files, and guides

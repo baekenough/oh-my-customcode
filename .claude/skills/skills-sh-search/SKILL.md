@@ -40,14 +40,13 @@ Search the [skills.sh](https://skills.sh/) marketplace for reusable AI agent ski
 
 3. Install skill
    ├── Run: npx --yes skills add <source> [-g]
-   ├── Verify installation in .claude/skills/
+   ├── Verify installation in .claude/skills/ (~/.claude/skills/ with -g)
    └── Check installed SKILL.md frontmatter
 
 4. Post-install adaptation (delegate to mgr-creator per R010 Protected Paths)
    ├── Delegate SKILL.md frontmatter adaptation to mgr-creator:
    │   ├── Add oh-my-customcode fields if missing:
    │   │   ├── user-invocable: true|false
-   │   │   ├── model-invocable (if not present)
    │   │   └── argument-hint (if applicable)
    │   └── Add source metadata:
    │       ├── source-type: skills-sh
@@ -57,11 +56,17 @@ Search the [skills.sh](https://skills.sh/) marketplace for reusable AI agent ski
 
 ## Namespace Conflict Check
 
-Before installing, verify no existing skill shares the same name:
+Before installing, verify no existing skill shares the same name in the folder the install writes to: `.claude/skills/`, or `~/.claude/skills/` with `--global`.
 
 ```bash
-# Check for conflict
-ls .claude/skills/ | grep -w "<skill-name>"
+# Set INSTALL_GLOBAL=1 when --global (-g) is given, otherwise leave it empty.
+if [ -n "${INSTALL_GLOBAL:-}" ]; then
+  skills_dir="$HOME/.claude/skills"
+else
+  skills_dir=".claude/skills"
+fi
+# Exit status 0 means the name is taken.
+[ -d "$skills_dir/<skill-name>" ]
 ```
 
 If conflict exists:
@@ -188,7 +193,7 @@ Search the [agentskills.io](https://agentskills.io/) community skill registry as
 When intent-detection finds no matching agent and the domain is identifiable, this skill can be suggested as a fallback to find relevant external skills.
 
 ### With update-external
-Installed skills.sh skills are tracked with `source-type: skills-sh` metadata, enabling `update-external` to check for updates via `npx skills check`.
+Installed skills.sh skills are tracked with `source-type: skills-sh` metadata, enabling `update-external` to check for updates via `npx skills check`. `update-external --check` uses `git ls-remote` instead, because it must not install anything.
 
 ### With create-agent
 If a skills.sh skill provides domain knowledge, `create-agent` can reference it when building a new agent for that domain.

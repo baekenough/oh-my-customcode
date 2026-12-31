@@ -1,6 +1,6 @@
 ---
 name: omcustom:fix-refs
-description: Fix broken agent references and symlinks
+description: Fix broken agent references
 scope: harness
 argument-hint: "[agent-name] [--all] [--dry-run]"
 disable-model-invocation: true
@@ -9,7 +9,9 @@ user-invocable: true
 
 # Fix References Skill
 
-Fix broken references, missing symlinks, and other agent dependency issues.
+Fix broken references and other agent dependency issues.
+
+Two owners: mgr-supplier finds the issues (it has no Write, Edit or Bash), and mgr-creator edits the agent files (R010 "Protected Paths"). The orchestrator delegates both steps.
 
 ## Options
 
@@ -24,7 +26,7 @@ Fix broken references, missing symlinks, and other agent dependency issues.
 ```
 1. Run mgr-supplier:audit to identify issues
 
-2. Fix issues:
+2. Fix issues (delegate to mgr-creator):
    ├── Missing skill references → Add
    ├── Missing guide references → Add
    ├── Broken paths → Update
@@ -47,7 +49,7 @@ Fix broken references, missing symlinks, and other agent dependency issues.
 
 ### Dry Run
 ```
-[mgr-supplier:fix lang-kotlin-expert --dry-run]
+[/omcustom:fix-refs lang-kotlin-expert --dry-run]
 
 Analyzing: lang-kotlin-expert
 
@@ -63,12 +65,12 @@ Run without --dry-run to apply fixes.
 
 ### Fix Mode
 ```
-[mgr-supplier:fix lang-kotlin-expert]
+[/omcustom:fix-refs lang-kotlin-expert]
 
 Fixing: lang-kotlin-expert
 
 [1/2] Adding missing reference...
-  Updating: .claude/agents/lang-kotlin-expert.md
+  mgr-creator updates: .claude/agents/lang-kotlin-expert.md
   ✓ Guide reference added
 
 [2/2] Validating...
@@ -84,7 +86,7 @@ Agent lang-kotlin-expert is now healthy.
 
 ### Fix All
 ```
-[mgr-supplier:fix --all]
+[/omcustom:fix-refs --all]
 
 Scanning all agents for issues...
 

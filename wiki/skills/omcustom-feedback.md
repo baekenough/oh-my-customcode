@@ -1,7 +1,7 @@
 ---
 title: Omcustom Feedback
 type: skill
-updated: 2026-11-10
+updated: 2026-12-31
 sources:
   - .claude/skills/omcustom-feedback/SKILL.md
 related:
@@ -28,9 +28,9 @@ As of #1469 (v1.1.10), the documented invocation examples were corrected from a 
 |-------|--------|
 | 1. Input Parsing | Strip `--anonymous`, auto-detect category from content or ask interactively |
 | 2. Route Decision | Check `gh` CLI availability + auth → Route A (create issue) vs Fallback |
-| 3. Environment Collection | omcustom version, Claude Code version, OS, project name (opt-in when anonymous) |
+| 3. Environment Collection | omcustom version (`omcustom --version`), Claude Code version, OS, project name (opt-in when anonymous) |
 | 4A. GitHub Issue Creation | Preview + confirm → mgr-gitnerd writes approved title/body files and submits |
-| 4D. Local Fallback | Save JSON to `~/.omcustom/feedback/{timestamp}.json` when `gh` unavailable/unauthenticated |
+| 4D. Local Fallback | Build JSON with `jq` from the title and body files and save it, private to the user, as `~/.omcustom/feedback/{timestamp}.json` (`-1`, `-2` if taken) when `gh` unavailable/unauthenticated |
 
 ## 승인된 파일 제출과 label 재시도
 
@@ -43,6 +43,8 @@ label 생성 실패와 label 때문에 발생한 issue 생성 실패를 확인�
 [source Phase 4A/4D](../../.claude/skills/omcustom-feedback/SKILL.md)의 동의·privacy·retry 경계를 참고하십시오.
 
 The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byte_dump" ] && rm "$byte_dump"' 0`: no `-f` and no `command rm`, so a safety-wrapped `rm` (such as `trash`) is used as is (#1947).
+
+Only missing labels are created; an existing label is never changed, and a failure is reported. Shell variables do not survive between Bash calls, so the submit and save blocks take their values written out (file paths in a quoted heredoc, `CATEGORY_LABEL`, `ANONYMOUS`); user text passes only through files. The preview shows everything that becomes public (title, labels, whole body, the author account) and offers submit, local save or cancel. `--anonymous` does not hide the author: GitHub shows the filing account; it only leaves out the project name and, if wished, the environment. Without `gh` or authentication no `gh` command runs. The local save prints `[Saved]` or `NOT SAVED`, and the text files are removed only after `[Saved]`.
 
 ## Key Details
 
@@ -65,3 +67,5 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 
 - [`.claude/skills/omcustom-feedback/SKILL.md`](../../.claude/skills/omcustom-feedback/SKILL.md) — skill definition
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
+- Content-drift resync 2026-12-31 (v2.0.52): local fallback rebuilt (files and `jq`, unique names), values written out in each block.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): labels are not overwritten, the preview shows the whole public text and account, local files are private.

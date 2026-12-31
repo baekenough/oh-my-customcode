@@ -48,11 +48,20 @@ Parse arguments:
 
 #### 2a. Current Session Transcript
 
+Find the transcript of this conversation first. Its file name is the session ID; the newest file of the project can belong to another conversation:
+```bash
+[ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || { echo 'no session ID in this shell' >&2; exit 1; }
+find ~/.claude/projects -mindepth 2 -maxdepth 2 -name "$CLAUDE_CODE_SESSION_ID.jsonl"
+```
+If this prints no path, do not take another file: use sources 2 and 4, and say in the retrospective that the transcript was not found.
+
 Attempt deterministic transcript extraction. Preferred sources (in order):
 
 1. **advisor 판정 재사용 계수 스크립트 (1순위, #1683 #2)** — 트랜스크립트 경로를 알 수 있으면 먼저 실행합니다:
    ```bash
-   bash .claude/skills/homework/scripts/count-r007-r008.sh "$TRANSCRIPT" --json
+   SESSION='<session ID>'
+   bash .claude/skills/homework/scripts/count-r007-r008.sh \
+     "$(find ~/.claude/projects -mindepth 2 -maxdepth 2 -name "$SESSION.jsonl")" --json
    ```
    이 스크립트는 `.claude/hooks/scripts/r007-r008-drift-advisor.sh`를 턴 단위로 호출해 R007 헤더 누락·R008 접두사 누락 건수를 **훅과 동일한 판정식**으로 셉니다. 자체 정규식으로 재구현하지 않습니다 — v1.1.64 세션에서 자가 계수가 3회 연속 방법 오류(레코드 분리 미인지, 병합 키 불일치, 중첩 중복 계상)로 실패한 것이 기원이며, R020 「자가 계수는 advisor 판정식을 재현한다」가 규범입니다. 스크립트가 없거나 실패하면 아래 소스로 내려가되, 회고에 "advisor 재사용 계수 미수행"을 명시합니다.
 
@@ -67,17 +76,70 @@ Attempt deterministic transcript extraction. Preferred sources (in order):
    - Interrupt + re-plan events: user corrections, "no", "wrong", "다시", "아니"
 
 3. **Transcript files** (CC v2.1.x session JSONL):
+   Transcripts have no `error`, `correction` or `feedback` records. List what they do have, the failed tool calls and the messages the user typed, once per file (this conversation, and with `--days` also the files of 2b). The list holds no text, because a transcript can hold passwords, keys and personal data:
    ```bash
-   # BSD (macOS) date first, then GNU (Linux) date. Keep the space before the time:
-   # with "T" the BSD find on macOS moves the cut-off by hours.
-   SINCE=$(date -v-1d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d '1 day ago' '+%Y-%m-%d 00:00:00')
-   # This project's main sessions only (<slug>/<uuid>.jsonl; subagent files sit deeper),
-   # newest first so that head keeps the five latest.
-   SLUG=$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")')
-   find ~/.claude/projects/"$SLUG" -mindepth 1 -maxdepth 1 -name '????????-????-????-????-????????????.jsonl' \
-     -newermt "$SINCE" -exec ls -t {} + 2>/dev/null | head -5
+   SESSION='<session ID: the file name without .jsonl>'
+   TRANSCRIPT=$(find ~/.claude/projects -mindepth 2 -maxdepth 2 -name "$SESSION.jsonl")
+   [ -n "$TRANSCRIPT" ] || { echo 'no transcript with this session ID' >&2; exit 1; }
+   jq -nr --rawfile raw "$TRANSCRIPT" '
+     def texts: if type == "array" then .[] | objects | select(.type == "text") | .text else . end | strings;
+     def injected: test("^\\s*<(task-notification|system-reminder|agent-message|local-command|command-|bash-)");
+     def signals: [match("\\b(no|not|wrong|stop|undo|revert|again|don.t)\\b|아니|다시|틀렸|잘못|하지 마|멈춰|취소"; "gi").string
+       | ascii_downcase] | unique | join(",") | if . == "" then "-" else . end;
+     [$raw | split("\n")[] | (fromjson? // null)] as $rows
+     | reduce ($rows[] | objects | select(.type == "assistant") | .message.content? | arrays | .[]
+         | objects | select(.type == "tool_use")) as $use ({}; .[$use.id] = $use.name) as $tools
+     | foreach (
+         range($rows | length) as $i
+         | $rows[$i] | objects | select(.isSidechain != true and .isMeta != true)
+         | {line: ($i + 1), at: (.timestamp // "-")} as $where
+         | if .type == "user" then
+             (.message.content? | arrays | .[] | objects | select(.type == "tool_result" and .is_error == true)
+               | $where + {kind: "tool_error", text: ([.content | texts] | join(" ")), tool: ($tools[.tool_use_id // ""] // "-")}),
+             (.message.content? | texts | select(injected | not) | $where + {kind: "user_text", text: .})
+           elif .type == "attachment" and .attachment.type? == "queued_command"
+             and .attachment.origin?.kind? == "human" then
+             (.attachment.prompt | texts | $where + {kind: "user_text", text: .})
+           else empty end
+         | .same = .kind + (.text | .[:500] | gsub("[0-9]+"; "0"))
+       ) as $e ({}; .[$e.same] //= $e.line;
+         [$e.line, $e.at, $e.kind,
+          (if $e.kind == "tool_error"
+           then $e.tool + " exit " + ([$e.text | capture("^Exit code (?<n>[0-9]+)").n] | .[0] // "-")
+           else "signals " + ($e.text | signals) end),
+          "\($e.text | length) chars",
+          (if .[$e.same] == $e.line then "first" else "same as line \(.[$e.same])" end)])
+     | @tsv
+   '
    ```
-   Parse `type: "error"`, `type: "correction"`, `type: "feedback"` events.
+   The columns are line, time, kind, tool and exit code or signal words, length, and the first line with the same text (digits ignored). A row is a lead, not a finding.
+
+   Before you call a row a mistake or a correction, read its record and the ones around it (R020), one line at a time, with this command:
+   ```bash
+   SESSION='<session ID: the file name without .jsonl>'
+   TRANSCRIPT=$(find ~/.claude/projects -mindepth 2 -maxdepth 2 -name "$SESSION.jsonl")
+   [ -n "$TRANSCRIPT" ] || { echo 'no transcript with this session ID' >&2; exit 1; }
+   LINE='<line number of the row>'
+   jq -nr --rawfile raw "$TRANSCRIPT" --argjson line "$LINE" '
+     def texts: if type == "array" then .[] | objects
+         | if .type == "text" then .text elif .type == "tool_result" then .content | texts
+           elif .type == "tool_use" then "\(.name) \(.input | tojson)" else tojson end
+       else . end | strings;
+     def credential: test("pass(word|wd|phrase|code)|pwd|secret|token|\\bkeys?\\b|api.?key|credential|bearer|auth(?!or)|cookie|jwt|signature|비밀번호|비번|암호|토큰|인증|키"; "i");
+     def value: test("://|[^\\s\"]+@[^\\s\"]+|(?<![A-Za-z0-9+/_=.~-])(?![/.~])(?=[A-Za-z0-9+/_=.-]*[0-9])[A-Za-z0-9+/_=.-]{16,}");
+     $raw | split("\n")[$line - 1] | fromjson
+     | [.message.content? // .attachment.prompt? // "" | texts] | join("\n")
+     | gsub("-----BEGIN[\\s\\S]*?(-----END[^-]*-----|\\z)"; "password")
+     | reduce split("\n")[] as $text ({after: false, out: []};
+         if ($text | test("\\S") | not) then .out += [$text]
+         elif .after or ($text | credential or value) then .out += ["[line left out]"] | .after = ($text | credential)
+         else .out += [$text] end)
+     | .out | join("\n") | .[:1500]
+   '
+   ```
+   Never print a transcript with Read, `cat` or an unmasked `jq`. The command leaves out every line that names a credential, the line after it, and every line with an address, a URL or a long code, and says so. If a value still shows, do not repeat it (R001).
+
+   Also read the feedback memories written in the analyzed period: `.claude/agent-memory*/<agent>/feedback_*.md` and the project's auto memory (`feedback_*.md` in the `memory/` folder beside the transcripts).
 
 4. **Fallback**: Rely on the model's recall of the current conversation (impressionistic, lower confidence — mark findings as `[recall]` not `[transcript]`).
 
@@ -85,18 +147,21 @@ Attempt deterministic transcript extraction. Preferred sources (in order):
 
 Use the `episodic-memory` plugin's `search-conversations` / `episodic-memory:remembering-conversations` to retrieve sessions from the last N days linked to this project. Pass project directory as context.
 
-If `episodic-memory` is unavailable, scan JSONL files:
+If `episodic-memory` is unavailable, scan JSONL files and list each with the command of 2a source 3:
 ```bash
+DAYS='<n of --days>'
+case "$DAYS" in '' | *[!0-9]*) echo 'DAYS must be a whole number' >&2; exit 1 ;; esac
 # BSD (macOS) date first, then GNU (Linux) date. Keep the space before the time:
 # with "T" the BSD find on macOS moves the cut-off by hours.
-SINCE=$(date -v-"${DAYS}"d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d "${DAYS} days ago" '+%Y-%m-%d 00:00:00')
+SINCE=$(date -v-"${DAYS}"d '+%Y-%m-%d 00:00:00' 2>/dev/null || date -d "${DAYS} days ago" '+%Y-%m-%d 00:00:00') \
+  || { echo 'cannot calculate the start date' >&2; exit 1; }
 # This project's main sessions only (<slug>/<uuid>.jsonl; subagent files sit deeper)
 SLUG=$(jq -rn --arg p "${CLAUDE_PROJECT_DIR:-$PWD}" '$p | gsub("[^A-Za-z0-9-]"; "-")')
 find ~/.claude/projects/"$SLUG" -mindepth 1 -maxdepth 1 -name '????????-????-????-????-????????????.jsonl' \
-  -newermt "$SINCE" 2>/dev/null
+  -newermt "$SINCE"
 ```
 
-**R020 read-before-characterize**: Do NOT characterize a session's mistakes before reading it. Read the session transcript (or a representative sample) first, then characterize.
+**R020 read-before-characterize**: Do NOT characterize a session's mistakes before reading it. Read the session transcript (or a representative sample) first, with the single-record command of 2a source 3, then characterize.
 
 ### Phase 3: Mistake (찐빠) Analysis
 
@@ -172,6 +237,10 @@ If no findings are discovered, output:
 ```
 and skip Phase 5.
 
+In every case, write the artifact now, before Phase 5 (see 「Artifact Output」).
+
+Before the draft goes into the artifact or a preview, check it as text that will be public: no secret, no personal data, no name or path of a private project. Describe what happened instead of quoting the transcript.
+
 ### Phase 5: Report via omcustom-feedback (Phase 4A gate)
 
 **MUST go through the `omcustom-feedback` skill's Phase 4A preview + confirmation gate.**
@@ -192,6 +261,7 @@ If `--dry-run` is active, skip this phase and output the draft directly to the c
 [homework] 완료
 ├── 분석: {N}건 찐빠 발견 (Critical: {c}, High: {h}, Medium: {m}, Low: {l})
 ├── 제출: {이슈 URL | dry-run (미제출) | 사용자 취소}
+├── 기록: {artifact path}
 └── 다음 액션: {harness 제안 있으면 표시, 없으면 "없음"}
 ```
 
@@ -231,7 +301,7 @@ When `homework` is imported into a project OTHER than oh-my-customcode, its auto
 | Skill | Relationship |
 |-------|-------------|
 | `omcustom-feedback` | Reporting channel (Phase 5). Model-invocable with Phase 4A confirmation gate. |
-| `instinct-extractor` | Cross-session failure-pattern mining (complements /homework's single-session focus). For multi-session patterns, run instinct-extractor after homework. |
+| `skill-extractor` | `--days N`: failure patterns across sessions. Run it after homework. |
 | `episodic-memory:search-conversations` | Cross-session retrieval for `--days` mode. |
 | `sys-memory-keeper` | Runs after /homework at session end (R011 order: homework → memory save). |
 
@@ -241,17 +311,37 @@ When `homework` is imported into a project OTHER than oh-my-customcode, its auto
 .claude/outputs/sessions/{YYYY-MM-DD}/homework-{HHmmss}.md
 ```
 
-If Phase 5 is skipped (`--dry-run`), the draft issue body is written to this artifact path for reference.
+The agent that writes the artifact runs this first. It creates the file and prints its path, and it never takes a file that exists: a second run in the same second gets `homework-{HHmmss}-1.md`.
+```bash
+base="${CLAUDE_PROJECT_DIR:-$PWD}/.claude/outputs/sessions/$(date +%Y-%m-%d/homework-%H%M%S)"
+ext=md
+mkdir -p "${base%/*}" || exit 1
+# BEGIN new-file
+file="$base.$ext"
+n=0
+until ( set -C; : > "$file" ) 2>/dev/null; do
+  n=$((n + 1))
+  [ "$n" -lt 100 ] || { printf 'cannot create %s\n' "$file" >&2; exit 1; }
+  file="$base-$n.$ext"
+done
+# END new-file
+printf '%s\n' "$file"
+```
+Write to the printed path only (Read the empty file first, then Write). Report that path in Phase 6.
 
-When the artifact (or the draft body) is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
+**Every run writes exactly one artifact**: with or without `--dry-run`, whether the issue is submitted, cancelled or its gate comes later, and also when no 찐빠 was found. `fsd` counts one file per iteration. It holds the draft issue body, or the "no 찐빠" line.
+
+Write it at the end of Phase 4, before the Phase 5 gate, so that it exists while the user has not answered yet. After Phase 5, add the result (issue URL, cancelled, or not submitted) to the same file; never write a second one.
+
+When the artifact (or the draft body) is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
 
 ## Permission Mode Note
 
-This skill does not spawn subagents directly, but future versions may delegate analysis to subagents. Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+This skill does not spawn subagents directly, but future versions may delegate analysis to subagents. Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
 
 ## Context Fork Note
 
-This skill does NOT use `context: fork`. The fork cap is at 10/12; homework is a single-agent orchestration skill and does not require a forked context.
+This skill does NOT use `context: fork`. The cap for fork skills is 12 (R006); homework is a single-agent orchestration skill and does not require a forked context.
 
 ## Limitations
 

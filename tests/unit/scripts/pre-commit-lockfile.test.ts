@@ -1,5 +1,6 @@
 /**
- * `.husky/pre-commit` source lockfile gate (#2082) and test step verdict (#2146).
+ * `.husky/pre-commit` source lockfile gate (#2082), test step verdict (#2146), bun version
+ * check and test time limit.
  *
  * Runs the real hook, `scripts/sync-source-lockfile.ts` and `src/` against a throwaway
  * repository. The hook judges the content being committed, not the working tree. A `bun`
@@ -9,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -35,8 +37,10 @@ case "$*" in
     exec "${process.execPath}" "$@"
     ;;
 esac
+if [ "$1" = "--version" ]; then echo "\${STUB_BUN_VERSION-1.4.5}"; exit 0; fi
 if [ "$1" = "test" ]; then
   echo "${SLOW_STEP}"
+  if [ -n "$STUB_TEST_SCRIPT" ]; then exec sh "$STUB_TEST_SCRIPT"; fi
   printf '%s\\n' "\${STUB_TEST_OUTPUT-${ALL_FILES}}"
   exit "\${STUB_TEST_EXIT:-0}"
 fi
@@ -388,4 +392,133 @@ describe('.husky/pre-commit test step', () => {
     expect(result.output).not.toContain('All pre-commit checks passed');
     expect(result.exitCode).toBe(1);
   });
+});
+
+describe('.husky/pre-commit bun version check', () => {
+  const INSTALL = 'curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"';
+  const check = (required: string, current: string) => {
+    write('.bun-version', `${required}\n`);
+    return runHook({ STUB_BUN_VERSION: current });
+  };
+
+  test.each([
+    ['1.4.5', '1.4.2'],
+    ['1.4.5', '1.3.14'],
+    ['1.10.0', '1.9.9'],
+    ['1.4.5', '1.4.5-canary.1'],
+    ['1.4.5-canary.10', '1.4.5-canary.9'],
+    ['1.4.5-canary.1', '1.4.5-canary'],
+    ['1.4.5-beta', '1.4.5-alpha'],
+    ['1.4.5-alpha', '1.4.5-1'],
+  ])('with .bun-version %s stops on bun %s before the long steps', (required, current) => {
+    const result = check(required, current);
+
+    expect(result.output).toContain(`bun ${current} is older than .bun-version (${required}).`);
+    expect(result.output).toContain('oven-sh/bun#34069');
+    expect(result.output).not.toContain('Checking types');
+    expect(result.output).not.toContain(SLOW_STEP);
+    expect(result.exitCode).toBe(1);
+  });
+
+  test('names both versions and the official install command', () => {
+    expect(check('v1.4.5', '1.4.2').output).toContain(INSTALL);
+  });
+
+  test.each([
+    ['1.4.5', '1.4.5'],
+    ['1.4.5', '1.4.5+a7733435c'],
+    ['1.4.5', '1.4.6'],
+    ['1.4.5', '1.10.0'],
+    ['1.4.5', '1.4.6-canary.1'],
+    ['1.4.5-canary.1', '1.4.5'],
+  ])('with .bun-version %s passes on bun %s', (required, current) => {
+    const result = check(required, current);
+
+    expect(result.output).not.toContain('is older than');
+    expect(result.output).not.toContain('not checked');
+    expect(result.output).toContain(SLOW_STEP);
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('says so and goes on without .bun-version', () => {
+    const result = runHook({ STUB_BUN_VERSION: '0.0.1' });
+
+    expect(result.output).toContain('No readable .bun-version');
+    expect(result.exitCode).toBe(0);
+  });
+
+  test.each([
+    ['latest', '1.4.2'],
+    ['', '1.4.2'],
+    ['1.4.5', ''],
+  ])('with .bun-version %p and bun %p says it cannot compare and goes on', (required, current) => {
+    const result = check(required, current);
+
+    expect(result.output).toContain('Cannot compare bun');
+    expect(result.exitCode).toBe(0);
+  });
+});
+
+describe('.husky/pre-commit test time limit', () => {
+  /** Seconds the fake clock shows once `$CLOCK_TRIGGER` exists; 0 before. */
+  const DATE_SHIM = `#!/bin/sh
+if [ -e "$CLOCK_TRIGGER" ]; then echo "$CLOCK_AFTER"; else echo 0; fi
+`;
+  /** A run that never ends, with a child in its own process group that ignores TERM. */
+  const HANG = `trap 'printf "Interrupted while still running:\\\\n  tests/stuck.test.ts\\\\n"; exit 143' TERM
+perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open F, ">", $ENV{CHILD_PID}; print F $$; close F; sleep 90' &
+wait
+`;
+  const testRunDirs = () =>
+    readdirSync(scratch).filter((n) => n.startsWith('omcustom-precommit-test.'));
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  function fakeClock(script: string, trigger: string, after: number): Record<string, string> {
+    writeFileSync(join(base, 'bin', 'date'), DATE_SHIM);
+    chmodSync(join(base, 'bin', 'date'), 0o755);
+    writeFileSync(join(base, 'step.sh'), script);
+    return {
+      STUB_TEST_SCRIPT: join(base, 'step.sh'),
+      CLOCK_TRIGGER: join(base, trigger),
+      CLOCK_AFTER: String(after),
+      CHILD_PID: join(base, 'child.pid'),
+    };
+  }
+
+  test('stops the whole process tree at 1200 s, fails and keeps the output', () => {
+    const result = runHook(fakeClock(HANG, 'child.pid', 1200));
+    const child = Number(readFileSync(join(base, 'child.pid'), 'utf8'));
+    const survived = alive(child);
+    if (survived) process.kill(child, 'SIGKILL');
+
+    expect(survived).toBe(false);
+    expect(result.output).toContain(SLOW_STEP);
+    expect(result.output).toContain('the time limit of 1200s was reached');
+    expect(
+      result.output.split('Interrupted while still running:\n  tests/stuck.test.ts')
+    ).toHaveLength(3);
+    expect(result.output).not.toContain('All pre-commit checks passed');
+    expect(result.exitCode).toBe(1);
+    expect(testRunDirs()).toEqual([]);
+  }, 60_000);
+
+  test('leaves a run alone one second before the limit', () => {
+    const script = `: > "$CHILD_PID"
+sleep 3
+echo '${ALL_FILES}'
+`;
+    const result = runHook(fakeClock(script, 'child.pid', 1199));
+
+    expect(existsSync(join(base, 'child.pid'))).toBe(true);
+    expect(result.output).not.toContain('time limit');
+    expect(result.output).toContain('All pre-commit checks passed');
+    expect(result.exitCode).toBe(0);
+    expect(testRunDirs()).toEqual([]);
+  }, 30_000);
 });

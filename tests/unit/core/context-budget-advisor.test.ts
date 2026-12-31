@@ -145,7 +145,7 @@ describe('context-budget-advisor.sh state parsing (#2009)', () => {
     );
     const r = await runHook('Write');
     expect(r.code).toBe(0);
-    expect(r.stdout).toBe(`${payload('Write')}\n`);
+    expect(r.stdout).toBe('');
     expect(existsSync(marker)).toBe(false);
     // The last tool_count line wins and is invalid -> 0, then +1.
     expect(readState()).toEqual({
@@ -254,7 +254,7 @@ describe('context-budget-advisor.sh threshold marker (#2009)', () => {
       '[Context Budget] 80 tool calls in this session reached the general advisory limit of 80 calls — activate ecomode (R013). This counts tool calls, not the context window percentage.\n'
     );
     expect(first.stderr).not.toContain('%');
-    expect(first.stdout).toBe(`${payload('Bash')}\n`);
+    expect(first.stdout).toBe('');
     expect(existsSync(`${budget}.blocked`)).toBe(true);
     const second = await runHook('Bash');
     expect(second.code).toBe(0);
@@ -278,7 +278,7 @@ describe('context-budget-advisor.sh threshold marker (#2009)', () => {
       writeFileSync(join(dir, `.claude-r010-violations-${process.pid}`), 'one\ntwo\n');
       expect(await runHook('Bash')).toEqual({
         code: 0,
-        stdout: `${payload('Bash')}\n`,
+        stdout: '',
         stderr: '',
       });
     });
@@ -299,9 +299,9 @@ describe('context-budget-advisor.sh threshold marker (#2009)', () => {
       writeFileSync(budget, 'tool_count=78\n');
       const ordinary = await runHook('Bash');
       const limit = await runHook('Bash');
-      expect(ordinary).toEqual({ code: 0, stdout: `${payload('Bash')}\n`, stderr: '' });
+      expect(ordinary).toEqual({ code: 0, stdout: '', stderr: '' });
       expect(limit.code).toBe(2);
-      expect(limit.stdout).toBe(`${payload('Bash')}\n`);
+      expect(limit.stdout).toBe('');
       expect(limit.stderr).toMatch(/^\[Context Budget\] 80 tool calls .*percentage\.\n$/);
       expect(existsSync(`${budget}.perf.log`)).toBe(false);
     });

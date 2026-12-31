@@ -27,6 +27,9 @@
  *          stdin-guard: read stdin once, test the translated jq condition, execute the
  *          original command only if it holds, otherwise pass stdin through unchanged
  *          (matches the "실행 불가/조건 불충족 시 무음 통과" advisory principle).
+ *      (c) quiet-guard — like wrap-guard, but nothing is printed when the condition does not
+ *          hold. The text of wrap-guard cannot change: hooks of older releases are recognized
+ *          by it.
  *
  * FileChanged is the exception to the matcher DSL: its matcher is a `|`-separated list of
  * literal filenames (see `analyzeFileChangedMatcher`), passed through verbatim.
@@ -37,8 +40,7 @@
  */
 
 import { parseJsonText, readJsonFile, readTextFile, stringifyJson } from '../utils/fs.js';
-import { mergeHookBlocks } from './hook-group-merge.js';
-import { writeSettingsFile } from './project-path.js';
+import { writeSettingsFile } from './user-file.js';
 
 // ---------------------------------------------------------------------------
 // Raw hooks.json shape
@@ -555,24 +557,44 @@ function shellSingleQuote(value: string): string {
  * that its own comments/here-docs/quoting are never disturbed by the wrap.
  */
 export function buildGuardedCommand(jqCond: string, originalCommand: string): string {
-  const quotedCond = shellSingleQuote(jqCond);
   return [
     'input=$(cat)',
-    `if printf '%s' "$input" | jq -e ${quotedCond} >/dev/null 2>&1; then`,
-    '  printf \'%s\' "$input" | (',
-    originalCommand,
-    '  )',
+    ...guardedLines(jqCond, originalCommand, '"$input"'),
     'else',
     '  printf \'%s\' "$input"',
     'fi',
   ].join('\n');
 }
 
+/**
+ * {@link buildGuardedCommand} without the output on a false or failed test. The command also gets the
+ * line ends at the end of the input, which `$(…)` takes away: a mark behind them keeps them.
+ */
+export function buildQuietGuardedCommand(jqCond: string, originalCommand: string): string {
+  return [
+    'input=$(cat; printf x)',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax
+    ...guardedLines(jqCond, originalCommand, '"${input%x}"'),
+    'fi',
+  ].join('\n');
+}
+
+function guardedLines(jqCond: string, originalCommand: string, input: string): string[] {
+  return [
+    `if printf '%s' ${input} | jq -e ${shellSingleQuote(jqCond)} >/dev/null 2>&1; then`,
+    `  printf '%s' ${input} | (`,
+    originalCommand,
+    '  )',
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // Per-entry classification table (the 12 tool_input-compound DSL entries)
 // ---------------------------------------------------------------------------
 
-export type HookDecision = 'drop-condition' | 'wrap-guard';
+export const HOOK_DECISIONS = ['drop-condition', 'wrap-guard', 'quiet-guard'] as const;
+
+export type HookDecision = (typeof HOOK_DECISIONS)[number];
 
 export interface ClassificationEntry {
   event: string;
@@ -597,9 +619,9 @@ export const CLASSIFICATION_TABLE: ClassificationEntry[] = [
     event: 'PreToolUse',
     description:
       'Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible',
-    decision: 'wrap-guard',
+    decision: 'quiet-guard',
     reason:
-      'inline script is an advisory (always exit 0, additionalContext only); it re-parses tool_input.command for a dev command at command position and stays silent for tmux, `run_in_background: true`, backgrounded and mention-only commands, but the wrap-guard is kept as a cheap pre-filter so non-matching Bash calls do not spawn the POSIX-sh segment parser',
+      'inline script is an advisory (always exit 0, additionalContext only); it re-parses tool_input.command for a dev command at command position and stays silent for tmux, `run_in_background: true`, backgrounded and mention-only commands, but the guard is kept as a cheap pre-filter so non-matching Bash calls do not spawn the POSIX-sh segment parser',
   },
   {
     event: 'PreToolUse',
@@ -685,10 +707,8 @@ export function convertHookCommand(
     return { ...cmd };
   }
 
-  return {
-    ...cmd,
-    command: buildGuardedCommand(jqCond, cmd.command),
-  };
+  const guard = decision === 'quiet-guard' ? buildQuietGuardedCommand : buildGuardedCommand;
+  return { ...cmd, command: guard(jqCond, cmd.command) };
 }
 
 /**
@@ -809,97 +829,46 @@ export function convertHooksJson(
 
 export interface MergeHooksResult {
   warnings: string[];
-  /** Why the file was left as it is, without the hooks */
-  failure?: string;
-}
-
-export interface MergeHooksOptions {
-  /**
-   * `true`: rebuild `hooks` with {@link mergeHookBlocks} — freshly generated omcustom groups
-   * plus the user's own groups/events — and refuse to overwrite an unparsable existing file.
-   * `false`/omitted: replace the whole `hooks` value (what the settings generator needs for
-   * drift detection).
-   */
-  preserveUserHooks?: boolean;
 }
 
 const UTF8_BOM = '\uFEFF';
-
-type ExistingSettings =
-  | { ok: true; settings: Record<string, unknown>; bom: boolean }
-  | { ok: false; reason: string; bom: boolean };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Reads an existing settings file, tolerating one leading BOM. A missing file and an empty
- * (whitespace/BOM-only) one are valid empty settings; one that cannot be read, invalid JSON or a
- * non-object top-level value is reported as `ok: false` so the caller can decide whether to overwrite.
- */
-async function readExistingSettings(settingsPath: string): Promise<ExistingSettings> {
-  let raw: string;
-  try {
-    raw = await readTextFile(settingsPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { ok: true, settings: {}, bom: false };
-    }
-    return { ok: false, reason: err instanceof Error ? err.message : String(err), bom: false };
-  }
+/** The settings in a file, `{}` when it is missing or holds no JSON object; tolerates one BOM. */
+async function readExistingSettings(
+  settingsPath: string
+): Promise<{ settings: Record<string, unknown>; bom: boolean }> {
+  const raw = await readTextFile(settingsPath).catch(() => '');
   const bom = raw.startsWith(UTF8_BOM);
-  if ((bom ? raw.slice(UTF8_BOM.length) : raw).trim() === '') {
-    return { ok: true, settings: {}, bom };
-  }
   try {
     const { data } = parseJsonText<unknown>(raw);
-    if (isPlainObject(data)) {
-      return { ok: true, settings: data, bom };
-    }
-    return { ok: false, reason: 'the top-level JSON value is not a JSON object', bom };
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err), bom };
+    return { settings: isPlainObject(data) ? data : {}, bom };
+  } catch {
+    return { settings: {}, bom };
   }
 }
 
 /**
- * Reads `hooksJsonPath`, converts its `hooks` block to CC's settings schema, and merges
- * the result into `settingsPath` as the `hooks` key while preserving every other existing
- * top-level key (statusLine, permissions, outputStyle, user-added keys, etc.).
- *
- * By default the prior `hooks` value is replaced wholesale. With
- * `options.preserveUserHooks` the user's own hook groups and events survive (see
- * {@link mergeHookBlocks}) and an existing file that cannot be parsed is left untouched with
- * a `failure` instead of being overwritten.
+ * Reads `hooksJsonPath`, converts its `hooks` block to CC's settings schema, and puts the result
+ * into `settingsPath` as the whole `hooks` value. Every other top-level key stays (statusLine,
+ * permissions, outputStyle, user-added keys, etc.). For generated settings files: hooks of the user
+ * in there are replaced. `convert`: another way to convert them.
  *
  * A leading UTF-8 BOM on the existing file is tolerated and kept on write; the file always
- * ends with a newline. In default mode a missing or unparsable file is treated as `{}`.
+ * ends with a newline. A missing or unparsable file is treated as `{}`.
  */
 export async function mergeHooksIntoSettings(
   settingsPath: string,
   hooksJsonPath: string,
-  options: MergeHooksOptions = {}
+  convert: (hooksJson: RawHooksJson) => ConvertHooksJsonResult = convertHooksJson
 ): Promise<MergeHooksResult> {
   const hooksJson = await readJsonFile<RawHooksJson>(hooksJsonPath);
-  const { hooks, warnings } = convertHooksJson(hooksJson);
-  const preserve = options.preserveUserHooks === true;
-
-  const existing = await readExistingSettings(settingsPath);
-  if (!existing.ok && preserve) {
-    return {
-      warnings,
-      failure: `hooks: could not parse existing ${settingsPath} (${existing.reason}); the file was left unchanged and hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``,
-    };
-  }
-
-  const settings = existing.ok ? existing.settings : {};
-  settings.hooks = preserve ? mergeHookBlocks(settings.hooks, hooks) : hooks;
-
-  await writeSettingsFile(
-    settingsPath,
-    stringifyJson(settings, { bom: existing.bom, trailingNewline: true })
-  );
-
+  const { hooks, warnings } = convert(hooksJson);
+  const { settings, bom } = await readExistingSettings(settingsPath);
+  const text = stringifyJson({ ...settings, hooks }, { bom, trailingNewline: true });
+  await writeSettingsFile(settingsPath, text);
   return { warnings };
 }

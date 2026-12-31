@@ -3,7 +3,7 @@ name: research
 description: 10-team parallel deep analysis with cross-verification of any topic, repo, or technology. Use when user invokes /research or wants deep research.
 scope: core
 user-invocable: true
-teams-compatible: true
+argument-hint: "<topic-or-url> [--force]"
 ---
 
 # Research Skill
@@ -30,11 +30,11 @@ Orchestrates 10 parallel research teams for comprehensive deep analysis of any t
 | Known solution implementation | `/structured-dev-cycle` |
 | Topic with < 3 comparison dimensions | Single Explore agent |
 
-**Pre-execution check**: If the query can be answered with < 3 sources, skip 10-team research.
+**Pre-execution check**: If the query has a single definitive answer, skip 10-team research (Guard 1).
 
 ## Pre-flight Guards
 
-Before executing the 10-team research workflow, the agent MUST run these checks. Research is a high-cost operation (~USD 8-15) — these guards prevent wasteful execution.
+Before executing the 10-team research workflow, the agent MUST run these checks. They pick the right tool for the query; neither its length nor the cost of the research is a criterion.
 
 ### Guard Levels
 
@@ -42,7 +42,7 @@ Before executing the 10-team research workflow, the agent MUST run these checks.
 |-------|---------|--------|
 | PASS | No issues detected | Proceed with research |
 | INFO | Minor suggestion | Log note, proceed |
-| WARN | Potentially wasteful | Show warning with cost estimate, ask confirmation |
+| WARN | Possibly the wrong tool | Show warning, ask confirmation |
 | GATE | Wrong tool — use simpler alternative | Block execution, suggest alternative |
 
 ### Guard 1: Query Complexity Assessment
@@ -52,14 +52,11 @@ Before executing the 10-team research workflow, the agent MUST run these checks.
 **Check**: Assess if the query requires multi-team research
 
 ```
-# Simple factual questions → GATE
+# Question with one answer → GATE
 indicators_simple:
-  - Query is < 10 words
-  - Query asks "what is", "how to", "when was" (factual)
   - Query has a single definitive answer
-  - Can be answered from a single documentation source
 
-# Complex research questions → PASS
+# Every other query → PASS, for example
 indicators_complex:
   - Query involves comparison of 3+ alternatives
   - Query requires analysis across multiple dimensions
@@ -67,7 +64,7 @@ indicators_complex:
   - Query references a repository or ecosystem for deep analysis
 ```
 
-**Action (GATE)**: `[Pre-flight] GATE: Query appears to be a simple factual question. Use direct answer or single WebSearch instead. 10-team research (~USD 8-15) would be wasteful. Override with /research --force if intended.`
+**Action (GATE)**: `[Pre-flight] GATE: Query has a single definitive answer. Use direct answer or single WebSearch instead. Override with /research --force if intended.`
 
 ### Guard 2: Single-File Review Detection
 
@@ -106,11 +103,10 @@ keywords: implement, build, create, add feature, 구현, 만들어
 ├── Single-file review: PASS
 └── Known solution: PASS
 Result: PROCEED (0 GATE, 0 WARN, 0 INFO)
-Cost estimate: ~USD 8-15 for 10-team parallel research
 ```
 
 If any GATE: block and suggest alternative. User can override with `--force`.
-If any WARN: show warning with cost context, ask user to confirm.
+If any WARN: show warning, ask user to confirm.
 If only PASS/INFO: proceed automatically.
 
 ## Architecture — 4 Phases
@@ -144,14 +140,14 @@ Batch 3: T9, T10            (Innovation)
 ### Phase 2: Cross-Verification Loop (min 2, max 30 rounds)
 
 ```
-Team findings ──→ opus 4.6 verification
+Team findings ──→ opus verification
        │                  │
        └── Contradiction detected? ── YES ──→ Round N+1
                                       NO  ──→ Consensus reached → Phase 3
 ```
 
 Each round:
-1. **opus 4.6**: Deep reasoning verification — checks logical consistency, identifies gaps, challenges assumptions
+1. **opus**: Deep reasoning verification — checks logical consistency, identifies gaps, challenges assumptions
 2. **Contradiction resolution**: Reconcile divergent findings between teams and verifiers
 3. **Convergence check**: All major claims verified with no outstanding contradictions → proceed
 
@@ -169,13 +165,6 @@ Convergence expected by round 3. Hard stop at round 30.
 2. **Artifact persistence**: The Phase 4 synthesis agent (opus) writes the report to:
    ```
    .claude/outputs/sessions/{YYYY-MM-DD}/research-{HHmmss}.md
-
-### Tool: Writing artifacts under .claude/outputs/
-
-Under the `bypassPermissions` permission mode, subagents write directly to `.claude/outputs/sessions/` with the Write tool — direct `.claude/**` writes are permitted (CC v2.1.121+, #1101). No `/tmp` staging or script wrapping is needed. Read-only Bash on `.claude/outputs/` (e.g., `cat`, `head`, `wc`) is allowed for verification.
-
-Reference: R006/R010 sensitive-path handling (direct `.claude/**` write under bypassPermissions), #1101.
-
    ```
    With metadata header:
    ```markdown
@@ -188,6 +177,12 @@ Reference: R006/R010 sensitive-path handling (direct `.claude/**` write under by
    The agent creates the directory (`mkdir -p`) before writing. This is a subagent operation (R010 compliance).
 3. GitHub issue auto-created with findings
 4. Action items with effort estimates
+
+### Tool: Writing artifacts under .claude/outputs/
+
+Under the `bypassPermissions` permission mode, subagents write directly to `.claude/outputs/sessions/` with the Write tool — direct `.claude/**` writes are permitted (CC v2.1.121+, #1101). No `/tmp` staging or script wrapping is needed. Read-only Bash on `.claude/outputs/` (e.g., `cat`, `head`, `wc`) is allowed for verification.
+
+Reference: R006/R010 sensitive-path handling (direct `.claude/**` write under bypassPermissions), #1101.
 
 ## Execution Rules
 
@@ -385,7 +380,6 @@ Before execution:
 
 Estimated: {time} | Teams: 10 | Models: sonnet → opus
 Stopping: max 30 verification rounds, convergence at 0 contradictions
-Cost: ~USD 8-15 (10 teams × sonnet + opus verification)
 Execute? [Y/n]
 ```
 
@@ -454,8 +448,8 @@ Agent(
 | R013 | Ecomode auto-activates for 10-team aggregation |
 | R015 | Display research plan with team breakdown before execution |
 | R018 | Agent Teams for cross-team coordination if enabled |
-| dag-orchestration | Phase sequencing follows DAG pattern |
+| `pipeline/reference/dag-orchestration.md` | Phase sequencing follows DAG pattern |
 | result-aggregation | Team results formatted per aggregation skill |
-| multi-model-verification | Phase 2 uses multi-model verification pattern |
+| `dev-review --multi` | Phase 2 uses multi-model verification pattern |
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

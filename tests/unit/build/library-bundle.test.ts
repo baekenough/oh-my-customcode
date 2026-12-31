@@ -10,14 +10,15 @@ import { join, resolve } from 'node:path';
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-// Catches `yaml` inside the bundle: 646,543 bytes then, 412,220 without it (measured 2026-12-31).
-// The former limit of 400,000 was too tight: the v2.0.50 sources with i18next 26.3.4 are 401,051.
-const MAX_LIBRARY_BUNDLE_BYTES = 450_000;
+// Catches `yaml` inside the bundle, which adds about 234,000 bytes. Without it: 527,977 bytes for
+// v2.0.52, which brings the messages of both languages and the new modules (measured 2026-12-31).
+const MAX_LIBRARY_BUNDLE_BYTES = 600_000;
 
 interface PackageJson {
   types?: unknown;
   scripts: Record<string, string>;
   dependencies: Record<string, string>;
+  engines: { node: string };
   exports: Record<string, Record<string, unknown> | string>;
 }
 
@@ -65,6 +66,20 @@ describe('library bundle configuration (#2006)', () => {
     const rootExport = pkg.exports['.'];
     expect(typeof rootExport).toBe('object');
     expect(rootExport).not.toHaveProperty('types');
+  });
+});
+
+describe('engines.node', () => {
+  test('names a lowest version that every direct dependency accepts', () => {
+    const lowest = /^>=(\d+\.\d+\.\d+)$/.exec(pkg.engines.node)?.[1] ?? '';
+    expect(lowest).not.toBe('');
+    const refusals = Object.keys(pkg.dependencies).flatMap((name) => {
+      const file = join(REPO_ROOT, 'node_modules', name, 'package.json');
+      const manifest = JSON.parse(readFileSync(file, 'utf-8')) as { engines?: { node?: string } };
+      const range = manifest.engines?.node ?? '*';
+      return Bun.semver.satisfies(lowest, range) ? [] : [`${name} needs ${range}`];
+    });
+    expect(refusals).toEqual([]);
   });
 });
 

@@ -1,7 +1,7 @@
 ---
 title: Agent Taxonomy
 type: architecture
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -30,7 +30,7 @@ Core language specialists covering the full implementation layer.
 | [[wiki/agents/lang-golang-expert]] | Go | go-best-practices |
 | [[wiki/agents/lang-python-expert]] | Python | python-best-practices |
 | [[wiki/agents/lang-rust-expert]] | Rust | rust-best-practices |
-| [[wiki/agents/lang-kotlin-expert]] | Kotlin | kotlin-best-practices |
+| [[wiki/agents/lang-kotlin-expert]] | Kotlin | none (reads `guides/kotlin/`) |
 | [[wiki/agents/lang-typescript-expert]] | TypeScript | typescript-best-practices |
 | [[wiki/agents/lang-java-expert]] | Java 25 LTS | java-best-practices |
 
@@ -94,7 +94,7 @@ System maintenance and coordination layer.
 
 ## Model Selection Patterns
 
-Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specification"): Tier 1 native alias (`sonnet`/`opus`/`haiku`/`opusplan`, resolved by CC itself, valid in both frontmatter and Agent-tool params), Tier 2 full model ID (frontmatter only, recommended — used by 46 project agents), Tier 3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` only, used by routing-skill spawn instructions). The remaining three agents declare the Tier-1 `haiku` alias. These counts describe frontmatter declarations, not measured runtime model selection. `sonnet5`/`opus5`/`opus48` are **not real values in any tier** — CC does not interpret them; a spawn using them fails.
+Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specification"): Tier 1 native alias (`sonnet`/`opus`/`haiku`/`fable`/`inherit`, resolved by CC itself; the four names also in Agent-tool params), Tier 2 full model ID (frontmatter only, recommended — used by 46 project agents), Tier 3 Agent-tool `model` param enum (`sonnet`\|`opus`\|`haiku`\|`fable` only, used by routing-skill spawn instructions). The remaining three agents declare the Tier-1 `haiku` alias. These counts describe frontmatter declarations, not measured runtime model selection. `sonnet5`/`opus5`/`opus48` are **not real values in any tier** — CC does not interpret them; a spawn using them fails.
 
 | Frontmatter value (Tier 1 or Tier 2) | Use Case | Example Agents |
 |-------------------------------------|----------|---------------|
@@ -103,7 +103,7 @@ Model specification is 3-tier (see [[wiki/rules/r006]] "3-tier model specificati
 | `claude-sonnet-5-6` | General code generation | Most language/backend/manager agents (41 of 49) |
 | `opus` (Tier-1 alias, CC-resolved — not pinned by this project) | Complex reasoning, legacy usage | None currently — elevated agents migrated to `claude-opus-5-6` |
 | `claude-opus-5-6` | Complex reasoning, elevated structural verification (default Opus on most plans and providers, v2.1.354+) | mgr-sauron, sec-codeql-expert, db-alembic-expert, de-pipeline-expert, infra-aws-expert (5 of 49) |
-| `opusplan` | Architecture planning with approval gates | None currently assigned — 0 project agents use `opusplan` (arch-speckit-agent runs `claude-sonnet-5-6`) |
+| `opusplan` | Model setting of the main conversation (Opus in plan mode, Sonnet for execution) | Not an agent value; no agent declares it |
 
 ## Cross-Category Relationships
 

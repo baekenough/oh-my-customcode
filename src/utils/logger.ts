@@ -86,12 +86,13 @@ const MESSAGES: Record<string, Record<string, string>> = {
     // Install messages
     'install.start': 'Initializing oh-my-customcode...',
     'install.success': 'Successfully initialized!',
-    'install.failed': 'Installation failed: {{error}}',
     'install.exists': 'Existing {{rootDir}} directory found',
     'install.backup': 'Backed up existing files to: {{path}}',
     'backup.restore_hint':
       'To restore from {{path}}, rename these (only files this run changed; the backup uses these names so it does not load as active configuration):\n  {{renames}}',
     'backup.gitignore_updated': 'Added {{patterns}} to {{path}}',
+    'fs.link_not_followed':
+      '{{path}} is a link to {{linked}}, which omcustom writes itself. Nothing was written through it',
     'fs.link_replaced':
       'Replaced the link {{path}} with a regular file, because it leads out of the project. {{target}} was not changed',
     'backup.gitignore_dry_run': 'Dry run: would add {{patterns}} to .gitignore',
@@ -108,11 +109,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.entry_md_not_found': '{{entry}} template not found for {{language}}',
     'install.entry_md_skipped': '{{entry}} skipped ({{reason}})',
     'install.lockfile_generated': 'Lockfile generated ({{files}} files tracked)',
-    'install.lockfile_failed': 'Failed to generate lockfile: {{error}}',
-    'install.hook_commands_migrated':
-      'Migrated {{rewritten}} hook/statusLine command(s) in settings.local.json',
-    'install.hook_commands_migration_failed':
-      'Failed to migrate hook commands in settings.local.json: {{error}}',
 
     // Lockfile internal messages
     'lockfile.not_found': 'Lockfile not found: {{path}}',
@@ -135,18 +131,17 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'update.components_synced': 'Components synced (version {{version}}): {{components}}',
     'update.failed': 'Update failed: {{error}}',
     'update.no_updates': 'Already up to date',
+    'update.skill_references_failed': 'The skills that agents name could not be checked: {{error}}',
     'update.backup_created': 'Backup created at: {{path}}',
     'update.dry_run': 'Would update {{component}}',
     'update.component_updated': 'Updated {{component}}',
     'update.file_applied': 'Applied update to {{path}}',
     'update.lockfile_regenerated': 'Lockfile regenerated ({{files}} files tracked)',
-    'update.lockfile_failed': 'Failed to regenerate lockfile: {{error}}',
     'update.protected_file_updated':
       '⟳ Protected file {{file}} in {{component}} selected for update: The protected-file policy allows this template update.',
     'update.namespace_synced': 'Namespace synced: {{file}} ({{component}})',
     'update.hook_commands_migrated':
       'Migrated {{count}} hook/statusLine command(s) to CLAUDE_PROJECT_DIR-anchored paths',
-    'update.hook_commands_migration_failed': 'Failed to migrate hook commands in {{path}}',
 
     // Config messages
     'config.load_failed': 'Failed to load config: {{error}}',
@@ -164,20 +159,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.codex_installing': 'Installing Codex CLI...',
     'install.codex_success': 'Codex CLI installed successfully',
     'install.codex_already': 'Codex CLI is already installed',
-    'install.preserved':
-      'Preserved {{files}} file(s) and {{dirs}} directory(ies) from the existing installation',
-    'install.restored': 'Restored {{files}} file(s) and {{dirs}} directory(ies) after installation',
-    'install.backup_failed': 'Failed to back up {{path}}: {{error}}',
     'backup.instruction_rename_failed':
       'Could not give {{path}} a .backup name (left as it was): {{error}}',
-    'install.entry_count_refresh_failed':
-      'Could not refresh the skill count in the entry doc: {{error}}',
-    'install.hooks_settings_failed': 'Failed to merge hooks into settings.local.json: {{error}}',
-    'preserve.cleanup_failed': 'Failed to clean up preservation directory {{dir}}: {{error}}',
-    'preserve.extract_dir_failed': 'Failed to preserve directory {{dir}}: {{error}}',
-    'preserve.extract_failed': 'Failed to preserve file {{file}}: {{error}}',
-    'preserve.restore_dir_failed': 'Failed to restore directory {{dir}}: {{error}}',
-    'preserve.restore_failed': 'Failed to restore file {{file}}: {{error}}',
     'preserve_files.invalid_path':
       'Ignored invalid preserve_files entry from {{source}}: {{path}} ({{reason}})',
     'update.codex_missing': 'Codex CLI is not installed',
@@ -186,6 +169,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
       'Skipped deprecated file with invalid path: {{path}} ({{reason}})',
     'update.deprecated_file_moved_to_backup':
       'Moved deprecated file to the backup: {{path}} -> {{backup}} ({{reason}})',
+    'update.rtk_moved_to_backup':
+      'Moved files of the retired RTK feature to the backup: {{path}} -> {{backup}}',
     'update.retired_file_moved_to_backup':
       'Moved retired template file (identical to a shipped version) to the backup: {{path}} -> {{backup}}',
     'update.entry_doc_created': 'Entry document created: {{path}}',
@@ -197,8 +182,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
       'Protected file {{file}} in {{component}} selected for overwrite: The --force-overwrite-all option bypasses the protected-file preservation policy.',
     'update.protected_file_skipped':
       'Protected file {{file}} in {{component}} skipped: The protected-file preservation policy skips this update. Use --force-overwrite-all to override.',
-    'update.settings_local_backfill_failed':
-      'Failed to backfill statusLine refreshInterval in {{path}}',
 
     // General messages
     'general.done': 'Done!',
@@ -207,19 +190,11 @@ const MESSAGES: Record<string, Record<string, string>> = {
 
     // Debug messages (#1771) — keys used by debug() call sites
     'install.agent_domain_excluded': 'Excluded agent {{agent}} (domain: {{domain}})',
-    'install.backed_up': 'Backed up {{from}} to {{to}}',
-    'install.hooks_settings_merged': 'Merged hooks wiring into settings.local.json',
-    'install.hooks_settings_skipped': 'Skipped hooks wiring in settings.local.json: {{reason}}',
     'install.schemas_not_found': 'schemas/tool-inputs.json template not found: {{path}}',
     'install.schemas_skipped': 'Skipped schemas/tool-inputs.json: {{reason}}',
     'install.schemas_installed': 'Installed schemas/tool-inputs.json',
-    'install.settings_local_created': 'Created settings.local.json',
-    'install.settings_local_merged': 'Merged statusLine into settings.local.json',
     'install.settings_local_refreshInterval_added':
       'Added statusLine refreshInterval to settings.local.json',
-    'install.settings_local_skipped': 'Skipped settings.local.json statusLine: {{reason}}',
-    'install.settings_local_statusline_migrated':
-      'Re-anchored default statusLine command in settings.local.json',
     'install.skill_scope_excluded': 'Excluded skill {{skill}} (scope: {{scope}})',
     'install.statusline_installed': 'Installed statusline.sh',
     'install.statusline_not_found': 'statusline.sh template not found: {{path}}',
@@ -227,16 +202,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.tests_config_installed': 'Installed tests/tsconfig.json',
     'install.tests_config_not_found': 'tests/tsconfig.json template not found: {{path}}',
     'install.tests_config_skipped': 'Skipped tests/tsconfig.json: {{reason}}',
-    'preserve.cleanup': 'Cleaned up preservation directory: {{dir}}',
-    'preserve.copied_json': 'Copied JSON file: {{file}}',
-    'preserve.extracted_dir': 'Preserved directory: {{dir}}',
-    'preserve.extracted_file': 'Preserved file: {{file}}',
-    'preserve.merged_json': 'Merged JSON file: {{file}}',
-    'preserve.restored_dir': 'Restored directory: {{dir}}',
-    'preserve.restored_file': 'Restored file: {{file}}',
-    'update.deprecated_files_cleaned': 'Removed {{count}} deprecated file(s)',
-    'update.entry_doc_merged':
-      'Entry document merged: {{path}} ({{managed}} managed, {{custom}} custom sections)',
     'update.root_files_synced': 'Root-level files synced: {{files}}',
     'update.settings_local_refreshInterval_backfilled':
       'Backfilled statusLine refreshInterval in settings.local.json',
@@ -245,12 +210,13 @@ const MESSAGES: Record<string, Record<string, string>> = {
     // Install messages
     'install.start': 'oh-my-customcode 초기화 중...',
     'install.success': '초기화 완료!',
-    'install.failed': '설치 실패: {{error}}',
     'install.exists': '기존 {{rootDir}} 디렉토리 발견',
     'install.backup': '기존 파일 백업 완료: {{path}}',
     'backup.restore_hint':
       '{{path}}에서 복원하려면 아래 이름을 되돌리십시오(이번 실행이 바꾼 파일만 해당하며, 백업이 활성 설정으로 로드되지 않도록 이 이름으로 저장됩니다):\n  {{renames}}',
     'backup.gitignore_updated': '{{path}}에 {{patterns}}을(를) 추가했습니다',
+    'fs.link_not_followed':
+      '{{path}}은(는) omcustom이 직접 쓰는 {{linked}}을(를) 가리키는 링크입니다. 링크를 통해서는 쓰지 않았습니다',
     'fs.link_replaced':
       '프로젝트 밖을 가리키는 링크 {{path}}을(를) 일반 파일로 바꿨습니다. {{target}}은(는) 바꾸지 않았습니다',
     'backup.gitignore_dry_run': '시험 실행: .gitignore에 {{patterns}}을(를) 추가할 예정입니다',
@@ -267,11 +233,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.entry_md_not_found': '{{language}}용 {{entry}} 템플릿 없음',
     'install.entry_md_skipped': '{{entry}} 건너뜀 ({{reason}})',
     'install.lockfile_generated': '잠금 파일 생성 완료 ({{files}}개 파일 추적)',
-    'install.lockfile_failed': '잠금 파일 생성 실패: {{error}}',
-    'install.hook_commands_migrated':
-      'settings.local.json의 훅/상태줄 명령 {{rewritten}}개를 마이그레이션했습니다',
-    'install.hook_commands_migration_failed':
-      'settings.local.json의 훅 명령 마이그레이션에 실패했습니다: {{error}}',
 
     // Lockfile internal messages
     'lockfile.not_found': '잠금 파일 없음: {{path}}',
@@ -293,18 +254,17 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'update.components_synced': '컴포넌트 동기화 완료 (버전 {{version}}): {{components}}',
     'update.failed': '업데이트 실패: {{error}}',
     'update.no_updates': '이미 최신 버전입니다',
+    'update.skill_references_failed': '에이전트가 가리키는 스킬을 확인하지 못했습니다: {{error}}',
     'update.backup_created': '백업 생성됨: {{path}}',
     'update.dry_run': '{{component}} 업데이트 예정',
     'update.component_updated': '{{component}} 업데이트 완료',
     'update.file_applied': '{{path}} 업데이트 적용',
     'update.lockfile_regenerated': '잠금 파일 재생성 완료 ({{files}}개 파일 추적)',
-    'update.lockfile_failed': '잠금 파일 재생성 실패: {{error}}',
     'update.protected_file_updated':
       '⟳ 보호 파일 {{file}} ({{component}}) 업데이트 대상: 보호 파일 정책에 따라 템플릿 업데이트가 허용됩니다.',
     'update.namespace_synced': '네임스페이스 동기화: {{file}} ({{component}})',
     'update.hook_commands_migrated':
       'CLAUDE_PROJECT_DIR 기준 경로로 훅/상태줄 명령 {{count}}개를 마이그레이션했습니다',
-    'update.hook_commands_migration_failed': '{{path}}의 훅 명령 마이그레이션에 실패했습니다',
 
     // Config messages
     'config.load_failed': '설정 로드 실패: {{error}}',
@@ -322,18 +282,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.codex_installing': 'Codex CLI를 설치합니다...',
     'install.codex_success': 'Codex CLI를 설치했습니다',
     'install.codex_already': 'Codex CLI가 이미 설치되어 있습니다',
-    'install.preserved': '기존 설치에서 파일 {{files}}개와 디렉토리 {{dirs}}개를 보존했습니다',
-    'install.restored': '설치 후 파일 {{files}}개와 디렉토리 {{dirs}}개를 복원했습니다',
-    'install.backup_failed': '{{path}} 백업에 실패했습니다: {{error}}',
     'backup.instruction_rename_failed':
       '{{path}}에 .backup 이름을 붙이지 못했습니다(원래 상태 유지): {{error}}',
-    'install.entry_count_refresh_failed': '진입 문서의 스킬 수를 갱신하지 못했습니다: {{error}}',
-    'install.hooks_settings_failed': 'settings.local.json에 훅을 병합하지 못했습니다: {{error}}',
-    'preserve.cleanup_failed': '보존 디렉토리 {{dir}} 정리에 실패했습니다: {{error}}',
-    'preserve.extract_dir_failed': '디렉토리 {{dir}} 보존에 실패했습니다: {{error}}',
-    'preserve.extract_failed': '파일 {{file}} 보존에 실패했습니다: {{error}}',
-    'preserve.restore_dir_failed': '디렉토리 {{dir}} 복원에 실패했습니다: {{error}}',
-    'preserve.restore_failed': '파일 {{file}} 복원에 실패했습니다: {{error}}',
     'preserve_files.invalid_path':
       '{{source}}의 유효하지 않은 preserve_files 항목을 무시했습니다: {{path}} ({{reason}})',
     'update.codex_missing': 'Codex CLI가 설치되어 있지 않습니다',
@@ -343,6 +293,8 @@ const MESSAGES: Record<string, Record<string, string>> = {
       '경로가 유효하지 않아 지원 중단 파일을 건너뜁니다: {{path}} ({{reason}})',
     'update.deprecated_file_moved_to_backup':
       '지원 중단 파일을 백업으로 이동했습니다: {{path}} -> {{backup}} ({{reason}})',
+    'update.rtk_moved_to_backup':
+      '더 이상 쓰지 않는 RTK 기능의 파일을 백업으로 옮겼습니다: {{path}} -> {{backup}}',
     'update.retired_file_moved_to_backup':
       '더 이상 배포하지 않는 템플릿 파일(배포본과 동일)을 백업으로 옮겼습니다: {{path}} -> {{backup}}',
     'update.entry_doc_created': '진입 문서를 생성했습니다: {{path}}',
@@ -354,8 +306,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
       '{{component}}의 보호 파일 {{file}} 덮어쓰기 대상: --force-overwrite-all 옵션에 따라 보호 파일 보존 정책을 적용하지 않습니다.',
     'update.protected_file_skipped':
       '{{component}}의 보호 파일 {{file}}을(를) 건너뜁니다: 보호 파일 보존 정책에 따라 업데이트를 건너뜁니다. 덮어쓰려면 --force-overwrite-all 옵션을 사용하십시오.',
-    'update.settings_local_backfill_failed':
-      '{{path}}의 statusLine refreshInterval 보충에 실패했습니다',
 
     // General messages
     'general.done': '완료!',
@@ -364,19 +314,11 @@ const MESSAGES: Record<string, Record<string, string>> = {
 
     // Debug messages (#1771) — keys used by debug() call sites
     'install.agent_domain_excluded': '에이전트 {{agent}}을(를) 제외했습니다 (도메인: {{domain}})',
-    'install.backed_up': '{{from}}을(를) {{to}}(으)로 백업했습니다',
-    'install.hooks_settings_merged': 'settings.local.json에 훅 연결을 병합했습니다',
-    'install.hooks_settings_skipped': 'settings.local.json의 훅 연결을 건너뜁니다: {{reason}}',
     'install.schemas_not_found': 'schemas/tool-inputs.json 템플릿을 찾을 수 없습니다: {{path}}',
     'install.schemas_skipped': 'schemas/tool-inputs.json 설치를 건너뜁니다: {{reason}}',
     'install.schemas_installed': 'schemas/tool-inputs.json을 설치했습니다',
-    'install.settings_local_created': 'settings.local.json을 생성했습니다',
-    'install.settings_local_merged': 'settings.local.json에 statusLine을 병합했습니다',
     'install.settings_local_refreshInterval_added':
       'settings.local.json에 statusLine refreshInterval을 추가했습니다',
-    'install.settings_local_skipped': 'settings.local.json의 statusLine을 건너뜁니다: {{reason}}',
-    'install.settings_local_statusline_migrated':
-      'settings.local.json의 기본 statusLine 명령을 프로젝트 루트 기준으로 변경했습니다',
     'install.skill_scope_excluded': '스킬 {{skill}}을(를) 제외했습니다 (범위: {{scope}})',
     'install.statusline_installed': 'statusline.sh를 설치했습니다',
     'install.statusline_not_found': 'statusline.sh 템플릿을 찾을 수 없습니다: {{path}}',
@@ -384,16 +326,6 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'install.tests_config_installed': 'tests/tsconfig.json을 설치했습니다',
     'install.tests_config_not_found': 'tests/tsconfig.json 템플릿을 찾을 수 없습니다: {{path}}',
     'install.tests_config_skipped': 'tests/tsconfig.json 설치를 건너뜁니다: {{reason}}',
-    'preserve.cleanup': '보존 디렉토리를 정리했습니다: {{dir}}',
-    'preserve.copied_json': 'JSON 파일을 복사했습니다: {{file}}',
-    'preserve.extracted_dir': '디렉토리를 보존했습니다: {{dir}}',
-    'preserve.extracted_file': '파일을 보존했습니다: {{file}}',
-    'preserve.merged_json': 'JSON 파일을 병합했습니다: {{file}}',
-    'preserve.restored_dir': '디렉토리를 복원했습니다: {{dir}}',
-    'preserve.restored_file': '파일을 복원했습니다: {{file}}',
-    'update.deprecated_files_cleaned': '지원 중단 파일 {{count}}개를 삭제했습니다',
-    'update.entry_doc_merged':
-      '진입 문서를 병합했습니다: {{path}} (관리 섹션 {{managed}}개, 사용자 섹션 {{custom}}개)',
     'update.root_files_synced': '루트 수준 파일을 동기화했습니다: {{files}}',
     'update.settings_local_refreshInterval_backfilled':
       'settings.local.json의 statusLine refreshInterval을 보충했습니다',

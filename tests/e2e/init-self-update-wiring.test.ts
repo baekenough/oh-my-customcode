@@ -40,6 +40,7 @@ describe('E2E: omcustom init self-update wiring', () => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       HOME: homeDir,
+      LANG: 'en_US.UTF-8',
       ...envOverrides,
     };
     // A CI or skip variable inherited from the machine would hide the wiring under test
@@ -117,6 +118,15 @@ describe('E2E: omcustom init self-update wiring', () => {
       expect(exitCode).toBe(0);
       expect(selfUpdateCall(stdout).skipped).toBe(true);
     }
+  });
+
+  it('init --rollback asks nobody for a newer version: neither the self-update nor the preflight', async () => {
+    const { exitCode, stdout } = await runCli(['init', '--rollback']);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('There is no interrupted init in this project.');
+    expect(stdout).not.toContain('AUTO_SELF_UPDATE=');
+    expect(stdout).not.toContain('PREFLIGHT_RUN');
   });
 
   it('runs the self-update before the preflight check', async () => {

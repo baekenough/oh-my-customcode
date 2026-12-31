@@ -1,7 +1,7 @@
 ---
 title: db-alembic-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/db-alembic-expert.md
 related:
@@ -17,14 +17,14 @@ Alembic migration lifecycle specialist for generating, reviewing, fixing, and ad
 
 ## Overview
 
-`db-alembic-expert` manages the complete Alembic migration lifecycle. It autogenerates migrations from SQLAlchemy models, performs post-generation safety reviews (detecting rename-as-drop+add, anonymous constraints, lock-risky operations), implements the Expand-Contract pattern for zero-downtime schema changes, configures `env.py` for async/multi-tenant setups, manages PostgreSQL-specific objects (views, functions, triggers, RLS policies) via alembic-utils, and integrates migrations into CI pipelines with pytest-alembic and the Squawk linter.
+`db-alembic-expert` manages the complete Alembic migration lifecycle. It autogenerates migrations from SQLAlchemy models, performs post-generation safety reviews (detecting rename-as-drop+add, anonymous constraints, lock-risky operations such as non-concurrent index creation, `NOT NULL` columns without `server_default` on non-empty tables, which fail on PostgreSQL, and missing downgrade paths), implements the Expand-Contract pattern for zero-downtime schema changes (Expand: add a nullable column; Migrate: backfill, then enforce NOT NULL; Contract: drop the old column), configures `env.py` for async/multi-tenant setups, manages PostgreSQL-specific objects (views, functions, triggers, RLS policies) via alembic-utils, and integrates migrations into CI pipelines with pytest-alembic and the Squawk linter.
 
 ## Key Details
 
 - **Model**: claude-opus-5-6
 - **Domain**: backend
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
-- **Skills**: `alembic-best-practices`, `postgres-best-practices`
+- **Skills**: `alembic-best-practices`
 - **Memory**: local
 - **Effort**: high
 - **Limitations**: cannot apply migrations directly to production databases; cannot resolve application-level data backfill logic without domain context; cannot detect rename intent without git diff context or explicit user instruction
@@ -38,7 +38,7 @@ Alembic migration lifecycle specialist for generating, reviewing, fixing, and ad
 
 ## Relationships
 
-- **Depends on**: `alembic-best-practices` skill, `postgres-best-practices` skill
+- **Depends on**: `alembic-best-practices` skill
 - **Used by**: `dev-lead-routing` skill (database migration tasks)
 - **See also**: [[db-postgres-expert]] (PostgreSQL DDL nuances, partitioning, JSONB), [[db-supabase-expert]] (Supabase schema management), [[be-fastapi-expert]] (async engine configuration, lifespan integration), [[qa-engineer]] (migration test strategy, rollback testing)
 

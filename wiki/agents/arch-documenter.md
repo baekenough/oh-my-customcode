@@ -1,7 +1,7 @@
 ---
 title: arch-documenter
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/arch-documenter.md
 related:
@@ -66,7 +66,7 @@ Rationale: re-emitting large text wastes tokens, risks timeouts, and pressures c
 
 - **Depends on**: project source files (read-only), existing docs
 - **Used by**: [[mgr-sauron]] (documentation accuracy verification), [[qa-writer]] (archive destination for QA docs)
-- **See also**: [[arch-speckit-agent]] (spec-driven requirements), [[mgr-creator]] (new guides creation)
+- **See also**: [[arch-speckit-agent]] (spec-driven requirements), [[mgr-creator]] (new guides creation), [[guides/architecture]] (architecture pattern reference)
 - **Governed by**: [[r009]] (parallel execution threshold), [[r010]] (Artifact Output Convention, Bash pre-check limitation), [[r018]] (Agent Teams for large multi-domain plans)
 
 ## Sources

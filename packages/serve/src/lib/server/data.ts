@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from 'fs/promises';
-import { join, basename } from 'path';
+import { access, constants, readdir, readFile, realpath, stat } from 'fs/promises';
+import { basename, isAbsolute, join, relative, sep } from 'path';
 import { parseFrontmatter } from './frontmatter.js';
 
 // ---------------------------------------------------------------------------
@@ -39,6 +39,15 @@ export async function getProjectRoot(): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
+// Names from an address
+// ---------------------------------------------------------------------------
+
+/** Whether the name is one file or folder and no path: an encoded slash in an address is a slash here. */
+function isPlainName(name: string): boolean {
+	return name === basename(name) && !['', '.', '..'].includes(name);
+}
+
+// ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
@@ -54,7 +63,10 @@ export interface AgentInfo {
 }
 
 export interface SkillInfo {
+	/** `name:` of the file; it can differ from the folder. */
 	name: string;
+	/** The folder: this is what its page is opened with. */
+	folder: string;
 	description: string;
 	scope: string;
 	contextFork: boolean;
@@ -65,16 +77,24 @@ export interface SkillInfo {
 export interface GuideInfo {
 	name: string;
 	exists: boolean;
+	/** The file that opens first; empty when the guide has no Markdown file. */
+	file: string;
 }
 
 export interface GuideDetail {
 	name: string;
+	/** The file in `body`; empty when the guide has no Markdown file. */
+	file: string;
+	/** All Markdown files of the guide. */
+	files: string[];
 	body: string;
 	frontmatter: Record<string, unknown>;
 }
 
 export interface RuleInfo {
 	name: string;
+	/** The file name without `.md`: this is what its page is opened with. */
+	file: string;
 	id: string;
 	priority: string;
 	description: string;
@@ -99,7 +119,12 @@ export async function getAgents(root: string): Promise<AgentInfo[]> {
 	for (const file of files) {
 		if (!file.endsWith('.md')) continue;
 		const name = basename(file, '.md');
-		const content = await readFile(join(dir, file), 'utf-8');
+		let content: string;
+		try {
+			content = await readFile(join(dir, file), 'utf-8');
+		} catch {
+			continue; // e.g. a link to nothing
+		}
 		const { frontmatter, body } = parseFrontmatter(content);
 
 		agents.push({
@@ -118,6 +143,7 @@ export async function getAgents(root: string): Promise<AgentInfo[]> {
 }
 
 export async function getAgent(root: string, name: string): Promise<AgentInfo | null> {
+	if (!isPlainName(name)) return null;
 	const filePath = join(root, '.claude', 'agents', `${name}.md`);
 	let content: string;
 	try {
@@ -163,6 +189,7 @@ export async function getSkills(root: string): Promise<SkillInfo[]> {
 		const { frontmatter, body } = parseFrontmatter(content);
 		skills.push({
 			name: String(frontmatter.name ?? entry),
+			folder: entry,
 			description: String(frontmatter.description ?? ''),
 			scope: String(frontmatter.scope ?? 'core'),
 			contextFork: frontmatter.context === 'fork',
@@ -175,6 +202,7 @@ export async function getSkills(root: string): Promise<SkillInfo[]> {
 }
 
 export async function getSkill(root: string, name: string): Promise<SkillInfo | null> {
+	if (!isPlainName(name)) return null;
 	const skillFile = join(root, '.claude', 'skills', name, 'SKILL.md');
 	let content: string;
 	try {
@@ -185,6 +213,7 @@ export async function getSkill(root: string, name: string): Promise<SkillInfo | 
 	const { frontmatter, body } = parseFrontmatter(content);
 	return {
 		name: String(frontmatter.name ?? name),
+		folder: name,
 		description: String(frontmatter.description ?? ''),
 		scope: String(frontmatter.scope ?? 'core'),
 		contextFork: frontmatter.context === 'fork',
@@ -193,9 +222,54 @@ export async function getSkill(root: string, name: string): Promise<SkillInfo | 
 	};
 }
 
+/** The skill that an agent or another skill refers to: by its folder or by its `name:`. */
+export function findSkill(skills: SkillInfo[], reference: string): SkillInfo | undefined {
+	return (
+		skills.find((skill) => skill.folder === reference) ??
+		skills.find((skill) => skill.name === reference)
+	);
+}
+
 // ---------------------------------------------------------------------------
 // Guides
 // ---------------------------------------------------------------------------
+
+function isInside(folder: string, path: string): boolean {
+	const rest = relative(folder, path);
+	return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+}
+
+/** The real folder of a guide. Null when there is none, or when the name or a link leads out of guides/. */
+async function guideFolder(root: string, name: string): Promise<string | null> {
+	if (!isPlainName(name)) return null;
+	try {
+		const guides = await realpath(join(root, 'guides'));
+		const folder = await realpath(join(guides, name));
+		return isInside(guides, folder) && (await stat(folder)).isDirectory() ? folder : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The readable Markdown files directly in a guide's folder, sorted, without links that lead out of it. */
+async function guideFiles(folder: string): Promise<string[]> {
+	const files: string[] = [];
+	for (const file of await readdir(folder)) {
+		if (!file.endsWith('.md') || file.startsWith('.')) continue;
+		try {
+			const path = await realpath(join(folder, file));
+			await access(path, constants.R_OK);
+			if (isInside(folder, path) && (await stat(path)).isFile()) files.push(file);
+		} catch {
+			// a link to nothing, or no permission
+		}
+	}
+	return files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+function mainGuideFile(files: string[]): string | undefined {
+	return ['README.md', 'index.md'].find((file) => files.includes(file));
+}
 
 export async function getGuides(root: string): Promise<GuideInfo[]> {
 	const dir = join(root, 'guides');
@@ -209,10 +283,10 @@ export async function getGuides(root: string): Promise<GuideInfo[]> {
 	const guides: GuideInfo[] = [];
 	for (const entry of entries) {
 		try {
-			const s = await stat(join(dir, entry));
-			if (s.isDirectory()) {
-				guides.push({ name: entry, exists: true });
-			}
+			const folder = await guideFolder(root, entry);
+			if (!folder) continue;
+			const files = await guideFiles(folder);
+			guides.push({ name: entry, exists: true, file: mainGuideFile(files) ?? files[0] ?? '' });
 		} catch {
 			// skip
 		}
@@ -221,21 +295,27 @@ export async function getGuides(root: string): Promise<GuideInfo[]> {
 	return guides.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function getGuide(root: string, name: string): Promise<GuideDetail | null> {
-	const readmePath = join(root, 'guides', name, 'README.md');
-	let content: string;
+/**
+ * One of the guide's own Markdown files: `file`, or else README.md, index.md or the first one.
+ * Null when the guide or the file does not exist.
+ */
+export async function getGuide(
+	root: string,
+	name: string,
+	file?: string
+): Promise<GuideDetail | null> {
+	const folder = await guideFolder(root, name);
+	if (!folder) return null;
 	try {
-		content = await readFile(readmePath, 'utf-8');
+		const files = await guideFiles(folder);
+		if (file !== undefined && !files.includes(file)) return null;
+		const shown = file ?? mainGuideFile(files) ?? files[0];
+		if (!shown) return { name, file: '', files, body: '', frontmatter: {} };
+		const { frontmatter, body } = parseFrontmatter(await readFile(join(folder, shown), 'utf-8'));
+		return { name, file: shown, files, body, frontmatter };
 	} catch {
-		// Try index.md fallback
-		try {
-			content = await readFile(join(root, 'guides', name, 'index.md'), 'utf-8');
-		} catch {
-			return null;
-		}
+		return null;
 	}
-	const { frontmatter, body } = parseFrontmatter(content);
-	return { name, body, frontmatter };
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +334,12 @@ export async function getRules(root: string): Promise<RuleInfo[]> {
 	const rules: RuleInfo[] = [];
 	for (const file of files) {
 		if (!file.endsWith('.md')) continue;
-		const content = await readFile(join(dir, file), 'utf-8');
+		let content: string;
+		try {
+			content = await readFile(join(dir, file), 'utf-8');
+		} catch {
+			continue; // e.g. a link to nothing
+		}
 		const { frontmatter, body } = parseFrontmatter(content);
 
 		// Extract priority and ID from filename: MUST-agent-design.md or body H1
@@ -268,6 +353,7 @@ export async function getRules(root: string): Promise<RuleInfo[]> {
 
 		rules.push({
 			name: ruleName,
+			file: basename(file, '.md'),
 			id,
 			priority,
 			description: String(frontmatter.description ?? extractFirstHeading(body)),
@@ -285,42 +371,21 @@ export async function getRules(root: string): Promise<RuleInfo[]> {
 	});
 }
 
+/**
+ * The rule with this file name, or else the first one of the list whose file name ends with it after
+ * the priority. Null when the list has none, so also for a file that cannot be read.
+ */
 export async function getRule(root: string, name: string): Promise<RuleInfo | null> {
-	// name is the slug — try to find the file by checking all files
-	const dir = join(root, '.claude', 'rules');
-	let files: string[];
-	try {
-		files = await readdir(dir);
-	} catch {
-		return null;
-	}
-
-	// Match by name portion of filename
-	const matched = files.find((f) => {
-		const base = basename(f, '.md');
-		// name could be "MUST-agent-design" or just "agent-design"
-		return base === name || base.toLowerCase().endsWith(`-${name}`) || base === `MUST-${name}` || base === `SHOULD-${name}` || base === `MAY-${name}`;
-	});
-
-	if (!matched) return null;
-
-	const content = await readFile(join(dir, matched), 'utf-8');
-	const { frontmatter, body } = parseFrontmatter(content);
-
-	const filenameMatch = matched.match(/^(MUST|SHOULD|MAY)-(.+)\.md$/i);
-	const priority = filenameMatch ? filenameMatch[1].toUpperCase() : 'UNKNOWN';
-	const ruleName = filenameMatch ? filenameMatch[2] : basename(matched, '.md');
-	const idMatch = body.match(/\bR\d{3}\b/);
-	const id = idMatch ? idMatch[0] : '';
-
-	return {
-		name: ruleName,
-		id,
-		priority,
-		description: String(frontmatter.description ?? extractFirstHeading(body)),
-		frontmatter,
-		body
-	};
+	const rules = await getRules(root);
+	return (
+		rules.find(({ file }) => file === name) ??
+		rules.find(
+			({ file }) =>
+				file.toLowerCase().endsWith(`-${name}`) ||
+				['MUST', 'SHOULD', 'MAY'].some((priority) => file === `${priority}-${name}`)
+		) ??
+		null
+	);
 }
 
 // ---------------------------------------------------------------------------

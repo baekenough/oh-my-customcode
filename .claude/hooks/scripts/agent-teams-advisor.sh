@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Read stdin to its end also when there is nothing to do: else its writer gets a broken pipe.
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 # Agent Teams Advisor Hook
 # Trigger: PreToolUse, tool == "Task" || tool == "Agent"
@@ -74,11 +75,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -91,13 +94,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else

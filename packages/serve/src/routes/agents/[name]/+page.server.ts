@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { getAgent } from '#lib/server/data.js';
+import { findSkill, getAgent, getSkills } from '#lib/server/data.js';
 import { renderMarkdown } from '#lib/server/markdown.js';
 import { error } from '@sveltejs/kit';
 
@@ -21,5 +21,8 @@ export const load: PageServerLoad = async ({ params, parent }) => {
 			value: Array.isArray(val) ? val.join(', ') : String(val)
 		}));
 
-	return { agent, renderedBody, displayMeta };
+	const known = await getSkills(root);
+	const skills = agent.skills.map((name) => ({ name, folder: findSkill(known, name)?.folder }));
+
+	return { agent, skills, renderedBody, displayMeta };
 };

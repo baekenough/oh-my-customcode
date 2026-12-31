@@ -262,7 +262,7 @@ describe('#1656 B: task-outcome-recorder.sh SubagentStop payload conformance', (
   it('exits 0 when the payload carries no text-bearing field at all', async () => {
     const result = await runHookScript(TASK_OUTCOME_RECORDER_SCRIPT, makeSubagentStopInput());
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(makeSubagentStopInput());
+    expect(result.stdout).toBe('');
   });
 
   it('exits 0 when agent_type arrives as a scalar number', async () => {

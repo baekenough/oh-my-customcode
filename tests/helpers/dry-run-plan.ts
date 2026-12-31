@@ -43,6 +43,7 @@ export const lock = (project: string, path: string, mode = 0o444): Promise<void>
 /** Changes to an installed project. Those of modes come last: they stop later edits. */
 export const CHANGES: Record<string, (project: string) => Promise<void>> = {
   'edited agent': (p) => edit(p, AGENT),
+  'own skill': (p) => put(p, '.claude/skills/own/SKILL.md', 'MY TEXT'),
   'missing agent': (p) => rm(join(p, '.claude/agents/arch-documenter.md')),
   'edited rule': (p) => edit(p, RULE),
   'rule of unknown origin': async (p) => {
@@ -178,6 +179,7 @@ export const CHANGES: Record<string, (project: string) => Promise<void>> = {
   'read-only config': (p) => lock(p, CONFIG),
   'closed rules folder': (p) => lock(p, '.claude/rules', 0o555),
   'closed agents folder': (p) => lock(p, '.claude/agents', 0o555),
+  'closed skills folder': (p) => lock(p, '.claude/skills', 0o555),
   'closed .claude': (p) => lock(p, '.claude', 0o555),
   'closed project': (p) => lock(p, '.', 0o555),
 };
@@ -214,8 +216,9 @@ export const OPTIONS: Partial<UpdateOptions>[] = [
   { backup: true },
 ];
 
-/** The first word of a failure: the component or the path that it is about. */
-export const subject = (failure: string): string => failure.split(': ')[0] ?? '';
+/** What a failure is about: the component or the path in its first word, or the lock. */
+export const subject = (failure: string): string =>
+  failure.includes(' cannot be locked: ') ? 'lock' : (failure.split(': ')[0] ?? '');
 
 /** Everything that a result says about paths, in words that do not depend on the kind of run. */
 export function named(result: UpdateResult) {
@@ -228,8 +231,10 @@ export function named(result: UpdateResult) {
       ...[...(result.failedRepairs ?? []), ...(result.wouldFail ?? [])].map(subject),
       ...failed,
       ...(result.configError ? [CONFIG] : []),
-      // Besides the config, only the copy that `--backup` asks for stops a run
-      ...(result.error && !result.configError ? ['--backup'] : []),
+      // Besides the config and the lock, only the copy that `--backup` asks for stops a run
+      ...(result.error && !result.configError
+        ? [subject(result.error) === 'lock' ? 'lock' : '--backup']
+        : []),
     ]),
     rootFiles: unique(result.rewrittenRootFiles),
     removed: unique([
@@ -240,7 +245,12 @@ export function named(result: UpdateResult) {
     merged: unique(result.mergedFiles),
     rules: unique(protectedFiles?.backedUp),
     keptRules: unique(protectedFiles?.keptEdited),
-    files: unique(replacedFiles?.files.map(({ path, backup }) => `${path} -> ${backup}`)),
+    // Not the lockfile: a dry run cannot know the hashes of files that it does not write
+    files: unique(
+      replacedFiles?.files
+        .filter(({ path }) => path !== LOCKFILE)
+        .map(({ path, backup }) => `${path} -> ${backup}`)
+    ),
     links: unique(replacedFiles?.links.map(({ path, target }) => `${path} -> ${target}`)),
     preserved: unique([...result.preservedFiles, ...(result.wouldPreserveFiles ?? [])]),
     unchanged: result.unchanged === true,
@@ -285,7 +295,7 @@ export async function compare(changes: readonly Change[], options: Partial<Updat
   // Nothing outside the project is touched: no text, no mode, no time
   expect(outside(await fingerprint(parent))).toEqual(outside(prints));
   // So that the lab can be deleted
-  for (const path of ['.', '.claude', '.claude/rules', '.claude/agents']) {
+  for (const path of ['.', '.claude', '.claude/rules', '.claude/agents', '.claude/skills']) {
     await chmod(join(project, path), 0o755);
   }
   return { project, before, preview, real, after: await contentsBelow(parent) };

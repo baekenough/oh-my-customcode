@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
@@ -69,7 +70,7 @@
 	};
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<div class="mb-6 flex items-start justify-between">
 		<div>
 			<h1 class="text-2xl font-bold text-zinc-50">Skills</h1>
@@ -82,7 +83,7 @@
 			</p>
 		</div>
 		<a
-			href="/skills/create"
+			href={projectLink('/skills/create', data.selectedProject)}
 			class="px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-sm rounded font-medium transition-colors"
 		>
 			+ New Skill
@@ -140,8 +141,8 @@
 		</div>
 	{/if}
 
-	<div class="border border-zinc-800 rounded-lg overflow-hidden">
-		<table class="w-full text-sm">
+	<div class="border border-zinc-800 rounded-lg overflow-x-auto">
+		<table class="w-full max-md:min-w-[44rem] text-sm">
 			<thead>
 				<tr class="bg-zinc-900 border-b border-zinc-800">
 					<th
@@ -166,7 +167,7 @@
 				{#each sorted as skill, i}
 					<tr class="border-t border-zinc-800 hover:bg-zinc-900/60 transition-colors {i % 2 === 1 ? 'bg-zinc-900/30' : ''}">
 						<td class="px-4 py-3">
-							<a href="/skills/{skill.name}" class="text-sky-400 hover:text-sky-300 font-medium">
+							<a href={projectLink(`/skills/${encodeURIComponent(skill.folder)}`, data.selectedProject)} class="text-sky-400 hover:text-sky-300 font-medium">
 								{skill.name}
 							</a>
 						</td>

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Command } from 'commander';
-import { createDb } from '../db/client.js';
+import { createDb, type EvalDb } from '../db/client.js';
 import { runMigrations } from '../db/migrate.js';
 import {
   getImprovementSuggestions,
@@ -11,11 +11,15 @@ import {
   saveImprovementActions,
 } from '../query/feedback.js';
 import { getDefaultConfig } from '../types/config.js';
+import { countSessions } from './count-sessions.js';
+import { DEFAULT_MIN_SESSIONS, formatOption, isoDate, positiveInteger } from './options.js';
+import { openReadOnlyDb } from './read-only-db.js';
+import { suggestionKey } from './suggestion-key.js';
 
 interface AnalyzeCliOptions {
   since?: string;
-  minSessions?: string;
-  format?: 'table' | 'json' | 'markdown';
+  minSessions: number;
+  format: 'table' | 'json' | 'markdown';
   dbPath?: string;
   save?: boolean;
 }
@@ -151,9 +155,15 @@ function countUserFeedbackSuggestions(suggestions: ImprovementSuggestion[]): num
 
 function formatTable(
   suggestions: ImprovementSuggestion[],
-  routingMiss: RoutingMissPattern
+  routingMiss: RoutingMissPattern,
+  totalSessions: number
 ): string {
-  const lines: string[] = ['Improvement Suggestions', '='.repeat(80), ''];
+  const lines: string[] = [
+    'Improvement Suggestions',
+    '='.repeat(80),
+    `Sessions recorded: ${totalSessions}`,
+    '',
+  ];
   const userFeedbackCount = countUserFeedbackSuggestions(suggestions);
   if (userFeedbackCount > 0) {
     lines.push(`User feedback issues included: ${userFeedbackCount}`, '');
@@ -194,13 +204,15 @@ function formatTable(
 
 function formatMarkdown(
   suggestions: ImprovementSuggestion[],
-  routingMiss: RoutingMissPattern
+  routingMiss: RoutingMissPattern,
+  totalSessions: number
 ): string {
   const userFeedbackCount = countUserFeedbackSuggestions(suggestions);
   const lines: string[] = [
     '# Improvement Suggestions',
     '',
     `Generated: ${new Date().toISOString()}`,
+    `Sessions recorded: ${totalSessions}`,
     ...(userFeedbackCount > 0 ? [`User feedback issues included: ${userFeedbackCount}`, ''] : ['']),
   ];
 
@@ -255,27 +267,31 @@ function formatMarkdown(
   return lines.join('\n');
 }
 
+/** Only --save may write: it creates and migrates the database. Without it, analyze is a report. */
+function openForSaving(dbPath: string): EvalDb {
+  runMigrations(dbPath);
+  return createDb(dbPath);
+}
+
 export const analyzeCommand = new Command('analyze')
   .description('Analyze session feedback and generate improvement suggestions')
-  .option('--since <date>', 'Analyze data since this date (ISO 8601)')
-  .option('--min-sessions <n>', 'Minimum sessions required to generate suggestions', '5')
-  .option('--format <format>', 'Output format: table | json | markdown', 'table')
+  .option('--since <date>', 'Analyze data since this date (ISO 8601)', isoDate)
+  .option(
+    '--min-sessions <n>',
+    'Minimum sessions required to generate suggestions',
+    positiveInteger,
+    DEFAULT_MIN_SESSIONS
+  )
+  .addOption(formatOption('table', 'json', 'markdown'))
   .option('--db-path <path>', 'Database file path')
   .option('--save', 'Save suggestions to improvement_actions table')
   .action(async (options: AnalyzeCliOptions) => {
     const config = getDefaultConfig();
     const dbPath = options.dbPath ?? config.sqlitePath;
-    const minSessions = parseInt(options.minSessions ?? '5', 10);
-    if (Number.isNaN(minSessions) || minSessions < 1) {
-      console.error('Error: --min-sessions must be a positive integer');
-      process.exit(1);
-    }
-    const format = options.format ?? 'table';
+    const { format, minSessions } = options;
 
-    // Auto-migrate to ensure improvement_actions table exists
-    runMigrations(dbPath);
-
-    const db = createDb(dbPath);
+    const db = options.save ? openForSaving(dbPath) : openReadOnlyDb(dbPath);
+    const totalSessions = countSessions(db);
 
     // Load and display rules if available
     const rulesFile = loadImprovementRules();
@@ -294,19 +310,26 @@ export const analyzeCommand = new Command('analyze')
       const userFeedbackCount = countUserFeedbackSuggestions(suggestions);
       console.log(
         JSON.stringify(
-          { suggestions, routingMiss, rules: rulesFile?.rules ?? [], userFeedbackCount },
+          {
+            suggestions: suggestions.map((s) => ({ key: suggestionKey(s), ...s })),
+            routingMiss,
+            rules: rulesFile?.rules ?? [],
+            userFeedbackCount,
+            totalSessions,
+          },
           null,
           2
         )
       );
     } else if (format === 'markdown') {
-      console.log(formatMarkdown(suggestions, routingMiss));
+      console.log(formatMarkdown(suggestions, routingMiss, totalSessions));
     } else {
-      console.log(formatTable(suggestions, routingMiss));
+      console.log(formatTable(suggestions, routingMiss, totalSessions));
     }
 
     if (options.save && suggestions.length > 0) {
       await saveImprovementActions(db, suggestions);
-      console.log(`\nSaved ${suggestions.length} suggestion(s) to improvement_actions table.`);
+      // stderr: with --format json, stdout must hold the JSON document and nothing else.
+      console.error(`Saved ${suggestions.length} suggestion(s) to improvement_actions table.`);
     }
   });

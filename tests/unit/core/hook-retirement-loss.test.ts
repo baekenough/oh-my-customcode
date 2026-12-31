@@ -285,16 +285,18 @@ describe('3. a script that a settings file still names', () => {
   });
 });
 
-describe('3b. init that cannot put a script back', () => {
-  itAsUser('names the script and where it is', async () => {
+describe('3b. init that could not put a script back', () => {
+  itAsUser('stops before the first change and names it', async () => {
     const own = `${call(SCRIPT.reminder)} || true`;
     await lab.seed({ local: toHooks([...NEW_HOOKS, { ...OLD.reminder, hook: command(own) }]) });
     await chmod(join(lab.project, SCRIPT.reminder), 0o000);
 
-    const result = await lab.init();
+    const { success, error } = await lab.init();
 
-    expect(result.notWritten).toContain(SCRIPT.reminder);
-    expect(result.warnings.join('\n')).toContain(`Failed to put ${SCRIPT.reminder} back`);
+    expect(success).toBe(false);
+    expect(error).toContain(`A hook calls ${SCRIPT.reminder}, which cannot be read or listed.`);
+    expect(await localNames()).toContain(`user ${own}`);
+    expect(await lab.has(SCRIPT.reminder)).toBe(true);
   });
 });
 
@@ -356,17 +358,17 @@ describe('5. a settings.json that init cannot use', () => {
     expect(await lab.text(SHARED)).toBe(broken);
     expect((await stat(join(lab.project, SHARED))).mode & 0o777).toBe(0o600);
     expect(await lab.has(SCRIPT.collector)).toBe(true);
-    expect(result.notWritten).toContain(SHARED);
+    expect(result.error).toContain(`init stopped. Nothing was changed. ${SHARED}`);
   });
 
-  itAsUser('goes back to its place unread when it cannot be read', async () => {
+  itAsUser('stays in its place unread when it cannot be read', async () => {
     await lab.seed({ shared: {} });
     const before = await lab.text(SHARED);
     await chmod(join(lab.project, SHARED), 0o000);
 
     const result = await lab.init({ agentTeams: true });
 
-    expect(result.notWritten).toContain(SHARED);
+    expect(result.error).toContain(`init stopped. Nothing was changed. ${SHARED}`);
     await chmod(join(lab.project, SHARED), 0o600);
     expect(await lab.text(SHARED)).toBe(before);
   });

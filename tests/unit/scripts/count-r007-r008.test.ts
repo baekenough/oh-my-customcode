@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPT_REL = join('.claude', 'skills', 'homework', 'scripts', 'count-r007-r008.sh');
@@ -925,6 +925,14 @@ describe('count-r007-r008.sh — unverifiable R008 calls and installed location 
     const missing = Bun.spawnSync(['bash', SCRIPT_REL, path, '--json'], { cwd: project });
     expect(missing.exitCode).toBe(1);
     expect(missing.stderr.toString()).toContain('advisor script not found');
+  });
+
+  it('reads a transcript whose name starts with a hyphen (#2148 L6)', async () => {
+    const path = await writeTranscript('-log', mixed());
+    const run = Bun.spawnSync(['bash', SCRIPT, '-log.jsonl', '--json'], { cwd: dirname(path) });
+    expect(run.stderr.toString()).toBe('');
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString())).toEqual(EXPECTED);
   });
 
   async function count(

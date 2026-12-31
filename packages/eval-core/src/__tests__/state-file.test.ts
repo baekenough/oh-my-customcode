@@ -179,7 +179,8 @@ describe('readOwnedStateFile (eval-core)', () => {
         const mod = await import(process.argv[1]);
         const started = Date.now();
         const result = mod.readOwnedStateFile(process.argv[2]);
-        console.log(JSON.stringify({ result, ms: Date.now() - started }));
+        const tail = mod.readOwnedStateTail(process.argv[2]);
+        console.log(JSON.stringify({ result, tail, ms: Date.now() - started }));
       })();
     `;
     const child = spawnSync(
@@ -189,8 +190,13 @@ describe('readOwnedStateFile (eval-core)', () => {
     );
     expect(child.signal).toBeNull();
     expect(child.status).toBe(0);
-    const out = JSON.parse(child.stdout.trim()) as { result: string | null; ms: number };
+    const out = JSON.parse(child.stdout.trim()) as {
+      result: string | null;
+      tail: unknown;
+      ms: number;
+    };
     expect(out.result).toBeNull();
+    expect(out.tail).toBeNull();
     expect(out.ms).toBeLessThan(1000);
   });
 });
@@ -546,12 +552,13 @@ describe('resolveStateDir (#2048)', () => {
     });
 
     it('unset or empty override never yields the literal /tmp', () => {
+      const dir = join(sandbox, `omcustom-state-${uid}`);
+      mkdirSync(dir, { mode: 0o700 });
       for (const value of [undefined, '']) {
         if (value === undefined) delete process.env.OMCUSTOM_STATE_DIR;
         else process.env.OMCUSTOM_STATE_DIR = value;
-        const dir = stateDir();
-        expect(dir === null || dir.endsWith(`/omcustom-state-${uid}`)).toBe(true);
-        expect(dir).not.toBe('/tmp');
+        // env is left out, so the real process.env decides; the base stays in the sandbox.
+        expect(resolveStateDir({ platform: 'darwin', getconf: () => `${sandbox}/\n` })).toBe(dir);
       }
     });
   });

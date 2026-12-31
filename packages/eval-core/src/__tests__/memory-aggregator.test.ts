@@ -162,6 +162,21 @@ describe('aggregateMemoryRecords: dedup with "newest" policy', () => {
     expect(result.stats.rejected).toBe(0);
   });
 
+  it('newest and oldest compare points in time; an unknown time never wins', () => {
+    const early = makeRecord({ hash: 'z', id: 'early', timestamp: '2026-01-02T19:00:00+09:00' });
+    const late = makeRecord({ hash: 'z', id: 'late', timestamp: '2026-01-02T10:30:00Z' });
+    const unknown = makeRecord({ hash: 'z', id: 'unknown', timestamp: 'yesterday' });
+    for (const input of [
+      [early, late, unknown],
+      [unknown, late, early],
+    ]) {
+      const winner = (conflictPolicy: 'newest' | 'oldest') =>
+        aggregateMemoryRecords({ records: [input], conflictPolicy }).records.map((r) => r.id);
+      expect(winner('newest')).toEqual(['late']);
+      expect(winner('oldest')).toEqual(['early']);
+    }
+  });
+
   it('newest is the default conflict policy', () => {
     const r1 = makeRecord({ hash: 'x', timestamp: '2026-01-01T00:00:00.000Z', content: 'old' });
     const r2 = makeRecord({ hash: 'x', timestamp: '2026-03-01T00:00:00.000Z', content: 'new' });

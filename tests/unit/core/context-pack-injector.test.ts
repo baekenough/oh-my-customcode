@@ -114,10 +114,12 @@ const delegationCall = (sid: string, agent?: string) => ({
   ...(agent === undefined ? {} : { agent_id: agent }),
 });
 
-const resetCall = (sid: string) => ({
+/** Keys as recorded in transcripts (CC 2.1.346-2.1.358): agent_id is there for a subagent only. */
+const resetCall = (sid: string, agent?: string) => ({
   session_id: sid,
   hook_event_name: 'SessionStart',
   source: 'compact',
+  ...(agent === undefined ? {} : { agent_id: agent, agent_type: 'general-purpose' }),
 });
 
 function context(out: string): string {
@@ -247,15 +249,68 @@ describe('context-pack-injector: --reset', () => {
     expect(run(box, ['delegation'], delegationCall('sess1')).out).not.toBe('');
   });
 
-  it('clears markers of every agent in the session but leaves other sessions alone', () => {
+  /** Both packs for the main conversation and two agents, and one agent of another session. */
+  function marked(): Sandbox {
     const box = seeded();
-    run(box, ['delegation'], delegationCall('sess1'));
-    run(box, ['delegation'], delegationCall('sess1', 'sub1'));
-    run(box, ['commit-release'], bashCall('sess1', 'git push', 'sub1'));
-    run(box, ['delegation'], delegationCall('sess2'));
+    for (const agent of [undefined, 'sub1', 'sub-2']) {
+      run(box, ['delegation'], delegationCall('sess1', agent));
+      run(box, ['commit-release'], bashCall('sess1', 'git push', agent));
+    }
+    run(box, ['delegation'], delegationCall('sess2', 'sub1'));
+    return box;
+  }
+  const ALL = ['main', 'sub-2', 'sub1'].flatMap((a) => [`commit-release-${a}`, `delegation-${a}`]);
+  const without = (agent: string) => ALL.filter((name) => !name.endsWith(`-${agent}`)).sort();
+  const markers = (box: Sandbox, sid = 'sess1') => readdirSync(markerDir(box, sid)).sort();
+
+  it('the compaction of the main conversation clears only its own markers', () => {
+    const box = marked();
+    expect(markers(box)).toEqual([...ALL].sort());
+    expect(run(box, ['--reset'], resetCall('sess1'))).toEqual({ rc: 0, out: '', err: '' });
+    expect(markers(box)).toEqual(without('main'));
+    expect(run(box, ['delegation'], delegationCall('sess1')).out).not.toBe('');
+    expect(run(box, ['delegation'], delegationCall('sess1', 'sub1')).out).toBe('');
+  });
+
+  it.each(['sub1', 'sub-2'])('the compaction of agent %s clears only its own markers', (agent) => {
+    const box = marked();
+    expect(run(box, ['--reset'], resetCall('sess1', agent))).toEqual({ rc: 0, out: '', err: '' });
+    expect(markers(box)).toEqual(without(agent));
+    expect(markers(box, 'sess2')).toEqual(['delegation-sub1']);
+    expect(run(box, ['delegation'], delegationCall('sess1', agent)).out).not.toBe('');
+    expect(run(box, ['delegation'], delegationCall('sess1')).out).toBe('');
+  });
+
+  it('an agent whose id ends like another one is another agent', () => {
+    const box = seeded();
+    for (const agent of ['x', 'y-x', 'x-main']) {
+      run(box, ['delegation'], delegationCall('sess1', agent));
+    }
+    run(box, ['--reset'], resetCall('sess1', 'x'));
+    expect(markers(box)).toEqual(['delegation-x-main', 'delegation-y-x']);
     run(box, ['--reset'], resetCall('sess1'));
-    expect(existsSync(markerDir(box, 'sess1'))).toBe(false);
-    expect(existsSync(join(markerDir(box, 'sess2'), 'delegation-main'))).toBe(true);
+    expect(markers(box)).toEqual(['delegation-x-main', 'delegation-y-x']);
+  });
+
+  it('an agent without markers changes nothing', () => {
+    const box = marked();
+    run(box, ['--reset'], resetCall('sess1', 'sub3'));
+    expect(markers(box)).toEqual([...ALL].sort());
+  });
+
+  it.each([
+    [null],
+    [''],
+    [7],
+    [['sub1']],
+    [{ a: 1 }],
+    ['a/b'],
+    ['sub1\n'],
+  ])('agent_id %j is refused, as for an injection: nothing is cleared', (agent_id) => {
+    const box = marked();
+    const result = run(box, ['--reset'], { ...resetCall('sess1'), agent_id });
+    expect(result).toEqual({ rc: 0, out: '', err: '' });
+    expect(markers(box)).toEqual([...ALL].sort());
   });
 
   it('deletes only exact marker names: unrelated and oddly named files survive', () => {

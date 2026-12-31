@@ -8,21 +8,27 @@
 #   1. format  .js .jsx .ts .tsx  prettier
 #              .go                gofmt
 #              .py                ruff format, then ruff check --fix
-#      Only when the tool is on PATH AND the project of the file uses it (uses_* below). Nothing is
-#      downloaded: no npx, no package manager. The formatter never writes the file: `replace` does.
+#      Only when the tool is on PATH AND the project of the file uses it (uses_* below), and not when
+#      it would take its configuration from outside (own_config). Nothing is downloaded: no npx, no
+#      package manager. The formatter never writes the file: `replace` does.
 #   2. hash    content-hash-validator.sh stores the hash of the formatted file. It runs before the
 #              checks, so a slow check cannot cost the hash.
 #   3. check   .ts .tsx  tsc of the project, errors of the edited file only (at most 10)
 #              .py       ty, first 10 lines
 #
+# Tools run only for a file in the project of the session or in a worktree of the same repository, and
+# they and their configuration come from there or from PATH (`inside`). For every other file, and while
+# an `omcustom init` is not finished, only the hash is stored.
+#
 # A missing tool is no news: nothing is said about it. The tools share one time limit (45 s, lower
 # with OMCUSTOM_POST_EDIT_LIMIT=<seconds>); register the hook with a timeout of 60 s.
 
-# shellcheck disable=SC2329 # run, find_up and trap call functions by name
+# shellcheck disable=SC2329 # run, find_up, own_config and trap call functions by name
 
 set -uo pipefail
 
-command -v jq >/dev/null 2>&1 || exit 0
+# Without jq: read stdin to its end (else its writer gets a broken pipe) and stop.
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 exec 2>/dev/null # first: bash 4.4 and later warn about a NUL byte in $(cat)
 input=$(cat)
@@ -106,9 +112,93 @@ run_in() { cd -- "$1" && shift && exec "$@"; }
 
 # --- Which project the file belongs to ---
 
-# find_up DIR TEST -> rc 0 with $found, the nearest folder from DIR upwards for which TEST holds. Ends
-# at the root of the repository, and before a HOME that is no repository: what lies there belongs to
-# the user, not to a project.
+# folder DIR -> its physical path. place FILE -> the physical path after all links; rc 1 when that is
+# not certain. below DIR PATH -> rc 0 when the physical PATH is DIR or lies in it. It compares the
+# folders themselves, not their names: `pwd -P` keeps the letter case that was typed (macOS).
+unset CDPATH
+folder() { cd -P -- "$1/" && pwd -P; }
+place() {
+  local path=$1 dir target hops=0
+  while :; do
+    dir=$(folder "${path%/*}") || return 1
+    path=${dir%/}/${path##*/}
+    [ -L "$path" ] || break
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] && target=$(readlink "$path") || return 1
+    case "$target" in /*) path=$target ;; *) path=${dir%/}/$target ;; esac
+  done
+  [ "$path" -ef "$1" ] && printf '%s' "$path"
+}
+below() {
+  local d=$2
+  while [ -n "$d" ]; do
+    [ ! "$d" -ef "$1" ] || return 0
+    d=${d%/*}
+  done
+  [ / -ef "$1" ]
+}
+
+# init_open -> rc 0 while an `omcustom init` is not finished in the project, or in the worktree that
+# holds the file: then nothing is written there.
+project=$(folder "${CLAUDE_PROJECT_DIR:-.}")
+init_open() {
+  local dir
+  for dir in "$project" "${bound:-$project}"; do
+    dir+=/.omcustom-init-unfinished.json
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || return 0
+  done
+  return 1
+}
+
+# inside -> rc 0 with $bound, the folder that no search leaves, and $real, the physical path of the file,
+# or rc 1 when no tool may run for the file. Decided once, and from then on only $real is used: the
+# path that was given can lead through a link outside, which can change at any moment. $bound is the project, or the worktree that holds the file when it belongs to the
+# repository of the project. A nested repository, a submodule, another folder of the same repository
+# and every doubt are outside.
+bound=""
+real=""
+decided=""
+inside() {
+  [ -n "$decided" ] || { decided=1 && decide; }
+  [ -n "$bound" ]
+}
+decide() {
+  local root line store other
+  [ -n "$project" ] && ! init_open && real=$(place "$file") || return 0
+  root=${real%/*}
+  while [ -n "$root" ] && [ ! -e "$root/.git" ] && [ ! -L "$root/.git" ]; do root=${root%/*}; done
+  if below "$project" "$real" && { [ -z "$root" ] || below "$root" "$project"; }; then
+    bound=$project
+    return 0
+  fi
+  # Git lists its worktrees by itself: a .git file can claim anything. The same store on both sides,
+  # because another repository can stand where a worktree was.
+  [ -n "$root" ] && ! below "$root" "$project" && run 10 git_in "$project" worktree list --porcelain || return 0
+  while IFS= read -r line; do
+    case "$line" in "worktree "*) [ ! "${line#worktree }" -ef "$root" ] || break ;; esac
+  done <"$work/out"
+  [ -n "$line" ] && store=$(git_store "$project") && other=$(git_store "$root") && [ "$store" -ef "$other" ] || return 0
+  bound=$root
+  ! init_open || bound=""
+}
+# Without the GIT_* variables of a git that started this session: they would name its repository.
+git_in() {
+  unset "${!GIT_@}"
+  cd -- "$1" && shift && exec git "$@"
+}
+git_store() {
+  run 10 git_in "$1" rev-parse --git-common-dir && cd -- "$1" && folder "$(cat "$work/out")"
+}
+
+# own FILE -> rc 0 for a file whose real place is within $bound.
+own() {
+  local at
+  [ -f "$1" ] && at=$(place "$1") && below "$bound" "$at"
+}
+
+# find_up DIR TEST -> rc 0 with $found, the nearest folder from DIR upwards for which TEST holds. DIR is
+# a physical path within $bound. Ends at $bound, and before a HOME that is no repository: what lies
+# there belongs to the user, not to a project.
 found=""
 find_up() {
   local d=$1
@@ -118,44 +208,88 @@ find_up() {
       found=$d
       return 0
     fi
-    [ ! -e "$d/.git" ] || return 1
+    [ ! "$d" -ef "$bound" ] || return 1
     d=${d%/*}
   done
   return 1
 }
-any_file() {
+any_own() {
   local f
-  for f in "$@"; do [ ! -f "$f" ] || return 0; done
+  for f in "$@"; do ! own "$f" || return 0; done
   return 1
 }
 uses_prettier() {
-  any_file "$1/node_modules/.bin/prettier" "$1/.prettierrc" "$1"/.prettierrc.* "$1"/prettier.config.* ||
-    command grep -qE '"prettier"[[:space:]]*:' "$1/package.json"
+  any_own "$1/node_modules/.bin/prettier" "$1/.prettierrc" "$1"/.prettierrc.* "$1"/prettier.config.* ||
+    { own "$1/package.json" && command grep -qE '"prettier"[[:space:]]*:' "$1/package.json"; }
 }
-uses_go() { any_file "$1/go.mod" "$1/go.work"; }
+uses_go() { any_own "$1/go.mod" "$1/go.work"; }
 # A section, a dependency or a pre-commit hook; not a comment or another package such as ruff-lsp.
 uses_ruff() {
-  local own='^[[:space:]]*(\[tool\.ruff[].]|ruff[[:space:]]*([]=<>!~;@[]|#|$))'
-  local within='^[^#]*(["'\'']ruff[[:space:]]*["'\''=<>!~;@[]|id:[[:space:]]*["'\'']?ruff|/ruff-pre-commit)'
-  any_file "$1/ruff.toml" "$1/.ruff.toml" "$1/.venv/bin/ruff" "$1/venv/bin/ruff" ||
-    command grep -qE "$own|$within" "$1/pyproject.toml" "$1/.pre-commit-config.yaml" "$1"/requirements*.txt
+  local entry='^[[:space:]]*(\[tool\.ruff[].]|ruff[[:space:]]*([]=<>!~;@[]|#|$))'
+  local f within='^[^#]*(["'\'']ruff[[:space:]]*["'\''=<>!~;@[]|id:[[:space:]]*["'\'']?ruff|/ruff-pre-commit)'
+  any_own "$1/ruff.toml" "$1/.ruff.toml" "$1/.venv/bin/ruff" "$1/venv/bin/ruff" && return 0
+  for f in "$1/pyproject.toml" "$1/.pre-commit-config.yaml" "$1"/requirements*.txt; do
+    ! own "$f" || ! command grep -qE "$entry|$within" "$f" || return 0
+  done
+  return 1
 }
-has_package() { [ -f "$1/package.json" ]; }
-has_tsc() { any_file "$1/node_modules/.bin/tsc" && [ -x "$1/node_modules/.bin/tsc" ]; }
-has_pyproject() { [ -f "$1/pyproject.toml" ]; }
+has_package() { own "$1/package.json"; }
+has_tsc() { own "$1/node_modules/.bin/tsc" && [ -x "$1/node_modules/.bin/tsc" ]; }
+has_pyproject() { own "$1/pyproject.toml"; }
+has_editorconfig() { own "$1/.editorconfig"; }
 
-# real_file -> the file with the real path of its folder: configuration and ignore rules of a linked
-# folder are those of the project that holds it. rc 1 for a file that is itself a link.
-real_file() {
-  local folder
-  [ ! -L "$file" ] && folder=$(cd -P -- "${file%/*}/" && pwd -P) && printf '%s' "${folder%/}/${file##*/}"
+# Prettier, Ruff and ty look for their configuration themselves, up to the root of the disk: the first two
+# from the file, ty from the folder it runs in.
+# own_config DIR LIST -> rc 1 when the first one on that way is not within $bound: the tool would format
+# with the settings of someone else, or run them (prettier.config.js is a program). LIST puts the
+# configurations of one folder into $configs. No configuration at all is rc 0.
+configs=()
+own_config() {
+  local d=$1 f
+  while :; do
+    configs=()
+    "$2" "$d"
+    for f in ${configs[@]+"${configs[@]}"}; do own "$f" || return 1; done
+    [ "${#configs[@]}" -eq 0 ] || return 0
+    [ -n "$d" ] || return 0
+    d=${d%/*}
+  done
 }
-# formatter NAME TEST -> rc 0 when NAME is on PATH, the project of the file uses it, and the file may
-# be written (a replaced file would not ask). Reads the file, once for all steps.
-real=""
+prettier_configs() {
+  local f
+  for f in "$1/.prettierrc" "$1"/.prettierrc.* "$1"/prettier.config.*; do
+    [ -f "$f" ] || continue
+    # An ending that is not known is no configuration here (a backup copy), but may be one above.
+    case "${f##*/}" in
+      .prettierrc | *.json | *.json5 | *.yaml | *.yml | *.toml | *.js | *.ts | *.[cm]js | *.[cm]ts) ;;
+      *) ! below "$bound" "$1" || continue ;;
+    esac
+    configs+=("$f")
+  done
+  f=$1/package.json
+  [ -f "$f" ] && jq -e 'objects | .prettier' "$f" >/dev/null && configs+=("$f")
+  f=$1/package.yaml
+  [ -f "$f" ] && command grep -qE "^[\"']?prettier[\"']?[[:space:]]*:" "$f" && configs+=("$f")
+}
+# toml_configs TOOL FOLDER FILE... -> each FILE, and pyproject.toml when it has a section [tool.TOOL].
+toml_configs() {
+  local tool=$1 folder=$2 f
+  shift 2
+  for f in "$@"; do [ ! -f "$folder/$f" ] || configs+=("$folder/$f"); done
+  f=$folder/pyproject.toml
+  [ -f "$f" ] && command grep -qE "^[[:space:]]*\\[[[:space:]]*tool[[:space:]]*\\.[[:space:]]*${tool}[[:space:]]*[].]" "$f" &&
+    configs+=("$f")
+}
+ruff_configs() { toml_configs ruff "$1" ruff.toml .ruff.toml; }
+ty_configs() { toml_configs ty "$1" ty.toml; }
+
+# formatter NAME TEST [LIST] -> rc 0 when NAME is on PATH, the project of the file uses it, with a
+# configuration of its own if any, and the file is no link and may be written (a replaced file would not
+# ask). Reads the file, once for all steps.
 formatter() {
-  type -P "$1" >/dev/null && real=$(real_file) && [ "$real" -ef "$file" ] &&
-    [ -w "$real" ] && find_up "${real%/*}" "$2" && work_folder && cat -- "$real" >"$work/in"
+  type -P "$1" >/dev/null && inside && [ ! -L "$file" ] && [ "$real" -ef "$file" ] &&
+    [ -w "$real" ] && find_up "${real%/*}" "$2" && { [ -z "${3:-}" ] || own_config "${real%/*}" "$3"; } &&
+    work_folder && cat -- "$real" >"$work/in"
 }
 
 # --- 1. Format ---
@@ -184,7 +318,7 @@ swap() {
 }
 replace() {
   local place=$work here_volume rc
-  [ "$(real_file)" = "$real" ] || return 1
+  [ ! -L "$file" ] && [ "$(place "$file")" = "$real" ] && ! init_open || return 1
   here_volume=$(volume "$work") && [ -n "$here_volume" ] && [ "$here_volume" = "$(volume "${real%/*}")" ] ||
     { beside=$(mktemp -d "${real%/*}/.omcustom-XXXXXX") && place=$beside; } || return 1
   copy "$real" "$place/staged" && [ "$(identity "$place/staged")" = "$(identity "$real")" ] &&
@@ -234,13 +368,19 @@ format() {
 case "$file" in
   *.ts | *.tsx | *.js | *.jsx)
     # Prettier reads its ignore files in the folder where it runs: the one of the session when that is
-    # above the file and has some, else the project.
-    if formatter prettier uses_prettier; then
+    # above the file, within the project, and has some, else the project. An .editorconfig is looked for
+    # as far up as it can, so without one in the project it is switched off.
+    if formatter prettier uses_prettier prettier_configs; then
+      home=$found
       base=$(pwd -P)
-      case "$real" in
-        "${base%/}"/*) ! any_file "$base/.prettierignore" "$base/.gitignore" || found=$base ;;
-      esac
-      format prettier run_in "$found" prettier --stdin-filepath "$real"
+      if below "$bound" "$base" && below "$base" "$real" && any_own "$base/.prettierignore" "$base/.gitignore"; then
+        home=$base
+      fi
+      if find_up "${real%/*}" has_editorconfig; then
+        format prettier run_in "$home" prettier --stdin-filepath "$real"
+      else
+        format prettier run_in "$home" prettier --no-editorconfig --stdin-filepath "$real"
+      fi
     fi
     ;;
   *.go)
@@ -248,7 +388,7 @@ case "$file" in
     ;;
   *.py)
     # --exit-zero: findings that stay are no failure; a failed run still is.
-    if formatter ruff uses_ruff; then
+    if formatter ruff uses_ruff ruff_configs; then
       format 'ruff format' ruff format --quiet --stdin-filename "$real" - &&
         format 'ruff check' ruff check --fix --exit-zero --quiet --stdin-filename "$real" -
     fi
@@ -269,12 +409,9 @@ fi
 
 # --- 3. Check ---
 
-# The folder as it is named, because a linked folder is checked as part of the project that links it.
-# Only `..` needs the real path: cutting names off the end would climb in the wrong place.
-dir=${file%/*}
-case "$dir/" in */../*) dir=$(cd -P -- "$dir/" && pwd -P) ;; esac
+# A linked file or folder is checked as part of the project that holds it, not of the one that links it.
 
-# own_errors -> the tsc errors of $file on stdin, first the count, then at most 10 lines. Runs in the
+# own_errors -> the tsc errors of the file on stdin, first the count, then at most 10 lines. Runs in the
 # folder tsc ran in: `-ef` compares the files themselves, so links and relative paths do not matter.
 # The place can also be part of a path or of the message, hence every candidate from the right.
 own_errors() {
@@ -283,7 +420,7 @@ own_errors() {
     path=$line
     while [[ $path =~ $re ]]; do
       path=${BASH_REMATCH[1]}
-      [ "$path" -ef "$file" ] || continue
+      [ "$path" -ef "$real" ] || continue
       count=$((count + 1))
       [ "$count" -gt 10 ] || kept+=$'\n'$line
       break
@@ -293,7 +430,7 @@ own_errors() {
 }
 check_types() {
   local root errors
-  find_up "$dir" has_package && [ -f "$found/tsconfig.json" ] || return 0
+  find_up "${real%/*}" has_package && own "$found/tsconfig.json" || return 0
   root=$found
   find_up "$root" has_tsc || return 0
   run 30 run_in "$root" "$found/node_modules/.bin/tsc" --noEmit --pretty false
@@ -309,18 +446,19 @@ check_types() {
   say "${errors#*$'\n'}"
 }
 check_python() {
-  local root=$PWD
+  local root=$bound
   type -P ty >/dev/null || return 0
-  if find_up "$dir" has_pyproject; then root=$found; fi
-  run 30 run_in "$root" ty check "$file"
+  if find_up "${real%/*}" has_pyproject; then root=$found; fi
+  own_config "$root" ty_configs || return 0
+  run 30 run_in "$root" ty check "$real"
   case $? in
     1) say_output out 10 'ty reports' ;;
     124) say 'ty was stopped by the time limit; the types were not checked.' ;;
   esac
 }
 case "$file" in
-  *.ts | *.tsx) check_types ;;
-  *.py) check_python ;;
+  *.ts | *.tsx) ! inside || init_open || check_types ;;
+  *.py) ! inside || init_open || check_python ;;
 esac
 
 [ -n "$report" ] || exit 0

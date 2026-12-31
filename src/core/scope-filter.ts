@@ -1,10 +1,10 @@
 /**
- * Scope-based filtering for skill installation
+ * Which skills and agents of the package a project gets, and how many the entry doc states
  */
 
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readSortedDirectory } from '../utils/fs.js';
+import { readSortedDirectory, resolveTemplatePath } from '../utils/fs.js';
 
 /**
  * Valid scope values for skill filtering.
@@ -41,46 +41,88 @@ export async function listSkippedPackageSkills(
   return skipped;
 }
 
-/**
- * Number of skill directories actually present in `skillsDir` (0 when it does not exist):
- * non-hidden entries that are directories, following symlinks.
- */
-export async function countSkillDirectories(skillsDir: string): Promise<number> {
-  try {
-    let count = 0;
-    for (const entry of await readdir(skillsDir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue;
-      if (entry.isDirectory()) {
-        count++;
-      } else if (entry.isSymbolicLink()) {
-        // A symlinked skill directory counts; a dangling or file link does not
-        try {
-          if ((await stat(join(skillsDir, entry.name))).isDirectory()) count++;
-        } catch {}
-      }
-    }
-    return count;
-  } catch {
-    return 0;
+/** File names of the shipped agents outside `domain` that the project does not have. */
+export async function listSkippedAgents(
+  srcAgentsDir: string,
+  destAgentsDir: string,
+  domain: string | undefined
+): Promise<string[]> {
+  if (domain === undefined) return [];
+  const skipped: string[] = [];
+  for (const { name } of await readSortedDirectory(srcAgentsDir)) {
+    if (!name.endsWith('.md')) continue;
+    const content = await readFile(join(srcAgentsDir, name), 'utf-8');
+    if (shouldInstallAgent(getAgentDomain(content), domain)) continue;
+    if (!(await lstat(join(destAgentsDir, name)).catch(() => null))) skipped.push(name);
   }
+  return skipped;
 }
 
 /**
- * Rewrite the skill count in the entry doc's directory tree line
- * (`skills/ ... # 스킬 (114 디렉토리)` / `# Skills (114 directories)`) to the deployed count.
- * Text without that line is returned unchanged.
+ * Names of the skills in `skillsDir`: folders with a `SKILL.md`, also behind a link, but no hidden
+ * ones. None when the folder does not exist.
  */
-export function withDeployedSkillCount(content: string, count: number): string {
-  return content.replace(
-    /^(.*\bskills\/[^\n(]*\()\d+( 디렉토리\)| directories\))/m,
-    (_match, head: string, tail: string) => `${head}${count}${tail}`
-  );
+export async function listSkills(skillsDir: string): Promise<string[]> {
+  const names = await readdir(skillsDir).catch(() => []);
+  const isSkill = async (name: string): Promise<boolean> =>
+    !name.startsWith('.') &&
+    (await stat(join(skillsDir, name, 'SKILL.md')).catch(() => null))?.isFile() === true;
+  const found = await Promise.all(names.sort().map(isSkill));
+  return names.filter((_name, index) => found[index]);
 }
 
+/** What the entry doc states in its directory tree. */
+export interface EntryDocCounts {
+  /** Skills in the project */
+  skills: number;
+  /** Agents that the package ships, also when a domain leaves some of them out */
+  agents: number;
+}
+
+/** The counts for a project with that many skills. */
+export async function countsFor(skills: number): Promise<EntryDocCounts> {
+  const agents = await readdir(resolveTemplatePath('.claude/agents'));
+  return { skills, agents: agents.filter((name) => name.endsWith('.md')).length };
+}
+
+const SKILL_COUNT = /^(.*\bskills\/[^\n(]*\()\d+( 디렉토리\)| directories\))/;
+const AGENT_COUNT = /^(.*\bagents\/[^\n(]*\()\d+( 파일\)| files\))/;
+
 /**
- * Valid domain values for agent domain gating
+ * Rewrite the counts in the directory tree of the entry doc (`skills/ ... # 스킬 (114 디렉토리)`,
+ * `agents/ ... # Subagent definitions (49 files)`). Text without such a line stays as it is.
  */
-export type AgentDomain = 'backend' | 'frontend' | 'data-engineering' | 'devops' | 'universal';
+export function withCounts(content: string, { skills, agents }: EntryDocCounts): string {
+  return content
+    .replace(new RegExp(SKILL_COUNT, 'm'), `$1${skills}$2`)
+    .replace(new RegExp(AGENT_COUNT, 'm'), `$1${agents}$2`);
+}
+
+/** The text with every count left out, to compare documents that differ in nothing else. */
+export const withoutCounts = (content: string): string =>
+  content
+    .replace(new RegExp(SKILL_COUNT, 'gm'), '$1$2')
+    .replace(new RegExp(AGENT_COUNT, 'gm'), '$1$2');
+
+/** The domains that a user can choose. */
+export const KNOWN_DOMAINS = ['backend', 'frontend', 'data-engineering', 'devops'] as const;
+
+/** Valid domain values for agent domain gating */
+export type AgentDomain = (typeof KNOWN_DOMAINS)[number] | 'universal';
+
+/**
+ * The domain that agents are filtered by; undefined, which filters nothing, for `all` and for an
+ * unknown name. `onUnknown` is told the latter.
+ */
+export function normalizeDomain(
+  value: string | undefined,
+  onUnknown?: (domain: string) => void
+): AgentDomain | undefined {
+  if (value === undefined || value === '' || value === 'all') return undefined;
+  const known = KNOWN_DOMAINS.find((domain) => domain === value);
+  if (known === undefined) onUnknown?.(value);
+  return known;
+}
 
 /**
  * Parse scope field from SKILL.md frontmatter content.

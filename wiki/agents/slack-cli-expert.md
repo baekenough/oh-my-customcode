@@ -1,7 +1,7 @@
 ---
 title: slack-cli-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/slack-cli-expert.md
 related:
@@ -31,7 +31,7 @@ Uses `guides/slack-cli/` for detailed command reference. Always starts with `sla
 
 - **Depends on**: Slack CLI tool, `guides/slack-cli/`
 - **Used by**: `secretary-routing` (Slack workspace automation tasks)
-- **See also**: [[infra-docker-expert]] (server deployment), [[mgr-gitnerd]] (CI/CD for Slack apps)
+- **See also**: [[infra-docker-expert]] (server deployment), [[mgr-gitnerd]] (CI/CD for Slack apps), [[guides/slack-cli]] (CLI reference)
 
 ## Sources
 

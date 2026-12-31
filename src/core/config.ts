@@ -2,19 +2,24 @@
  * Configuration management module
  */
 
-import { lstat } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { i18n } from '../i18n/index.js';
 import {
   ensureDirectory,
   fileExists,
   parseJsonText,
-  readTextFile,
   validatePreserveFilePath,
 } from '../utils/fs.js';
 import { debug, warn } from '../utils/logger.js';
-import { findConfigProblem } from './config-validation.js';
-import { assertReplaceable, placeToWrite, writeProjectFile } from './project-path.js';
+import { parseJson } from '../utils/parse.js';
+import { ensureBackupGitignore } from './backup-layout.js';
+import { findConfigProblem, normalizePreserveEntry } from './config-validation.js';
+import { lockProject } from './project-lock-message.js';
+import { assertReplaceable, lstatOrNull, placeToWrite } from './project-path.js';
+import { ReplaceGuard, RunBackup } from './replace-guard.js';
+import { ChangedMeanwhileError, type FileRead, readUserFile, writtenAs } from './user-file.js';
 
 /**
  * Main configuration for oh-my-customcode
@@ -129,7 +134,10 @@ export interface AutoUpdateConfig {
 }
 
 /** Config file name */
-const CONFIG_FILE = '.omcustomrc.json';
+export const CONFIG_FILE = '.omcustomrc.json';
+
+/** Prefix of the folder for the previous config when no other backup is given */
+const BACKUP_PREFIX = '.omcustom-backup-';
 
 /** Current config version */
 const CURRENT_CONFIG_VERSION = 1;
@@ -218,6 +226,14 @@ export class ConfigNotWritableError extends ConfigError {
   }
 }
 
+/** There is a config file, and nobody knows whether the config to save was made from it. */
+export class ConfigVersionUnknownError extends Error {
+  constructor() {
+    super(i18n.t('config.versionUnknown'));
+    this.name = 'ConfigVersionUnknownError';
+  }
+}
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
@@ -227,24 +243,36 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
  * @throws {ConfigUnreadableError} for a file that is there but cannot be read, parsed or used
  */
 export async function readUserConfig(targetDir: string): Promise<Partial<OmccConfig> | null> {
+  return (await readConfigFile(targetDir)).user;
+}
+
+async function readConfigFile(
+  targetDir: string
+): Promise<{ user: Partial<OmccConfig> | null; version: ConfigVersion }> {
   const configPath = getConfigPath(targetDir);
   let parsed: unknown;
+  let version: ConfigVersion;
   try {
-    // lstat: a symlink that points nowhere is a file that is there and cannot be read
-    await lstat(configPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new ConfigUnreadableError(configPath, errorText(err));
-  }
-  try {
-    parsed = parseJsonText<unknown>(await readTextFile(configPath)).data;
+    version = await readUserFile(configPath);
+    if (version.bytes === null) {
+      if ((await lstatOrNull(configPath)) === null) return { user: null, version };
+      // A link that points nowhere is a file that is there and cannot be read
+      await readFile(configPath);
+    }
+    parsed = parseJsonText<unknown>(version.bytes?.toString('utf-8') ?? '').data;
   } catch (err) {
     throw new ConfigUnreadableError(configPath, errorText(err));
   }
   const found = findConfigProblem(parsed, targetDir);
   if (found !== null) throw new ConfigUnreadableError(configPath, found.reason, found.field);
-  return parsed as Partial<OmccConfig>;
+  return { user: parsed as Partial<OmccConfig>, version };
 }
+
+/** The file that a config was made from, as it was read. Only that one may be replaced. */
+export type ConfigVersion = FileRead;
+
+/** The versions of the config objects that were read or saved. A copy of one says nothing. */
+const versions = new WeakMap<OmccConfig, ConfigVersion>();
 
 /**
  * The config of `targetDir`: the defaults when there is no file, else the file over the defaults,
@@ -254,16 +282,21 @@ export async function readUserConfig(targetDir: string): Promise<Partial<OmccCon
  */
 export async function readConfig(
   targetDir: string
-): Promise<{ config: OmccConfig; migrated: boolean }> {
-  const user = await readUserConfig(targetDir);
+): Promise<{ config: OmccConfig; migrated: boolean; version: ConfigVersion }> {
+  const path = getConfigPath(targetDir);
+  const { user, version } = await readConfigFile(targetDir);
   if (user === null) {
-    debug('config.not_found', { path: getConfigPath(targetDir) });
-    return { config: getDefaultConfig(), migrated: false };
+    debug('config.not_found', { path });
+    const config = getDefaultConfig();
+    versions.set(config, version);
+    return { config, migrated: false, version };
   }
   const merged = mergeConfig(getDefaultConfig(), user);
   merged.version = String(merged.version);
   const migrated = merged.configVersion < CURRENT_CONFIG_VERSION;
-  return { config: migrated ? migrateConfig(merged) : merged, migrated };
+  const config = migrated ? migrateConfig(merged) : merged;
+  versions.set(config, version);
+  return { config, migrated, version };
 }
 
 /**
@@ -271,6 +304,14 @@ export async function readConfig(
  */
 export async function loadConfig(targetDir: string): Promise<OmccConfig> {
   return (await readConfig(targetDir)).config;
+}
+
+/** Whether a project path belongs to a component that the user manages. */
+export function isCustomPath(path: string, { customComponents = [] }: OmccConfig): boolean {
+  return customComponents.some((component) => {
+    const entry = normalizePreserveEntry(component.path);
+    return entry !== null && (path === entry || path.startsWith(`${entry}/`));
+  });
 }
 
 /**
@@ -281,7 +322,7 @@ export async function assertConfigWritable(targetDir: string): Promise<void> {
   const configPath = getConfigPath(targetDir);
   try {
     // A project directory that does not exist yet is created by the run itself
-    if (!(await fileExists(targetDir))) return;
+    if ((await lstatOrNull(targetDir)) === null) return;
     await assertReplaceable((await placeToWrite(targetDir, configPath)).file);
   } catch (err) {
     throw new ConfigNotWritableError(configPath, errorText(err));
@@ -289,21 +330,80 @@ export async function assertConfigWritable(targetDir: string): Promise<void> {
 }
 
 /**
- * Save configuration to target directory. Refuses to replace a config file that cannot be read.
+ * Save configuration to target directory. The previous file goes into the backup of `guard`, or into
+ * a backup folder of its own. Refuses to replace a file that cannot be read, and any other version of
+ * it than the one that `config` was made from, also when the file is gone. Writes nothing when only the time of the update would
+ * change. Holds the lock of the project, or shares the one of its caller.
+ *
+ * @throws {LateEditError} without a guard, when somebody wrote into the old file while it was replaced
  */
-export async function saveConfig(targetDir: string, config: OmccConfig): Promise<void> {
-  const configPath = getConfigPath(targetDir);
-
-  // Ensure directory exists
-  await ensureDirectory(targetDir);
-  await readUserConfig(targetDir);
-
-  // Update last updated timestamp
-  config.lastUpdated = new Date().toISOString();
-
-  await writeProjectFile(targetDir, configPath, JSON.stringify(config, null, 2));
-  debug('config.saved', { path: configPath });
+export async function saveConfig(
+  targetDir: string,
+  config: OmccConfig,
+  options: SaveConfigOptions = {}
+): Promise<void> {
+  const { guard } = options;
+  const write = (): Promise<void> => writeConfig(targetDir, config, options);
+  if (!guard?.isPreview) return changeConfig(targetDir, write);
+  if ((await lstatOrNull(targetDir)) !== null) await write();
 }
+
+export interface SaveConfigOptions {
+  /**
+   * The version that `config` was made from, as {@link readConfig} returns it. Without it, only the
+   * object that was loaded or saved is known; a copy of it is refused where a file is.
+   */
+  version?: ConfigVersion;
+  /** The guard of the run, which knows what was replaced afterwards */
+  guard?: ReplaceGuard;
+}
+
+/** The version that a save may replace: the one that is `known`, or nothing where no file is. */
+function versionToReplace(known: ConfigVersion | undefined, now: ConfigVersion): ConfigVersion {
+  if (known === undefined && now.bytes !== null) throw new ConfigVersionUnknownError();
+  // It was there when it was read. Making it again would bring back what somebody took away
+  if (known !== undefined && known.bytes !== null && now.bytes === null) {
+    throw new ChangedMeanwhileError();
+  }
+  return known ?? now;
+}
+
+/** {@link saveConfig} with the project locked. */
+async function writeConfig(
+  targetDir: string,
+  config: OmccConfig,
+  { version, guard }: SaveConfigOptions
+): Promise<void> {
+  const path = getConfigPath(targetDir);
+  const { user, version: now } = await readConfigFile(targetDir);
+  const { lastUpdated } = user ?? {};
+  if (user !== null && isSameConfig(user, { ...config, lastUpdated: lastUpdated ?? '' })) {
+    config.lastUpdated = lastUpdated ?? '';
+    return;
+  }
+
+  config.lastUpdated = new Date().toISOString();
+  const next = Buffer.from(JSON.stringify(config, null, 2));
+  const writer = guard ?? new ReplaceGuard(targetDir, new RunBackup(targetDir, BACKUP_PREFIX));
+  try {
+    const { bytes: read, place } = versionToReplace(version ?? versions.get(config), now);
+    const { changed } = await writer.replaceText(path, { read, place, next });
+    // It would not be written under this name, and nobody would know
+    if (!changed) throw new Error('it is a link to a file that omcustom writes itself');
+  } catch (err) {
+    throw new Error(`${CONFIG_FILE}: ${errorText(err)}`, { cause: err });
+  }
+  if (!writer.isPreview) versions.set(config, await writtenAs(path, next));
+  if (guard === undefined && writer.replaced) {
+    await ensureBackupGitignore(targetDir, { guard: writer });
+  }
+  debug('config.saved', { path });
+  if (guard === undefined) writer.tellCaller();
+}
+
+/** Whether the file says the same, whatever its format and the order of its keys are. */
+const isSameConfig = (file: Partial<OmccConfig>, config: OmccConfig): boolean =>
+  isDeepStrictEqual(file, parseJson(JSON.stringify(config)));
 
 /**
  * Deduplicate custom components by path (later entries win)
@@ -353,7 +453,7 @@ export function mergeConfig(
     mergedPreserveFiles = defaults.preserveFiles;
   }
 
-  return {
+  const merged: OmccConfig = {
     ...defaults,
     ...overrides,
     preferences: overrides.preferences
@@ -381,6 +481,12 @@ export function mergeConfig(
         ])
       : defaults.customComponents,
   };
+  // It is still made from the file that one of them was read from
+  const [version, other] = [defaults, overrides as OmccConfig].flatMap(
+    (config) => versions.get(config) ?? []
+  );
+  if (version !== undefined && other === undefined) versions.set(merged, version);
+  return merged;
 }
 
 /**
@@ -392,6 +498,12 @@ function migrateConfig(config: OmccConfig): OmccConfig {
   return { ...config, configVersion: CURRENT_CONFIG_VERSION };
 }
 
+/** Read, change and write the config with nobody else at work in the project. */
+async function changeConfig<T>(targetDir: string, change: () => Promise<T>): Promise<T> {
+  await ensureDirectory(targetDir);
+  return lockProject(targetDir, 'config', change);
+}
+
 /**
  * Update specific config values
  */
@@ -399,10 +511,12 @@ export async function updateConfig(
   targetDir: string,
   updates: Partial<OmccConfig>
 ): Promise<OmccConfig> {
-  const current = await loadConfig(targetDir);
-  const updated = mergeConfig(current, updates, targetDir);
-  await saveConfig(targetDir, updated);
-  return updated;
+  return changeConfig(targetDir, async () => {
+    const { config: current, version } = await readConfig(targetDir);
+    const updated = mergeConfig(current, updates, targetDir);
+    await saveConfig(targetDir, updated, { version });
+    return updated;
+  });
 }
 
 /**
@@ -424,9 +538,11 @@ export async function setConfigValue<K extends keyof OmccConfig>(
   key: K,
   value: OmccConfig[K]
 ): Promise<void> {
-  const config = await loadConfig(targetDir);
-  config[key] = value;
-  await saveConfig(targetDir, config);
+  await changeConfig(targetDir, async () => {
+    const { config, version } = await readConfig(targetDir);
+    config[key] = value;
+    await saveConfig(targetDir, config, { version });
+  });
 }
 
 /**
@@ -441,13 +557,13 @@ export async function configExists(targetDir: string): Promise<boolean> {
  * Delete config file
  */
 export async function deleteConfig(targetDir: string): Promise<void> {
-  const fs = await import('node:fs/promises');
+  if ((await lstatOrNull(targetDir)) === null) return;
   const configPath = getConfigPath(targetDir);
-
-  if (await fileExists(configPath)) {
-    await fs.unlink(configPath);
+  await lockProject(targetDir, 'config', async () => {
+    if ((await lstatOrNull(configPath)) === null) return;
+    await unlink(configPath);
     debug('config.deleted', { path: configPath });
-  }
+  });
 }
 
 /**
@@ -469,23 +585,25 @@ export async function setAgentConfig(
   agentName: string,
   agentConfig: AgentConfig
 ): Promise<void> {
-  const config = await loadConfig(targetDir);
-  if (!config.agents) {
-    config.agents = {};
-  }
-  config.agents[agentName] = agentConfig;
-  await saveConfig(targetDir, config);
+  await changeConfig(targetDir, async () => {
+    const { config, version } = await readConfig(targetDir);
+    config.agents = { ...config.agents, [agentName]: agentConfig };
+    await saveConfig(targetDir, config, { version });
+  });
 }
 
 /**
  * Remove agent config
  */
 export async function removeAgentConfig(targetDir: string, agentName: string): Promise<void> {
-  const config = await loadConfig(targetDir);
-  if (config.agents?.[agentName]) {
-    delete config.agents[agentName];
-    await saveConfig(targetDir, config);
-  }
+  if ((await lstatOrNull(targetDir)) === null) return;
+  await lockProject(targetDir, 'config', async () => {
+    const { config, version } = await readConfig(targetDir);
+    if (config.agents?.[agentName]) {
+      delete config.agents[agentName];
+      await saveConfig(targetDir, config, { version });
+    }
+  });
 }
 
 /**

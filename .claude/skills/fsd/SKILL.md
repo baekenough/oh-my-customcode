@@ -38,7 +38,7 @@ FSD expands into:
    - Completion verification is owned by R020 and this skill's own loop contract (see 「인라인 실행 허용」 below)
    - [가설 — 2026-05-12 이름 변경 이후 세션이라 내장 `/goal`로 추정, 세션 기록 미확인] Session 114's bare `/goal` (see 「Session 114 Precedent」)
 2. **`/loop` recurrence** — self-paced loop (model decides cadence), each iteration runs:
-   1. `/pipeline auto-dev` — full release pipeline for the next eligible issue
+   1. `/pipeline auto-dev` — one full release (a scope of up to 7 eligible issues)
    2. `/homework` — retrospective 찐빠 audit gate
    3. **Open PR processing** — merge or defer all open PRs before checking convergence
 
@@ -49,9 +49,9 @@ The loop converges naturally when **both** conditions are met:
 1. The auto-dev-eligible issue set reaches 0
 2. All open PRs have been either merged or explicitly deferred
 
-If a release step is held pending a user-executed constrained command (per `pipeline auto-dev`'s release-step user-execution constraint check), convergence MUST NOT be declared — present the pending command(s) to the user and wait, even if the eligible issue set and open-PR count would otherwise read as zero (#1733 찐빠 #2).
+If a release step is held pending a user-executed constrained command (per `pipeline auto-dev`'s release-step user-execution constraint check), convergence MUST NOT be declared — present the pending command(s) to the user and wait, even if the eligible issue set and the count of open PRs that are not deferred would otherwise read as zero (#1733 찐빠 #2).
 
-수렴을 선언하기 전에(수렴 조건이 아니라 **선언 직전 게이트**로) 이 세션의 homework 아티팩트 수를 실측해 반복 수와 대조합니다. 불일치는 다음 반복을 돌리는 신호가 아니라 **누락분을 기록하라는 신호**이므로, 회상 기반(`[recall]` 표시)으로라도 기록한 뒤 수렴을 선언합니다. v1.1.65 반복은 아티팩트를 기록하지 않은 채 다음 반복으로 넘어갔고 Iteration 4 종료 후에야 누락이 발견되어 회상 기반으로 보완되었습니다(#1688 Iteration 2 #1).
+수렴을 선언하기 전에(수렴 조건이 아니라 **선언 직전 게이트**로) 각 반복이 기록한 homework 아티팩트 경로를 하나씩 확인해 반복 수와 대조합니다. 불일치는 다음 반복을 돌리는 신호가 아니라 **누락분을 기록하라는 신호**이므로, 회상 기반(`[recall]` 표시)으로라도 기록한 뒤 수렴을 선언합니다. v1.1.65 반복은 아티팩트를 기록하지 않은 채 다음 반복으로 넘어갔고 Iteration 4 종료 후에야 누락이 발견되어 회상 기반으로 보완되었습니다(#1688 Iteration 2 #1).
 
 FSD processes **open PRs as part of each iteration**, not only issues. This includes dependabot PRs and any automatically created PRs. Issue eligibility follows `/pipeline auto-dev` label selection exactly:
 
@@ -155,7 +155,7 @@ d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-
 ├── Open PR processing        → for each open PR: merge (if CI-green + auto-mergeable)
 │                                                  fix-then-merge (known CI failure pattern)
 │                                                  defer+surface (design decision needed)
-└── Check convergence: eligible issues = 0 AND open PRs = 0 (merged or deferred)?
+└── Check convergence: eligible issues = 0 AND open PRs not explicitly deferred = 0?
     ├── YES → record any missing homework artifact (recall-based) → [FSD Done] converged naturally → rm <state dir>/.claude-fsd-$PPID (if present)
     └── NO  → cap reached or classifier block? → YES → [FSD Stop] → rm <state dir>/.claude-fsd-$PPID (if present)
                                                  → NO  → next iteration (re-write marker first)
@@ -171,7 +171,7 @@ FSD의 루프 드라이버는 **메인 대화(오케스트레이터) 자신**입
 | 반복 시작 시 무인 마커 갱신(`<state dir>/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
 | `/pipeline auto-dev` 1회 → homework 아티팩트 1개 기록 → 열린 PR 처리 | 「Iteration Flow」 |
 | 반복 끝에 컨테이너(`docker ps -a`), 남은 프로세스(`hc-leftovers.sh <scratch>`), 유휴 herdr 자식(`hc-detect.sh --finished-children`), scratch 폴더를 확인하고 반납합니다. 끝난 자기 폴더는 작업 중에도 만든 쪽이 안전 래퍼로 치우며, homework 목록에는 남은 것만 적습니다 | R009 |
-| 반복 끝에 수렴 판정(적격 이슈 0 AND 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복 수 == homework 아티팩트 수**를 `ls .claude/outputs/sessions/{YYYY-MM-DD}/homework-*.md`로 대조 — 세션이 UTC 자정을 넘길 수 있으므로 세션이 걸친 **모든 날짜 디렉토리**를 포함합니다(예: `ls .claude/outputs/sessions/2026-09-1[78]/homework-*.md`) | R020, #1688 |
+| 반복 끝에 수렴 판정(적격 이슈 0 AND 명시적으로 보류한 것을 뺀 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복마다 homework 아티팩트 1개**를 확인합니다. 반복이 끝날 때 `/homework`가 Phase 6의 `기록:`에 알려 준 경로를 `[FSD Iteration N] homework: <경로>`로 출력하고, 선언 직전 이 목록의 경로가 서로 다르고 파일이 모두 있으며 크기가 0보다 큰지 `command ls -la <경로…>`로 확인합니다(크기 0은 작성이 중단된 기록이므로 누락으로 봅니다). 날짜 폴더의 파일 수는 다른 회고도 세므로 쓰지 않습니다. 이슈·PR 조회가 실패했으면 0건으로 보지 않고 수렴을 선언하지 않습니다 | R020, #1688 |
 | 종료 경로와 무관하게 마커 제거(`rm`, 안전 래퍼면 옵션 없이) | 「무인 모드 마커」 |
 | 반복의 릴리즈는 PR 생성 전에 auto-dev 릴리즈 단계의 마일스톤 배정 게이트가 PASS여야 합니다(마일스톤 vX.Y.Z가 open이고 스코프 이슈 전부가 배정됨) | auto-dev.yaml release 단계 "Milestone assignment gate", #1789 찐빠 #2(인라인 루프가 scope-selection의 마일스톤 생성·배정 부수효과를 건너뛰어 릴리즈가 마일스톤 없이 나감) |
 
@@ -195,7 +195,7 @@ Each iteration operates under full project rules — no relaxation because FSD i
 
 **Homework 제출 게이트 묶음 (opt-in, #1652 #4)**: 기본 계약은 위와 같이 **반복마다** 게이트를
 제시하는 것이다. 사용자가 세션 중 명시적으로 지시하거나(예: "homework 게이트는 수렴 시점에 1회로
-묶어라") 무인 실행을 선언하며 묶음을 지정한 경우에만, homework 아티팩트(`homework-{HHmmss}.md`)는
+묶어라") 무인 실행을 선언하며 묶음을 지정한 경우에만, homework 아티팩트는
 반복마다 기록하되 `omcustom-feedback` Phase 4A 제출 게이트는 수렴 시점(또는 릴리즈 cap 도달 시점)에
 **1회** 묶어 제시한다 — 이월된 `.claude/hooks/**` 승인 질문과 같은 자리에서 함께 제시한다. 묶음
 여부는 사용자 결정 사항이며 오케스트레이터가 단독으로 선택하지 않는다(v1.1.59/60 세션에서
@@ -227,10 +227,10 @@ If a release operation triggers the safety classifier, the current iteration sto
 Pass a numeric argument to cap at N releases:
 
 ```
-/omcustom:fsd 3    # Process at most 3 issues this FSD run
+/omcustom:fsd 3    # At most 3 releases this FSD run
 ```
 
-This corresponds to the `-max` parameter used in the manual pattern. Default is unlimited (run until eligible issues exhausted). The cap is advisory — the pipeline itself may stop earlier if the eligible set runs out before the cap is reached.
+This corresponds to the `-max` parameter used in the manual pattern. Default is unlimited (run until eligible issues exhausted). The cap is an upper limit: the run may stop earlier if the eligible set runs out, but it never starts another release after the cap is reached.
 
 ## Session 114 Precedent
 
@@ -247,7 +247,7 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 | Skill / Rule | Role |
 |--------------|------|
 | `omcustom:goal` | Separate planning workflow skill (`/omcustom:goal`); not invoked by the `/goal` in the expression above (built-in command) |
-| `omcustom-loop` | SubagentStop hooks (outcome record and R007/R008 drift advisory) — no orchestrator-workflow continuation; they do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
+| the SubagentStop hook (`guides/hook-data-flow/README.md`) | It only records the outcome (`task-outcome-recorder.sh`) — no orchestrator-workflow continuation; it does not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
 | `pipeline` | `/pipeline auto-dev` — the core release pipeline per iteration |
 | `homework` | Retrospective 찐빠 audit gate per iteration |
 | `mgr-gitnerd` | PR merge operations — all open PR merges delegated here (R010) |
@@ -262,18 +262,18 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 
 This skill is intentionally a **thin alias**. It does NOT duplicate:
 - Issue polling logic (owned by `pipeline`)
-- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; `omcustom-loop`'s SubagentStop hooks only record outcomes and emit advisories)
+- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records outcomes)
 - Release pipeline steps (owned by `pipeline auto-dev`)
 - Retrospective analysis (owned by `homework`)
 - PR merge execution (owned by `mgr-gitnerd`)
 - Completion verification (owned by R020 + this skill's loop contract)
-- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; `omcustom-loop` hooks are advisory only
+- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records
 
 If any of those underlying skills evolve, FSD automatically benefits — its only responsibility is declaring the intent and forwarding to the right components.
 
 ## Permission Mode Note
 
-호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`로 조정 가능). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
+호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며 `bypassPermissions`로 올리지 못합니다). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
 
 ⚠ project/local scope의 `permissions.defaultMode: "bypassPermissions"` 는 CC v2.1.257+ 에서 무시됩니다(#1644). 또한 project/local 에 다른 값이 있으면 user scope 값이 아니라 그 값이 적용되는 것이 CC 2.1.289 에서 실측되었습니다(#1828). 즉 `mode` 파라미터를 넘겼다는 사실은 **무인 실행의 증거가 아닙니다**.
 자율 루프 진입 전에 세 scope 를 각각 실측합니다:
@@ -304,6 +304,6 @@ jq -r '.permissions.defaultMode // "unset"' "$(git rev-parse --show-toplevel)/.c
 
 Artifacts from each iteration follow the conventions of the constituent skills:
 - Pipeline artifacts: `.claude/outputs/sessions/{YYYY-MM-DD}/pipeline-auto-dev-{HHmmss}.md`
-- Homework artifacts: `.claude/outputs/sessions/{YYYY-MM-DD}/homework-{HHmmss}.md`
+- Homework artifacts: the path that `/homework` reports, under `.claude/outputs/sessions/{YYYY-MM-DD}/`
 
-When the homework artifact is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
+When the homework artifact is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.

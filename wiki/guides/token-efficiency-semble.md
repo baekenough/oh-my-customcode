@@ -1,7 +1,7 @@
 ---
 title: "Token Efficiency — Semble Integration Guide"
 type: guide
-updated: 2026-05-18
+updated: 2026-12-31
 sources:
   - guides/token-efficiency/semble.md
   - .claude/skills/semble-integration/SKILL.md
@@ -46,24 +46,23 @@ Semble은 Chonkie(code-aware chunking) + Model2Vec potion-code-16M(정적 임베
 > [[r001]]: auto-install 스크립트 금지. 아래 명령어는 **사용자가 직접** 실행한다.
 
 ```bash
-# 1. 패키지 설치
+# MCP server, user scope (stored in ~/.claude.json); needs uv
+claude mcp add semble -s user -- uvx --from "semble[mcp]" semble
+
+# Optional standalone CLI (does not include the MCP dependency)
 uv tool install semble
-
-# 2. MCP 서버 등록 (방법 A: 권장)
-claude mcp add semble -- semble mcp
-
-# 3. 선택: 명시적 인덱싱
-semble index
 ```
 
-`.mcp.json` 수동 편집 방법:
+별도 인덱싱 명령은 없습니다. MCP 서버는 처음 검색할 때 `repo`로 지정한 저장소의 인덱스를 만들고 캐시합니다.
+
+프로젝트에서만 공유하려면 루트 `.mcp.json`을 직접 편집합니다:
 
 ```json
 {
   "mcpServers": {
     "semble": {
-      "command": "semble",
-      "args": ["mcp"]
+      "command": "uvx",
+      "args": ["--from", "semble[mcp]", "semble"]
     }
   }
 }
@@ -85,21 +84,21 @@ auto-install hook 또는 스크립트로 `.mcp.json`을 자동 수정하는 방�
 
 | 작업 | 도구 |
 |------|------|
-| "이 함수의 caller는?" | [[crg-integration]] `query_graph` |
-| "변경 영향 범위 파악" | [[crg-integration]] `get_impact_radius` |
+| "이 함수의 caller는?" | [[crg-integration]] `query_graph_tool` |
+| "변경 영향 범위 파악" | [[crg-integration]] `get_impact_radius_tool` |
 
 ### 결합 패턴
 
 ```
 1. Semble "authentication middleware" → 관련 파일 목록
-2. CRG get_impact_radius(files) → 영향 범위
+2. CRG get_impact_radius_tool(changed_files=files) → 영향 범위
 3. Semble "auth error handling" → 에러 처리 패턴
 4. /dev-review {focused_files} → 좁혀진 범위 리뷰
 ```
 
 ## R013 Ecomode 통합
 
-[[r013]] ecomode가 context ≥ 60%에서 자동 활성화될 때:
+[[r013]] ecomode가 context ≥ 80%에서 자동 활성화될 때:
 
 | 기존 방식 | Semble 대체 |
 |----------|-----------|
@@ -111,9 +110,9 @@ auto-install hook 또는 스크립트로 `.mcp.json`을 자동 수정하는 방�
 | 증상 | 해결 |
 |------|------|
 | MCP 도구가 보이지 않음 | MCP 등록 확인, Claude Code 재시작 |
-| `command not found: semble` | `uv tool install semble` 재실행, `which semble` 확인 |
-| 첫 호출이 느림 | lazy 인덱싱 정상 동작. `semble index` 사전 인덱싱 권장 |
-| 검색 결과 없음 | `semble index` 재실행, 쿼리 구체화 |
+| `command not found: semble` | 독립 CLI가 필요하면 `uv tool install semble` 후 `which semble` 확인 |
+| 첫 호출이 느림 | 최초 검색 시 인덱싱 중. 이후 같은 저장소는 캐시 재사용 |
+| 검색 결과 없음 | `repo` 확인, 쿼리 구체화 |
 
 ## Relationships
 

@@ -144,7 +144,7 @@ zsh는 미인용 `$var`를 단어분할하지 않습니다(#1683 #5) — 분할�
 파이프 뒤 `$?`(#1492, zsh 변형 #1540): 검증은 단독 실행하고, 불가피하면 bash `${PIPESTATUS[0]}` / zsh `$pipestatus[1]`을 씁니다. 백그라운드 watch 래퍼는 종료코드를 출력한 뒤 `exit $rc`로 전파합니다(auto-dev.yaml, #1997 P5).
 종료 코드는 명령 바로 다음 줄에서 `rc=$?`로 저장한 뒤 출력합니다(명령 치환이 든 `echo` 안에서 읽지 않음). zsh는 `$d:ro`의 `:r`을 수식어로 읽으므로 `${d}:ro`로 끊습니다(#2090). GitHub 쓰기 명령에는 `|| true`·`2>/dev/null`을 붙이지 않고 반환 URL로 성공을 판정합니다(#2104).
 <!-- DETAIL: background watch wrapper cross-ref (Origin: #1997 P5, v2.0.32)
-A command started in the background (e.g. `gh run watch`) is read later from its output file, and a wrapper that ends with `echo` reports exit 0 even when the watch failed (#1997 #8). The wrapper form `rc=$?; echo watch_rc=$rc; exit $rc` is wired in the auto-dev.yaml pipeline (4 copies); this line only points to it.
+A command started in the background (e.g. `gh run watch`) is read later from its output file, and a wrapper that ends with `echo` reports exit 0 even when the watch failed (#1997 #8). The wrapper form `rc=$?; echo watch_rc=$rc; exit $rc` is wired in the auto-dev.yaml pipeline (2 copies); this line only points to it.
 -->
 <!-- DETAIL: pipe exit code (line 73) original wording
 파이프 뒤 `$?`는 마지막 명령의 종료코드입니다(#1492, zsh 변형 #1540) — 검증 스크립트는 단독 실행하고, 부득이 파이프를 쓸 때는 셸을 확인한 뒤 문법(bash `${PIPESTATUS[0]}` / zsh `$pipestatus[1]`)을 구분합니다.

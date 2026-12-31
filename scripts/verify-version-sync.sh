@@ -23,14 +23,35 @@ if [ ! -f "${MANIFEST_JSON}" ]; then
   exit 1
 fi
 
+# In CI a skipped check would look like a passed one, so there a missing jq is a failure (#2148).
 if ! command -v jq >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then
+    echo "::error::jq not installed — version sync was not verified, which is a failure in CI"
+    exit 1
+  fi
   echo "::warning::jq not installed — version sync verification skipped"
   echo "Install jq: apt-get install -y jq | brew install jq | https://stedolan.github.io/jq/download/"
   exit 0
 fi
 
-PKG_VERSION=$(jq -r '.version' "${PACKAGE_JSON}")
-MANIFEST_VERSION=$(jq -r '.version' "${MANIFEST_JSON}")
+# read_version <variable> <file> <field>: a non-empty string from a file that holds exactly one JSON
+# object. Anything else ends the script: two empty values would be equal, jq prints the value of a
+# first object even when broken text follows it, and the shell drops line breaks at the end of a
+# value, so a string with blanks or control characters is refused (#2148).
+read_version() {
+  local value
+  if ! value=$(jq -rs --arg field "$3" \
+    'if length == 1 then .[0][$field] else empty end | strings
+      | select(length > 0 and (explode | all(. > 32 and . < 127)))' "$2") ||
+    [ -z "${value}" ]; then
+    echo "::error::No version found: ${2#"${REPO_ROOT}/"} must be one JSON object with a version, without blanks, in .$3"
+    exit 1
+  fi
+  printf -v "$1" '%s' "${value}"
+}
+
+read_version PKG_VERSION "${PACKAGE_JSON}" version
+read_version MANIFEST_VERSION "${MANIFEST_JSON}" version
 
 if [ "${PKG_VERSION}" != "${MANIFEST_VERSION}" ]; then
   echo "::error::Version mismatch:"
@@ -56,15 +77,15 @@ fi
 # later commit than the build). This is a 2-way check above (package.json vs manifest.json only) —
 # it structurally cannot catch lockfile drift, hence this separate 3-way assertion.
 LOCKFILE="${REPO_ROOT}/.omcustom.lock.json"
-if [ ! -f "${LOCKFILE}" ]; then
+if [ ! -f "${LOCKFILE}" ] && [ -n "${CI:-}" ]; then
+  # The file is tracked, so a checkout without it is defective (#2148).
+  echo "::error::.omcustom.lock.json not found — lockfile versions were not verified, which is a failure in CI"
+  exit 1
+elif [ ! -f "${LOCKFILE}" ]; then
   echo "::warning::.omcustom.lock.json not found — lockfile version check skipped"
 else
-  LOCK_GEN=$(jq -r '.generatorVersion // empty' "${LOCKFILE}")
-  LOCK_TPL=$(jq -r '.templateVersion // empty' "${LOCKFILE}")
-  if [ -z "${LOCK_GEN}" ] || [ -z "${LOCK_TPL}" ]; then
-    echo "::error::.omcustom.lock.json missing generatorVersion/templateVersion"
-    exit 1
-  fi
+  read_version LOCK_GEN "${LOCKFILE}" generatorVersion
+  read_version LOCK_TPL "${LOCKFILE}" templateVersion
   if [ "${LOCK_GEN}" != "${PKG_VERSION}" ] || [ "${LOCK_TPL}" != "${PKG_VERSION}" ]; then
     echo "::error::Lockfile version mismatch (3-way): pkg=${PKG_VERSION} manifest=${MANIFEST_VERSION} lock.gen=${LOCK_GEN} lock.tpl=${LOCK_TPL}"
     echo "Cause: 'bun run build' ran before BOTH version bumps landed."

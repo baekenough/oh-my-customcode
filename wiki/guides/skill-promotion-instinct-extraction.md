@@ -1,67 +1,42 @@
 ---
 title: Skill Promotion — Instinct Extraction Guide
 type: guide
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - guides/skill-promotion/instinct-extraction.md
-  - .claude/skills/instinct-extractor/SKILL.md
+  - .claude/skills/skill-extractor/cross-session.md
 related:
-  - [[instinct-extractor]]
   - [[skill-extractor]]
   - [[r016]]
   - [[mgr-creator]]
   - [[sys-memory-keeper]]
+  - [[skill-promotion]]
 ---
 
 # Skill Promotion — Instinct Extraction Guide
 
-R016 연속 개선 루프의 Skill Promotion 단계를 위한 두 채굴 도구([[skill-extractor]], [[instinct-extractor]])의 비교 및 활용 가이드.
+R016 연속 개선 루프의 Skill Promotion 단계에서 [[skill-extractor]]의 분석 범위를 고르는 가이드. 이전의 `instinct-extractor`는 v2.0.52에서 `skill-extractor --days N`으로 통합됐다.
 
-## Overview
+## 분석 범위
 
-oh-my-customcode는 실패 패턴을 영구 구조(skill)로 전환하는 두 개의 보완적 도구를 제공한다. 단일 세션 즉각 분석([[skill-extractor]])과 cross-session 시계열 채굴([[instinct-extractor]])로 서로 다른 범위에서 동일한 목표를 달성한다.
+| 호출 | 입력 | 검토할 내용 |
+|------|------|-------------|
+| `/skill-extractor` | 현재 세션 | 성공한 반복 작업 |
+| `/skill-extractor --all` | 현재 프로젝트의 기록된 세션 | 여러 세션의 성공 패턴 |
+| `/skill-extractor --mode failure` | 누적 피드백 메모리 | 반복되는 원인과 교정 |
+| `/skill-extractor --days N` | 최근 N일에 수정된 모든 프로젝트의 메인 세션 기록 | 세션을 넘는 실패·교정 패턴 |
 
-## 두 스킬 비교
+`--days`는 긴 옵션만 쓰고(`-d`는 `--dry-run`), `--mode`·`--all`과 함께 지정하면 중단한다.
 
-| 속성 | `skill-extractor --mode failure` | `instinct-extractor` |
-|------|----------------------------------|----------------------|
-| scope | 단일 세션 | 다중 세션 시계열 (N일) |
-| trigger | 명시 호출 | 자동 / [[r016]] 3회 반복 |
-| input | feedback_*.md | 메인 세션 `<uuid>.jsonl` (보조: feedback memory) |
-| output | SKILL.md candidate | instinct 후보 → SKILL.md candidate |
+## `--days N` 절차
 
-`instinct-extractor`는 모든 프로젝트의 메인 세션 파일(`~/.claude/projects/<slug>/<uuid>.jsonl`)을 읽고 서브에이전트 파일(`<uuid>/subagents/`)은 제외합니다. 범위는 파일 수정 시각 기준으로 `--days`(기본 14일) 전 날짜의 00:00 이후입니다.
+`skill-extractor/cross-session.md`를 먼저 읽고 따르며, 읽을 수 없으면 알리고 중단한다. 서브에이전트 기록은 제외하고, `(domain, action_verb, error_class)`로 묶어 `--min-repeat`(기본 3) 이상이며 최근 7일 안에 관찰된 패턴만 남긴다. `--cluster-only`는 묶음만 보인다. 기록 원문은 Read·`cat`·가리지 않은 `jq`로 출력하지 않고 문서의 마스킹 명령을 쓴다.
 
-## R016 권장 실행 순서
+## 승인과 빈도
 
-```
-1. skill-extractor --mode failure   → 현재 세션 즉각 분석
-2. instinct-extractor --days 14     → cross-session 검증
-3. 교차 검증 → high confidence: mgr-creator 위임
-               한쪽만 발견: 추가 관찰 권장
-```
-
-## Confidence 교차 검증 매트릭스
-
-| skill-extractor | instinct-extractor | Confidence | 권장 행동 |
-|-----------------|-------------------|------------|----------|
-| 후보 있음 | 동일 패턴 발견 | **high** | [[mgr-creator]] 즉시 위임 |
-| 후보 있음 | 패턴 없음 | medium | 추가 세션 관찰 |
-| 후보 없음 | 패턴 발견 | medium | `--mode failure` 재실행 |
-| 후보 없음 | 패턴 없음 | low | 현재 구조 유지 |
-
-## 호출 빈도 권장
-
-| 시나리오 | 스킬 | 주기 |
-|----------|------|------|
-| 세션 종료 | skill-extractor | 세션마다 |
-| 주간 점검 | instinct-extractor --days 7 | 주 1회 |
-| 릴리즈 전 | instinct-extractor --days 30 | 릴리즈마다 |
-| R016 트리거 | 두 스킬 순차 | 즉시 |
+실행은 명시 호출뿐이며 훅이나 스케줄은 없다. R016에 따라 2회 관찰이면 후보 분석을 제안하고 3회 이상이면 스킬 생성을 검토한다. `mgr-creator` 위임은 사용자 승인 뒤에만 하며, `--dry-run`은 파일을 만들거나 위임하지 않는다. 릴리즈 전에는 `--days 30`, 주간 점검에는 `--days 7`을 쓴다.
 
 ## Sources
 
 - `guides/skill-promotion/instinct-extraction.md` — 전체 가이드
-- `.claude/skills/instinct-extractor/SKILL.md` — 스킬 정의
-- `.claude/rules/MUST-continuous-improvement.md` — R016 Defect Response Matrix
-- Content-drift resync 2026-12-22 (v2.0.43): 입력 transcript 경로와 검색 범위를 갱신했습니다.
+- `.claude/skills/skill-extractor/cross-session.md` — 검색·마스킹·분류 절차

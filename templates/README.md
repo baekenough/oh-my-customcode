@@ -49,11 +49,11 @@ templates/
 ├── manifest.json                    # 배포 컴포넌트 카운트 및 메타데이터
 ├── .claude/
 │   ├── agents/                      # 에이전트 정의 파일 (*.md, 49개)
-│   ├── skills/                      # 스킬 모듈 (각 디렉토리에 SKILL.md, 115개)
+│   ├── skills/                      # 스킬 모듈 (각 디렉토리에 SKILL.md, 96개)
 │   ├── rules/                       # 전역 규칙 (R000–R023, 23개)
 │   ├── hooks/
 │   │   ├── hooks.json               # 훅 이벤트 설정 (PreToolUse/PostToolUse 등)
-│   │   └── scripts/                 # 훅 셸 스크립트 (35개)
+│   │   └── scripts/                 # 훅 셸 스크립트 (36개)
 │   └── contexts/                    # 컨텍스트 설정 파일 (위임·커밋 팩 등)
 └── guides/                          # 레퍼런스 문서 디렉토리 (56개)
 ```
@@ -86,7 +86,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 | Manager | 6 |
 | System | 4 |
 
-### Skills (115)
+### Skills (96)
 
 `.claude/skills/*/SKILL.md` — 재사용 가능한 스킬 모듈.
 
@@ -95,7 +95,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 스킬 범위(`scope`):
 - `core` — 범용 개발 도구 (init 시 배포됨)
 - `harness` — 에이전트/스킬/룰 유지보수 도구 (init 시 배포됨)
-- `package` — 패키지 특화 도구 (선택 배포)
+- `package` — 특정 용도의 도구와 옮긴 이름의 안내, 19개 (새 프로젝트에는 배포하지 않으며, 이미 있으면 계속 갱신함)
 
 ### Rules (23)
 
@@ -115,11 +115,11 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 
 각 디렉토리는 단일 토픽에 대한 best practices, 튜토리얼, 또는 설계 가이드를 담습니다. 에이전트가 작업 중 참조합니다 (R006 관심사 분리).
 
-### Hooks (35)
+### Hooks (36)
 
 `.claude/hooks/scripts/*.sh` — 라이프사이클 훅 스크립트.
 
-`hooks.json`에 정의된 이벤트(PreToolUse, PostToolUse, Stop 등)에 반응합니다.
+`hooks.json`에는 PreToolUse, PostToolUse, Stop 등 9개 이벤트에 훅이 총 41건 등록되어 있습니다.
 
 주요 훅 스크립트:
 
@@ -128,7 +128,8 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 | `secret-filter.sh` | API 키/시크릿 노출 방지 |
 | `stage-blocker.sh` | 스테이지 게이트 강제 |
 | `rule-deletion-guard.sh` | 규칙 파일 삭제 차단 |
-| `stuck-detector.sh` | 에이전트 무한루프 감지 |
+| `stuck-detector.sh` | 같은 호출이 연달아 반복되는 무한루프 감지 |
+| `repeated-failure-advisor.sh` | 같은 호출이 같은 오류로 반복 실패할 때 모델에 한 번 알림 (차단 없음) |
 | `context-budget-advisor.sh` | 컨텍스트 예산 경고 |
 | `herdr-idle-advisor.sh` | herdr 안에서 Agent/Task 스폰 전에 유휴 Codex/agy/claude-code 터미널을 알리는 어드바이저리 (`OMCUSTOM_HERDR_ORCHESTRATION=off`로 끔) |
 | `herdr-finished-children-advisor.sh` | herdr 안에서 commit/push 위임 전에, 턴을 마치고도 열려 있는 이 세션의 herdr 자식을 알리는 어드바이저리 (`OMCUSTOM_HERDR_ORCHESTRATION=off`로 끔) |

@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 export interface UserFeedbackEntry {
   issueNumber: number;
@@ -82,25 +82,51 @@ export function parseIssueToFeedback(issue: {
   };
 }
 
+/** The GitHub search behind `gh issue list --label` returns no more than this. */
+const MAX_ISSUES = 1000;
+const GH_ARGS = [
+  ...['issue', 'list', '--label', 'feedback', '--state', 'all'],
+  ...['--json', 'number,title,body,createdAt', '--limit', String(MAX_ISSUES)],
+];
+/** One request per 100 issues. */
+const GH_TIMEOUT_MS = 60_000;
+/** An issue body can have 65,536 characters; the default of 1 MiB fails after a few long ones. */
+const GH_MAX_BUFFER = 256 * 1024 * 1024;
+
 /**
- * Fetches GitHub issues labeled 'feedback' using the gh CLI.
- * Returns an empty array if gh is unavailable or there are no matching issues.
- * Applies a 10-second timeout to avoid hanging.
+ * Fetches the GitHub issues labeled 'feedback' using the gh CLI, newest first.
+ * A failed call gives an empty array and a notice, so that it does not look like "no feedback";
+ * so does a list that may have been cut. Notices go to stderr: stdout can hold a JSON report.
  */
 export function fetchUserFeedbackIssues(): UserFeedbackEntry[] {
   try {
-    const raw = execSync(
-      'gh issue list --label feedback --state all --json number,title,body,createdAt --limit 50',
-      { encoding: 'utf-8', timeout: 10000 }
-    );
-    const issues = JSON.parse(raw) as Array<{
-      number: number;
-      title: string;
-      body: string;
-      createdAt: string;
-    }>;
-    return issues.map(parseIssueToFeedback);
-  } catch {
+    const raw = execFileSync('gh', GH_ARGS, {
+      encoding: 'utf-8',
+      env: process.env,
+      maxBuffer: GH_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GH_TIMEOUT_MS,
+    });
+    const issues = JSON.parse(raw) as Array<Parameters<typeof parseIssueToFeedback>[0]>;
+    const entries = issues.map(parseIssueToFeedback);
+    if (entries.length >= MAX_ISSUES) {
+      console.error(
+        `Only the newest ${MAX_ISSUES} feedback issues were read. Older ones are not in this report.`
+      );
+    }
+    return entries;
+  } catch (err: unknown) {
+    console.error(`User feedback from GitHub is missing in this report: ${describeGhFailure(err)}`);
     return [];
   }
+}
+
+function describeGhFailure(err: unknown): string {
+  const { code, stderr } = err as { code?: unknown; stderr?: unknown };
+  if (code === 'ENOENT') return 'the gh command was not found.';
+  if (code === 'ETIMEDOUT') return `gh did not answer within ${GH_TIMEOUT_MS / 1000} seconds.`;
+  if (err instanceof SyntaxError || err instanceof TypeError)
+    return 'gh gave an unexpected answer.';
+  const reason = typeof stderr === 'string' ? stderr.trim().split('\n')[0] : '';
+  return reason ? `gh said "${reason}"` : 'gh failed.';
 }

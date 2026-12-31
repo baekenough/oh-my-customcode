@@ -1,13 +1,13 @@
 ---
 title: Django Best Practices
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/django-best-practices/SKILL.md
 related:
   - [[be-django-expert]]
   - [[python-best-practices]]
-  - [[postgres-best-practices]]
+  - [[guides/postgres]]
 ---
 
 # Django Best Practices
@@ -27,9 +27,10 @@ Reference patterns for Django applications: project structure (settings split by
 ## Relationships
 
 - **Used by agents**: [[be-django-expert]]
-- **Related skills**: [[python-best-practices]], [[postgres-best-practices]], [[alembic-best-practices]]
+- **Related skills**: [[python-best-practices]], [[guides/postgres]], [[alembic-best-practices]]
 - **See also**: guides/django-best-practices/
 
 ## Sources
 
 - `.claude/skills/django-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

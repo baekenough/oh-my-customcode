@@ -4,9 +4,12 @@ set -euo pipefail
 # Agent Start Recorder
 # Trigger: SubagentStart
 # Purpose: Record the session and agent IDs with the start time for SubagentStop.
-# Protocol: Append one JSON line and pass the event through on stdout.
+# Protocol: Append one JSON line. Prints nothing.
+# SubagentStart has agent_type, agent_id and session_id, but no model and no description (hooks.md,
+#   2026-12-31). Rows up to v2.0.51 have these two fields, always "inherit" and "".
 
-command -v jq >/dev/null 2>&1 || { cat; exit 0; }
+# Without jq: read stdin to its end (else its writer gets a broken pipe) and stop.
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 input=$(cat)
 
@@ -111,8 +114,6 @@ timestamp=$(date +%s)
 entry=$(printf '%s\n' "$input" | jq -c --arg ts "$timestamp" '
   {start_epoch: $ts,
    agent_type: ((.agent_type // "unknown") | tostring),
-   model: ((.model // "inherit") | tostring),
-   description: ((.description // "") | tostring | .[:80] | until(utf8bytelength <= 80; .[:-1])),
    session_id: ((.session_id | strings) // ""),
    agent_id: ((.agent_id | strings) // "")}')
 
@@ -168,11 +169,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -185,13 +188,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -228,5 +231,4 @@ if [ ! -s "$AGENT_START_FILE" ]; then
 fi
 state_append "$AGENT_START_FILE" "$entry"
 
-printf '%s\n' "$input"
 exit 0

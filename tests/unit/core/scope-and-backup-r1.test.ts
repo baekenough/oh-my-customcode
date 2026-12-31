@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import * as fsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +10,6 @@ import {
   isInstructionFileName,
   renameNestedInstructionFiles,
 } from '../../../src/core/backup-layout.js';
-import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { install } from '../../../src/core/installer.js';
 import * as logger from '../../../src/utils/logger.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
@@ -180,42 +177,5 @@ describe('ensureBackupGitignore asks git per prefix', () => {
       expect(await ensureBackupGitignore(dir)).toBe(true);
       expect(await readFile(join(dir, '.gitignore'), 'utf-8')).toContain('.omcustom-backup-*/');
     });
-  });
-});
-
-describe('entry doc skill count refresh failure is not fatal', () => {
-  let dir: string;
-  let spies: Array<{ mockRestore: () => void }>;
-
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'omcustom-r1-refresh-'));
-    spies = [
-      spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(true),
-      spyOn(codexInstaller, 'installCodex').mockReturnValue(false),
-    ];
-  });
-
-  afterEach(async () => {
-    for (const spy of spies) spy.mockRestore();
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  it('warns and still succeeds when re-reading the entry doc fails', async () => {
-    await writeTree(dir, { '.claude/rules/old.md': 'old', 'CLAUDE.md': '# Old' });
-    const original = fsPromises.readFile;
-    const entryPath = join(dir, 'CLAUDE.md');
-    const readSpy = spyOn(fsPromises, 'readFile').mockImplementation(((
-      path: Parameters<typeof original>[0],
-      ...rest: unknown[]
-    ) => {
-      if (path === entryPath) return Promise.reject(new Error('injected read failure'));
-      return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
-    }) as typeof original);
-    spies.push(readSpy);
-
-    const result = await install({ targetDir: dir, language: 'en', backup: true });
-
-    expect(result.success).toBe(true);
-    expect(result.warnings.some((w) => w.includes('injected read failure'))).toBe(true);
   });
 });

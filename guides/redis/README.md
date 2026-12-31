@@ -27,7 +27,7 @@ Based on [Redis official documentation](https://redis.io/docs/) and community be
 | Object cache | Hash | HSET, HGET, HGETALL, HINCRBY |
 | Message queue | List | LPUSH, BRPOP, LRANGE |
 | Unique items | Set | SADD, SMEMBERS, SINTER |
-| Leaderboard | Sorted Set | ZADD, ZRANGE, ZRANGEBYSCORE |
+| Leaderboard | Sorted Set | ZADD, ZRANGE leaderboard 0 9 REV |
 | Event log | Stream | XADD, XREAD, XRANGE |
 | Count uniques | HyperLogLog | PFADD, PFCOUNT, PFMERGE |
 | Feature flags | Bitmap | SETBIT, GETBIT, BITCOUNT |
@@ -35,11 +35,16 @@ Based on [Redis official documentation](https://redis.io/docs/) and community be
 | Distributed lock | String | SET NX EX, Redlock algorithm |
 | Session store | Hash | HSET, HGETALL, EXPIRE |
 
+## Write strategies
+
+- **Cache-Aside**: read the cache, on a miss read the database and fill the cache; on a write update the database, then delete the cache entry. For read-heavy loads.
+- **Write-Through**: each write updates cache and database. Consistent, but writes take longer.
+- **Write-Behind**: write the cache, update the database later. Fastest; data can be lost.
+
 ## Usage
 
 This guide is referenced by:
 - **Agent**: db-redis-expert
-- **Skill**: redis-best-practices
 
 ## External Resources
 

@@ -1,6 +1,7 @@
 // Keyword-based natural language parser for guide generation.
 // No external API dependencies — pure keyword inference.
 // Guides are pure markdown reference documents with NO frontmatter.
+import { cleanName } from '../definition.js';
 
 export interface GeneratedGuide {
 	name: string; // kebab-case directory name
@@ -134,7 +135,7 @@ export function parseGuideNaturalLanguage(input: string): GeneratedGuide {
 	}
 
 	// Ensure kebab-case
-	name = sanitizeGuideName(name);
+	name = cleanName(name);
 
 	// --- Title generation ---
 	const titleWords = input
@@ -181,25 +182,4 @@ ${input.trim()}
 - [Official Documentation](https://docs.example.com)
 - Related guides in this project
 `;
-}
-
-// ---------------------------------------------------------------------------
-// Markdown builder (body only — NO frontmatter)
-// ---------------------------------------------------------------------------
-
-export function buildGuideMarkdown(guide: GeneratedGuide): string {
-	// Guides are pure markdown — return body as-is (no frontmatter)
-	return guide.body;
-}
-
-// ---------------------------------------------------------------------------
-// Name sanitization (kebab-case only)
-// ---------------------------------------------------------------------------
-
-export function sanitizeGuideName(name: string): string {
-	return name
-		.toLowerCase()
-		.replace(/[^a-z0-9-]/g, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-|-$/g, '');
 }

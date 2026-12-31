@@ -1,7 +1,7 @@
 ---
 title: Professor Triage
 type: skill
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - .claude/skills/professor-triage/SKILL.md
 related:
@@ -29,9 +29,10 @@ Analyzes GitHub issues directly against the current codebase. For each issue, se
 - **User-invocable**: yes
 - **Command**: `/professor-triage`
 - **Effort**: high
-- **Context**: fork
 
 ## Workflow Contract
+
+The main conversation is the orchestrator: it runs phases 1 and 3 itself and starts the agents ([[r010]]). The skill no longer uses `context: fork`.
 
 5-phase pipeline:
 
@@ -47,7 +48,7 @@ Phase 4 uses `general-purpose` (NOT `arch-documenter`) — `arch-documenter` has
 
 ## Lightweight Mode (Cross-Tier Substitution, v1.1.81)
 
-Independent of the `auto-dev` compression tier selected, Phase 1-4 may be replaced by a lightweight orchestrator analysis instead of a full skill spawn — but only when the conditions in `auto-dev.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met (scope ≤3 issues, code evidence or a measured root cause with the command used, and a mandatory justification log entry; see [[pipeline]] "Cross-tier — Lightweight Skill-Mode Substitution"). This skill does not duplicate those conditions — that section is the authoritative gate. When lightweight mode is used, the triage output (Phase 4E artifact and/or Phase 4D comment) MUST state which mode produced it: `mode: full` or `mode: lightweight`.
+Independent of the `auto-dev` compression tier selected, Phase 1-4 may be replaced by a lightweight orchestrator analysis instead of a full skill spawn — but only when the conditions in `workflows/auto-dev/03-compression-mode.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met (scope ≤3 issues, code evidence or a measured root cause with the command used, and a mandatory justification log entry; see [[pipeline]] "compression-mode-eval, triage, plan, deep-plan"). This skill does not duplicate those conditions — that section is the authoritative gate. When lightweight mode is used, the triage output (Phase 4E artifact and/or Phase 4D comment) MUST state which mode produced it: `mode: full` or `mode: lightweight`.
 
 ## Parallelization
 
@@ -65,16 +66,19 @@ Independent of the `auto-dev` compression tier selected, Phase 1-4 may be replac
 
 ## Artifact Output (R006/R010)
 
-Under the `bypassPermissions` permission mode, Phase 4 agents write directly to `.claude/outputs/` with the Write/Edit tools — no `/tmp/*.sh` temp-script wrapping is needed (CC v2.1.121+, #1101). Agent tool calls pass `mode: "bypassPermissions"` for compatibility: it is required on CC < 2.1.212 (the per-call default `acceptEdits` overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where the parent session mode applies unless agent frontmatter `permissionMode` overrides it (the Delegation Contract Mode column now reads "pass `bypassPermissions` (required on CC < 2.1.212; ignored on 2.1.212+ ...)"); include the write-permission directive inline in agent prompts when spawning Phase 4 agents — NOT in SKILL.md body alone.
+Under the `bypassPermissions` permission mode, Phase 4 agents write directly to `.claude/outputs/` with the Write/Edit tools — no `/tmp/*.sh` temp-script wrapping is needed (CC v2.1.121+, #1101). Agent tool calls pass `mode: "bypassPermissions"` for compatibility: it is required on CC < 2.1.212 (the per-call default `acceptEdits` overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where the parent session mode applies (agent frontmatter `permissionMode` counts only under a `default` or `dontAsk` parent and never raises to bypass) (the Delegation Contract Mode column now reads "pass `bypassPermissions` (required on CC < 2.1.212; ignored on 2.1.212+ ...)"); include the write-permission directive inline in agent prompts when spawning Phase 4 agents — NOT in SKILL.md body alone.
 
 ## Relationships
 
 - **Used by agents**: orchestrator
 - **Related skills**: [[release-plan]], [[deep-verify]], [[post-release-followup]]
-- **See also**: [[R009]], [[R010]], [[R018]], [[R020]]
+- **See also**: [[R009]], [[R010]], [[R018]], [[R020]], [[guides/professor-triage]] (phase details)
 
 ## Sources
 
 - `.claude/skills/professor-triage/SKILL.md` — skill definition (restructured v2.3.0, #1054: 16KB→6KB, phase detail moved to guides/professor-triage/phases.md)
 - Content-drift resync 2026-09-24 (v1.1.81): added "Lightweight Mode (Cross-Tier Substitution)" — cross-references the `auto-dev.yaml` gate rather than duplicating its conditions; requires the output to state which mode produced it.
 - Content-drift resync 2026-09-25 (v1.1.83, #1734): renamed the Phase 5 completed-triage label to `triage-complete` (meaning: triaged but not selected this cycle); added "Auto-dev manifest detection" — when `pipeline auto-dev`'s triage step invokes this skill with a scope-selection-supplied manifest, manifest issues get `verify-ready` instead.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): path of the lightweight-mode conditions.
+- Sync check 2026-12-31 (v2.0.52, commit gate): the skill table now points to its "Permission Mode" text instead of saying frontmatter overrides; this page already states the limit.

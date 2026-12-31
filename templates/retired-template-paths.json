@@ -356,6 +356,20 @@
       ]
     },
     {
+      "path": ".claude/skills/action-validator/SKILL.md",
+      "sha256": [
+        "09ac52b965dfb85b52f01e633d5e6481835ef9ea3696cb5c42729f940dd66cba",
+        "1347d2f8b6301bc3428cc95122889d921efc33530391e7b40329f3cd09e1eed9",
+        "27d69c8b83e35728d25730e1319e9895728e8e5f2509fb28bf43c789097fa905",
+        "2d39c94b15e557ebb79968ab03eb7f4d522b22dd9431a8ccb564fe47056f42fe",
+        "60f149d6dafb9138b8761938822c3c2778df43b6368b7b2c048bddf71c5836c2",
+        "91f8175e5c9e37df00928c1b7b225ca533a0a44f610e9f61a7af49d6cc0c4ac4",
+        "bb6d8f500ab532b72ced38c7c7ad48854e7ccdfd2dfaede4fbc7e9f91dbfaf09",
+        "d22ed0048ad7eab5ff0f37406cee9f876ced7dec498c4ec4a3b62f2399145df1",
+        "e2031d526f9b96ddb2635e55b77827cfb4076ff37967b555f31f343af8713677"
+      ]
+    },
+    {
       "path": ".claude/skills/agora/SKILL.md",
       "sha256": [
         "23c88bd0e74d0386748cbe8de185483cb127dfe105c44a72a6e58ac638d41e12",
@@ -434,6 +448,12 @@
       ]
     },
     {
+      "path": ".claude/skills/claude-code-bible/scripts/fetch-docs.js",
+      "sha256": [
+        "39feb5316be8f83c502860133fd67f1510842659476c74787f57916f7123a508"
+      ]
+    },
+    {
       "path": ".claude/skills/codex-exec/SKILL.md",
       "sha256": [
         "11f38df259b4213448bd55e68941c3aaa875e52af0a245387320ab6df4f3cf1b",
@@ -462,6 +482,21 @@
       ]
     },
     {
+      "path": ".claude/skills/dag-orchestration/SKILL.md",
+      "sha256": [
+        "0141f6a20875558a577c075b5f73e5c1380612499eda11ab3ac7c83d9482baf4",
+        "2fb1b222d2e3a37a83e81db443a8dffffa51c7533986bc1336752056953def45",
+        "31e2f6549edb35b6ed6c77f8fe2617ac8b325218a82d5740466ecb9bcfba7ea5",
+        "394e8911198917397b02c8cd31fea78e8c8de95ff4b20bcb04414b5c71692c7b",
+        "3b279c26198a5cdaa0b425520be604b7e856b63fe2d6bbdd7c97d4ec8c24ab28",
+        "aa9dafa4d0f934e299bd236a0d6889b5efa32d75f5747b43762f66227c972e9a",
+        "bc7647948754f3f7ca6fcf27f90969e2568c29b5f66d542abd05c0dbe32739ec",
+        "e71cd74c161106aee72dff7ba8f177f3d58560908a30795b24500d9f24a727af",
+        "eb50a48c7598bdc50eea1298e12166299c2e111644645d8675015c8580e7ad00",
+        "fceccd812a5b06af910f7c533b4389b1dba85cc6102b0086d16c71d6a1d67bf5"
+      ]
+    },
+    {
       "path": ".claude/skills/diagram-design/SKILL.md",
       "sha256": [
         "803dadc56c8d1dcffb31a3b56efaf29525c4180113e4dccc9c021cf42ce2227e"
@@ -487,6 +522,19 @@
       ]
     },
     {
+      "path": ".claude/skills/harness-synthesizer/SKILL.md",
+      "sha256": [
+        "0e8382be17b1bf6c073ed24a39cff889f3033308f7a3863c8d49c99b17e98922",
+        "2c43dd67e0ac34313f5907713d6a06eb3147916b6b67e5fa334811f85480b67e",
+        "3cef1b65194a00edfb08623766e3f32f64918a61767edfecd39ae917bcd78eef",
+        "3daae8bc7526666ef9a9b6567d1bc214d9adc1469cb441ae20ccf03dc5896c4f",
+        "3e01ab41f154bef7029ec18d9db0c11310779e7b38dec5833af1cc6d1b72d97a",
+        "bbb248e9fea71fc7e3846a214baf2733ab368585130ac39a735828e9a2c16ae7",
+        "bfa70dc83aa23ff7054dcfbe4eec80a11950be2db53e7887e31b2214d37327c4",
+        "d0718ff1cf9f3b489ed890afa354f36c9c969c79323931a1b79f6dc76950907d"
+      ]
+    },
+    {
       "path": ".claude/skills/java21-best-practices/SKILL.md",
       "sha256": [
         "08bdb5c6c9cc7bac146968926255ed8334dd886951e962ac8b56d9c8ed3f61ae",
@@ -498,6 +546,15 @@
       "sha256": [
         "d589a29633d49a503558b0af93ee39223f8eb8e4f538e0fe7b3d53b05467680c",
         "f82f8c05a9a62b6547866077f1e1899c09a99d0165b758e427a13d7665a251f0"
+      ]
+    },
+    {
+      "path": ".claude/skills/kotlin-best-practices/SKILL.md",
+      "sha256": [
+        "52a1964e952b611ff8a08bd177663d75882c1be31130eb0f1f5ecfef3b14b131",
+        "5f65abca8b74a60a4f1c593c10b9604e4e0a01c3bfe98b88bdaed4a9f34c8f71",
+        "67208de707347714c03fc639dfb86a751ca9618fe17774649fd28c1e3acb845a",
+        "d06c208af1940ab4b8429d9cdbe6301855e01f9c5c3fcd7aa30f21a9b454565c"
       ]
     },
     {
@@ -530,6 +587,45 @@
       ]
     },
     {
+      "path": ".claude/skills/model-escalation/SKILL.md",
+      "sha256": [
+        "271733e358dd27c19506142c2b2ccdf54accf17b2ad385bd58fca3ec72e1a2d6",
+        "452951a02456915b8e37d267cc4cb071801e432356c21d9563b926f24c09248e",
+        "605613fbd62a67a8551f30d92597d1095e785aaa5f3f5f13f4117fbbad0656b4",
+        "7f0ae89b27c5dc2f223b7be6a9971e364661f114be912c753f070cffe4be053e",
+        "c572186b946ba5ee544c29951c05869389a8239d95a568f253584cf714b5bd46",
+        "cbd9c9441bd4511e673ea8d77ed073c16e7698f1b5a36d88c7847889a3295b8a",
+        "d73874aa62cc29bb04be1fefc82d71bdce2a0b102834a39ec02ecf8c9cd2bd48",
+        "f7e5e97332e0b3a1ed55e21238a4ce3993974ec8183070a6e15b24dc9478c707"
+      ]
+    },
+    {
+      "path": ".claude/skills/multi-model-verification/SKILL.md",
+      "sha256": [
+        "01126cc826eb5afa80d40541c5d3a87ab5cd0f727e780d280013d13ff16c6eb2",
+        "448c7b1192e92e3dfb593241fda83b52f5d22563836117db8597238b597a03a2",
+        "5ba62362d1a3948491ac49fecd466a5f91ab56d2c3fa6b6efa89db4bfcd53092",
+        "761fc04591ccd94cd27c32aa548471ce800dc683c550ff3146bf681d6b6244d1",
+        "8e6b84f79ee78dadc1812e50a7ff9c89a5d5316e362d3387d7b6f4c1a5c76f32",
+        "9c50f8695a4ab64aab590c5e872b355170d2cc929edfe1ae090d63873accd842",
+        "ff69b0ec80e2fe9c8bfdddb61bfa435ebdc0216276ceb2c19cf138106c725067"
+      ]
+    },
+    {
+      "path": ".claude/skills/omcustom-loop/SKILL.md",
+      "sha256": [
+        "19f14eae586ac24ba1ed2bb30e92b6bf2fae9c7bf3985edb2b48d470ac87ef8a",
+        "2d797905e471cf7af499ff0719d6be39808dc80f265782550338b576c02c1b40",
+        "40a610ca5f4990d393a7cb569c3358ece81be1db6f9fe5b2dccefef27bc8a309",
+        "81891ccb9b69185f6c546ff62ec60824242345e8db5e4e6000e2105ee88df175",
+        "a00c3cd7315df9c4b3cc497d169026f3868e867363b79110b31817c3cf3cea66",
+        "b164473c064ac9aa73a8088f9782af4bce0039b96faab499c74affd4beafcf1f",
+        "be67513b74ebe3d51fe8a5f5e8cc61474c0b1b9c7b91be2e8039b161ade3dd0b",
+        "d1f51901ef48ff9060c0618f105a726ac0aa60d034c8d050ad4ada881034055d",
+        "d3e1bc5604b95657cf3a83bd89efe54562c40eb3f46dd37fc867eff48529d2e8"
+      ]
+    },
+    {
       "path": ".claude/skills/peer-messaging/SKILL.md",
       "sha256": [
         "42eeb1b5ef13ad0a684eb8c58ba7a3a8fce2586c5d28bdc197be6ccbf4f46bd5",
@@ -537,9 +633,33 @@
       ]
     },
     {
+      "path": ".claude/skills/pipeline-architecture-patterns/SKILL.md",
+      "sha256": [
+        "8dde5726214f0ba301ae022013a2378de57c3c5805dfe2c07371403798b543ba",
+        "c34fe92635447d2ee94d1142c3b9c764a231fb3dda01777f55c675b2f89ca2b0",
+        "d4fa946d6db65d9052b94d76bd1e1db487c9f34adf6be827b6bb7c8e87958bd1"
+      ]
+    },
+    {
       "path": ".claude/skills/pipeline-execution/SKILL.md",
       "sha256": [
         "8bd89009e5c5e3984c04c33408eb317b4b23190f6c0c6892e42bdee927c8e39e"
+      ]
+    },
+    {
+      "path": ".claude/skills/pipeline-guards/SKILL.md",
+      "sha256": [
+        "0dab58bd3e3d9f8699bf4c56dfcd6a12e7911a68489bd46d098b233872941cc1",
+        "20159d827d809240457b3aa8a3016ecb6f375dda9c3ce83ffafd318cc084ea32",
+        "366d54b4dea9687455b3482e0350ab18a936cb264e33ed1061579d92261c29f2",
+        "5a5b15a07135b30901e25efa1c49dda523a4a1168d2210a98f68288a393db1b9",
+        "618c9dbe67241a408f012491897f81d26695390197e1ed982e303584db0022ee",
+        "7c782fbc6258055412c42d8371778870c765f9e1b4f36db404953b27d694ccd8",
+        "9303ecea426257b3a7159ca20a72e7591f68cd7363ebc586b285db796a3d0e23",
+        "9acddb48ef5d9b80bc3c37c46853b212c489a371dee88688f1bdb3b2aded248c",
+        "a891949e54c6bd6b07a69840f3cb0e18afcfb9bcb3d09dfd88cce2770cbaebb1",
+        "b86d98033ddf45f540a3e516729d32efd8b8d3f50fc1e0eedf836cbb32239328",
+        "eb522a4f9b05097b643828f61ede2c4d2f36f3912386bd81062b4a27bda11823"
       ]
     },
     {
@@ -552,6 +672,62 @@
       "path": ".claude/skills/pipeline-run/SKILL.md",
       "sha256": [
         "c9b63595881c84b0922b0e995123123ed8e8f3e777155c9046a580ecca5640fb"
+      ]
+    },
+    {
+      "path": ".claude/skills/playwright-compress/SKILL.md",
+      "sha256": [
+        "4cc5007c21ad6dfcd89b5e94bc1dcc30b9c0953677221423320e96fc18d3cde4",
+        "53390a1936232cae164e4375fbb3b7ad296ab935e0eac7ed769d17714a511136"
+      ]
+    },
+    {
+      "path": ".claude/skills/postgres-best-practices/SKILL.md",
+      "sha256": [
+        "c51e0002019d004f1ff3abaac3fda936d3815cc5d6643342c1fb982a56d7e341",
+        "ffe6f871002b56c4d29871978976fe856b2a9b65d7789ebeece0056a89f8f885"
+      ]
+    },
+    {
+      "path": ".claude/skills/pr-auto-improve/SKILL.md",
+      "sha256": [
+        "1f0a465302ab937f59c03bf0180e4af623df463fd2da22095c32c5d0e85f5952",
+        "5dbc64372c47b9ae295c13537c0ab9d277d9cf3df1ce3b13a6504adeba6e8b5d",
+        "b0deecc6284254b250b3651b2b60707980ed7981727dba0ea6975ae7c76e4758",
+        "c0025e39fb2157fb872fe503f2418e93e33d7e426aadd0bce8de3201d018d078"
+      ]
+    },
+    {
+      "path": ".claude/skills/pre-generation-arch-check/SKILL.md",
+      "sha256": [
+        "03c64a53c95ed60d7079773abb8015a0b345888e67cbfea3b4f0cc194a96e670",
+        "3683c4b18ec1f7a01496f6a99e5d41701e381b01cb59099f071b9b89cca5e534"
+      ]
+    },
+    {
+      "path": ".claude/skills/react-best-practices/SKILL.md",
+      "sha256": [
+        "4948a4505c9b589fe3b57d5c9f6862fbcc6836bf522e25dedf53576dba84ffa0",
+        "4ac915b6cc71560342a7b8fa72dd66782c89e3c8f13fa8fe4d291b45672bde85",
+        "5d71b92e29c78b59de390c0a6bc78dbdd777d6c320346a7886e626d11b64d794",
+        "daea96e0900ef024880e47fa13dfa1ff73e0904e5da505cd2eb35ba7337aa44e"
+      ]
+    },
+    {
+      "path": ".claude/skills/reasoning-sandwich/SKILL.md",
+      "sha256": [
+        "042da95ee1c9ee818492f6c1dff163827a35bb26adf6fc6ab50fe8d69066abf8",
+        "16f3bf0f4a98e00bd7e41fe7316bcbb854e8e9305cd9b84c3c09a011ad6dd9d5",
+        "c1d9f3cae075bf71d44e6249431004f077233cbc7267f7b3f6c419390169210e",
+        "eaa443fd2884bb179874721031ca0dc927453c7a170d1c68b8c5fb3316d589e4"
+      ]
+    },
+    {
+      "path": ".claude/skills/redis-best-practices/SKILL.md",
+      "sha256": [
+        "19a35f0fb7562e6cf6f525ec93d56966bc829d9a13fcd55f16459390263d99b9",
+        "26b4ad1a23f313341ea83f5328c2fa7c3e4d4b3578894f23087cb784cf9b1ce4",
+        "6aca504512b9e4ecc783e95d1726dd22429508065553d6cd3b996b6e558da835"
       ]
     },
     {
@@ -570,6 +746,43 @@
       "path": ".claude/skills/sdd-development/SKILL.md",
       "sha256": [
         "9a46b7f2a3038d84f5588a4376921cb626382e536d6058630799267e3e780264"
+      ]
+    },
+    {
+      "path": ".claude/skills/task-decomposition/SKILL.md",
+      "sha256": [
+        "0bbea02f808896eff7e0fc0326d87cf87d490f800872089b7d08f4465f8cb8e7",
+        "1c63c828c105f22aae23331663f909e193c93736480411da95cf7694075742e5",
+        "1ea81db093867e25ebbdb096f6abf857d151dc09811c6be73f3440328cef35d2",
+        "4e1fcd34b5c4cd41f685eea85ec7242a86a3198e5f00720e4a6c842cf6273f3b",
+        "8a6293762960eba39b4976a925e04e3f7c0c3159d2c744cdd97e30dd4878a903",
+        "9b1adec6fdc197349f0e59f3d43a1396424b7ad3f686d2c9257d1e99c2ef5b81",
+        "bb63058c0df60d3b22c3f190de0df3e3e8b7a5748829d8beea899fcb9e5277de",
+        "ce230383ca77817702ea1a469a3b95c1c33da0924f511f313ced14a35c5f38a7",
+        "d569d0b2090f1256179bc898cfe4ba1128fdc24216388feb3da91be5a26f63d3"
+      ]
+    },
+    {
+      "path": ".claude/skills/vercel-deploy/SKILL.md",
+      "sha256": [
+        "18bec0d327c96f3563570d2931ab665f1b04a60c97e329a7fbaf0df28301ab9d",
+        "2ec7ab1bd074a9b047acc123ea9ae121edab2b39acf16a4ce036eaccece53513",
+        "49bab401a93ac0d54a36ac3748d856c3b0a5665ad8daa3e8a8db31a1c2c09d9a",
+        "49d0ec9d408c61b68308031b432a658f8c71f892f71ad863eb07331af01993e0",
+        "be26d9a14ee70858c601059b239448aa5da2f001c08064eee82648b5289befe8"
+      ]
+    },
+    {
+      "path": ".claude/skills/worker-reviewer-pipeline/SKILL.md",
+      "sha256": [
+        "019a1d54d3fbe2b8a812863308d3f1a9bf9db58b96f08ae0858cad794b75157d",
+        "4706a2fde37fcbf0aa0987d33b8ec11617502a13699402952ef57b531e030e1b",
+        "49f9f1b8e3054f93a2c3892fe7253c90726a02c84c6f1bcb116abd96e721a96a",
+        "6d541a1c3591e62dc46dbfd2ec2fb14228ef26a3d818d930c79c320b78c84c7d",
+        "70d04edccb35e02f1596791250a91c00a4d226f1afe0715810f872d800ddfeba",
+        "8c263148396937cff3c4cf3c6d0babf2447e2df2e674a0a4373c4833e9a36625",
+        "9f7505e9dff1aa1032c245741c5199da4951f71acbfdf11b974772328fbbc5b1",
+        "f5121a8752ec584d658674bd0d96054f2a471153b129a0ca9054b4bdaf22c47e"
       ]
     },
     {

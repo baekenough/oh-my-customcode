@@ -71,6 +71,17 @@ let root: string;
 let project: string;
 const spies: Array<{ mockRestore(): void }> = [];
 
+/** The backup gets a copy of .mcp.json first, as on a file system without hard links */
+function noSecondName(): void {
+  const { link } = fsPromises;
+  spies.push(
+    spyOn(fsPromises, 'link').mockImplementation(async (from, to) => {
+      if (!/mcp\.json$/.test(String(to))) return link(from, to);
+      throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' });
+    })
+  );
+}
+
 async function put(path: string, content: string): Promise<void> {
   await mkdir(dirname(join(project, path)), { recursive: true });
   await writeFile(join(project, path), content);
@@ -126,13 +137,17 @@ async function seedInstall(
   const entry = { templateHash: sha256(SHIPPED), size: SHIPPED.length, component: 'ontology' };
   await writeFile(
     join(project, '.omcustom.lock.json'),
-    JSON.stringify({
-      lockfileVersion: 1,
-      generatorVersion: '0.1.0',
-      templateVersion: '0.1.0',
-      generatedAt: '2025-01-01T00:00:00.000Z',
-      files: { [AGENTS]: entry, [ROUTING]: entry, [RULES]: entry },
-    })
+    JSON.stringify(
+      {
+        lockfileVersion: 1,
+        generatorVersion: '0.1.0',
+        templateVersion: '0.1.0',
+        generatedAt: '2025-01-01T00:00:00.000Z',
+        files: { [AGENTS]: entry, [ROUTING]: entry, [RULES]: entry },
+      },
+      null,
+      2
+    )
   );
   if (options.current) await installShippedFiles(project);
 }
@@ -209,7 +224,12 @@ describe('update retires ontology-rag (#1960)', () => {
     expect(await readProjectFile(RULES)).toBe('user edits\n');
     expect(await readProjectFile(CACHE)).toBe('not shipped\n');
     expect(result.orphanRetirement?.preserved).toEqual([
-      { path: RULES, reason: 'user-modified file' },
+      {
+        path: RULES,
+        reason: 'its content was never shipped',
+        keptBy: 'own',
+        files: ['.claude/ontology/rules.yaml'],
+      },
     ]);
 
     // .mcp.json: only the ontology-rag server is gone; the original is in the same backup.
@@ -411,8 +431,9 @@ describe('update retires ontology-rag (#1960)', () => {
     expect(await readProjectFile('.mcp.json')).toBe(MCP_WITH_ENTRY);
   });
 
-  it('gives the backup of a 0600 .mcp.json the same 0600 mode', async () => {
+  it('gives the copy of a 0600 .mcp.json the same 0600 mode, without hard links', async () => {
     await seedInstall({ current: true });
+    noSecondName();
     await chmod(join(project, '.mcp.json'), 0o600);
     // The mode the backup was created with, seen before its chmod narrows or sets it.
     const createdModes: number[] = [];
@@ -490,6 +511,7 @@ describe('the .mcp.json backup inside the run backup (#1960)', () => {
   function interceptBackupWrite(
     replacement: (path: string, data: Parameters<typeof realWriteFile>[1]) => Promise<void>
   ): void {
+    noSecondName();
     spies.push(
       spyOn(fsPromises, 'writeFile').mockImplementation(((path, data, options) =>
         isBackupCopy(path)
@@ -509,7 +531,7 @@ describe('the .mcp.json backup inside the run backup (#1960)', () => {
 
     expect(result.ontologyRagRetirement?.mcpServer).toEqual({
       status: 'failed',
-      detail: 'backup failed: EIO: simulated',
+      detail: 'it may hold your edits and could not be backed up (EIO: simulated)',
     });
     expect(await readProjectFile('.mcp.json')).toBe(MCP_WITH_ENTRY);
     expect(await exists(join(result.retiredBackupDir ?? '', 'mcp.json'))).toBe(false);
@@ -523,7 +545,8 @@ describe('the .mcp.json backup inside the run backup (#1960)', () => {
 
     expect(result.ontologyRagRetirement?.mcpServer).toEqual({
       status: 'failed',
-      detail: 'backup failed: the backup copy does not match the original',
+      detail:
+        'it may hold your edits and could not be backed up (the backup copy does not match the original)',
     });
     expect(await readProjectFile('.mcp.json')).toBe(MCP_WITH_ENTRY);
     expect(await exists(join(result.retiredBackupDir ?? '', 'mcp.json'))).toBe(false);
@@ -542,9 +565,13 @@ describe('the .mcp.json backup inside the run backup (#1960)', () => {
 
     expect(result.ontologyRagRetirement?.mcpServer).toEqual({ status: 'kept', reason: 'changed' });
     expect(await readProjectFile('.mcp.json')).toBe(`${MCP_WITH_ENTRY} `);
-    // Nothing else was moved, so the run leaves no backup folder at all.
-    expect(result.retiredBackupDir).toBeUndefined();
-    expect(await backupDirs()).toEqual([]);
+    // Nothing else was moved: only the old lockfile is in the backup.
+    const [folder = '', ...others] = await backupDirs();
+    expect(others).toEqual([]);
+    expect(await listTree(join(project, folder))).toEqual([
+      'retired',
+      'retired/omcustom.lock.json',
+    ]);
   });
 });
 

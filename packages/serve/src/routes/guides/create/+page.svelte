@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData, ActionData } from './$types';
 	import { enhance } from '$app/forms';
+	import { cleanName, fileText, projectAction } from '#lib/definition.js';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 	export let form: ActionData;
@@ -24,14 +26,18 @@
 		analyzed = true;
 	}
 
+	$: savedName = cleanName(guideName);
+	// The save step refuses a place outside the project that this page has not shown.
+	$: outside = (form && 'outside' in form && form.outside) || data.outside;
+
 	// Live preview — guides are pure markdown (no frontmatter)
-	$: preview = guideBody;
+	$: preview = fileText(guideBody);
 </script>
 
-<div class="p-8 max-w-5xl">
+<div class="p-4 md:p-8 max-w-5xl">
 	<div class="mb-6">
-		<a href="/guides" class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Guides</a>
-		<div class="flex items-center gap-3">
+		<a href={projectLink('/guides', data.selectedProject)} class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Guides</a>
+		<div class="flex flex-wrap items-center gap-3">
 			<h1 class="text-2xl font-bold text-zinc-50">New Guide</h1>
 			<!-- Claude availability badge -->
 			{#if data.claudeAvailable}
@@ -45,6 +51,7 @@
 			{/if}
 		</div>
 		<p class="text-zinc-500 text-sm mt-1">Describe your guide in natural language, then refine the generated document.</p>
+		<p class="text-zinc-500 text-xs mt-1">Project: <code class="font-mono text-zinc-300 break-all">{data.root}</code></p>
 	</div>
 
 	<!-- Natural language input section -->
@@ -64,7 +71,7 @@
 
 		<form
 			method="POST"
-			action="?/analyze"
+			action={projectAction('analyze', data.selectedProject)}
 			use:enhance={() => {
 				analyzing = true;
 				return async ({ update }) => {
@@ -74,7 +81,7 @@
 			}}
 		>
 			<input type="hidden" name="input" value={nlInput} />
-			<div class="mt-3 flex items-center gap-3">
+			<div class="mt-3 flex flex-wrap items-center gap-3">
 				<button
 					type="submit"
 					disabled={analyzing || !nlInput.trim()}
@@ -103,9 +110,9 @@
 	</div>
 
 	{#if analyzed}
-		<div class="grid grid-cols-2 gap-6">
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 			<!-- Left: editable form -->
-			<div class="space-y-4">
+			<div class="space-y-4 min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide">Guide Content</h2>
 
 				<!-- Name -->
@@ -120,7 +127,12 @@
 						placeholder="react-hooks"
 						class="w-full bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-zinc-500 font-mono"
 					/>
-					{#if data.guideNames.includes(guideName)}
+					{#if guideName.trim() && savedName !== guideName}
+						<p class="text-amber-400 text-xs mt-1">
+							{savedName ? `Name changed: it is saved as "${savedName}".` : 'Use letters a-z and digits, separated by hyphens.'}
+						</p>
+					{/if}
+					{#if data.guideNames.includes(savedName)}
 						<p class="text-amber-400 text-xs mt-1">A guide with this name already exists.</p>
 					{/if}
 				</div>
@@ -140,22 +152,29 @@
 			</div>
 
 			<!-- Right: live preview -->
-			<div>
+			<div class="min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide mb-3">Preview</h2>
 				<pre class="bg-zinc-900 border border-zinc-800 rounded-lg p-4 text-xs text-zinc-300 font-mono overflow-auto max-h-[600px] whitespace-pre-wrap break-words">{preview}</pre>
-				<p class="text-zinc-600 text-xs mt-2">Saved to: <code class="text-zinc-500">guides/{guideName || '...'}/README.md</code></p>
 			</div>
 		</div>
 
 		<!-- Save form -->
 		<div class="mt-6 pt-5 border-t border-zinc-800">
+			<p class="text-zinc-500 text-xs mb-3">
+				Saved to: <code class="font-mono text-zinc-300 break-all">{outside || data.folder}/{savedName || '…'}/README.md</code>
+			</p>
+			{#if outside}
+				<p class="text-amber-400 text-xs mb-3">
+					A folder of this project is a link. The file is saved outside the project, in <code class="font-mono break-all">{outside}</code>.
+				</p>
+			{/if}
 			{#if form?.error}
 				<p class="text-red-400 text-sm mb-3">{form.error}</p>
 			{/if}
 
 			<form
 				method="POST"
-				action="?/save"
+				action={projectAction('save', data.selectedProject)}
 				use:enhance={() => {
 					saving = true;
 					return async ({ update }) => {
@@ -164,19 +183,21 @@
 					};
 				}}
 			>
-				<input type="hidden" name="name" value={guideName} />
-				<input type="hidden" name="body" value={guideBody} />
+				<input type="hidden" name="name" value={savedName} />
+				<input type="hidden" name="outside" value={outside} />
+				<input type="hidden" name="root" value={data.root} />
+				<input type="hidden" name="body" value={preview} />
 
-				<div class="flex gap-3">
+				<div class="flex flex-wrap gap-3">
 					<button
 						type="submit"
-						disabled={saving || !guideName.trim() || !guideBody.trim()}
+						disabled={saving || !savedName || !guideBody.trim()}
 						class="px-5 py-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm rounded font-medium transition-colors"
 					>
 						{saving ? 'Saving...' : 'Save Guide'}
 					</button>
 					<a
-						href="/guides"
+						href={projectLink('/guides', data.selectedProject)}
 						class="px-4 py-2 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-sm rounded transition-colors"
 					>
 						Cancel

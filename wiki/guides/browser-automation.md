@@ -1,11 +1,11 @@
 ---
 title: Browser Automation Guide
 type: guide
-updated: 2026-04-19
+updated: 2026-12-31
 sources:
   - guides/browser-automation/01-browser-automation-patterns.md
 related:
-  - [[skills/playwright-compress]]
+  - [[hook-data-flow]]
   - [[R001]]
   - [[R018]]
   - [[guides/web-design]]
@@ -26,7 +26,7 @@ Covers four core automation patterns: MCP-based browser control (recommended), c
 |------|-------|---------------|
 | `mcp__claude-in-chrome__*` | Chrome DevTools Protocol | MCP server in settings |
 | `mcp__playwright__*` | Playwright automation | MCP server in settings |
-| `playwright-compress` | Output compression (Layer 4) | PostToolUse hook |
+| `playwright-compress` | Summary of long output (Layer 4); sends the page to a Haiku model | PostToolUse hook, off by default (`OMCUSTOM_PLAYWRIGHT_COMPRESS=1`) |
 
 ## Key Patterns
 
@@ -41,7 +41,7 @@ R001 compliance is mandatory: no credentials hardcoded, no PII to external servi
 
 ## Relationships
 
-- **Related skill**: [[skills/playwright-compress]] (Layer 4 output compression for MCP tools)
+- **Related**: [[hook-data-flow]] (Compression of browser output)
 - **Rules**: [[R001]] (safety), [[R018]] (Agent Teams for cross-AI coordination)
 - **Guides**: [[guides/web-scraping]], [[guides/web-design]]
 

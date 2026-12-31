@@ -5,6 +5,7 @@ scope: core
 version: 1.1.0
 user-invocable: true
 effort: high
+argument-hint: "[branch|PR]"
 ---
 
 # /deep-verify — Multi-Angle Release Quality Verification
@@ -19,17 +20,43 @@ Performs deep cross-iterative verification of code changes before release, using
 /deep-verify [branch|PR]
 ```
 
-If no argument, verifies current branch against its base (usually `develop`).
+If no argument, verifies the checked-out branch, including its uncommitted changes, against its base (usually `develop`).
 
 ## Workflow
 
 ### Round 1: Baseline Assessment
-- Gather the full diff (`git diff develop...HEAD`)
+- Name the target and its base first. The base of a pull request is in `gh pr view {pr} --json baseRefName,headRefName` (`{pr}` is its number); otherwise it is the branch that the target will be merged into
+- Gather the full diff of the target with the command below. Branch names go only into the lines between the two `END_OF_NAMES`, where the shell does not expand them; never write one into a command. If the command fails, for example because the base does not exist, stop and report it; do not review an empty or partial diff
 - Run test suite, lint, and type check
 - Collect results as baseline
 
-### Round 2: Parallel Expert Review (6 agents)
-Spawn 6 parallel review agents, each with a different focus:
+Checked-out branch (no argument, or its own name or pull request), including uncommitted changes:
+
+```bash
+IFS= read -r base <<'END_OF_NAMES'
+{base}
+END_OF_NAMES
+git diff --end-of-options "$(git merge-base --end-of-options "$base" HEAD)" --
+```
+
+This diff does not show new untracked files: list them with `git ls-files --others --exclude-standard` and hand the ones that belong to the change to the reviewers together with the diff.
+
+Another branch:
+
+```bash
+{ IFS= read -r base; IFS= read -r branch; } <<'END_OF_NAMES'
+{base}
+{branch}
+END_OF_NAMES
+git diff --end-of-options "$base...$branch" --
+```
+
+Pull request that is not checked out: `gh pr diff {pr}`.
+
+If the target is not checked out, the working tree holds other code. Its test results say nothing about the target: skip the test, lint, and type check steps and Round 5, and give the verdict NEEDS REVIEW with the note "tests not run on the target".
+
+### Round 2: Parallel Expert Review (6 agents in 2 batches)
+Spawn 6 review agents, each with a different focus. Reviewers 1-4 run in parallel; reviewers 5-6 start when that batch has finished (R009: 4 concurrent agents by default, at most 5):
 
 1. **Correctness Reviewer** — Logic errors, edge cases, off-by-one, null handling
 2. **Security Reviewer** — Injection, auth bypass, data exposure, OWASP top 10
@@ -52,7 +79,7 @@ Each agent receives the full diff and returns findings as structured JSON:
 ### Round 3: Cross-Verification
 - Merge all findings from Round 2
 - Deduplicate (same file+line+similar finding = 1 entry)
-- For each HIGH finding: spawn a verification agent to confirm or dismiss as FALSE POSITIVE
+- For each HIGH finding: spawn a verification agent to confirm or dismiss as FALSE POSITIVE, at most 4 at a time (R009)
 - Evidence-based: each confirmation must include proof (e.g., `toQuery()` output, test result)
 
 ### Round 4: FALSE POSITIVE Filter
@@ -60,9 +87,28 @@ Each agent receives the full diff and returns findings as structured JSON:
 - Remaining findings are CONFIRMED issues
 
 ### Round 5: Fix Application
-- For each CONFIRMED HIGH/MEDIUM finding: spawn fix agent
-- Run tests after fixes
-- If tests fail: revert fix, report as "needs manual review"
+- For each CONFIRMED HIGH/MEDIUM finding: spawn fix agent, one at a time. The next fix starts only when the tests have run and the previous fix is kept or undone: all fixes share the working tree and the tests, so they are not independent (R009)
+- The fix agent saves its files with `fix-files.cjs` before and right after the fix, as shown below, and returns the id of the fix
+- Run tests after each fix
+- If a test fails that passed in the baseline: undo only this fix with `fix-files.cjs undo`, run the tests again, report as "needs manual review"
+- `undo` puts the files back only if all of them are still exactly as the fix left them. If it ends with another exit code than 0, leave all files as they are and report its output
+- Never undo a fix by hand, and never with `git restore`, `git checkout --` or `git reset --hard`: they also discard the uncommitted change under review and need explicit user approval (R001)
+
+Before the first edit, from the repository root. Between the two `END_OF_FILES` stands a JSON array with every file that the fix will change, create, delete or rename (old and new name). File names go only there, never into a command: the shell would change a name like `routes/$lang/index.tsx`.
+
+```bash
+node .claude/skills/deep-verify/scripts/fix-files.cjs before <<'END_OF_FILES'
+{files}
+END_OF_FILES
+```
+
+The output is the `{id}` for the other commands. If the fix needs one more file, run the same command with `before {id}` and that file before editing it. A fix that edited a file without saving it first cannot be undone completely: do not run `undo`, report it.
+
+| Step | Command |
+|------|---------|
+| Right after the fix, before the tests | `node .claude/skills/deep-verify/scripts/fix-files.cjs after {id}` |
+| Undo the fix | `node .claude/skills/deep-verify/scripts/fix-files.cjs undo {id}` |
+| After Round 6, for each fix that was kept or completely undone: delete the saved copies | `node .claude/skills/deep-verify/scripts/fix-files.cjs drop {id}` |
 
 ### Round 6: Final Verification
 - Re-run full test suite
@@ -82,9 +128,24 @@ Each agent receives the full diff and returns findings as structured JSON:
 
 Run these checks before declaring release READY. Any match is a release blocker.
 
-| Guard | Detection Command | Severity | Remediation |
-|-------|-------------------|----------|-------------|
-| Residual deprecated `/tmp` sensitive-path bypass narrative | `grep -rnE -e 'regardless of[[:space:]]+.?bypassPermissions' -e '(MUST|MANDATORY|Mandatory)[^\n]{0,80}/tmp/\*\.sh' -e '/tmp/\*\.sh[^\n]{0,80}(MANDATORY|MUST be used|bypass script)' .claude/skills/ templates/.claude/skills/ .claude/agents/ templates/.claude/agents/ 2>/dev/null` | **BLOCK** | Remove the deprecated temp-script bypass narrative — it was retired in CC v2.1.121 (#1101). Under the `bypassPermissions` permission mode, write directly to `.claude/` with Write/Edit. See R006 "Sensitive Path Handling" |
+| Guard | Severity | Remediation |
+|-------|----------|-------------|
+| Residual deprecated `/tmp` sensitive-path bypass narrative | **BLOCK** | Remove the deprecated temp-script bypass narrative — it was retired in CC v2.1.121 (#1101). Under the `bypassPermissions` permission mode, write directly to `.claude/` with Write/Edit. See R006 "Sensitive Path Handling" |
+
+Detection command, from the repository root:
+
+```bash
+set -- .claude/skills .claude/agents
+# The copies exist only in the oh-my-customcode repository
+[ -d templates/.claude ] && set -- "$@" "templates/${1}" "templates/${2}"
+grep -rnE -e 'regardless of[[:space:]]+.?bypassPermissions' \
+  -e '(MUST|MANDATORY|Mandatory).{0,80}/tmp/\*\.sh' \
+  -e '/tmp/\*\.sh.{0,80}(MANDATORY|MUST be used|bypass script)' "$@"
+```
+
+- Exit code 0: the lines shown block the release
+- Exit code 1: no match, the guard passes
+- Any other exit code: the check itself failed, for example because a directory is missing. Report it and do not count the guard as passed
 
 > **Why**: The temp-script sensitive-path bypass for `.claude/` paths was deprecated in CC v2.1.121 (2026-04-28, #1101). Direct Write/Edit/Bash on `.claude/**` works under the `bypassPermissions` permission mode; only catastrophic shell operations (`rm -rf /`) remain independently blocked. Residual bypass procedures or false "guard blocks bypassPermissions" claims in skills/agents are now defects — this guard catches them with a cheap deterministic grep (R023 shift-left: catch stale platform procedures before they reach expensive review).
 
@@ -122,4 +183,4 @@ Run these checks before declaring release READY. Any match is a release blocker.
 
 ## Permission Mode
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

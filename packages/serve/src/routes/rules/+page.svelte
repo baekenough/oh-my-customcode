@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
@@ -52,7 +53,7 @@
 	};
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<div class="mb-6">
 		<h1 class="text-2xl font-bold text-zinc-50">Rules</h1>
 		<p class="text-zinc-500 text-sm mt-1">
@@ -65,7 +66,7 @@
 	</div>
 
 	<!-- Filters -->
-	<div class="flex gap-3 mb-5">
+	<div class="flex max-md:flex-wrap gap-3 mb-5">
 		<input
 			type="text"
 			placeholder="Search rules..."
@@ -92,8 +93,8 @@
 		{/if}
 	</div>
 
-	<div class="border border-zinc-800 rounded-lg overflow-hidden">
-		<table class="w-full text-sm">
+	<div class="border border-zinc-800 rounded-lg overflow-x-auto">
+		<table class="w-full max-md:min-w-[44rem] text-sm">
 			<thead>
 				<tr class="bg-zinc-900 border-b border-zinc-800">
 					<th
@@ -121,7 +122,7 @@
 							</span>
 						</td>
 						<td class="px-4 py-3">
-							<a href="/rules/{rule.name}" class="{priorityText[rule.priority] ?? 'text-zinc-300'} hover:opacity-80 font-medium">
+							<a href={projectLink(`/rules/${encodeURIComponent(rule.file)}`, data.selectedProject)} class="{priorityText[rule.priority] ?? 'text-zinc-300'} hover:opacity-80 font-medium">
 								{rule.name}
 							</a>
 						</td>

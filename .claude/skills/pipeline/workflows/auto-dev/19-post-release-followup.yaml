@@ -1,0 +1,4 @@
+  - name: post-release-followup
+    skill: post-release-followup
+    description: "Register follow-ups of Medium severity or higher from this release as new issues; list lower ones for the retrospective"
+    depends_on: ci-check

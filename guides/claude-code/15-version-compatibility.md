@@ -109,7 +109,7 @@ transcript view에서 다음 단축키를 사용할 수 있습니다:
 
 모델 tokenizer 기반 추정값과 반올림 표시가 적용됩니다.
 
-**oh-my-customcode 연관**: R013 ecomode context budget 관리 (threshold: 80%)에서 각 skill이 소비하는 토큰을 더 정확히 파악할 수 있습니다. `context: fork` skill (현재 10/12 사용 중) 비용 모니터링에 직접 활용 가능.
+**oh-my-customcode 연관**: R013 ecomode context budget 관리 (threshold: 80%)에서 각 skill이 소비하는 토큰을 더 정확히 파악할 수 있습니다. `context: fork` skill (상한 12개) 비용 모니터링에 직접 활용 가능.
 
 **Action items**: None — 모두 additive. `/context all`로 fork skill 비용 정기 점검 권장.
 
@@ -748,7 +748,7 @@ Auto mode에서 user 또는 skill이 명시적으로 요청한 경우 `AskUserQu
 
 deterministic multi-agent orchestration을 위한 새 `Workflow` 도구가 추가되었습니다. `CLAUDE_CODE_WORKFLOWS=1` 환경 변수로 활성화할 수 있으며, 기본값은 비활성입니다.
 
-**oh-my-customcode 연관**: oh-my-customcode `/pipeline` 스킬(workflows/*.yaml 기반)과 개념적으로 중첩됩니다. 향후 네이티브 `Workflow` 도구 통합 검토 후보이나, 현재 기본 off이므로 영향 없음. 호환.
+**oh-my-customcode 연관**: oh-my-customcode `/pipeline` 스킬(`.claude/skills/pipeline/workflows/*.yaml` 기반)과 개념적으로 중첩됩니다. 향후 네이티브 `Workflow` 도구 통합 검토 후보이나, 현재 기본 off이므로 영향 없음. 호환.
 
 ### `/simplify` → `/code-review` 개명 (+ effort level, `--comment`)
 
@@ -1044,7 +1044,7 @@ Opus 4.8이 출시되었습니다. 기본 effort는 `high`이며, `/effort xhigh
 
 `Workflow` 도구가 일반 공개되었습니다. `/workflows`로 실행 중인 워크플로우를 확인할 수 있습니다. 백그라운드에서 수십~수백 개의 에이전트를 오케스트레이션합니다.
 
-**oh-my-customcode 연관**: R009 병렬 실행 및 R018 Agent Teams와 개념적으로 중첩됩니다. oh-my-customcode `/pipeline` 스킬(workflows/*.yaml)과의 통합 가능성이 높아졌습니다. 현재는 네이티브 `Workflow` 도구를 실험적으로 평가하는 단계이며, R009/R018 기존 패턴이 기본으로 유지됩니다. 중장기 통합 후보 (P2).
+**oh-my-customcode 연관**: R009 병렬 실행 및 R018 Agent Teams와 개념적으로 중첩됩니다. oh-my-customcode `/pipeline` 스킬(`.claude/skills/pipeline/workflows/*.yaml`)과의 통합 가능성이 높아졌습니다. 현재는 네이티브 `Workflow` 도구를 실험적으로 평가하는 단계이며, R009/R018 기존 패턴이 기본으로 유지됩니다. 중장기 통합 후보 (P2).
 
 ### Lean system prompt 기본값 변경
 
@@ -2253,6 +2253,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
   (296) managed settings의 `PreToolUse` 훅이 `"continue": false`로 도구 호출을 거부하는 경우와 managed `prompt` 훅이 호출을 차단하는 경우에, 호출은 거부되지만 턴이 끝나지 않던 결함이 수정되었습니다. 관측한 범위에서 description이 차단 목적을 밝힌 이 저장소의 PreToolUse 훅은 프로젝트 settings에 배선되어 있으며, 종료 코드는 훅마다 다릅니다. 스크립트 훅 `.claude/hooks/scripts/stage-blocker.sh:13`(1ce7232e 기준)과 `.claude/hooks/scripts/rule-deletion-guard.sh`는 `exit 2`를 씁니다(`legacy_check`의 차단 분기들과 분석기 결과 rc 2를 처리하는 분기, 내용 앵커 — 이 스크립트는 줄 번호가 계속 움직입니다. `git grep -n 'exit 2' -- .claude/hooks/scripts/rule-deletion-guard.sh`). description이 차단 목적을 적은 인라인 훅 두 개, 곧 `.claude/settings.json`의 dev-server 훅(v2.0.7 기준 `:52`, description `:56` "Block dev servers outside tmux - ensures you can access logs")과 .md 생성 훅(v2.0.7 기준 `:82`, description `:86` "Block creation of random .md files - keeps docs consolidated")의 명령에는 `exit 1`이 있었습니다(v2.0.8에서 dev-server 훅은 차단하지 않는 advisory로 바뀌어 항상 `exit 0`으로 끝나며, tmux·run_in_background·nohup·`&` 밖에서 포그라운드 dev server가 명령 위치에서 시작될 때만 모델에 `additionalContext`를 전달하고 R021 Hard Block 행에서 빠집니다. .md 생성 훅은 description "Non-blocking notice on new .md/.txt files"의 비차단 알림(`exit 1`)으로 변경; v2.0.7 기준 `git show 060613cd:.claude/settings.json | grep -n 'exit 1'`이 `:52`와 `:82`를 냅니다). `"continue": false`나 `permissionDecision`을 출력하는 곳은 없습니다(`git grep -n -E '"continue": *false|continue: *false|permissionDecision' -- .claude/hooks .claude/settings.json` rc=1). R021의 Conversation Block 계층 훅(`context-budget-advisor.sh`, `stuck-detector.sh`)은 `.claude/settings.json`의 각 훅 항목에서 `continueOnBlock: true`로 배선됩니다. managed settings는 저장소 파일이 아니므로 관측 대상이 아니며, 이 저장소가 배포하는 훅은 관측한 범위에서 프로젝트 settings 훅(`.claude/settings.json`과 `templates/` 미러)이고 플러그인 매니페스트는 없으므로(v2.1.290 절의 `git ls-files`·`find` 0건) 이 수정의 대상이 아니라고 봅니다 [가설 — 사용자 환경의 managed settings 훅 유무는 미관측].
 - CHANGELOG 원문: "Fixed PostToolUse hooks in managed settings not applying `updatedMCPToolOutput` in some sessions"
   (296) managed settings의 PostToolUse 훅이 일부 세션에서 `updatedMCPToolOutput`을 적용하지 못하던 결함이 수정되었습니다. 이 저장소의 `playwright-compress` 훅이 `updatedMCPToolOutput`을 씁니다(1ce7232e 기준 `.claude/hooks/scripts/playwright-compress.sh:81`, 배선 `.claude/settings.json`의 `playwright-compress.sh` 훅 항목). 다만 그 훅은 managed가 아니라 프로젝트 settings에 있으므로 이 수정의 대상이 아닙니다. 프로젝트 settings 경로에서 같은 증상이 있었는지는 관측하지 못했습니다 [가설 — 증상이 managed 한정이라는 CHANGELOG 문구를 따르면 영향 없음]. 또한 이 훅은 입력 JSON 전체를 되돌려 주면서 `updatedMCPToolOutput`을 최상위 키로 넣으며(1ce7232e 기준 `.claude/hooks/scripts/playwright-compress.sh:81`의 jq 식), 다른 훅이 쓰는 `hookSpecificOutput` 객체 형태(예: 1ce7232e 기준 `.claude/hooks/scripts/claude-md-reinject.sh:74`)와 다릅니다. CC가 최상위 위치의 이 키를 적용하는지는 실측하지 않았습니다 [가설 — 훅 적용 전후 MCP 도구 결과를 비교하면 판정].
+  **후속 실측(CC 2.1.358, 2026-12-31, `claude -p`, haiku, 로컬 MCP 서버)**: 위 가설의 답은 "적용하지 않는다"입니다. PostToolUse 훅 출력의 세 형태를 비교했습니다. ① 최상위 `updatedMCPToolOutput`은 무시되어 원본 결과가 그대로 남습니다. ② `hookSpecificOutput.updatedMCPToolOutput`은 적용됩니다. ③ `hookSpecificOutput.updatedToolOutput`도 적용되며, 공식 문서가 권장하는 형태입니다. 같은 실측에서 MCP 도구의 `tool_response`는 content 블록의 목록으로 왔습니다. v2.0.51까지의 `playwright-compress.sh`는 이 목록을 읽지 못해 Haiku를 호출한 적이 없고 결과를 바꾼 적도 없습니다. v2.0.52에서 목록을 읽고 ③의 형태로 출력하도록 고쳤으며, 기본값은 꺼짐입니다(`OMCUSTOM_PLAYWRIGHT_COMPRESS=1` 또는 `on`일 때만 동작).
 - CHANGELOG 원문: "Fixed hook output being altered when it contained text resembling a plugin hint tag"
   (296) 훅 출력에 플러그인 힌트 태그와 비슷한 텍스트가 있으면 출력이 변형되던 결함이 수정되었습니다. 이 저장소의 advisory 훅은 stdout·stderr로 규칙 경고를 전달하므로(R021 Advisory 계층) 이론상 해당될 수 있으나, 관측한 범위에서 저장소에 `plugin hint` 문자열은 0건입니다(`git grep -n 'plugin hint' -- . ':!guides/claude-code/15-version-compatibility.md' ':!templates/guides/claude-code/15-version-compatibility.md'` rc=1). 훅 출력이 실행 시점에 이런 텍스트를 포함하는지는 관측하지 않았으므로, 영향은 없을 것으로 보되 [가설 — 실제 훅 출력 내용으로 판정]입니다. 다만 v2.0.9(#1885)부터 PreToolUse advisory 훅 6종은 stderr가 아니라 stdout JSON `additionalContext`로만 경고하므로 위 "stdout·stderr" 서술 중 이 6종에 대한 부분은 v2.0.8까지의 상태입니다(상세는 `claude_code.safety_event` OpenTelemetry 이벤트를 다룬 (307) 항목 끝의 v2.0.9 설명). 다른 훅 스크립트 27개는 여전히 `>&2`를 씁니다(`git grep -l '>&2' -- .claude/hooks/scripts | wc -l` = 27).
 - CHANGELOG 원문: "Fixed Esc or an interrupt during a `UserPromptSubmit` hook or a mod's `prompt.submit` hook ending headless sessions, clearing the typed prompt, or letting the unchecked prompt through"
@@ -2313,7 +2314,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 
 **Action items**:
 - 훅(managed 훅·플러그인 SessionStart·`--debug`), 에이전트·서브에이전트, 권한·파일 편집, MCP·headless, 백그라운드 항목은 이 저장소에 해당 구성(managed settings, `autoCompactWindow`, 비UTF-8 파일, 관련 env)이 없거나 기존 룰이 이미 다루는 전제를 보강하는 항목이며 룰 문안 변경은 불필요합니다.
-- 후속 실측 후보: (1) `claude --debug`로 에이전트 로드 시 `limitations`·`domain`·`soul`·`source`가 unrecognized로 보고되는지 확인합니다. (2) haiku 에이전트 3개의 `resolvedModel`을 확인합니다(2.1.293 절과 같은 후보). (3) `playwright-compress.sh`의 최상위 `updatedMCPToolOutput` 키가 적용되는지 확인합니다.
+- 후속 실측 후보: (1) `claude --debug`로 에이전트 로드 시 `limitations`·`domain`·`soul`·`source`가 unrecognized로 보고되는지 확인합니다. (2) haiku 에이전트 3개의 `resolvedModel`을 확인합니다(2.1.293 절과 같은 후보). (3) `playwright-compress.sh`의 최상위 `updatedMCPToolOutput` 키가 적용되는지 확인합니다. → (3)은 2026-12-31 CC 2.1.358에서 실측했습니다: 적용되지 않습니다(위 `updatedMCPToolOutput` 항목의 후속 실측).
 - 모델 카탈로그 셀 정정: Sonnet 5.5 cache read 비용 표기는 이번 변경에서 R006 Tier-2 표(`.claude/rules/MUST-agent-design.md`의 「Tier 2」, fb0dbb52 기준 :52, 현재는 쉼표 목록)와 `guides/multi-model-routing/README.md:38`에 정정되었습니다. 이는 카탈로그 값 정정이며 에이전트 행동 규범을 바꾸는 변경은 아닙니다. 위 첫 항목의 "룰 문안 변경은 불필요"는 이 카탈로그 셀을 제외한 규범 문안을 가리킵니다.
 - 이 문서의 규범 변경 제안은 없습니다(CC 2.1.296 CHANGELOG 항목 기준).
 
@@ -2737,7 +2738,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 기타 0건 — 이 저장소 비해당 항목은 없습니다. 실측: `gh release view v2.1.306 --repo anthropics/claude-code --json body --jq .body | grep -c '^- '` = 2건 중 위 본문 2건을 다뤘으므로 2 − 2 = 0건입니다. 계수 범위는 해당 릴리즈 노트의 최상위 불릿 줄(`- `로 시작하는 줄)입니다.
 
 **Action items**:
-- 관측한 범위에서 훅·설정 변경이 필요하다고 확정한 항목은 없습니다. 첫 항목은 진단 해석에 관한 것입니다. 둘째 항목의 `playwright-compress.sh`는 `claude -p`가 0이 아닌 코드로 끝나는 경우 원본을 반환하도록 작성되어 있으나(1ce7232e 기준 `.claude/hooks/scripts/playwright-compress.sh:54`~`:58`), 로그아웃 상태에서 0으로 끝나는 경우의 동작(문구가 stdout에 나오는 갈래와 stdout이 비는 갈래)과 그 결과가 실제 MCP 도구 결과를 대체하는지는 위 [가설]입니다.
+- 관측한 범위에서 훅·설정 변경이 필요하다고 확정한 항목은 없습니다. 첫 항목은 진단 해석에 관한 것입니다. 둘째 항목의 `playwright-compress.sh`는 `claude -p`가 0이 아닌 코드로 끝나는 경우 원본을 반환하도록 작성되어 있으나(1ce7232e 기준 `.claude/hooks/scripts/playwright-compress.sh:54`~`:58`), 로그아웃 상태에서 0으로 끝나는 경우의 동작(문구가 stdout에 나오는 갈래와 stdout이 비는 갈래)과 그 결과가 실제 MCP 도구 결과를 대체하는지는 위 [가설]입니다. → 대체 여부는 2026-12-31 CC 2.1.358에서 실측했습니다: 당시 형태의 출력은 결과를 대체하지 않습니다(v2.1.296 절의 후속 실측).
 - 306 이전 버전에서 MCP 도구가 많은 세션의 "prompt is too long" 보고나 compaction을 진단할 때는 컨텍스트 초과로 단정하기 전에 실제 컨텍스트 크기와 원래 API 오류를 먼저 확인합니다. 룰 변경 제안은 없습니다(R016: CC 지식은 이 가이드에 둡니다).
 - (306) 항목 중 `[가설 — …]` 표기는 판정 기준을 충족하는 측정이 이루어지기 전에는 결론으로 쓰지 않습니다.
 
@@ -5216,7 +5217,7 @@ From R010 「Universal bypassPermissions」 (verbatim):
 | CC version | Per-call `mode: "bypassPermissions"` |
 |------------|---------------------------------------|
 | < 2.1.212 (min supported 2.1.121) | **Required** — the Agent tool's default `acceptEdits` overrides frontmatter `permissionMode` and causes prompts during unattended runs |
-| ≥ 2.1.212 | Ignored — 2.1.212 CHANGELOG (#1497): "Deprecated the Task tool's `mode` parameter (now ignored); subagents inherit the parent session's permission mode by default". The frontmatter override comes from the Agent tool schema observed on CC 2.1.289 (`claude --version`), not from the 2.1.212 entry: "Deprecated; ignored. Subagents inherit the parent session's permission mode; agent-definition frontmatter may override it." |
+| ≥ 2.1.212 | Ignored — 2.1.212 CHANGELOG (#1497): "Deprecated the Task tool's `mode` parameter (now ignored); subagents inherit the parent session's permission mode by default". The frontmatter override comes from the Agent tool schema observed on CC 2.1.289 (`claude --version`), not from the 2.1.212 entry: "Deprecated; ignored. Subagents inherit the parent session's permission mode; agent-definition frontmatter may override it." The docs (sub-agents "Permission modes", 2026-12-31) limit this: frontmatter `permissionMode` is used only when the main conversation is in `default` or `dontAsk`; in `bypassPermissions`, `acceptEdits`, `auto` and `plan` the parent mode wins; and `bypassPermissions` in an agent never raises the mode (that exception requires v2.1.267+). |
 
 Keep passing `mode` on every Agent call for compatibility (harmless on 2.1.212+), but never treat its presence as evidence of unattended execution. On 2.1.212+ the inherited parent mode comes from the `permissions.defaultMode` settings (managed, local, project, user) or a launch flag such as `--permission-mode`. Since 2.1.257 the `bypassPermissions` value is narrower: project (`.claude/settings.json`) and local (`.claude/settings.local.json`) `defaultMode: "bypassPermissions"` is ignored, like `"auto"` (2.1.257 CHANGELOG), and an ignored project/local `bypassPermissions` is dropped, so that scope resolves to `default` and overrides a non-bypass user value (user `plan`/`auto`/`acceptEdits` → `default`), whereas with user `bypassPermissions` the result stays `bypassPermissions` (no ignore WARN observed); other values there (measured: `default`, `acceptEdits`; `auto` is ignored per the same CHANGELOG entry, unmeasured `[가설]`; `plan`/`dontAsk` unmeasured) still apply and override the user value, with precedence local > project > user (a project `"default"` overrides a user `auto`/`bypassPermissions`; an absent key leaves the user value in effect) — measured via `claude -p` init `permissionMode` (#1828 comments 5997497206 (E1–E8) / 5998595610 (C0–C9), CC 2.1.289, 2026-10-06). `[가설]` (unobserved): interactive TTY sessions (the 2026-09-02 DETAIL record below, user=auto + project·local=bypass → "auto mode is active", is not reconciled with the `-p` result; a launch flag such as an alias's `--enable-auto-mode` is only a hypothesis), whether `default` actually prompts, managed policy/`--settings` scopes, other CC versions, subagent inheritance. Bypass can still be granted elsewhere, e.g. user or managed settings, `--permission-mode`, or `--dangerously-skip-permissions` (`claude --help` on 2.1.289: "Bypass all permission checks.") (#1644).
 
@@ -5234,7 +5235,8 @@ From R010 「Self-Check (MUST)」 item 1 (verbatim):
    (`plan`/`auto`/`acceptEdits`)을 덮는다; user가 `bypassPermissions`이면 결과는 `bypassPermissions`다.
    TTY 세션(2026-09-02 DETAIL 기록과 미조정)·`default`의 실제 프롬프트 여부·managed/`--settings`·다른 버전·
    서브에이전트 상속은 `[가설]` — 미관측.
-   대상 에이전트 frontmatter `permissionMode`가 위에서 실측한 유효 부모 모드를 덮어쓸 수 있다 — 근거는 CHANGELOG 항목이 아니라
+   대상 에이전트 frontmatter `permissionMode`는 부모 모드가 `default`·`dontAsk`일 때만 적용되고 `bypassPermissions`로 올리지는
+   못한다(공식 문서 2026-12-31). 이전 판은 "부모 모드를 덮어쓸 수 있다"고 적었다 — 근거는 CHANGELOG 항목이 아니라
    CC 2.1.289에서 관측한 Agent tool 스키마("agent-definition frontmatter may override it")다. 이 구간에서
    per-call `mode` 값은 무인 실행의 증거가 아니다(R020 "actual outcome ≠ attempt").
    CC < 2.1.212: per-call `mode`가 서브에이전트 모드를 정한다 — 생략하면 기본값 `acceptEdits`가

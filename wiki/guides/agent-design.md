@@ -1,7 +1,7 @@
 ---
 title: "Agent Design Patterns"
 type: guide
-updated: 2026-04-24
+updated: 2026-12-31
 sources:
   - guides/agent-design/ralph-loop-pattern.md
 related:
@@ -50,3 +50,4 @@ related:
 ## Sources
 
 - `guides/agent-design/ralph-loop-pattern.md` — Ralph Loop Pattern v0.106.0 via #966
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): the changed files of `guides/agent-design/` (`scout` is not in a new installation; `model-escalation` was merged into `stuck-recovery`) are not restated here; no statement on this page changes.

@@ -100,6 +100,9 @@ describe('session-env-check.sh: an old Claude Code', () => {
     expect(start()).toBeUndefined();
     expect(start({ source: 'resume' })).toBeUndefined();
     expect(start({ session_id: 's2', source: 'resume' })).toEqual({ systemMessage: NOTICE });
+    // A fork is a session of its own
+    expect(start({ session_id: 's3', source: 'fork' })).toEqual({ systemMessage: NOTICE });
+    expect(start({ session_id: 's3', source: 'fork' })).toBeUndefined();
   });
 
   it.each([

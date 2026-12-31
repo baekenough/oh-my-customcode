@@ -40,18 +40,18 @@ oh-my-customcode로 구동됩니다.
 | 개발 | `/dev-review`, `/dev-refactor`, `/sdd-dev`, `/structured-dev-cycle` | 코드 리뷰, 리팩토링, SDD |
 | 검증 | `/omcustom:sauron-watch`, `/deep-verify`, `/adversarial-review` | R017 검증, 릴리즈 품질, 보안 리뷰 |
 | 릴리즈 | `/pipeline auto-dev`, `/omcustom-release-notes`, `/release-plan` | 자동 개발, 릴리즈 노트 |
-| 리서치 | `/research`, `/scout`, `/deep-plan` | 병렬 분석, URL 평가, 연구 계획 |
+| 리서치 | `/research`, `/deep-plan` | 병렬 분석, 연구 계획 |
 | 최적화 | `/token-efficiency-audit` | 토큰 효율 감사 (5계층 방어 스택) |
-| 시스템 | `/omcustom:lists`, `/omcustom:status`, `/omcustom:help` | 전체 목록, 상태, 도움말 |
+| 시스템 | `/omcustom:lists`, `/omcustom:status` | 전체 목록과 도움말(`--help <커맨드>`), 상태 |
 -->
 
-전체 커맨드 목록(60개 이상)은 `/omcustom:lists`로 봅니다.
+전체 커맨드 목록은 `/omcustom:lists`로 봅니다.
 
 ## 프로젝트 구조
 
 ```
 .claude/agents/    # 서브에이전트 정의 (49 파일)
-.claude/skills/    # 스킬 (115 디렉토리)
+.claude/skills/    # 스킬 (96 디렉토리)
 .claude/rules/     # 규칙, hooks/ 훅, contexts/ 컨텍스트 팩
 guides/            # 레퍼런스 문서 (56 토픽)
 ```
@@ -92,7 +92,7 @@ guides/            # 레퍼런스 문서 (56 토픽)
 | superpowers | claude-plugins-official | TDD, 디버깅, 협업 패턴 |
 | superpowers-developing-for-claude-code | superpowers-marketplace | Claude Code 개발 문서 |
 | elements-of-style | superpowers-marketplace | 글쓰기 명확성 가이드라인 |
-| obsidian-skills | - | 옵시디언 마크다운 지원 |
+| obsidian | obsidianmd/obsidian-skills | 옵시디언 마크다운 지원 |
 | context7 | claude-plugins-official | 라이브러리 문서 조회 |
 
 ### 권장 플러그인
@@ -117,20 +117,23 @@ guides/            # 레퍼런스 문서 (56 토픽)
 ```bash
 # 마켓플레이스 추가
 /plugin marketplace add obra/superpowers-marketplace
+/plugin marketplace add obsidianmd/obsidian-skills
 
 # 플러그인 설치
 /plugin install superpowers
 /plugin install superpowers-developing-for-claude-code
 /plugin install elements-of-style
+/plugin install obsidian@obsidian-skills
+/plugin install context7
 
 # CRG MCP 설치 (token efficiency)
 pipx install code-review-graph
 # .mcp.json 에 code-review-graph 서버 수동 추가 (R001 auto-install 금지)
 
-# Semble MCP 설치 (semantic code search)
-uv tool install semble
-claude mcp add semble -- semble mcp
+# Semble MCP 설치 (semantic code search, uv 필요)
+claude mcp add semble -s user -- uvx --from "semble[mcp]" semble
 # 또는 .mcp.json 수동 편집 (R001 auto-install 금지)
+# 독립 CLI를 쓸 때만: uv tool install semble
 
 # AWS MCP 서버 (IAM 인증 필요, 수동 설치 — R001 auto-install 금지)
 claude mcp add-json aws-mcp --scope user '{"command":"uvx","args":["mcp-proxy-for-aws@latest","https://aws-mcp.us-east-1.api.aws/mcp","--metadata","AWS_REGION=us-west-2"]}'

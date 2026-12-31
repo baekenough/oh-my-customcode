@@ -568,6 +568,53 @@ describe('session_feedback schema', () => {
 // Query: getProjectStats
 // ---------------------------------------------------------------------------
 
+describe('order by the point in time, not by the text', () => {
+  // From late to early. As text, the order would be another one.
+  const times = [
+    '2026-01-02T10:30:00.987Z',
+    '2026-01-02T10:30:00Z',
+    '2026-01-02T19:00:00+09:00',
+    '2026-01-02 09:00:00',
+    'yesterday',
+  ];
+
+  it('lists projects and sessions newest first, unknown times last', () => {
+    const { db } = makeDb();
+    for (const [i, time] of [...times.entries()].reverse()) {
+      db.insert(schema.projects)
+        .values({ name: `p${i}`, cwd: `/p${i}`, lastSeenAt: time })
+        .run();
+      seedSession(db, `s${i}`, null, null, time, null);
+    }
+    expect(getProjectStats(db).map((p) => p.lastSeenAt)).toEqual(times);
+    expect(getRecentSessions(db).map((s) => s.startedAt)).toEqual(times);
+    expect(getRecentSessions(db, 1).map((s) => s.startedAt)).toEqual(times.slice(0, 1));
+  });
+
+  it('takes the latest use of an agent, and "" when no time can be read', () => {
+    const { db } = makeDb();
+    seedSession(db, 's', null);
+    const use = (agentType: string, timestamp: string) =>
+      db
+        .insert(schema.agentInvocations)
+        .values({
+          sessionPpid: '1',
+          sessionId: 's',
+          agentType,
+          model: 'm',
+          outcome: 'success',
+          timestamp,
+        })
+        .run();
+    for (const time of times.slice(2)) use('a', time);
+    use('b', 'yesterday');
+    expect(getAgentStats(db).map((a) => [a.agentType, a.lastUsed])).toEqual([
+      ['a', '2026-01-02T19:00:00+09:00'],
+      ['b', ''],
+    ]);
+  });
+});
+
 describe('getProjectStats', () => {
   it('returns empty array when no projects exist', () => {
     const { db } = makeDb();
@@ -814,6 +861,21 @@ describe('getAgentStats', () => {
 // ---------------------------------------------------------------------------
 // Query: getDashboardStats
 // ---------------------------------------------------------------------------
+
+describe('rows of internal agents, whose type is empty', () => {
+  it('count nowhere', () => {
+    const { db } = makeDb();
+    seedProjects(db);
+    seedSession(db, 's1', 1);
+    seedInvocation(db, 's1', '1', 'worker', 'failure');
+    seedInvocation(db, 's1', '1', '', 'success');
+
+    expect(getAgentStats(db).map((a) => [a.agentType, a.successRate])).toEqual([['worker', 0]]);
+    expect(getRecentSessions(db)[0]?.invocationCount).toBe(1);
+    expect(getProjectStats(db).map((p) => p.totalInvocations)).toEqual([1, 0]);
+    expect(getDashboardStats(db).totalInvocations).toBe(1);
+  });
+});
 
 describe('getDashboardStats', () => {
   it('returns zero counts on empty database', () => {

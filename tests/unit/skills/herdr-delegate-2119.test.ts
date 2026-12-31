@@ -302,7 +302,12 @@ async function runAll(lab: Lab, path: string, extra: Record<string, string> = {}
   mkdirSync(join(settings, '..'), { recursive: true });
   writeFileSync(settings, '{}');
   setGets(lab, getAnswer({ cwd: lab.work }));
-  const env = { PATH: path, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1', ...extra };
+  const env = {
+    PATH: path,
+    OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+    OMCUSTOM_HERDR_AGY_PERSIST: '1', // agy-allow.sh writes only with both
+    ...extra,
+  };
   const no = 'herdr-delegate-2119-no-such-process';
   const calls: Array<[string, string[]]> = [
     ['hc-detect.sh', ['--codex', '--cwd', lab.work]],
@@ -662,6 +667,7 @@ test('every script ends with 8 and does nothing when herdr-delegate is switched 
   const off = {
     OMCUSTOM_HERDR_ORCHESTRATION: 'off',
     OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+    OMCUSTOM_HERDR_AGY_PERSIST: '1',
     HERDR_DELEGATE_AGY_PROCESS: 'herdr-delegate-2119-no-such-process',
   };
   const calls: Array<[string, string[]]> = [

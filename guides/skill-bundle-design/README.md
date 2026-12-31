@@ -45,11 +45,11 @@ Map existing oh-my-customcode skills/agents to the tri-pattern:
 | FastAPI | fastapi-best-practices, be-fastapi-expert | dev-review | systematic-debugging | ★★★ |
 | Go | go-best-practices, lang-golang-expert, be-go-backend-expert | dev-review | systematic-debugging | ★★★ |
 | Airflow | airflow-best-practices, de-airflow-expert | dev-review | systematic-debugging | ★★★ |
-| React/Next.js | react-best-practices, fe-vercel-agent | web-design-guidelines | systematic-debugging | ★★★ |
-| PostgreSQL | postgres-best-practices, db-postgres-expert | dev-review | systematic-debugging | ★★★ |
+| React/Next.js | fe-vercel-agent | web-design-guidelines | systematic-debugging | ★★★ |
+| PostgreSQL | db-postgres-expert, `guides/postgres` | dev-review | systematic-debugging | ★★★ |
 | Docker | docker-best-practices, infra-docker-expert | dev-review | systematic-debugging | ★★☆ |
 | Kafka | kafka-best-practices, de-kafka-expert | dev-review | systematic-debugging | ★★☆ |
-| Redis | redis-best-practices, db-redis-expert | dev-review | systematic-debugging | ★★☆ |
+| Redis | db-redis-expert, `guides/redis` | dev-review | systematic-debugging | ★★☆ |
 
 ## Creating a New Bundle
 

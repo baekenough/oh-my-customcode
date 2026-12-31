@@ -163,7 +163,8 @@ docstrings:
 
 ```yaml
 comparisons:
-  - Use 'is' and 'is not' for None, True, False
+  - Use 'is' and 'is not' for None
+  - "Test booleans directly, e.g. if greeting:"
   - Prefer isinstance() over type()
   - Use 'is not' rather than 'not ... is'
 

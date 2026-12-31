@@ -1,6 +1,6 @@
 ---
 name: token-efficiency-audit
-description: Three-layer token defense stack — audit current settings, apply safe/CI levers, and monitor status
+description: Token defense stack — audit current settings, apply safe/CI levers, and monitor status
 scope: package
 user-invocable: true
 argument-hint: "[audit|apply-interactive|apply-ci|status]"
@@ -9,23 +9,18 @@ version: 1.0.0
 
 # Token Efficiency Audit Skill
 
-Layer 3 of the three-layer token defense stack. Audits current Claude Code settings against the token efficiency lever reference table, applies safe interactive levers, and reports combined layer status.
+Layer 3 of the five-layer token defense stack. Audits current Claude Code settings against the token efficiency lever reference table, applies safe interactive levers, and reports combined layer status.
 
 Reference guide: `guides/claude-code/14-token-efficiency.md`
 
-## Three-Layer Stack
+## Five-Layer Stack
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Layer 1: cc-token-saver (CACHE DEFENSE)                        │
-│  Before session — protect prompt cache TTL from idle expiry     │
-├─────────────────────────────────────────────────────────────────┤
-│  Layer 2: R013 Ecomode (RUNTIME COMPRESSION)                    │
-│  During session — compact output, aggregate results, prune input│
-├─────────────────────────────────────────────────────────────────┤
-│  Layer 3: token-efficiency-audit (PRE-SESSION PREVENTION)       │
-│  Config time — disable injections before they happen            │
-└─────────────────────────────────────────────────────────────────┘
+Layer 1: cc-token-saver       cache defense (before session)
+Layer 2: R013 Ecomode         runtime compression (during session)
+Layer 3: this skill           settings gates (config time)
+Layer 4: playwright-compress  MCP output compression
+Layer 5: caveman              output style compression (English only)
 ```
 
 Each layer is independently deployable and non-overlapping. Layer 3 (this skill) operates at config time — it prevents overhead from ever entering the context window.
@@ -36,31 +31,36 @@ Each layer is independently deployable and non-overlapping. Layer 3 (this skill)
 
 1. Read `.claude/settings.json` (project-level, git-tracked)
 2. Read `.claude/settings.local.json` (local, not git-tracked)
-3. Check each lever from the Interactive Session Levers table in the guide:
+3. Check only these three recommended settings and count matches as N/3.
    - `includeGitInstructions`
-   - `autoConnectIde`
    - `attribution.commit`
    - `attribution.pr`
-   - `env.BASH_MAX_OUTPUT_LENGTH`
-   - `env.CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS`
-   - `env.MAX_MCP_OUTPUT_TOKENS`
-4. Output a table:
+4. Show the three optional output limits separately. Use the configured value when present and label any fallback as a documented default. If the `bashOutputMaxChars` setting is present, show it too, because it replaces `BASH_MAX_OUTPUT_LENGTH`. Exclude these limits from N/3.
+
+[Claude Code environment variables](https://code.claude.com/docs/en/env-vars) (checked 2026-12-31) give the defaults below. `bashOutputMaxChars` takes precedence over `BASH_MAX_OUTPUT_LENGTH`. The default file read limit is at least 25,000 tokens. You can override it with a lower value. With enough context, `allow_large` can exceed the limit.
+
+5. Output a table:
 
 ```
 [Token Efficiency Audit]
 Reference: guides/claude-code/14-token-efficiency.md (CC v2.1.114+)
 
-| Lever                               | Current     | Recommended | Gap    | Location              |
-|-------------------------------------|-------------|-------------|--------|-----------------------|
-| includeGitInstructions              | true        | false       | ⚠ SET  | settings.json         |
-| autoConnectIde                      | true        | false       | ⚠ SET  | settings.json         |
-| attribution.commit                  | auto text   | ""          | ⚠ SET  | settings.json         |
-| attribution.pr                      | auto text   | ""          | ⚠ SET  | settings.json         |
-| BASH_MAX_OUTPUT_LENGTH              | unlimited   | 15000       | ⚠ SET  | settings.local.json   |
-| CLAUDE_CODE_FILE_READ_MAX_OUTPUT... | unlimited   | 8000        | ⚠ SET  | settings.local.json   |
-| MAX_MCP_OUTPUT_TOKENS               | unlimited   | 8000        | ⚠ SET  | settings.local.json   |
+| Lever                  | Current   | Recommended | Gap   | Location      |
+|------------------------|-----------|-------------|-------|---------------|
+| includeGitInstructions | true      | false       | ⚠ SET | settings.json |
+| attribution.commit     | auto text | ""          | ⚠ SET | settings.json |
+| attribution.pr         | auto text | ""          | ⚠ SET | settings.json |
 
-Run /token-efficiency-audit apply-interactive to apply all safe levers.
+Recommended settings at target: 0/3
+
+Optional output limits (env in settings.local.json, excluded from score)
+| Variable                                | Current (defaults shown)         | Example                        |
+|-----------------------------------------|----------------------------------|--------------------------------|
+| BASH_MAX_OUTPUT_LENGTH                  | 30,000 characters (max 150,000)  | 15000 (optional, not measured) |
+| CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS | at least 25,000 tokens           | 8000 (optional, not measured)  |
+| MAX_MCP_OUTPUT_TOKENS                   | 25,000 tokens                    | 8000 (optional, not measured)  |
+
+Run /token-efficiency-audit apply-interactive to apply the three recommended settings.
 ```
 
 Gap column values:
@@ -70,45 +70,36 @@ Gap column values:
 
 ### apply-interactive
 
-Applies Interactive Session Levers only (safe for development use).
+By default, apply only the three recommended settings.
 
-1. Read `.claude/settings.json` and `.claude/settings.local.json` (create if not exists)
+1. Read `.claude/settings.json` and `.claude/settings.local.json` if present. Create a file only when writing a requested change.
 2. Apply to `settings.json`:
    ```json
    {
      "includeGitInstructions": false,
-     "autoConnectIde": false,
      "attribution": {
        "commit": "",
        "pr": ""
      }
    }
    ```
-3. Apply to `settings.local.json` (env block):
+3. Write an output limit to the `env` block of `settings.local.json` only when the user explicitly requests it by name. Leave every other limit untouched. Without a named request, skip this step and leave the local file unchanged. For example, if the user requests only `BASH_MAX_OUTPUT_LENGTH=15000` (optional, not measured), merge just this key:
    ```json
    {
      "env": {
-       "BASH_MAX_OUTPUT_LENGTH": "15000",
-       "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "8000",
-       "MAX_MCP_OUTPUT_TOKENS": "8000"
+       "BASH_MAX_OUTPUT_LENGTH": "15000"
      }
    }
    ```
 4. Preserve all existing settings (merge, do not overwrite unrelated keys)
-5. Report applied changes:
+5. Report only the changes made. Include optional limits only if requested by name and applied. Example for the default run:
    ```
    [Done] Interactive levers applied
 
    settings.json:
      includeGitInstructions: true → false
-     autoConnectIde: true → false
      attribution.commit: (auto) → ""
      attribution.pr: (auto) → ""
-
-   settings.local.json:
-     BASH_MAX_OUTPUT_LENGTH: (none) → 15000
-     CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: (none) → 8000
-     MAX_MCP_OUTPUT_TOKENS: (none) → 8000
 
    Note: settings.json is git-tracked. Commit if appropriate.
    Takes effect on next claude session restart.
@@ -157,7 +148,7 @@ Type "yes" to confirm, or anything else to cancel:
 
 ### status
 
-Reports current state of all three layers.
+Reports layers 1 to 3; layers 4 and 5 are not reported (see their sections in the reference guide).
 
 1. Check Layer 1 — cc-token-saver:
    - Check if plugin is present (look for cc-token-saver in `.claude/` plugin config or known plugin markers)
@@ -167,7 +158,7 @@ Reports current state of all three layers.
    - Report: threshold, result_format, max_result_length if set; otherwise "auto-threshold (4 tasks)"
 3. Check Layer 3 — Settings levers:
    - Run the same lever checks as `audit` mode
-   - Summarize: N/7 levers at recommended values
+   - Summarize N/3 recommended settings at target. List output limits separately as optional, not measured, with no warning or score.
 4. Check OTel availability:
    - Look for `CLAUDE_CODE_ENABLE_TELEMETRY` in settings
    - If present: report "OTel enabled — use /monitoring-setup status for metrics"
@@ -178,18 +169,19 @@ Reports current state of all three layers.
 
 Layer 1: cc-token-saver    ✓ Installed / ✗ Not installed
 Layer 2: R013 Ecomode      ✓ Active (threshold: 4) / ✗ Not configured
-Layer 3: Settings levers   4/7 at recommended
+Layer 3: Settings levers   3/3 at recommended values
 
 Layer 3 details:
   includeGitInstructions: false ✓
-  autoConnectIde: true ⚠
   attribution.commit: "" ✓
   attribution.pr: "" ✓
-  BASH_MAX_OUTPUT_LENGTH: 15000 ✓
-  CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: unlimited ⚠
-  MAX_MCP_OUTPUT_TOKENS: unlimited ⚠
 
-Run /token-efficiency-audit apply-interactive to fix ⚠ levers.
+Optional output limits (excluded from score):
+  BASH_MAX_OUTPUT_LENGTH: 30,000 characters (default, max 150,000) — 15000 optional, not measured
+  CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: at least 25,000 tokens (default) — 8000 optional, not measured
+  MAX_MCP_OUTPUT_TOKENS: 25,000 tokens (default) — 8000 optional, not measured
+
+All three recommended settings are at target.
 OTel: not enabled — run /monitoring-setup enable to measure effectiveness.
 ```
 
@@ -197,18 +189,20 @@ OTel: not enabled — run /monitoring-setup enable to measure effectiveness.
 
 When Codex CLI is in use (detected by presence of `~/.codex/config.toml`):
 
-Recommended settings in `config.toml`:
+Place both top-level keys before the first table in `config.toml`. See the [Codex configuration reference](https://developers.openai.com/codex/config-reference) (checked 2026-12-31).
+
 ```toml
+web_search = "disabled"
+tool_output_token_limit = 10000
+
 [features]
 apps = false
 
 [apps._default]
 enabled = false
-
-web_search = "disabled"
-
-tool_output_token_limit = 10000
 ```
+
+`10000` is an example value: the Codex configuration reference gives no numeric default for `tool_output_token_limit`.
 
 Non-interactive Codex CLI flag reference: `guides/claude-code/13-cli-flags.md`
 
@@ -216,18 +210,18 @@ Non-interactive Codex CLI flag reference: `guides/claude-code/13-cli-flags.md`
 
 ### The Re-Call Trap
 
-Setting output limits too low forces repeated re-call loops — the model issues `tail -n 50 output.txt` or re-reads files in chunks, costing more tokens than the original uncapped output.
+Low limits can trigger repeated calls such as `tail -n 50 output.txt` or reading a file in chunks. These extra calls can cost more tokens than the original output.
 
-**Enforce these minimum floors (never go below):**
+Use the figures below to flag possible repeated calls. The warning thresholds have not been measured.
 
-| Variable | Safe minimum | Recommended |
-|----------|-------------|-------------|
-| `BASH_MAX_OUTPUT_LENGTH` | 10000 | 15000 |
-| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | 4000 | 8000 |
-| `MAX_MCP_OUTPUT_TOKENS` | 4000 | 8000 |
-| Codex `tool_output_token_limit` | 5000 | 10000 |
+| Variable | Warning threshold (not measured) | Example |
+|----------|----------------------------------|---------|
+| `BASH_MAX_OUTPUT_LENGTH` | 10000 characters | 15000 (optional, not measured) |
+| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | 4000 tokens | 8000 (optional, not measured) |
+| `MAX_MCP_OUTPUT_TOKENS` | 4000 tokens | 8000 (optional, not measured) |
+| Codex `tool_output_token_limit` | 5000 tokens | 10000 (default unverified) |
 
-If a user requests values below these floors, warn them of the re-call trap risk before applying.
+If a user requests a value below a warning threshold, warn them about repeated calls before applying it.
 
 ### Version Drift
 
@@ -235,7 +229,7 @@ Settings defaults change with minor CC version releases. After each upgrade, re-
 
 ## Cross-References
 
-- `guides/claude-code/14-token-efficiency.md` — Full three-layer stack guide and lever table
+- `guides/claude-code/14-token-efficiency.md` — Full five-layer stack guide and lever table
 - `.claude/rules/SHOULD-ecomode.md` (R013) — Layer 2 specification
 - `.claude/skills/monitoring-setup/SKILL.md` — Measure effectiveness via OTel metrics
 - `guides/cc-token-saver/README.md` — Layer 1 detailed guide

@@ -6,7 +6,7 @@
 #   the end, prints and writes nothing, and leaves existing log files alone. It must read stdin,
 #   because Claude Code (string in the 2.1.358 binary) reports "Hook command closed stdin before hook
 #   input was fully written (EPIPE)", which an input larger than the pipe buffer would trigger.
-# Protocol (on): stdin JSON -> log entry -> stdout pass-through
+# Protocol (on): stdin JSON -> log entry. Prints nothing.
 # Always exits 0 (advisory only)
 
 set -euo pipefail
@@ -18,8 +18,8 @@ fi
 
 HOOK_START=$(date +%s%N 2>/dev/null || echo 0)
 
-# Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Dependency check: without jq read stdin to its end (else its writer gets a broken pipe) and stop
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 input=$(cat)
 
@@ -89,7 +89,8 @@ AUDIT_LOG="${HOME}/.claude/audit.jsonl"
 [ -d "${AUDIT_LOG%/*}" ] || mkdir -p "${AUDIT_LOG%/*}"
 
 # Write audit entry (append-only JSONL)
-printf '%s\n' "$entry" >> "$AUDIT_LOG" 2>/dev/null || true
+# In a subshell without stdout: see state_append below.
+(printf '%s\n' "$entry" >> "$AUDIT_LOG") >/dev/null 2>&1 || true
 
 # Daily rotation check (rotate if > 10MB)
 if [ -f "$AUDIT_LOG" ]; then
@@ -151,11 +152,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -168,13 +171,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -288,8 +291,6 @@ state_count_lines() {
 # Perf log (#2021): in the per-user state directory (#2048); written only through state_append.
 PERF_LOG="${OMC_STATE_DIR}/.claude-hook-perf-${PPID}.log"
 
-# Pass through
-printf '%s\n' "$input"
 HOOK_END=$(date +%s%N 2>/dev/null || echo 0)
 if [ "$HOOK_START" != "0" ] && [ "$HOOK_END" != "0" ]; then
   HOOK_MS=$(( (HOOK_END - HOOK_START) / 1000000 ))

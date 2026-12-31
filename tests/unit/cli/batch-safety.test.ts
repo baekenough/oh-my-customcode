@@ -4,7 +4,7 @@
  * is reported as failed. Uses the real registry under a temporary HOME.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
@@ -32,10 +32,12 @@ import {
   unregisterProject,
 } from '../../../src/core/registry.js';
 import * as retiredPaths from '../../../src/core/retired-template-paths.js';
+import * as retiredModule from '../../../src/core/retired-template-paths.js';
 import { installFromSnapshot } from '../../../src/core/snapshot.js';
 import { type UpdateOptions, update } from '../../../src/core/updater.js';
 import { i18n, initI18n } from '../../../src/i18n/index.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
+import { putLockfile } from '../../helpers/lockfile-file.js';
 
 const CONFIG = '.omcustomrc.json';
 const LOCKFILE = '.omcustom.lock.json';
@@ -350,7 +352,7 @@ async function retiredLeftover(onDisk: boolean): Promise<void> {
   const lockfile = await lockfileModule.readLockfile(project);
   if (!lockfile) throw new Error('no lockfile');
   lockfile.files[RETIRED] = { templateHash: sha('retired\n'), size: 8, component: 'contexts' };
-  await lockfileModule.writeLockfile(project, lockfile);
+  await putLockfile(project, lockfile);
   spies.push(
     spyOn(retiredPaths, 'loadRetiredTemplatePaths').mockResolvedValue([
       { path: RETIRED, sha256: [sha('retired\n')] },
@@ -403,7 +405,13 @@ const REPAIRS: Repair[] = [
   },
   {
     repair: 'deprecated file',
-    breakIt: () => put('.claude/rules/SHOULD-agent-teams.md', 'old\n'),
+    breakIt: async () => {
+      const path = '.claude/rules/SHOULD-agent-teams.md';
+      await put(path, 'old\n');
+      const entry = { path, reason: 'Renamed', since: '0.17.0', sha256: [sha('old\n')] };
+      const spy = spyOn(retiredModule, 'loadDeprecatedFiles').mockResolvedValue([entry]);
+      onTestFinished(() => spy.mockRestore());
+    },
     blocked: ['.claude/rules', 0o555],
     repaired: async () => !existsSync(at('.claude/rules/SHOULD-agent-teams.md')),
   },
@@ -423,7 +431,7 @@ const REPAIRS: Repair[] = [
           },
         })
       ),
-    blocked: ['.', 0o555],
+    blocked: ['.mcp.json', 0o444],
     repaired: async () => !(await text('.mcp.json')).includes('ontology-rag'),
   },
   {
@@ -452,7 +460,7 @@ const REPAIRS: Repair[] = [
       const lockfile = await lockfileModule.readLockfile(project);
       if (!lockfile) throw new Error('no lockfile');
       lockfile.files[GUIDE].templateHash = sha('from an older release\n');
-      await lockfileModule.writeLockfile(project, lockfile);
+      await putLockfile(project, lockfile);
     },
     blocked: [LOCKFILE, 0o444],
     repaired: () => matchesShipped(GUIDE),
@@ -496,9 +504,12 @@ describe('a repair is reported by whether it was written', () => {
 
       expect(result.success).toBe(true);
       expect(result.failedRepairs?.length).toBeGreaterThan(0);
-      expect(output()).toContain(
-        i18n.t('cli.update.repairFailed', { repair: result.failedRepairs?.[0] ?? '' })
-      );
+      // Once: in the warning that also says what to do, or else in a line of its own
+      const repair = result.failedRepairs?.[0] ?? '';
+      const line = i18n.t('cli.update.repairFailed', { repair });
+      const advice = result.repairAdvice?.[repair];
+      expect(output()).toContain(advice ?? line);
+      if (advice !== undefined) expect(output()).not.toContain(line);
       expect(result.rewrittenRootFiles ?? []).not.toContain(blocked[0]);
       expect(output()).not.toContain('Update complete');
       expect(output()).not.toContain('Updated from');

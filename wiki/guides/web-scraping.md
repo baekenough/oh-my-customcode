@@ -1,11 +1,12 @@
 ---
 title: "Web Scraping Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/web-scraping/README.md
 related:
   - [[lang-python-expert]]
+  - [[browser-automation]]
 ---
 
 # Web Scraping Guide

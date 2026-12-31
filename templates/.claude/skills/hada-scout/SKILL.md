@@ -1,7 +1,7 @@
 ---
 name: hada-scout
 description: hada.io RSS feed monitoring with LLM pre-scout filtering for oh-my-customcode relevance
-scope: core
+scope: package
 version: 2.0.0
 user-invocable: true
 argument-hint: "[--limit N] [--threshold N]"
@@ -38,9 +38,22 @@ CronJob deployment under `infra/hada-scout/` was removed in v2.0.27, #1982).
 
 ### Phase 3 — Scout Dispatch
 
-1. Dedup: check existing `hada-scout` labeled issues via `gh issue list --label hada-scout`
+1. Check for duplicates, including closed SKIP issues. Stop dispatch if the query fails or reaches the limit. Each output line is an issue number and one key of that issue: the hada topic id (the `N` of the first `news.hada.io/topic?id=N` address in its body), or the first address in its body that is not a topic address. A feed item with a topic address is a duplicate when its `N` is one of these ids. A feed item without a topic id is a duplicate when its whole URL equals one of these addresses.
+
+   ```bash
+   gh issue list --label hada-scout --state all --limit 1000 --json number,body \
+     --jq 'def address: sub("[.,;:!?*]+$"; "")
+             | if endswith(")") and ([scan("[(]")] | length) < ([scan("[)]")] | length) then .[:-1] | address else . end;
+           if length >= 1000 then error("Hada issue limit reached. Check the full history before dispatch.")
+           else .[] | .number as $number | (.body // "")
+           | (match("news[.]hada[.]io/topic[?]id=([0-9]+)") | .captures[0].string),
+             first(match("https?://[^\\s<>\"`|\\]]+"; "g") | .string | address
+                   | select(test("news[.]hada[.]io/topic[?]id=[0-9]") | not))
+           | "\($number) \(.)" end' || exit "$?"
+   ```
+
 2. For each passing item (max 5 per run, configurable via `MAX_SCOUT_PER_RUN`):
-   - Run full `/scout` analysis via Skill tool invocation
+   - Run full `/scout` analysis via Skill tool invocation when installed (`.claude/skills/scout/SKILL.md` exists); otherwise use WebFetch, compare with the project directly and report the verdict to the user without creating an issue. The next two lines apply to `/scout` only
    - Scout creates GitHub issue with verdict label on `baekenough/oh-my-customcode`
    - Add `hada-scout` label to the created issue
 3. Dispatch up to 4 scouts in parallel (R009 default; its hard cap is 5)
@@ -51,7 +64,7 @@ The haiku agent receives the following system prompt:
 
 ```
 You are a relevance filter for the oh-my-customcode project — an AI agent harness/orchestration
-system built on Claude Code CLI with 49 agents, 115 skills.
+system built on Claude Code CLI with 49 agents, 96 skills.
 
 Project domains (HIGH relevance):
 - AI agent orchestration, multi-agent systems, agent design patterns
@@ -127,7 +140,7 @@ Items:
 | R009 | Phase 3 scout dispatches run in parallel (4 concurrent by default, hard cap 5) |
 | R010 | Orchestrator manages phases; analysis delegated to haiku/sonnet agents |
 | R015 | Pre-scout scores and reasons displayed before dispatching full scouts |
-| scout skill | Phase 3 invokes `/scout` via Skill tool for each candidate URL |
+| scout skill | Phase 3 invokes `/scout` via Skill tool for each candidate URL when installed; otherwise it compares directly with WebFetch (see Phase 3) |
 
 ## Differences from v1.0
 
@@ -138,7 +151,7 @@ Items:
 | Precision | Low (keyword false positives) | High (context-aware scoring) |
 | Cost per scan | USD 0 (regex) + USD 2.5–7.5 (/scout) | USD 0.05 (pre-scout) + USD 2.5–7.5 (/scout) |
 | False positive rate | ~30–40% | ~5–10% |
-| Scope | `package` | `core` |
+| Scope | `package` | `package` (`core` before v2.0.52) |
 
 ## Tracking
 

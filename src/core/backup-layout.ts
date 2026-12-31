@@ -7,50 +7,28 @@
  */
 
 import { execFile } from 'node:child_process';
-import { type Dirent, constants as fsConstants } from 'node:fs';
-import {
-  copyFile,
-  link,
-  readFile,
-  readlink,
-  rm,
-  symlink,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import type { Dirent } from 'node:fs';
+import { link, readlink, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { createTempDir, fileExists, readSortedDirectory } from '../utils/fs.js';
+import { createTempDir, readSortedDirectory } from '../utils/fs.js';
 import { debug, info, warn } from '../utils/logger.js';
 import { gitChildEnvLocationOnly } from './git-env.js';
-import { writeProjectFile } from './project-path.js';
+import { isWrittenElsewhere } from './own-files.js';
+import { linkedPathOf, lstatOrNull } from './project-path.js';
+import { ReplaceGuard } from './replace-guard.js';
+import { BACKUP_PREFIXES, isInstructionFileName, RunBackup } from './run-backup.js';
+import { readUserFile } from './user-file.js';
+
+export { isInstructionFileName };
 
 const execFileAsync = promisify(execFile);
-
-/**
- * Instruction files Claude Code and other agents load from every directory they work in, in
- * lower case: matching is case-insensitive because a case-insensitive file system opens
- * `CLAUDE.md` for a file named `claude.md`.
- */
-const INSTRUCTION_FILES: ReadonlySet<string> = new Set([
-  'claude.md',
-  'claude.local.md',
-  'agents.md',
-]);
-
-/** Backup directory prefixes: `update --backup` and `init --backup` (the provider layout's). */
-const BACKUP_PREFIXES = ['.omcustom-backup-', '.claude-backup-'] as const;
 
 /** Suffix that keeps a backed-up instruction file from loading. */
 const INSTRUCTION_BACKUP_SUFFIX = '.backup';
 
 /** Upper bound on `.backup-N` names tried for one file. */
 const MAX_COLLISION_SUFFIX = 1000;
-
-/** Whether `name` is an instruction file that must not keep its name inside a backup. */
-export function isInstructionFileName(name: string): boolean {
-  return INSTRUCTION_FILES.has(name.toLowerCase());
-}
 
 /**
  * The name a top-level item is stored under inside a backup: instruction files get a `.backup`
@@ -67,27 +45,14 @@ function errorCode(err: unknown): string | undefined {
 }
 
 /**
- * Move `from` to `to` without ever replacing something at `to`: the target is created
- * exclusively (a hard link, or an exclusive copy where links are unsupported), then `from` is
- * removed. Throws EEXIST when `to` is taken, leaving `from` in place.
+ * Move `from` to `to` without ever replacing something at `to`: it gets the second name first, and
+ * loses the old one then, so a program that has it open still writes into it. Throws EEXIST when `to`
+ * is taken. Where hard links do not work, a regular file stays and it throws: a copy would leave that
+ * program behind. A symbolic link needs none: it is made again under the new name.
  */
 async function moveWithoutOverwrite(from: string, to: string, isLink: boolean): Promise<void> {
-  if (isLink) {
-    await symlink(await readlink(from), to);
-  } else {
-    try {
-      await link(from, to);
-    } catch (err) {
-      if (errorCode(err) === 'EEXIST') throw err;
-      try {
-        await copyFile(from, to, fsConstants.COPYFILE_EXCL);
-      } catch (copyErr) {
-        // A failed copy can leave a partial file; EEXIST means `to` is not ours to remove
-        if (errorCode(copyErr) !== 'EEXIST') await unlink(to).catch(() => undefined);
-        throw copyErr;
-      }
-    }
-  }
+  if (isLink) await symlink(await readlink(from), to);
+  else await link(from, to);
   try {
     await unlink(from);
   } catch (err) {
@@ -125,6 +90,8 @@ export interface NestedRenameResult {
   renamed: number;
   /** The renamed files that got a `.backup-N` name because `.backup` was taken */
   collided: CollidedRename[];
+  /** The files that still have their name, because they could not be renamed */
+  unchanged: string[];
 }
 
 /** Rename one instruction file, recording the result; a failure is a warning, never fatal. */
@@ -141,6 +108,7 @@ async function renameOneInstructionFile(
       out.collided.push({ stored: relative(base, target), original: relative(base, path) });
     }
   } catch (err) {
+    out.unchanged.push(relative(base, path));
     warn('backup.instruction_rename_failed', {
       path,
       error: err instanceof Error ? err.message : String(err),
@@ -174,7 +142,7 @@ async function renameNestedInto(base: string, dir: string, out: NestedRenameResu
 export async function renameNestedInstructionFilesDetailed(
   root: string
 ): Promise<NestedRenameResult> {
-  const out: NestedRenameResult = { renamed: 0, collided: [] };
+  const out: NestedRenameResult = { renamed: 0, collided: [], unchanged: [] };
   await renameNestedInto(root, root, out);
   return out;
 }
@@ -295,6 +263,12 @@ async function ignoreStatusOfUpcoming(
   }
 }
 
+/** {@link ignoreStatus} for a backup folder that is there, or that this run will make. */
+async function ignoreStatusOf(cwd: string, name: string): ReturnType<typeof ignoreStatus> {
+  const isThere = (await lstatOrNull(join(cwd, name))) !== null;
+  return isThere ? ignoreStatus(cwd, name) : ignoreStatusOfUpcoming(cwd, name);
+}
+
 /** Fallback when git cannot answer: a `!` line in .gitignore naming this prefix. */
 function textNegates(gitignore: string, prefix: string): boolean {
   return gitignore.split(/\r?\n/).some((raw) => {
@@ -309,9 +283,9 @@ function textNegates(gitignore: string, prefix: string): boolean {
  * override a deliberate choice.
  */
 async function classifyPrefixes(
+  cwd: string,
   backupNames: readonly string[],
-  gitignore: string,
-  ask: (name: string) => ReturnType<typeof ignoreStatus>
+  gitignore: string
 ): Promise<{ missing: string[]; negated: string[]; negationSources: string[] }> {
   const lines = new Set(gitignore.split(/\r?\n/).map((line) => line.trim()));
   const missing: string[] = [];
@@ -321,7 +295,7 @@ async function classifyPrefixes(
     const pattern = `${prefix}*/`;
     const statuses: IgnoreStatus[] = [];
     for (const name of backupNames.filter((n) => n.startsWith(prefix))) {
-      const found = await ask(name);
+      const found = await ignoreStatusOf(cwd, name);
       statuses.push(found.status);
       if (found.source) negationSources.add(found.source);
     }
@@ -342,6 +316,24 @@ async function listBackupFolders(targetDir: string): Promise<string[]> {
   return entries
     .filter((entry) => entry.isDirectory() && BACKUP_PREFIXES.some((p) => entry.name.startsWith(p)))
     .map((entry) => entry.name);
+}
+
+/**
+ * Where a backup folder of the project has a copy of `path`, relative to the project; null when none
+ * does. The newest one, in every layout that a release used.
+ */
+export async function findBackupCopy(targetDir: string, path: string): Promise<string | null> {
+  const timeOf = (name: string): string => name.replace(/^\.(?:omcustom|claude)-backup-/, '');
+  const folders = await listBackupFolders(targetDir).catch(() => []);
+  folders.sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1));
+  const undotted = path.replace(/^\./, '');
+  for (const folder of folders) {
+    for (const stored of [undotted, path, `retired/${undotted}`, `changed/${undotted}`]) {
+      const copy = `${folder}/${stored}`;
+      if ((await stat(join(targetDir, copy)).catch(() => null))?.isFile()) return copy;
+    }
+  }
+  return null;
 }
 
 /** `gitignore` with `patterns` at its end, in its own line endings. */
@@ -373,6 +365,18 @@ export interface BackupGitignoreOptions {
   onFailure?: (reason: string) => void;
   /** Permission bits to make a new `.gitignore` with, less what the umask takes */
   createMode?: number;
+  /** The guard of the run, whose backup gets the old file; without it, a folder of its own */
+  guard?: ReplaceGuard;
+}
+
+const guardOfItsOwn = (targetDir: string, preview: boolean): ReplaceGuard =>
+  new ReplaceGuard(targetDir, new RunBackup(targetDir, BACKUP_PREFIXES[0]), { preview });
+
+/** Patterns of git do not belong into another file of omcustom that the name leads to. */
+async function assertLeadsToNoOwnFile(targetDir: string, path: string): Promise<void> {
+  const linked = await linkedPathOf(targetDir, path);
+  if (linked === null || !(await isWrittenElsewhere(linked, '.gitignore'))) return;
+  throw new Error(`it is a link to ${linked}`);
 }
 
 /**
@@ -387,34 +391,36 @@ export async function ensureBackupGitignore(
   options: BackupGitignoreOptions = {}
 ): Promise<boolean> {
   const { dryRun = false, upcoming, createMode } = options;
+  const guard = options.guard ?? guardOfItsOwn(targetDir, dryRun);
   try {
-    const backupNames = await listBackupFolders(targetDir);
-    if (upcoming !== undefined) backupNames.push(upcoming);
-    if (backupNames.length === 0) return false;
+    const names = await listBackupFolders(targetDir);
+    if (upcoming !== undefined) names.push(upcoming);
+    if (names.length === 0) return false;
     if (!(await git(targetDir, ['rev-parse', '--is-inside-work-tree']))) return false;
 
     const gitignorePath = join(targetDir, '.gitignore');
-    const existing = (await fileExists(gitignorePath))
-      ? await readFile(gitignorePath, 'utf-8')
-      : '';
-    const { missing, negated, negationSources } = await classifyPrefixes(
-      backupNames,
-      existing,
-      (name) => (name === upcoming ? ignoreStatusOfUpcoming : ignoreStatus)(targetDir, name)
-    );
+    const { bytes: read, place } = await readUserFile(gitignorePath);
+    // One character per byte, so that text in any encoding stays as it is
+    const existing = read?.toString('latin1') ?? '';
+    // The old `.gitignore` goes into a backup folder, which has to be ignored as well
+    const folder = read === null ? [] : [basename(guard.backup.root)];
+    let found = await classifyPrefixes(targetDir, names, existing);
+    if (found.missing.length > 0) {
+      found = await classifyPrefixes(targetDir, [...new Set([...names, ...folder])], existing);
+    }
+    const { missing, negated, negationSources } = found;
     if (!dryRun) reportNegated(gitignorePath, negated, negationSources);
     if (missing.length === 0) return false;
-    await writeProjectFile(targetDir, gitignorePath, withPatterns(existing, missing), {
-      preview: dryRun,
-      createMode,
-    });
+    await assertLeadsToNoOwnFile(targetDir, gitignorePath);
+    const content = Buffer.from(withPatterns(existing, missing), 'latin1');
+    await guard.replaceText(gitignorePath, { read, place, next: content, createMode });
+    if (options.guard === undefined) guard.tellCaller();
     if (dryRun) debug('backup.gitignore_dry_run', { patterns: missing.join(', ') });
     else info('backup.gitignore_updated', { path: gitignorePath, patterns: missing.join(', ') });
     return true;
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
-    if (options.onFailure) options.onFailure(error);
-    else warn('backup.gitignore_failed', { error });
+    const { onFailure = (error) => warn('backup.gitignore_failed', { error }) } = options;
+    onFailure(err instanceof Error ? err.message : String(err));
     return false;
   }
 }

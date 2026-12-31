@@ -1,7 +1,7 @@
 ---
 title: de-pipeline-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/de-pipeline-expert.md
 related:
@@ -10,7 +10,6 @@ related:
   - [[de-kafka-expert]]
   - [[de-spark-expert]]
   - [[de-snowflake-expert]]
-  - [[pipeline-architecture-patterns]]
   - [[de-lead-routing]]
 ---
 
@@ -22,21 +21,20 @@ Expert data pipeline architect for ETL/ELT design, orchestration patterns, data 
 
 `de-pipeline-expert` is the architectural coordinator for complex data pipelines that span multiple tools. It designs batch, streaming, and hybrid (lambda/kappa) architectures, data quality frameworks and contracts, orchestration dependency graphs, data lineage and metadata management, and cost optimization strategies.
 
-Draws on cross-tool expertise across `guides/airflow/`, `guides/dbt/`, `guides/spark/`, `guides/kafka/`, `guides/snowflake/`, and `guides/iceberg/`. Uses the `pipeline-architecture-patterns` skill.
+Draws on cross-tool expertise across `guides/airflow/`, `guides/dbt/`, `guides/spark/`, `guides/kafka/`, `guides/snowflake/`, and `guides/iceberg/`. It lists no skill. Two rules of its own: a data contract covers schema, freshness and volume, and a violation (also of volume) stops the load, not only warns; loads are made repeatable by replacing the partition instead of appending to it.
 
 ## Key Details
 
 - **Model**: claude-opus-5-6
 - **Domain**: data-engineering
 - **Tools**: Read, Write, Edit, Grep, Glob, Bash
-- **Skills**: [[pipeline-architecture-patterns]]
 - **Memory**: local (`.claude/agent-memory-local/de-pipeline-expert/`, git-untracked)
 - **Effort**: high
 - **Permission Mode**: bypassPermissions
 
 ## Relationships
 
-- **Depends on**: [[pipeline-architecture-patterns]] skill, multiple data tool guides (`guides/airflow/`, `guides/dbt/`, `guides/spark/`, `guides/kafka/`, `guides/snowflake/`, `guides/iceberg/`)
+- **Depends on**: multiple data tool guides (`guides/airflow/`, `guides/dbt/`, `guides/spark/`, `guides/kafka/`, `guides/snowflake/`, `guides/iceberg/`)
 - **Used by**: [[de-lead-routing]] skill (pipeline architecture decisions)
 - **See also**: [[de-airflow-expert]] (orchestration), [[de-dbt-expert]] (transformation), [[de-kafka-expert]] (streaming), [[de-spark-expert]] (distributed processing), [[de-snowflake-expert]] (warehouse)
 

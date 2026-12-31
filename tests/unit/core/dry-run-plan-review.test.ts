@@ -3,9 +3,10 @@
  * dry-run-plan.test.ts.
  */
 
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, onTestFinished, spyOn } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import * as retiredModule from '../../../src/core/retired-template-paths.js';
 import type { UpdateOptions } from '../../../src/core/updater.js';
 import { i18n } from '../../../src/i18n/index.js';
 import {
@@ -27,7 +28,7 @@ import {
   TEST_MS,
   text,
 } from '../../helpers/dry-run-plan.js';
-import { backupFolders, LOCKFILE, lab, put, useLossLab } from '../../helpers/loss-lab.js';
+import { backupFolders, LOCKFILE, lab, put, sha256, useLossLab } from '../../helpers/loss-lab.js';
 
 useLossLab();
 
@@ -48,7 +49,11 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
   it.each([
     [LOCKFILE, 'read-only lockfile', 'edited agent'],
     [`hook registration: ${LOCAL} cannot be written`, 'read-only settings', 'no hooks registered'],
-    [`${LOCAL} (statusLine refreshInterval)`, 'read-only settings', 'status line without interval'],
+    [
+      `hook registration: ${LOCAL} cannot be written`,
+      'read-only settings',
+      'status line without interval',
+    ],
   ])(
     '%s that cannot be written: named by both (%s, %s)',
     async (target, state, reason) => {
@@ -72,9 +77,14 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
 
   it.each<[string, Change[], Partial<UpdateOptions>, string]>([
     ['a missing rules index', ['missing rules index', 'closed rules folder'], {}, 'rules'],
-    ['a file to move', ['unreadable deprecated file'], {}, '.claude/install-hooks.sh'],
-    ['--backup', ['no hooks registered', 'closed project'], { backup: true }, '--backup'],
-    ['--backup', ['unreadable deprecated file'], { backup: true }, '--backup'],
+    ['a folder to move', ['RTK leftovers', 'closed skills folder'], {}, '.claude/skills/rtk-exec'],
+    ['the lock', ['no hooks registered', 'closed project'], { backup: true }, 'lock'],
+    [
+      '--backup',
+      ['unreadable deprecated file', 'no hooks registered'],
+      { backup: true },
+      '--backup',
+    ],
   ])(
     '%s that cannot be written or read (%j, %j): named by both',
     async (_what, changes, options, target) => {
@@ -137,6 +147,12 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
     async () => {
       const project = await lab.project('installed');
       await CHANGES['deprecated files']?.(project);
+      const paths = [DEPRECATED, '.claude/uninstall-hooks.sh'];
+      const entry = { reason: 'Renamed', since: '1', sha256: [sha256('MY TEXT')] };
+      const spy = spyOn(retiredModule, 'loadDeprecatedFiles').mockResolvedValue(
+        paths.map((path) => ({ ...entry, path }))
+      );
+      onTestFinished(() => spy.mockRestore());
 
       const { output } = await lab.update({ dryRun: true })(project);
 
@@ -183,7 +199,8 @@ describe.skipIf(asRoot)('what the review of v2.0.48 found', () => {
       expect((await run(project, options)).success).toBe(true);
       // The project, what is around it, and the registry
       const everything = async (): Promise<string[]> => [
-        ...(await fingerprint(dirname(project))),
+        // The lock comes and goes in the project folder itself, which changes its time
+        ...(await fingerprint(dirname(project))).filter((line) => !line.startsWith('project ')),
         ...(await fingerprint(join(lab.root, 'registry'))),
       ];
       const before = await everything();

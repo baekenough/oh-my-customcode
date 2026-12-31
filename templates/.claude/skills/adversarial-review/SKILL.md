@@ -1,14 +1,20 @@
 ---
 name: adversarial-review
-description: Adversarial code review using attacker mindset — trust boundary, attack surface, business logic, and defense evaluation
+description: Adversarial code review using attacker mindset — trust boundary, attack surface, logic, defenses; --pre checks a change before it is written
 scope: core
-argument-hint: "<file-or-directory> [--depth quick|thorough]"
+argument-hint: '<file-or-directory> [--depth quick|thorough] | --pre "<files or area> — <intent>"'
 user-invocable: true
 ---
 
 # Adversarial Code Review
 
 Review code from an attacker's perspective using STRIDE + OWASP frameworks.
+
+## Before the code exists: `--pre`
+
+`--pre "<files or area> — <intent>"`: no file has to exist. It checks the planned change for trust boundaries and risk patterns and answers PROCEED, CAUTION or BLOCK.
+
+With `--pre`, Read `.claude/skills/adversarial-review/pre-flight.md` first and follow it. If it cannot be read, say so and stop. `--depth` is not used with `--pre`.
 
 ## 4-Phase Review Process
 
@@ -70,7 +76,6 @@ Fix: Recommended remediation
 - Complements `dev-review` (best practices) with attacker perspective
 - Works with `sec-codeql-expert` for pattern-based + logic-based coverage
 - Can be chained: `dev-review` → `adversarial-review` for complete coverage
-- Works with `action-validator` for action-space legality checking
 
 ### Action-Space Legality (AutoHarness Pattern)
 
@@ -85,10 +90,10 @@ Fix: Recommended remediation
 
 | Phase | CRG Tool | Purpose |
 |-------|----------|---------|
-| Attack surface | `get_impact_radius` | 보안 변경의 영향 추적 (recall-우선) |
-| Caller analysis | `query_graph` | 신뢰 boundary 함수의 모든 caller 추적 |
-| Diff focus | `get_minimal_context` | 보안 변경의 최소 review unit |
-| Regression detect | `detect_changes` | 보안 의미 변경 감지 |
+| Attack surface | `get_impact_radius_tool` | 보안 변경의 영향 추적 (recall-우선) |
+| Caller analysis | `query_graph_tool` | 신뢰 boundary 함수의 모든 caller 추적 |
+| Diff focus | `get_minimal_context_tool` | 보안 변경의 최소 review unit |
+| Regression detect | `detect_changes_tool` | 보안 의미 변경 감지 |
 
 ### Fallback (CRG 미설치 시)
 
@@ -96,10 +101,10 @@ CRG MCP 미연결 시 sec-codeql-expert + grep 조합으로 fallback. CRG의 rec
 
 ### R013 Ecomode 정합
 
-대규모 변경 PR (>50 lines) 또는 context >= 60% 시 CRG 호출 권장.
+대규모 변경 PR (>50 lines) 또는 context >= 80% 시 CRG 호출 권장.
 
 Refs: #1171 (CRG 통합), #1180 (본 cross-ref 추가)
 
 ## Permission Mode
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

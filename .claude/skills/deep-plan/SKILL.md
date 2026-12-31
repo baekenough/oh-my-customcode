@@ -2,11 +2,9 @@
 name: deep-plan
 description: Research-validated planning — research → plan → verify cycle for high-confidence implementation plans
 scope: core
-context: fork
 version: 1.0.0
 user-invocable: true
 argument-hint: "<topic-or-issue>"
-teams-compatible: true
 ---
 
 # Deep Plan Skill
@@ -62,11 +60,11 @@ Research-only analysis produces findings based on assumptions about the codebase
 
 **Cap escalation (#1997)**: at the REVISE limit the escalation options include scope reduction (drop the non-converging item from this plan, register it as a follow-up issue, continue), which is applied automatically when `unattended_mode` is true (`pipeline auto-dev` pre-triage Phase 0.6) and offered to the user otherwise. A "don't ask, follow the recommendation" instruction never waives this cap.
 
-**Forked execution (#2017)**: when this skill runs forked and cannot spawn its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step.
+**Execution without agents (#2017)**: the main conversation runs this skill and starts the agents of all phases. Where it runs without the Agent tool (for example in a member or subagent) and cannot start its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step.
 
 ## Lightweight Mode (conditional)
 
-Deep Plan MAY substitute a lightweight pass for the full 3-phase pipeline when the conditions defined in `auto-dev.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions; read them from that section before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
+Deep Plan MAY substitute a lightweight pass for the full 3-phase pipeline when the conditions defined in `.claude/skills/pipeline/workflows/auto-dev/03-compression-mode.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions; read them from that section before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
 
 ## Positive-Control Gate (Search/Retrieval Experiment Plans)
 
@@ -117,4 +115,4 @@ After PASS verdict:
 
 ## Permission Mode
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

@@ -1,7 +1,7 @@
 ---
 title: sec-codeql-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/sec-codeql-expert.md
 related:
@@ -17,7 +17,7 @@ Security-focused code analyst using CodeQL for vulnerability detection, call gra
 
 `sec-codeql-expert` performs static analysis using CodeQL against multi-language codebases (C/C++, JavaScript, Python, Java, Go). It prefers the CodeQL MCP server when available, falling back to the CLI (`codeql database create` → `codeql database analyze`). All findings reference CWE IDs, are assigned CVSS-informed severity levels, and include file:line locations with concrete remediation guidance. Output is SARIF-compatible for GitHub Advanced Security integration.
 
-Runs in a **sandbox** isolation mode for safety.
+It does not change the sources it analyzes: fixes go into the report as guidance, and it writes only CodeQL databases, SARIF files, reports and its own memory. This is an instruction, not a technical limit, since Write, Bash and `memory` allow writing anywhere.
 
 ## Key Details
 
@@ -27,7 +27,7 @@ Runs in a **sandbox** isolation mode for safety.
 - **Skills**: `cve-triage`, `adversarial-review`
 - **Memory**: local (`.claude/agent-memory-local/sec-codeql-expert/`, git-untracked)
 - **Effort**: high
-- **Isolation**: sandbox
+- **Isolation**: none declared (the former `isolation: sandbox` was not a documented value)
 - **Permission mode**: bypassPermissions (unattended execution, no per-call prompts)
 
 ## Report Format
@@ -43,7 +43,7 @@ Remediation: {concrete fix guidance}
 
 - **Depends on**: `cve-triage` skill, `adversarial-review` skill, CodeQL MCP server or CodeQL CLI
 - **Used by**: `secretary-routing` (security audit requests), `/adversarial-review` command
-- **See also**: [[qa-engineer]] (functional testing), [[mgr-gitnerd]] (CI/CD security gates)
+- **See also**: [[qa-engineer]] (functional testing), [[mgr-gitnerd]] (CI/CD security gates), [[guides/security]] (security analysis patterns)
 
 ## Sources
 

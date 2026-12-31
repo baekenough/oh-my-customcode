@@ -11,13 +11,15 @@ import { dirname, join, relative, sep } from 'node:path';
 import { wrapInManagedMarkers } from '../../src/core/entry-merger.js';
 import { injectGitWorkflowSection } from '../../src/core/git-workflow.js';
 import { getComponentPath } from '../../src/core/layout.js';
-import { generateLockfileForDir, readLockfile, writeLockfile } from '../../src/core/lockfile.js';
+import { generateLockfileForDir, readLockfile } from '../../src/core/lockfile.js';
 import {
-  countSkillDirectories,
+  countsFor,
+  listSkills,
   listSkippedPackageSkills,
-  withDeployedSkillCount,
+  withCounts,
 } from '../../src/core/scope-filter.js';
 import { fileExists, resolveTemplatePath } from '../../src/utils/fs.js';
+import { putLockfile } from './lockfile-file.js';
 
 const COMPONENTS = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'] as const;
 const ROOT_FILES = ['statusline.sh', 'schemas/tool-inputs.json'];
@@ -28,9 +30,10 @@ const ROOT_FILES = ['statusline.sh', 'schemas/tool-inputs.json'];
  */
 export async function writeShippedEntryDoc(project: string): Promise<void> {
   const template = await readFile(resolveTemplatePath('CLAUDE.md.en'), 'utf-8');
-  const content = withDeployedSkillCount(
+  const skills = await listSkills(join(project, '.claude', 'skills'));
+  const content = withCounts(
     injectGitWorkflowSection(template, project, 'en'),
-    await countSkillDirectories(join(project, '.claude', 'skills'))
+    await countsFor(skills.length)
   );
   await writeFile(join(project, 'CLAUDE.md'), wrapInManagedMarkers(content));
 }
@@ -59,7 +62,7 @@ export async function installShippedFiles(project: string): Promise<void> {
 
   const shipped = await generateLockfileForDir(project);
   const existing = await readLockfile(project);
-  await writeLockfile(
+  await putLockfile(
     project,
     existing === null ? shipped : { ...existing, files: { ...shipped.files, ...existing.files } }
   );

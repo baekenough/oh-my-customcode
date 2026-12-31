@@ -6,34 +6,48 @@
 import { constants, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureBackupGitignore } from '../core/backup-layout.js';
 import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
-import { ConfigUnreadableError, loadConfig } from '../core/config.js';
+import { ConfigUnreadableError, isCustomPath, loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
 import {
   AUTO_REGISTER_HOOKS_SETTING,
+  type HookRegistrationState,
   inspectHookRegistration,
   isHookRegistrationDisabled,
   registerMissingHooks,
 } from '../core/hook-registration.js';
 import { getProviderLayout } from '../core/layout.js';
-import { computeFileHash, RETIRED_RTK_PATHS, readLockfile } from '../core/lockfile.js';
-import { makeProjectFolder, removeProjectLink } from '../core/project-path.js';
-import { loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
-import { checkSelfUpdate } from '../core/self-update.js';
+import { computeFileHash, readLockfile } from '../core/lockfile.js';
+import { findBusyLock } from '../core/project-lock.js';
 import {
-  type DeletionCustomizations,
+  isLockError,
+  lockErrorText,
+  lockProject,
+  refuseInterruptedInit,
+} from '../core/project-lock-message.js';
+import { makeProjectFolder } from '../core/project-path.js';
+import { ReplaceGuard, RunBackup } from '../core/replace-guard.js';
+import { loadDeprecatedFiles, loadRetiredTemplatePaths } from '../core/retired-template-paths.js';
+import { type Decision, ownershipOf } from '../core/retirement.js';
+import { checkSelfUpdate } from '../core/self-update.js';
+import { findBrokenSkillReferences } from '../core/skill-references.js';
+import {
   hookOptionsOf,
+  isPathPreserved,
   isSourceProject,
+  loadCustomizationManifest,
   loadDeletionCustomizations,
-  templatePathExists,
+  previewRetirement,
   UNREADABLE_MANIFEST,
-  validateOwnedTarget,
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
 import { readSortedDirectory } from '../utils/fs.js';
 import { parseJson } from '../utils/parse.js';
 import { parseYaml } from '../utils/parse-yaml.js';
-import { printHookChanges } from './hook-report.js';
+import { describeCall, printHookChanges } from './hook-report.js';
+import { printReplacedFiles } from './replaced-files.js';
+import { describeSkillReference, skillsMissingHeader } from './skill-report.js';
 
 /**
  * Options for the doctor command
@@ -104,16 +118,17 @@ async function isDirectory(targetPath: string): Promise<boolean> {
   }
 }
 
-/**
- * Check if a path is a valid symlink (not broken)
- */
-async function isValidSymlink(symlinkPath: string): Promise<boolean> {
+/** Why nothing can be reached through a link; null when something can. */
+async function describeBrokenLink(link: string): Promise<string | null> {
+  const symlinks = 'cli.doctor.checks.symlinks';
   try {
-    // Try to read the symlink target to see if it's valid
-    await fs.stat(symlinkPath);
-    return true;
-  } catch {
-    return false;
+    await fs.stat(link);
+    return null;
+  } catch (err) {
+    const { code = String(err) } = err as NodeJS.ErrnoException;
+    return ['ENOENT', 'ENOTDIR'].includes(code)
+      ? i18n.t(`${symlinks}.targetMissing`)
+      : i18n.t(`${symlinks}.targetUnchecked`, { reason: code });
   }
 }
 
@@ -335,8 +350,10 @@ export async function checkAgents(
 }
 
 /**
- * Check if all symlinks in refs/ are valid
+ * Check if all symlinks in the refs/ folders of the skills are valid; other links are not looked at
  * Official format: {root}/agents/, {root}/skills/
+ *
+ * Never fixable: nothing records whether omcustom or the user made a link.
  * @param targetDir - Target directory
  * @returns Check result
  */
@@ -345,35 +362,23 @@ export async function checkSymlinks(
   rootDir: string = '.claude'
 ): Promise<CheckResult> {
   const skillsDir = path.join(targetDir, rootDir, 'skills');
-
-  const brokenSymlinks: string[] = [];
-
-  // Check symlinks in skills directory (agents are now flat .md files, no refs)
-  if (await isDirectory(skillsDir)) {
-    const skillSymlinks = await findRefsSymlinks(skillsDir);
-    for (const symlink of skillSymlinks) {
-      if (!(await isValidSymlink(symlink))) {
-        brokenSymlinks.push(symlink);
-      }
-    }
+  const symlinks = 'cli.doctor.checks.symlinks';
+  const details: string[] = [];
+  // Agents are flat .md files, without refs
+  for (const link of await findRefsSymlinks(skillsDir)) {
+    const reason = await describeBrokenLink(link);
+    if (reason !== null) details.push(`${path.relative(targetDir, link)}: ${reason}`);
   }
-
-  if (brokenSymlinks.length > 0) {
+  if (details.length === 0) {
     return {
       name: 'Symlinks',
-      status: 'fail',
-      message: `${i18n.t('cli.doctor.checks.symlinks.fail')} (${brokenSymlinks.length} broken)`,
-      fixable: true,
-      details: brokenSymlinks.map((s) => path.relative(targetDir, s)),
+      status: 'pass',
+      message: i18n.t(`${symlinks}.pass`),
+      fixable: false,
     };
   }
-
-  return {
-    name: 'Symlinks',
-    status: 'pass',
-    message: i18n.t('cli.doctor.checks.symlinks.pass'),
-    fixable: false,
-  };
+  const message = i18n.t(`${symlinks}.warn`, { count: String(details.length) });
+  return { name: 'Symlinks', status: 'warn', message, fixable: false, details };
 }
 
 /**
@@ -500,6 +505,36 @@ export async function checkGuides(targetDir: string): Promise<CheckResult> {
   };
 }
 
+/** The hooks of the project as its settings say they should be, and whether missing ones are added. */
+async function inspectHooks(
+  targetDir: string,
+  rootDir: string
+): Promise<{ register: boolean; state: HookRegistrationState }> {
+  // With an unreadable config the setting is unknown: report everything, and fixIssues() does not
+  // register anything
+  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
+  const register = config === null || !isHookRegistrationDisabled(config);
+  const settings = config === null ? {} : await hookOptionsOf({ targetDir }, config);
+  return { register, state: await inspectHookRegistration(targetDir, { rootDir, ...settings }) };
+}
+
+/** Name the hooks that call a retired script and stay; no check at all when there is none. */
+export async function checkRetiredCalls(
+  targetDir: string,
+  rootDir: string = '.claude'
+): Promise<CheckResult | null> {
+  const { retired } = (await inspectHooks(targetDir, rootDir)).state.calls;
+  if (retired.length === 0) return null;
+  return {
+    name: 'Retired scripts',
+    status: 'warn',
+    message: i18n.t('hooksStillCalling', { count: String(retired.length) }),
+    fixable: false,
+    details: retired.map(describeCall),
+    shownDetails: retired.length,
+  };
+}
+
 /**
  * Compare the hooks hooks.json declares with the ones the project's settings files register
  * (#2117): Claude Code runs only registered hooks, so files alone do not mean they work. None
@@ -511,17 +546,13 @@ async function checkHookWiring(
   rootDir: string,
   fileCount: number
 ): Promise<CheckResult> {
-  // With an unreadable config the setting is unknown: report everything, and fixIssues() does not
-  // register anything
-  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
-  const register = config === null || !isHookRegistrationDisabled(config);
-  const settings = config === null ? {} : await hookOptionsOf({ targetDir }, config);
-  const { expected, missing, problem, outdated, broken } = await inspectHookRegistration(
-    targetDir,
-    { rootDir, ...settings }
-  );
+  const { register, state } = await inspectHooks(targetDir, rootDir);
+  const { expected, missing, problem, outdated, calls } = state;
   const stale = [
-    ...broken.map((path) => i18n.t('cli.doctor.checks.hooks.broken', { path })),
+    ...calls.missing.map(({ path, copy }) => {
+      const text = i18n.t('cli.doctor.checks.hooks.broken', { path });
+      return copy ? `${text}. ${i18n.t('cli.doctor.checks.hooks.copy', { copy })}` : text;
+    }),
     ...outdated.map(({ event, label }) =>
       i18n.t('cli.doctor.checks.hooks.outdated', { hook: `${event} ${label}` })
     ),
@@ -590,12 +621,24 @@ async function checkHookWiring(
 /** Bring the registrations in line with hooks.json; returns the check as it is afterwards. */
 async function fixHookWiring(targetDir: string, rootDir: string): Promise<CheckResult> {
   const settings = await hookOptionsOf({ targetDir }, await loadConfig(targetDir));
-  const outcome = await registerMissingHooks(targetDir, { rootDir, ...settings });
+  const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, '.omcustom-backup-'));
+  const outcome = await registerMissingHooks(targetDir, { rootDir, guard, ...settings });
   printHookChanges(outcome);
+  if (guard.replaced) await ensureBackupGitignore(targetDir, { guard });
+  printReplacedFiles(guard.replaced);
   const left = await checkHooks(targetDir, rootDir);
   if (outcome.problem === undefined) return left;
   const message = i18n.t('cli.doctor.checks.hooks.unreadable', { reason: outcome.problem });
   return { ...left, status: 'fail', message, fixable: false };
+}
+
+/** Whether the user's settings keep `folder`, so that update does not fill it. */
+async function isKept(targetDir: string, folder: string): Promise<boolean> {
+  // What cannot be read keeps nothing here; the config check names it
+  if (await readConfigProblem(targetDir)) return false;
+  const manifest = await loadDeletionCustomizations({ targetDir });
+  const customizations = manifest === UNREADABLE_MANIFEST ? null : manifest;
+  return isPathPreserved(folder, await loadConfig(targetDir), customizations);
 }
 
 /**
@@ -609,28 +652,25 @@ export async function checkHooks(
 ): Promise<CheckResult> {
   const hooksDir = path.join(targetDir, rootDir, 'hooks');
   const exists = await isDirectory(hooksDir);
+  const hookFiles = exists ? await findFiles(hooksDir, /\.(sh|json|yaml)$/) : [];
+  const wiring = await checkHookWiring(targetDir, rootDir, hookFiles.length);
+  if (hookFiles.length > 0) return wiring;
 
-  if (!exists) {
-    return {
-      name: 'Hooks',
-      status: 'fail',
-      message: `${rootDir}/hooks/ directory not found`,
-      fixable: true,
-    };
+  // The registered hooks are still there, and what they call is not
+  const { details = [], shownDetails } = wiring;
+  const found = {
+    ...wiring,
+    details: wiring.status === 'fail' ? [wiring.message, ...details] : details,
+    shownDetails: (shownDetails ?? 0) + 1,
+  };
+  if (exists) {
+    const folder = `${rootDir}/hooks`;
+    const key = (await isKept(targetDir, folder)) ? 'folderEmptyKept' : 'folderEmpty';
+    const message = i18n.t(`cli.doctor.checks.hooks.${key}`, { path: folder });
+    return { ...found, status: wiring.status === 'fail' ? 'fail' : 'warn', message };
   }
-
-  const hookFiles = await findFiles(hooksDir, /\.(sh|json|yaml)$/);
-
-  if (hookFiles.length === 0) {
-    return {
-      name: 'Hooks',
-      status: 'warn',
-      message: `${rootDir}/hooks/ directory is empty`,
-      fixable: false,
-    };
-  }
-
-  return checkHookWiring(targetDir, rootDir, hookFiles.length);
+  const message = `${rootDir}/hooks/ directory not found`;
+  return { ...found, status: 'fail', message, fixable: true };
 }
 
 /**
@@ -798,43 +838,6 @@ export async function checkConfig(targetDir: string): Promise<CheckResult | null
 }
 
 /**
- * Whether the fix of `check` does something that a preference or preserveFiles of the config could
- * forbid. Creating a missing directory or installing the global Codex CLI is not such a thing.
- */
-async function couldBeForbidden(
-  check: CheckResult,
-  targetDir: string,
-  rootDir: string
-): Promise<boolean> {
-  // preserveFiles may name a broken link the user keeps
-  if (check.name === 'Symlinks') return true;
-  // autoRegisterHooks may be off; a missing hooks directory is only created
-  return check.name === 'Hooks' && (await isDirectory(path.join(targetDir, rootDir, 'hooks')));
-}
-
-/**
- * Fix broken symlinks by removing them
- * @param targetDir - Target directory
- * @param brokenSymlinks - List of broken symlink paths
- * @returns Number of fixed symlinks
- */
-async function fixBrokenSymlinks(targetDir: string, brokenSymlinks: string[]): Promise<number> {
-  let fixed = 0;
-
-  for (const symlink of brokenSymlinks) {
-    try {
-      // Refuses one whose folder is really outside the project: it stays, and stays a failure
-      await removeProjectLink(targetDir, symlink);
-      fixed++;
-    } catch {
-      // The check runs again and names what is left
-    }
-  }
-
-  return fixed;
-}
-
-/**
  * Create missing directories, never through a link that leads out of the project
  * @param targetDir - Target directory
  * @param name - Directory to create, relative to targetDir
@@ -866,14 +869,7 @@ async function fixSingleIssue(
     Agents: () => createMissingDirectory(targetDir, path.join(rootDir, 'agents')),
     Skills: () => createMissingDirectory(targetDir, path.join(rootDir, 'skills')),
     Guides: () => createMissingDirectory(targetDir, 'guides'),
-    Hooks: () => createMissingDirectory(targetDir, path.join(rootDir, 'hooks')),
     Contexts: () => createMissingDirectory(targetDir, path.join(rootDir, 'contexts')),
-    Symlinks: async () => {
-      if (!check.details || check.details.length === 0) return false;
-      const fullPaths = check.details.map((d) => path.join(targetDir, d));
-      const fixedCount = await fixBrokenSymlinks(targetDir, fullPaths);
-      return fixedCount === fullPaths.length;
-    },
     Codex: async () => Promise.resolve(installCodex()),
   };
 
@@ -881,22 +877,19 @@ async function fixSingleIssue(
   return fixer ? fixer() : false;
 }
 
-/** A check after its fix. Where a part of it may be left, it is checked again and names that part. */
-async function fixCheck(
-  check: CheckResult,
+/**
+ * Make a missing hooks folder and repair the registrations; returns the check as it is afterwards.
+ * `isAllowed`: false while the config, which can forbid a registration, cannot be read.
+ */
+async function fixHooks(
   targetDir: string,
-  rootDir: string
+  rootDir: string,
+  isAllowed: boolean
 ): Promise<CheckResult> {
-  // Without a hooks folder only the folder is made
-  const wiring =
-    check.name === 'Hooks' && check.fixOnWarn ? await fixHookWiring(targetDir, rootDir) : null;
-  const isFixed = wiring
-    ? wiring.status === 'pass'
-    : await fixSingleIssue(check, targetDir, rootDir);
-  if (isFixed) {
-    return { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) };
-  }
-  return wiring ?? (check.name === 'Symlinks' ? checkSymlinks(targetDir, rootDir) : check);
+  await createMissingDirectory(targetDir, path.join(rootDir, 'hooks'));
+  if (isAllowed) return fixHookWiring(targetDir, rootDir);
+  console.log(i18n.t('cli.doctor.notFixedUnreadableConfig', { name: 'Hooks' }));
+  return checkHooks(targetDir, rootDir);
 }
 
 /** Whether `--fix` acts on a check: a fixable failure, or a warning that opted in. */
@@ -912,28 +905,39 @@ function isAutoFixable(check: CheckResult): boolean {
  * @param targetDir - Target directory
  * @returns Updated check results with fix status
  */
-export async function fixIssues(
+export const fixIssues = (
   checks: CheckResult[],
   targetDir: string,
   rootDir: string = '.claude'
+): Promise<CheckResult[]> =>
+  lockProject(targetDir, 'doctor --fix', () => fixEach(checks, targetDir, rootDir));
+
+async function fixEach(
+  checks: CheckResult[],
+  targetDir: string,
+  rootDir: string
 ): Promise<CheckResult[]> {
   const fixedChecks: CheckResult[] = [];
   // Unknown preferences mean "do not" (#2127)
-  const unreadable = (await readConfigProblem(targetDir)) !== null;
+  const isAllowed = (await readConfigProblem(targetDir)) === null;
 
   for (const check of checks) {
     if (!isAutoFixable(check)) {
       fixedChecks.push(check);
       continue;
     }
-    if (unreadable && (await couldBeForbidden(check, targetDir, rootDir))) {
-      console.log(i18n.t('cli.doctor.notFixedUnreadableConfig', { name: check.name }));
-      fixedChecks.push(check);
-      continue;
-    }
-
     console.log(i18n.t('cli.doctor.fixing', { name: check.name }));
-    fixedChecks.push(await fixCheck(check, targetDir, rootDir));
+    // The registrations are checked again: a part of them can be left
+    const left = check.name === 'Hooks' ? await fixHooks(targetDir, rootDir, isAllowed) : check;
+    const isFixed =
+      check.name === 'Hooks'
+        ? left.status === 'pass'
+        : await fixSingleIssue(check, targetDir, rootDir);
+    fixedChecks.push(
+      isFixed
+        ? { ...check, fixed: true, message: i18n.t('cli.doctor.fixed', { name: check.name }) }
+        : left
+    );
   }
 
   return fixedChecks;
@@ -956,7 +960,7 @@ export function printCheck(check: CheckResult): void {
 
   console.log(`  ${icon} ${check.name}: ${check.message}${fixedLabel}`);
 
-  // Print details if available (e.g., list of broken symlinks)
+  // Print details if available (e.g., list of links without a target)
   if (check.details && check.details.length > 0 && !check.fixed) {
     const shown = Math.max(5, check.shownDetails ?? 0);
     for (const detail of check.details.slice(0, shown)) {
@@ -1000,8 +1004,13 @@ export async function checkLockfileDrift(targetDir: string): Promise<CheckResult
 
   const modified: string[] = [];
   const removed: string[] = [];
+  // Files that the user manages are no drift. A config that cannot be read names none
+  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
+  const tracked = Object.entries(lockfile.files).filter(
+    ([path]) => config === null || !isCustomPath(path, config)
+  );
 
-  for (const [relativePath, entry] of Object.entries(lockfile.files)) {
+  for (const [relativePath, entry] of tracked) {
     const absolutePath = path.join(targetDir, relativePath);
     try {
       const currentHash = await computeFileHash(absolutePath);
@@ -1020,7 +1029,7 @@ export async function checkLockfileDrift(targetDir: string): Promise<CheckResult
     return {
       name: 'Lockfile',
       status: 'pass',
-      message: `Lockfile OK — no drift detected (${Object.keys(lockfile.files).length} files tracked)`,
+      message: `Lockfile OK — no drift detected (${tracked.length} files tracked)`,
       fixable: false,
     };
   }
@@ -1039,208 +1048,90 @@ export async function checkLockfileDrift(targetDir: string): Promise<CheckResult
   };
 }
 
-/**
- * Hash a retired-path candidate on disk, or return null when it must not be classified.
- * Only regular files are hashed: symlinks (lstat does not follow them), directories and missing
- * paths yield null. A path whose parent directory resolves outside the project (a symlinked
- * directory) is also skipped, so nothing outside the project is ever read.
- */
-async function hashRegularFileInsideProject(
-  realRoot: string,
-  targetDir: string,
-  relativePath: string
-): Promise<string | null> {
-  try {
-    const absolutePath = path.join(targetDir, relativePath);
-    const stat = await fs.lstat(absolutePath);
-    if (!stat.isFile()) {
-      return null;
-    }
-    const realParent = await fs.realpath(path.dirname(absolutePath));
-    if (realParent !== realRoot && !realParent.startsWith(realRoot + path.sep)) {
-      return null;
-    }
-    return await computeFileHash(absolutePath);
-  } catch {
-    // Missing path, ENOTDIR, unreadable file: not a classifiable leftover
-    return null;
+/** Skills that agents name and that are not installed; no check at all when there is none. */
+export async function checkSkillReferences(targetDir: string): Promise<CheckResult | null> {
+  const config = (await readConfigProblem(targetDir)) ? null : await loadConfig(targetDir);
+  // As `update` itself; nothing is known of a list that cannot be read
+  const manifest = await loadCustomizationManifest(targetDir).catch(() => null);
+  const references = await findBrokenSkillReferences(targetDir, {
+    coversSkills: false,
+    isKept: (path) => config !== null && isPathPreserved(path, config, manifest),
+  }).catch(() => []);
+  if (references.length === 0) return null;
+  return {
+    name: 'Skill references',
+    status: 'warn',
+    message: skillsMissingHeader(references),
+    fixable: false,
+    details: references.map((reference) => describeSkillReference(reference, targetDir)),
+  };
+}
+
+/** The line for what `omcustom update` does with one unit; null for one kept by preserve settings. */
+function describeUnit(decision: Decision): string | null {
+  const { path, kind, files } = decision.unit;
+  const listed = (key: string, paths: readonly string[]): string =>
+    `${i18n.t(`cli.update.${key}`, { count: String(paths.length) })} ${paths.join(', ')}`;
+  if (decision.action === 'move') {
+    return kind === 'rtk'
+      ? listed('rtkWouldMove', files.length > 0 ? files.map((file) => file.path) : [path])
+      : i18n.t('cli.doctor.checks.orphans.unmodified', { path });
   }
+  if (decision.why === 'preserved') return null;
+  if (decision.why === 'own') return listed('orphansOwn', decision.files ?? [path]);
+  return i18n.t('cli.update.unitKept', { path, reason: decision.reason });
 }
 
 /**
- * Classify one leftover the way `omcustom update` treats it (src/core/updater.ts
- * `retireOrphanFile`; same predicates, same order):
- * - preserved: the path is covered by preserve settings, update keeps it.
- * - modified: the disk hash is not any shipped version of the file.
- * - unmodified: a shipped version, the old lock records this path with the same hash and the
- *   location is an owned regular file, so update moves it to a backup (#1938).
- * - unowned: a shipped version, but update keeps it (lock entry missing, invalid or with a
- *   different hash, or the file sits behind a symlinked directory).
- */
-async function classifyOrphan(
-  entry: { path: string; sha256: string[] },
-  diskHash: string,
-  context: {
-    targetDir: string;
-    lockfile: NonNullable<Awaited<ReturnType<typeof readLockfile>>>;
-    preserved: boolean;
-  }
-): Promise<'unmodified' | 'unowned' | 'preserved' | 'modified'> {
-  if (context.preserved) {
-    return 'preserved';
-  }
-  if (!entry.sha256.includes(diskHash)) {
-    return 'modified';
-  }
-  const lockHash = context.lockfile.files[entry.path]?.templateHash;
-  if (typeof lockHash !== 'string' || !/^[a-f0-9]{64}$/.test(lockHash) || lockHash !== diskHash) {
-    return 'unowned';
-  }
-  try {
-    await validateOwnedTarget(context.targetDir, entry.path, true);
-  } catch {
-    return 'unowned';
-  }
-  return 'unmodified';
-}
-
-/** The line for one leftover: update also keeps its own script while a settings file names it. */
-async function describeOrphan(
-  entry: { path: string; sha256: string[] },
-  diskHash: string,
-  context: Parameters<typeof classifyOrphan>[2],
-  inUse: ReadonlyMap<string, string[]>
-): Promise<string> {
-  const kind = RTK_RETIRED_PATHS.has(entry.path)
-    ? 'rtk'
-    : await classifyOrphan(entry, diskHash, context);
-  const files = inUse.get(entry.path);
-  if (files && kind !== 'preserved') {
-    const key = kind === 'unmodified' || kind === 'rtk' ? 'stillRun' : 'modifiedStillRun';
-    return i18n.t(`cli.doctor.checks.orphans.${key}`, {
-      path: entry.path,
-      files: files.join(', '),
-    });
-  }
-  return i18n.t(`cli.doctor.checks.orphans.${kind}`, { path: entry.path });
-}
-
-/**
- * The retired RTK files. `omcustom update` deletes these unconditionally in a separate flow
- * (retireRtkFiles) unless a settings file names the script, so the generic orphan predicate does not
- * apply; doctor reports them with a message that says so.
- */
-const RTK_RETIRED_PATHS: ReadonlySet<string> = new Set(RETIRED_RTK_PATHS);
-
-/**
- * Check for orphans: files on disk whose path is in the retired template path list
- * (`templates/retired-template-paths.json`), i.e. components an older version shipped and the
- * current package no longer ships (#1935). Lockfile hash comparison cannot find them because
- * the lockfile only records files the current package ships.
+ * Check for orphans: files that an older version shipped and the current package no longer ships
+ * (#1935). Lockfile hash comparison cannot find them because the lockfile only records files the
+ * current package ships. Each one is reported as `omcustom update` will treat it, by the same
+ * decisions ({@link previewRetirement}). Files that no list names are never flagged.
  *
- * Each leftover is reported as `omcustom update` will actually treat it:
- * - unmodified (shipped content, owned by the lock, not preserved): update moves it to a backup.
- * - unowned (shipped content the lock does not own with that hash): update keeps it, delete manually.
- * - preserved by your preserve settings: update keeps it, delete or unpreserve deliberately.
- * - modified (content is not a shipped version): review and delete manually.
- * - the three retired RTK files: update deletes them (no backup, even when modified or
- *   preserved), see RTK_RETIRED_PATHS.
- * Files that are not in the retired list (user custom files) are never flagged.
- *
- * Returns null when no lockfile exists (not an omcustom project). Never throws: a list, config
- * or customization manifest that cannot be loaded yields a 'warn'. Never fixable: removal
- * belongs to `omcustom update`.
- * @param targetDir - Project directory containing .omcustom.lock.json
+ * Returns null when the lockfile is damaged or not ours, and when a project without one has no such
+ * file. Never throws: a list, config or customization manifest that cannot be loaded yields a
+ * 'warn'. Never fixable: moving them belongs to `omcustom update`.
+ * @param targetDir - Project directory
  * @param retiredPathsFile - Override for the retired paths file (defaults to the packaged one)
- * @returns Check result named 'Orphans', or null if no lockfile exists
+ * @returns Check result named 'Orphans', or null
  */
 export async function checkOrphans(
   targetDir: string,
   retiredPathsFile?: string
 ): Promise<CheckResult | null> {
   const lockfile = await readLockfile(targetDir);
+  if ((await ownershipOf(targetDir, lockfile)).kind === 'unknown') return null;
 
-  if (!lockfile) {
-    return null;
-  }
-
-  let retired: Awaited<ReturnType<typeof loadRetiredTemplatePaths>>;
-  let config: Awaited<ReturnType<typeof loadConfig>>;
-  let customizations: DeletionCustomizations;
+  const orphans = 'cli.doctor.checks.orphans';
+  let decisions: Decision[];
+  let checked: number;
   try {
-    retired = await loadRetiredTemplatePaths(retiredPathsFile);
-    // Same sources and predicate as update()'s deletion path: config preserve settings plus the
-    // raw customization manifest, judged by deletionPreservedReason
-    config = await loadConfig(targetDir);
-    customizations = await loadDeletionCustomizations({ targetDir });
-    if (customizations === UNREADABLE_MANIFEST) {
-      throw new Error(UNREADABLE_MANIFEST);
-    }
+    const retired = await loadRetiredTemplatePaths(retiredPathsFile);
+    const deprecated = await loadDeprecatedFiles(() => undefined);
+    checked = retired.length;
+    const customizations = await loadDeletionCustomizations({ targetDir });
+    if (customizations === UNREADABLE_MANIFEST) throw new Error(UNREADABLE_MANIFEST);
+    const config = await loadConfig(targetDir);
+    decisions = await previewRetirement(targetDir, config, { retired, deprecated });
   } catch (err) {
-    return {
-      name: 'Orphans',
-      status: 'warn',
-      message: i18n.t('cli.doctor.checks.orphans.loadFailed', {
-        reason: err instanceof Error ? err.message : String(err),
-      }),
-      fixable: false,
-    };
+    const reason = err instanceof Error ? err.message : String(err);
+    const message = i18n.t(`${orphans}.loadFailed`, { reason });
+    return { name: 'Orphans', status: 'warn', message, fixable: false };
   }
+  if (lockfile === null && decisions.length === 0) return null;
 
-  let realRoot: string;
-  try {
-    realRoot = await fs.realpath(targetDir);
-  } catch {
-    realRoot = path.resolve(targetDir);
+  const details = decisions.flatMap((decision) => describeUnit(decision) ?? []);
+  if (details.length > 0) {
+    const message = i18n.t(`${orphans}.warn`, { count: details.length });
+    return { name: 'Orphans', status: 'warn', message, fixable: false, details };
   }
-
-  const details: string[] = [];
-  // What update would leave in the settings files, with the hooks.json it would leave
-  const settings = await hookOptionsOf({ targetDir }, config);
-  const { inUse } = await registerMissingHooks(targetDir, {
-    dryRun: true,
-    isCopied: (path) => !settings.isPreserved(path),
-    ...settings,
-  });
-  for (const entry of retired) {
-    // Still shipped: not an orphan (guards a stale list, as update does)
-    if (await templatePathExists(entry.path)) {
-      continue;
-    }
-    const diskHash = await hashRegularFileInsideProject(realRoot, targetDir, entry.path);
-    if (diskHash === null) {
-      continue;
-    }
-    details.push(
-      await describeOrphan(
-        entry,
-        diskHash,
-        {
-          targetDir,
-          lockfile,
-          preserved: settings.isPreserved(entry.path),
-        },
-        inUse
-      )
-    );
-  }
-
-  if (details.length === 0) {
-    return {
-      name: 'Orphans',
-      status: 'pass',
-      message: i18n.t('cli.doctor.checks.orphans.pass', { count: retired.length }),
-      fixable: false,
-    };
-  }
-
-  return {
-    name: 'Orphans',
-    status: 'warn',
-    message: i18n.t('cli.doctor.checks.orphans.warn', { count: details.length }),
-    fixable: false,
-    details,
-  };
+  const pass = i18n.t(`${orphans}.pass`, { count: checked });
+  const preserved = String(decisions.length);
+  const message =
+    decisions.length === 0
+      ? pass
+      : `${pass}; ${i18n.t('cli.update.orphansKeptByPreserveSettings', { count: preserved })}`;
+  return { name: 'Orphans', status: 'pass', message, fixable: false };
 }
 
 /**
@@ -1315,6 +1206,25 @@ export function checkUpdateAvailable(currentVersion: string): CheckResult {
   };
 }
 
+/** What stops other commands in this project: an interrupted init, or a run that holds the lock. */
+export async function checkOtherRuns(targetDir: string): Promise<CheckResult[]> {
+  const checks: CheckResult[] = [];
+  try {
+    await refuseInterruptedInit(targetDir);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    checks.push({ name: 'Init', status: 'fail', message, fixable: false });
+  }
+  const busy = await findBusyLock(targetDir);
+  if (busy !== null) {
+    // The files to delete follow the first line
+    const [message = '', ...files] = lockErrorText(busy).split('\n');
+    const details = files.map((file) => file.replace(/^ *- /, ''));
+    checks.push({ name: 'Lock', status: 'warn', message, fixable: false, details });
+  }
+  return checks;
+}
+
 /**
  * Run all diagnostic checks and return the combined list
  */
@@ -1341,6 +1251,7 @@ async function runAllChecks(
   // Config check (only when the file exists but cannot be read)
   const configCheck = await checkConfig(targetDir);
   if (configCheck) baseChecks.unshift(configCheck);
+  baseChecks.unshift(...(await checkOtherRuns(targetDir)));
 
   // Framework version drift check (always runs when .omcustomrc.json exists)
   const frameworkCheck = await checkFrameworkDrift(targetDir, packageVersion);
@@ -1358,10 +1269,14 @@ async function runAllChecks(
     ? [...checksWithLockfile, orphansCheck]
     : checksWithLockfile;
 
+  const references = [
+    await checkRetiredCalls(targetDir, layout.rootDir),
+    await checkSkillReferences(targetDir),
+  ];
+  const allChecks = [...checksWithOrphans, ...references.filter((check) => check !== null)];
+
   // Optionally append update check
-  return includeUpdates
-    ? [...checksWithOrphans, checkUpdateAvailable(packageVersion)]
-    : checksWithOrphans;
+  return includeUpdates ? [...allChecks, checkUpdateAvailable(packageVersion)] : allChecks;
 }
 
 /**
@@ -1371,7 +1286,18 @@ async function runAllChecks(
  */
 export async function doctorCommand(options: DoctorOptions = {}): Promise<DoctorResult> {
   const targetDir = process.cwd();
+  if (!options.fix) return runDoctor(targetDir, options);
+  try {
+    // Until the checks after the repair have ended
+    return await lockProject(targetDir, 'doctor --fix', () => runDoctor(targetDir, options));
+  } catch (err) {
+    if (!isLockError(err)) throw err;
+    console.error(err.message);
+    return { success: false, checks: [], passCount: 0, warnCount: 0, failCount: 1, fixedCount: 0 };
+  }
+}
 
+async function runDoctor(targetDir: string, options: DoctorOptions): Promise<DoctorResult> {
   console.log(i18n.t('cli.doctor.checking'));
   console.log('');
 

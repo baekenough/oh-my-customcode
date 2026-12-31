@@ -166,6 +166,8 @@ patterns: |
 
 ### 7. Health Checks
 
+The example requires a shell and `curl`. For distroless images, use an application or runtime health check in exec form, or check from outside the container.
+
 ```yaml
 purpose: Container health monitoring
 interval: how often to check

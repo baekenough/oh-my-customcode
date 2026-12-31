@@ -6,12 +6,22 @@
  * snapshot that team members can install with `omcustom init --from-snapshot`.
  */
 
-import { existsSync } from 'node:fs';
-import { chmod, lstat, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rmdir,
+  stat,
+} from 'node:fs/promises';
+import { basename, dirname, join, sep } from 'node:path';
 import { getPackageRoot, parseJsonWithoutBom, readJsonFile } from '../utils/fs.js';
 import { ensureBackupGitignore } from './backup-layout.js';
-import { getConfigPath } from './config.js';
+import { getConfigPath, isCustomPath, loadConfig } from './config.js';
 import {
   EXPORTED_FOLDERS,
   type ExportedLink,
@@ -28,10 +38,20 @@ import {
   type LockfileGenerationOptions,
   listTemplateFiles,
   preserveGeneratedAt,
+  provesShipped,
   readLockfile,
+  replaceLockfile,
 } from './lockfile.js';
-import { realPlace, stricterMode } from './project-path.js';
+import { INIT_MARKER, isLockFileName } from './project-lock.js';
+import {
+  isLockError,
+  lockProject,
+  refuseInterruptedInit,
+  refuseUnfinished,
+} from './project-lock-message.js';
+import { lstatOrNull, realPlace, stricterMode } from './project-path.js';
 import { type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
+import { stateOfFiles } from './source-state.js';
 
 export interface SyncCheckResult {
   /** True when no added, removed, or modified files are detected */
@@ -136,9 +156,14 @@ async function generateCurrentLockfile(
  * (`templateRoot` option), so entries the updater carried forward for leftovers that are no
  * longer shipped are ignored here as well.
  */
-function restrictToTemplateOwned(lockfile: Lockfile, templateFiles: ReadonlySet<string>): Lockfile {
+const restrictToTemplateOwned = (
+  lockfile: Lockfile,
+  templateFiles: ReadonlySet<string>
+): Lockfile => withFiles(lockfile, (path) => templateFiles.has(path));
+
+function withFiles(lockfile: Lockfile, isIncluded: (path: string) => boolean): Lockfile {
   const files = Object.fromEntries(
-    Object.entries(lockfile.files).filter(([path]) => templateFiles.has(path))
+    Object.entries(lockfile.files).filter(([path]) => isIncluded(path))
   );
   return { ...lockfile, files };
 }
@@ -163,7 +188,7 @@ function restrictToTemplateOwned(lockfile: Lockfile, templateFiles: ReadonlySet<
  */
 export async function syncCheck(
   targetDir: string,
-  options?: { reference?: string; templateRoot?: string }
+  options: { reference?: string; templateRoot?: string } = {}
 ): Promise<SyncCheckResult> {
   const empty: SyncCheckResult = {
     inSync: false,
@@ -175,8 +200,20 @@ export async function syncCheck(
     currentVersion: null,
     totalTracked: 0,
   };
+  try {
+    await refuseInterruptedInit(targetDir);
+  } catch (err) {
+    return { ...empty, error: err instanceof Error ? err.message : String(err) };
+  }
+  return compareWithReference(targetDir, options, empty);
+}
 
-  const referenceDir = options?.reference ?? targetDir;
+async function compareWithReference(
+  targetDir: string,
+  options: { reference?: string; templateRoot?: string },
+  empty: SyncCheckResult
+): Promise<SyncCheckResult> {
+  const referenceDir = options.reference ?? targetDir;
   const reference = await readLockfile(referenceDir);
 
   if (!reference) {
@@ -184,8 +221,8 @@ export async function syncCheck(
   }
 
   const templateRoot =
-    options?.reference === undefined
-      ? (options?.templateRoot ?? join(getPackageRoot(), 'templates'))
+    options.reference === undefined
+      ? (options.templateRoot ?? join(getPackageRoot(), 'templates'))
       : undefined;
 
   let templateFiles: Set<string> | null = null;
@@ -211,8 +248,12 @@ export async function syncCheck(
 
   const base =
     templateFiles === null ? reference : restrictToTemplateOwned(reference, templateFiles);
-  const diff = diffLockfiles(base, current);
-  if (options?.reference !== undefined && diff.added.length > 0) {
+  // Files that the user manages belong to neither side. A config that cannot be read names none
+  const config = await loadConfig(targetDir).catch(() => null);
+  const isManaged = (path: string): boolean => config === null || !isCustomPath(path, config);
+  const compared = withFiles(current, isManaged);
+  const diff = diffLockfiles(withFiles(base, isManaged), compared);
+  if (options.reference !== undefined && diff.added.length > 0) {
     // What an export leaves out is missing in every snapshot: that is no difference
     const plan = await planExport(targetDir, await realPlace(options.reference)).catch(() => null);
     if (plan !== null) diff.added = diff.added.filter((path) => isInPlan(plan, path));
@@ -226,7 +267,7 @@ export async function syncCheck(
     unchanged: diff.unchanged.length,
     referenceVersion: reference.generatorVersion,
     currentVersion: current.generatorVersion,
-    totalTracked: Object.keys(current.files).length,
+    totalTracked: Object.keys(compared.files).length,
   };
 }
 
@@ -272,7 +313,8 @@ async function inspectExportTarget(projectDir: string, path: string): Promise<Ex
   if (link.isSymbolicLink()) return { refused: 'link' };
   const entries = await readdir(path).catch(() => null);
   if (entries === null) return { refused: 'unreadable' };
-  if (entries.length === 0) return { refused: null, isExport: false };
+  // The lock of this export, or one that a killed run left
+  if (entries.every(isLockFileName)) return { refused: null, isExport: false };
   const kind = await kindOfFolder(path);
   return kind === 'export' ? { refused: null, isExport: true } : { refused: kind };
 }
@@ -308,32 +350,37 @@ async function fileModeIn(projectDir: string): Promise<number> {
  * says something about a file. When nothing else changed, it does not change either.
  */
 async function writeSnapshotLockfile(
-  projectDir: string,
-  plan: ExportPlan,
-  exportPath: string,
+  { targetDir: projectDir, plan, exportPath, before }: SnapshotWork,
   isExport: boolean,
   guard: ReplaceGuard
 ): Promise<void> {
   const generated = await generateCurrentLockfile(projectDir, {
     isIncluded: (path) => isInPlan(plan, path),
   });
+  if (before !== null && before !== (await stateOfPlan(await planExport(projectDir, exportPath)))) {
+    // Without the lockfile, nobody takes it for a snapshot of one state
+    throw new Error(
+      `${projectDir} changed during the export, so the files in ${exportPath} do not belong together. Export again with --force`
+    );
+  }
   if (!generated) return;
   const previous = isExport ? await readLockfile(exportPath) : null;
   const { files, ...header } = preserveGeneratedAt(generated, previous);
   const lockfile: SnapshotLockfile = { ...header, snapshot: true, files };
-  // The lockfile of an earlier export is ours; any other one is saved like every file
-  await guard.writeText(join(exportPath, LOCKFILE_NAME), JSON.stringify(lockfile, null, 2), {
-    merged: isExport,
-    mode: await fileModeIn(projectDir),
-  });
+  const mode = await fileModeIn(projectDir);
+  await replaceLockfile(exportPath, lockfile, { guard, mode });
 }
 
 /** Keep the backups of the export out of git; a `.gitignore` made for it is private like the rest. */
-async function ignoreBackups(projectDir: string, exportPath: string): Promise<void> {
+async function ignoreBackups(
+  projectDir: string,
+  exportPath: string,
+  guard: ReplaceGuard
+): Promise<void> {
   const ignoreFile = join(exportPath, '.gitignore');
   const isNew = !existsSync(ignoreFile);
   const createMode = await fileModeIn(projectDir);
-  if (!(await ensureBackupGitignore(exportPath, { createMode })) || !isNew) return;
+  if (!(await ensureBackupGitignore(exportPath, { createMode, guard })) || !isNew) return;
   // The umask may have taken the owner bits
   const { mode } = await stat(ignoreFile);
   await chmod(ignoreFile, stricterMode(mode, createMode));
@@ -360,50 +407,207 @@ export async function exportSnapshot(
   outputPath: string,
   { force = false }: { force?: boolean } = {}
 ): Promise<SyncExportResult> {
-  const failed: SyncExportResult = { success: false, exportPath: outputPath, fileCount: 0 };
-  if (!existsSync(join(targetDir, '.claude'))) return failed;
+  const result: SyncExportResult = { success: false, exportPath: outputPath, fileCount: 0 };
+  try {
+    if (existsSync(join(targetDir, '.claude'))) {
+      await runExport({ targetDir, outputPath, force }, result);
+    } else await refuseInterruptedInit(targetDir); // It can be in the backup of one
+  } catch (err) {
+    if (!isLockError(err)) throw err;
+    result.error = err.message;
+  }
+  return result;
+}
 
+interface ExportRequest {
+  targetDir: string;
+  outputPath: string;
+  force: boolean;
+}
+
+const isReadOnly = (dir: string): Promise<boolean> =>
+  access(dir, constants.W_OK | constants.X_OK).then(
+    () => false,
+    () => true
+  );
+
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** {@link inspectExportTarget} with the wish of the user to use the folder all the same. */
+async function inspectTarget({
+  targetDir,
+  outputPath,
+  force,
+}: ExportRequest): Promise<ExportTarget> {
   const target = await inspectExportTarget(targetDir, outputPath);
-  if (target.refused !== null && !(force && FORCEABLE.has(target.refused))) {
-    return { ...failed, refused: target.refused };
+  const isForced = force && target.refused !== null && FORCEABLE.has(target.refused);
+  return isForced ? { refused: null, isExport: false } : target;
+}
+
+/**
+ * Run `fn` with the lock of every folder. They are locked in the same order by every export: of two
+ * that need the same ones, the first gets them all.
+ */
+async function lockAll(folders: readonly string[], fn: () => Promise<void>): Promise<void> {
+  const places = await Promise.all(folders.map((folder) => realpath(folder)));
+  const [first, ...rest] = [...new Set(places)].sort();
+  if (first === undefined) return fn();
+  await lockProject(first, 'sync --export', () => lockAll(rest, fn));
+}
+
+/** Look at both sides, lock them, and export; what it did goes into `result`. */
+async function runExport(request: ExportRequest, result: SyncExportResult): Promise<void> {
+  const { targetDir, outputPath } = request;
+  // It cannot be locked, but it is only read
+  const isUnlocked = await isReadOnly(targetDir);
+  if (isUnlocked) await refuseUnfinished(targetDir);
+  const first = await inspectTarget(request);
+  if (first.refused !== null) {
+    result.refused = first.refused;
+    return;
   }
 
   // A forced link stands for the folder it leads to
   const exportPath = await realPlace(outputPath);
-  const isExport = target.refused === null && target.isExport;
-  const guard = new ReplaceGuard(exportPath, new RunBackup(exportPath, '.omcustom-backup-'), {
-    replaceLinks: true,
-  });
-  const result: SyncExportResult = { success: true, exportPath: outputPath, fileCount: 0 };
+  const around = await projectAround(exportPath);
+  const isNew = (await lstatOrNull(exportPath)) === null;
+  const folders = [isUnlocked ? null : targetDir, around, isNew ? null : exportPath];
+  await lockAll(
+    folders.filter((folder) => folder !== null),
+    async () => {
+      const work = await prepareExport(targetDir, exportPath, isUnlocked, result);
+      if (work === null) return;
+      try {
+        // Itself too, not only the project around it: another run can be starting there
+        await lockProject(exportPath, 'sync --export', async () => {
+          // Another run may have used it since the first look
+          const isMoved =
+            (await realPlace(outputPath)) !== exportPath ||
+            (await projectAround(exportPath)) !== around;
+          const target = await inspectTarget(request);
+          if (isMoved)
+            result.error = `${outputPath} changed during this run. Run the command again`;
+          else if (target.refused !== null) result.refused = target.refused;
+          else await writeSnapshot(work, target.isExport, result);
+        });
+      } finally {
+        if (!result.success) await removeEmptyFolders(exportPath, work.made);
+      }
+    }
+  );
+}
+
+/** With the project locked: plan the export and make its folder. Null when it cannot be done. */
+async function prepareExport(
+  targetDir: string,
+  exportPath: string,
+  isUnlocked: boolean,
+  result: SyncExportResult
+): Promise<SnapshotWork | null> {
   try {
     const plan = await planExport(targetDir, exportPath);
     result.notExported = plan.notExported;
-    if (!plan.folders.has('.claude')) {
-      throw new Error('.claude is a link that cannot be exported. Nothing was written');
+    assertExportable(plan);
+    const before = isUnlocked ? await stateOfPlan(plan) : null;
+    const made = await makeExportFolder(targetDir, exportPath);
+    return { targetDir, plan, exportPath, before, made };
+  } catch (err) {
+    result.error = reasonOf(err);
+    return null;
+  }
+}
+
+/** The state of everything that `plan` copies. */
+async function stateOfPlan(plan: ExportPlan): Promise<string> {
+  const copies: [string, string][] = [];
+  const links: string[] = [...plan.folders.keys()];
+  for (const [path, entry] of plan.entries) {
+    if ('link' in entry) links.push(`${path}\0${entry.link}`);
+    else copies.push([path, entry.source]);
+  }
+  return `${links.sort().join('\n')}\n${await stateOfFiles(copies)}`;
+}
+
+/** Throws when the snapshot would miss a part that it stands for. */
+function assertExportable(plan: ExportPlan): void {
+  if (!plan.folders.has('.claude')) {
+    throw new Error('.claude is a link that cannot be exported. Nothing was written');
+  }
+  if (plan.emptied.length > 0) {
+    throw new Error(
+      `not one file of ${plan.emptied.join(' and ')} would be in the snapshot, because all of them are local (agent-memory, outputs, local settings, or where a link of such a name leads) or have the name of a secret (.env, .git, keys). Nothing was written`
+    );
+  }
+}
+
+/** Make the folder of a new export; returns the highest one that was missing. */
+async function makeExportFolder(
+  targetDir: string,
+  exportPath: string
+): Promise<string | undefined> {
+  // As private as the project folder. One that is there already belongs to the user and stays as
+  // it is: what is written into it is private by itself
+  const { mode } = await stat(targetDir);
+  const above = await mkdir(dirname(exportPath), { recursive: true });
+  const made = await mkdir(exportPath, { recursive: true, mode: (mode & 0o777) | 0o700 });
+  return above ?? made;
+}
+
+/** Take back what {@link makeExportFolder} made, while it is empty. */
+async function removeEmptyFolders(exportPath: string, made: string | undefined): Promise<void> {
+  if (made === undefined) return;
+  for (let dir = exportPath; dir.length >= made.length; dir = dirname(dir)) {
+    try {
+      await rmdir(dir);
+    } catch {
+      return;
     }
-    if (plan.emptied.length > 0) {
-      throw new Error(
-        `not one file of ${plan.emptied.join(' and ')} would be in the snapshot, because all of them are local (agent-memory, outputs, local settings, or where a link of such a name leads) or have the name of a secret (.env, .git, keys). Nothing was written`
-      );
+  }
+}
+
+/** The project that `path` is, or is in; null for none. */
+async function projectAround(path: string): Promise<string | null> {
+  for (let dir = path; dirname(dir) !== dir; dir = dirname(dir)) {
+    for (const name of [basename(getConfigPath(dir)), LOCKFILE_NAME, INIT_MARKER]) {
+      if ((await lstatOrNull(join(dir, name))) !== null) return dir;
     }
-    // As private as the project folder. One that is there already belongs to the user and stays as
-    // it is: what is written into it is private by itself
-    const { mode } = await stat(targetDir);
-    await mkdir(dirname(exportPath), { recursive: true });
-    await mkdir(exportPath, { recursive: true, mode: (mode & 0o777) | 0o700 });
+  }
+  return null;
+}
+
+interface SnapshotWork {
+  targetDir: string;
+  plan: ExportPlan;
+  exportPath: string;
+  /** The state of the project when nobody could lock it, else null */
+  before: string | null;
+  /** The highest folder that was made for the export */
+  made: string | undefined;
+}
+
+async function writeSnapshot(
+  work: SnapshotWork,
+  isExport: boolean,
+  result: SyncExportResult
+): Promise<void> {
+  const { targetDir, plan, exportPath } = work;
+  const installed = await readLockfile(targetDir);
+  const guard = new ReplaceGuard(exportPath, new RunBackup(exportPath, '.omcustom-backup-'), {
+    replaceLinks: true,
+    isPackaged: (path, bytes) => provesShipped(installed, path, bytes),
+  });
+  try {
     await guard.all(() => writePlan(plan, exportPath, guard));
-    await writeSnapshotLockfile(targetDir, plan, exportPath, isExport, guard);
+    await writeSnapshotLockfile(work, isExport, guard);
     const lockfiles = existsSync(join(exportPath, LOCKFILE_NAME)) ? 1 : 0;
     result.fileCount = plan.entries.size + lockfiles;
     const { files, leaving } = await inspectSnapshotRest(plan, exportPath);
     result.notInProject = files;
     result.leavingLinks = leaving;
-    if (leaving.length > 0) result.success = false;
+    result.success = leaving.length === 0;
   } catch (err) {
-    result.success = false;
-    result.error = err instanceof Error ? err.message : String(err);
+    result.error = reasonOf(err);
   }
+  if (guard.replaced?.files.length) await ignoreBackups(targetDir, exportPath, guard);
   result.replacedFiles = guard.replaced;
-  if (guard.replaced?.files.length) await ignoreBackups(targetDir, exportPath);
-  return result;
 }

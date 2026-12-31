@@ -276,7 +276,7 @@ AskUserQuestion/TodoWrite/EnterPlanMode/ExitPlanMode 필수; Skill만 예외(R00
 
 
 
-Skill 호출만 예외 — R007 통합 헤더(`claude → {skill-name}`)로 식별하며 별도 R008 접두사는 불요.
+Skill 호출만 예외 — R007 통합 헤더(`claude → {skill-name}`, 라우팅 스킬은 `claude ({routing-skill})`)로 식별하며 별도 R008 접두사는 불요.
 -->
 
 <!-- DETAIL: Tier-3 Interaction Tool Prefix intro — full text
@@ -289,11 +289,11 @@ R008 "every tool call" applies to Tier-3 interaction tools too — NOT only file
 | AskUserQuestion | YES — Core Rule 형식의 prefix(에이전트·모델 대괄호 + 화살표 + Tool 표기 + 도구명)를 호출 앞에 출력 |
 | TodoWrite | YES |
 | EnterPlanMode / ExitPlanMode | YES |
-| Skill | NO separate R008 prefix — identified via R007 `claude → {skill-name}` integrated header instead |
+| Skill | NO separate R008 prefix — identified via the R007 integrated header instead: `claude → {skill-name}`, for a routing skill `claude ({routing-skill})` |
 -->
 
 <!-- DETAIL: Skill invocation exception — full text
-Skill invocation is the one exception: it is identified through the R007 integrated identification block (`┌─ Agent: claude → {skill-name}`), not a standalone R008 tool prefix.
+Skill invocation is the one exception: it is identified through the R007 integrated identification block (`┌─ Agent: claude → {skill-name}`; for a called routing skill the form of R007 「Routing & Skill Context」, `┌─ Agent: claude ({routing-skill})`), not a standalone R008 tool prefix.
 -->
 
 <!-- Reference issue: #1321 (session 113 retrospective, 찐빠 #2 — AskUserQuestion prefix omitted twice). -->

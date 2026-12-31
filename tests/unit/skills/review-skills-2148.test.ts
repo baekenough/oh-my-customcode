@@ -1,0 +1,457 @@
+/**
+ * Defects of the review skills (#2148, package A3). The commands are taken from the skills and mode files
+ * and run in a scratch repository, in bash and, where it is installed, in zsh.
+ *
+ * K22 and L8 are covered by skill-shell-blocks.test.ts.
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
+import { defined, envWithoutGit } from '../../helpers/git-env';
+
+const SKILLS = resolve(import.meta.dir, '../../../.claude/skills');
+const read = (name: string, file = 'SKILL.md'): string =>
+  readFileSync(join(SKILLS, name, file), 'utf8');
+const SHELLS = ['bash', 'zsh'].filter((shell) => Bun.which(shell) !== null);
+const env = defined(envWithoutGit({ pinConfig: true, alsoDrop: ['BASH_ENV', 'ENV'] }));
+
+/** The first match of `pattern`; a missing one fails with the pattern instead of `undefined`. */
+function extract(text: string, pattern: RegExp): string {
+  const match = text.match(pattern);
+  if (!match) throw new Error(`not found: ${pattern}`);
+  return match[1];
+}
+
+/** The bash block that contains `marker`. */
+function bashBlock(text: string, marker: string): string {
+  const block = [...text.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].find((m) =>
+    m[1].includes(marker)
+  );
+  if (!block) throw new Error(`no bash block with: ${marker}`);
+  return block[1];
+}
+
+/** The section of deep-verify that starts with `### Round <n>`. */
+const round = (n: number): string =>
+  extract(read('deep-verify'), new RegExp(`^### (Round ${n}:[\\s\\S]*?)^##`, 'm'));
+
+/** Names that git accepts for a branch. */
+const BRANCHES = ["it's/$lang", 'a$(id>expanded)'];
+
+let repo: string;
+let scratch: string;
+
+function run(shell: string, command: string): { code: number; out: string } {
+  // -f: zsh does not read the user's startup files.
+  const args = shell === 'zsh' ? ['-f', '-c', command] : ['-c', command];
+  const result = Bun.spawnSync([shell, ...args], {
+    cwd: repo,
+    env: { ...env, TMPDIR: scratch },
+  });
+  return { code: result.exitCode, out: result.stdout.toString() };
+}
+
+/** Runs git without a shell; returns the exit code. */
+const git = (...args: string[]): number =>
+  Bun.spawnSync(['git', ...args], { cwd: repo, env }).exitCode;
+
+const changedFiles = (diff: string): string[] =>
+  [...diff.matchAll(/^diff --git a\/(\S+) /gm)].map((match) => match[1]);
+
+const write = (file: string, text: string): void => writeFileSync(join(repo, file), text);
+const content = (file: string): string => readFileSync(join(repo, file), 'utf8');
+
+/** The bash block of Round 1 for one kind of target, with the names filled in. */
+function diffOf(kind: string, base: string, branch = ''): string {
+  const section = extract(round(1), new RegExp(`^${kind}[^\\n]*:\\n([\\s\\S]*)`, 'm'));
+  return fill(bashBlock(section, 'git diff'), { base, branch });
+}
+
+/** Puts values into the placeholders of a command. A `$` in a value has no meaning here. */
+const fill = (command: string, values: Record<string, string>): string =>
+  Object.entries(values).reduce(
+    (text, [key, value]) => text.replaceAll(`{${key}}`, () => value),
+    command
+  );
+
+/** The documented command that saves the files of a fix; returns the id of the fix. */
+function saveBefore(shell: string, ...files: string[]): string {
+  const block = bashBlock(round(5), 'fix-files.cjs before');
+  const { code, out } = run(shell, inRepo(fill(block, { files: JSON.stringify(files) })));
+  expect([code, out]).toEqual([0, expect.stringMatching(/^[A-Za-z0-9]{6}\n$/)]);
+  return out.trim();
+}
+
+/** Runs a command of the Round 5 table. */
+function fixFiles(shell: string, command: 'after' | 'undo' | 'drop', id: string) {
+  const text = extract(
+    round(5),
+    new RegExp(`\\| \`(node [^\`]*fix-files\\.cjs ${command} \\{id\\})\` \\|`)
+  );
+  return run(shell, inRepo(fill(text, { id })));
+}
+
+/** The scratch repository has no copy of the skill. */
+const inRepo = (command: string): string =>
+  command.replace('.claude/skills/deep-verify/', () => `${SKILLS}/deep-verify/`);
+
+/** Names that the shell would change, split or read as an option, or that end a quoted string. */
+const NAMES = [
+  'routes/$lang/index.tsx',
+  "it's.ts",
+  'with space.ts',
+  '-option.ts',
+  'line\nbreak.ts',
+  'double".ts',
+  '$(touch expanded).ts',
+  '`touch expanded`.ts',
+  'back\\nslash.ts',
+  'routes/[id].tsx',
+];
+
+beforeEach(() => {
+  repo = mkdtempSync(join(tmpdir(), 'review-skills-'));
+  scratch = `${repo}.tmp`;
+  mkdirSync(scratch);
+  mkdirSync(join(repo, 'routes/$lang'), { recursive: true });
+  write('app.ts', 'one\ntwo\n');
+  const setup = run(
+    'bash',
+    'git init -q -b develop && git config user.name t && git config user.email t@example.com &&' +
+      ' git add . && git commit -qm base && git checkout -qb feature &&' +
+      ' echo committed > committed.ts && git add . && git commit -qm change'
+  );
+  expect(setup.code).toBe(0);
+});
+
+afterEach(() => {
+  for (const path of [repo, scratch]) rmSync(path, { recursive: true, force: true });
+});
+
+for (const shell of SHELLS) {
+  describe(`commands in ${shell}`, () => {
+    test('F2, B-23: the diff of the checked-out branch, for any name of the base', () => {
+      const untracked = extract(read('deep-verify'), /`(git ls-files --others[^`]*)`/);
+      write('app.ts', 'one\nuncommitted\n');
+      write('untracked.ts', 'new\n');
+      for (const base of ['trunk', ...BRANCHES]) {
+        expect(git('branch', base, 'develop')).toBe(0);
+        const { code, out } = run(shell, diffOf('Checked-out branch', base));
+        expect([code, changedFiles(out)]).toEqual([0, ['app.ts', 'committed.ts']]);
+      }
+      expect(run(shell, untracked).out).toBe('untracked.ts\n');
+      // A missing base is an error, not an empty diff.
+      expect(run(shell, diffOf('Checked-out branch', 'missing')).code).toBeGreaterThan(1);
+    });
+
+    test('B-23: the diff of another branch does not read the working tree', () => {
+      expect(git('checkout', '-q', 'develop')).toBe(0);
+      write('app.ts', 'one\nuncommitted\n');
+      for (const branch of ['topic', ...BRANCHES]) {
+        expect(git('branch', branch, 'feature')).toBe(0);
+        const { code, out } = run(shell, diffOf('Another branch', 'develop', branch));
+        expect([code, changedFiles(out)]).toEqual([0, ['committed.ts']]);
+      }
+      expect(run(shell, diffOf('Another branch', 'develop', 'missing')).code).toBeGreaterThan(1);
+      expect(existsSync(join(repo, 'expanded'))).toBe(false);
+    });
+
+    test('RA-01: undo removes the new file and keeps the file that its name expands to', () => {
+      write('routes/index.tsx', 'uncommitted\n');
+      const id = saveBefore(shell, 'routes/$lang/index.tsx');
+      write('routes/$lang/index.tsx', 'bad fix\n');
+      expect(fixFiles(shell, 'after', id).code).toBe(0);
+      expect(fixFiles(shell, 'undo', id).code).toBe(0);
+      expect(existsSync(join(repo, 'routes/$lang/index.tsx'))).toBe(false);
+      expect(content('routes/index.tsx')).toBe('uncommitted\n');
+    });
+
+    test('F19, RA-01: undo restores changed and deleted files with any name', () => {
+      const before = 'one\nuncommitted\r\nno newline at the end';
+      for (const name of NAMES) write(name, before);
+      chmodSync(join(repo, NAMES[1]), 0o755);
+      const id = saveBefore(shell, ...NAMES);
+      const [deleted, ...changed] = NAMES;
+      rmSync(join(repo, deleted));
+      for (const name of changed) write(name, 'bad fix\n');
+      chmodSync(join(repo, NAMES[1]), 0o644);
+      expect(fixFiles(shell, 'after', id).code).toBe(0);
+      expect(fixFiles(shell, 'undo', id).code).toBe(0);
+      for (const name of NAMES) expect([name, content(name)]).toEqual([name, before]);
+      expect(statSync(join(repo, NAMES[1])).mode & 0o777).toBe(0o755);
+      expect(existsSync(join(repo, 'expanded'))).toBe(false);
+      expect(fixFiles(shell, 'drop', id).code).toBe(0);
+      expect(readdirSync(scratch)).toEqual([]);
+    });
+
+    test('RA-01: undo removes new files with any name', () => {
+      const id = saveBefore(shell, ...NAMES);
+      for (const name of NAMES) write(name, 'bad fix\n');
+      expect(fixFiles(shell, 'after', id).code).toBe(0);
+      expect(fixFiles(shell, 'undo', id).code).toBe(0);
+      expect(NAMES.filter((name) => existsSync(join(repo, name)))).toEqual([]);
+    });
+
+    test('B-02: if one file changed after the fix, nothing is undone', () => {
+      for (const later of ['app.ts', 'new.ts']) {
+        write('app.ts', 'before\n');
+        rmSync(join(repo, 'new.ts'), { force: true });
+        const id = saveBefore(shell, 'app.ts', 'new.ts');
+        write('app.ts', 'fix A\n');
+        write('new.ts', 'fix A\n');
+        expect(fixFiles(shell, 'undo', id).code).toBe(2);
+        expect(fixFiles(shell, 'after', id).code).toBe(0);
+        write(later, 'fix A\nfix B\n');
+        expect(fixFiles(shell, 'undo', id).code).toBe(1);
+        for (const name of ['app.ts', 'new.ts'])
+          expect(content(name)).toBe(name === later ? 'fix A\nfix B\n' : 'fix A\n');
+      }
+    });
+
+    test('B-37: the generated-code guard finds each marker and reports its own failure', () => {
+      const guard = (target: string) =>
+        run(shell, fill(bashBlock(read('dev-review'), 'DO NOT EDIT'), { target }));
+      write('-generated.ts', 'plain\n');
+      expect(guard('-generated.ts')).toEqual({ code: 1, out: '' });
+      for (const marker of ['DO NOT EDIT', 'auto-generated', '@generated']) {
+        write('-generated.ts', `// ${marker}\n`);
+        expect(guard('-generated.ts')).toEqual({ code: 0, out: '-generated.ts\n' });
+      }
+      expect(guard('missing.ts').code).toBeGreaterThan(1);
+      for (const name of NAMES) {
+        write(name, '// @generated\n');
+        expect(guard(name)).toEqual({ code: 0, out: `${name}\n` });
+      }
+      expect(existsSync(join(repo, 'expanded'))).toBe(false);
+    });
+
+    test('K21, B-37: the formatting guard sees a whitespace-only change, also a staged one', () => {
+      const block = fill(bashBlock(read('dev-review'), 'diff -w'), { target: 'app.ts' });
+      write('app.ts', '  one\ntwo\n');
+      expect(run(shell, block).out.trim()).toMatch(/^1 file changed, [^\n]*$/);
+      expect(run('bash', 'git add app.ts').code).toBe(0);
+      expect(run(shell, block).out.trim()).toMatch(/^1 file changed, [^\n]*$/);
+      write('app.ts', 'three\ntwo\n');
+      expect(run(shell, block).out).toContain('+three');
+    });
+
+    test('RA-01: the formatting guard reads the named target and no other file', () => {
+      const guard = bashBlock(read('dev-review'), 'diff -w');
+      for (const name of [...NAMES, 'routes/index.tsx', 'routes/i.tsx']) write(name, 'one\n');
+      expect(git('add', '.')).toBe(0);
+      expect(git('commit', '-qm', 'names')).toBe(0);
+      for (const name of ['routes/index.tsx', 'routes/i.tsx']) write(name, 'other\n');
+      for (const name of NAMES) {
+        expect([name, run(shell, fill(guard, { target: name }))]).toEqual([
+          name,
+          { code: 0, out: '' },
+        ]);
+        write(name, ' one\n');
+        expect(run(shell, fill(guard, { target: name })).out.trim()).toMatch(
+          /^1 file changed, [^\n]*$/
+        );
+      }
+    });
+
+    test('K21: the linter guard finds one config without the others', () => {
+      const block = bashBlock(read('dev-review'), 'biome.json');
+      expect(run(shell, block)).toEqual({ code: 0, out: '' });
+      write('biome.json', '{}');
+      expect(run(shell, block)).toEqual({ code: 0, out: './biome.json\n' });
+      write('eslint.config.js', '');
+      expect(run(shell, block).out).toContain('./eslint.config.js\n');
+    });
+
+    test('K23, B-24: the release guard tells a match, no match and its own failure apart', () => {
+      const guard = bashBlock(read('deep-verify'), 'grep -rnE');
+      const roots = ['.claude', 'templates/.claude'];
+      const plant = (root: string, text: string): string => {
+        for (const dir of ['skills/planted', 'agents'])
+          mkdirSync(join(repo, root, dir), { recursive: true });
+        const file = `${root}/skills/planted/SKILL.md`;
+        write(file, `${text}\n`);
+        return file;
+      };
+      expect(run(shell, guard).code).toBeGreaterThan(1);
+      // The first round is an installed project, which has no copies in templates/.
+      for (const root of roots) {
+        plant(root, 'No /tmp staging is needed.');
+        expect(run(shell, guard)).toEqual({ code: 1, out: '' });
+        for (const line of [
+          'You MUST run it via /tmp/*.sh',
+          'Use /tmp/*.sh, which is in any case the bypass script',
+          'It asks regardless of `bypassPermissions`',
+        ]) {
+          const file = plant(root, line);
+          expect(run(shell, guard)).toEqual({ code: 0, out: `${file}:1:${line}\n` });
+        }
+        plant(root, 'clean');
+      }
+    });
+  });
+}
+
+test('F19: no round of deep-verify runs more agents at once than R009 allows', () => {
+  const spawning = [1, 2, 3, 4, 5, 6, 7].filter((n) => /\bspawn\b/i.test(round(n)));
+  expect(spawning).toEqual([2, 3, 5]);
+  expect(round(2)).toMatch(
+    /Reviewers 1-4 run in parallel; reviewers 5-6 start when that batch has finished/
+  );
+  expect(round(3)).toMatch(/at most 4 at a time/);
+  expect(round(5)).toMatch(/spawn fix agent, one at a time\. The next fix starts only when/);
+});
+
+test('B-45: commands that discard the whole change appear in Round 5 only as forbidden', () => {
+  const discard = /git (restore|checkout|reset|clean|stash)\b/;
+  const lines = round(5)
+    .split('\n')
+    .filter((line) => discard.test(line));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith(
+    '- Never undo a fix by hand, and never with `git restore`, `git checkout --`'
+  );
+});
+
+test('K21, K23: no pattern that GNU grep reads differently', () => {
+  // GNU grep has no \d in -E, and [^\n] excludes a backslash and the letter n.
+  for (const name of ['deep-verify', 'dev-review']) {
+    const greps = read(name)
+      .replaceAll('\\\n', ' ')
+      .split('\n')
+      .filter((line) => /\bgrep -/.test(line));
+    expect(greps.length).toBeGreaterThan(0);
+    expect(greps.filter((line) => /\\d|\[\^?[^\]]*\\n/.test(line))).toEqual([]);
+  }
+});
+
+test('F22: plain Java goes to the agent that dev-lead-routing names', () => {
+  const owner = extract(read('dev-lead-routing'), /^\| `\.java` \| (\S+) \|$/m);
+  for (const name of ['dev-review', 'dev-refactor']) {
+    expect(extract(read(name), /^\| \.java \| (\S+) \|/m)).toBe(owner);
+  }
+});
+
+test('severity_gate: one Major issue fails the round, whatever the score is', () => {
+  const text = read('evaluator-optimizer');
+  const preset = extract(text, /### Code Preset\n[\s\S]*?```yaml\n([\s\S]*?)\n```/);
+  const gate = parse(preset)['evaluator-optimizer'].quality_gate;
+  expect(gate.type).toBe('severity_gate');
+  expect(gate.limits).toEqual({ critical: 0, major: 0 });
+  const rule = extract(text, /^- \*\*severity_gate\*\*: (.*)$/m);
+  expect(rule).toContain('Count the entries of `issues` per severity and compare with `limits`.');
+  expect(rule).toContain(
+    'With `severity_gate`, one Critical or Major issue fails the round, whatever the score is.'
+  );
+});
+
+test('dev-review requires an explicit request and approval for --pr', () => {
+  expect(read('dev-review')).toContain(
+    '`--pr` runs only when the user asks for it in this request; it reports and changes nothing without approval.'
+  );
+});
+
+test('E26: the CRG tools have their real names', () => {
+  for (const text of [
+    read('dev-review'),
+    read('adversarial-review'),
+    read('adversarial-review', 'pre-flight.md'),
+  ]) {
+    const tools = text.match(
+      /\b(get_impact_radius|query_graph|get_minimal_context|detect_changes)\w*/g
+    );
+    expect(tools?.length).toBeGreaterThan(0);
+    expect(tools?.filter((tool) => !tool.endsWith('_tool'))).toEqual([]);
+  }
+});
+
+test('RA-01: no command of a review skill contains a placeholder for a name', () => {
+  for (const text of [
+    read('deep-verify'),
+    read('dev-review'),
+    read('dev-review', 'multi-model.md'),
+    read('dev-review', 'pull-request.md'),
+    read('dev-refactor'),
+    read('adversarial-review'),
+    read('adversarial-review', 'pre-flight.md'),
+    read('sec-agentshield-wrapper'),
+    read('evaluator-optimizer'),
+    read('agent-eval-framework', 'se-benchmark.md'),
+  ]) {
+    const blocks = [...text.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map((match) =>
+      match[1].replace(/<<'(\w+)'\n[\s\S]*?^\1$/gm, '')
+    );
+    const spans = [...text.matchAll(/`((?:git|gh|grep|cp|cmp|rm|node|bash|diff) [^`\n]*)`/g)].map(
+      (m) => m[1]
+    );
+    const placeholders = [...blocks, ...spans].flatMap(
+      (command) => command.match(/\{[a-z]+\}/g) ?? []
+    );
+    // An id and the number of a pull request have no special characters.
+    expect(placeholders.filter((p) => p !== '{id}' && p !== '{pr}')).toEqual([]);
+  }
+});
+
+describe('fix-files.cjs refuses wrong input and changes nothing', () => {
+  const call = (args: string[], input: string) => {
+    const result = Bun.spawnSync(
+      ['node', join(SKILLS, 'deep-verify/scripts/fix-files.cjs'), ...args],
+      {
+        cwd: repo,
+        env: { ...env, TMPDIR: scratch },
+        stdin: Buffer.from(input),
+      }
+    );
+    return { code: result.exitCode, out: result.stdout.toString().trim() };
+  };
+
+  test('names that are not files of the project', () => {
+    symlinkSync(tmpdir(), join(repo, 'outside'));
+    symlinkSync('app.ts', join(repo, 'link.ts'));
+    const inputs = ['', 'app.ts', '[]', '[1]', '[""]', '{"a":1}'];
+    const names = ['../x.ts', '/etc/hosts', '.', 'routes', 'link.ts', 'outside/x.ts'];
+    for (const input of [...inputs, ...names.map((name) => JSON.stringify(['app.ts', name]))])
+      expect([input, call(['before'], input).code]).toEqual([input, 2]);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  test('wrong commands and ids', () => {
+    for (const args of [
+      [],
+      ['toString'],
+      ['undo'],
+      ['undo', '../abc'],
+      ['drop', 'abcdef'],
+      ['after', 'abcdef', 'x'],
+    ])
+      expect([args, call(args, '["app.ts"]').code]).toEqual([args, 2]);
+  });
+
+  test('a file added later is saved, the first copy of a file is kept', () => {
+    const id = call(['before'], '["app.ts"]').out;
+    write('app.ts', 'fix\n');
+    expect(call(['before', id], '["app.ts", "./app.ts", "later.ts"]')).toEqual({
+      code: 0,
+      out: id,
+    });
+    write('later.ts', 'fix\n');
+    expect(call(['after', id], '').code).toBe(0);
+    expect(call(['after', id], '').code).toBe(2);
+    expect(call(['before', id], '["more.ts"]').code).toBe(2);
+    expect(call(['undo', id], '').code).toBe(0);
+    expect(content('app.ts')).toBe('one\ntwo\n');
+    expect(existsSync(join(repo, 'later.ts'))).toBe(false);
+  });
+});

@@ -1,7 +1,7 @@
 ---
 title: Release Plan
 type: skill
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - .claude/skills/release-plan/SKILL.md
 related:
@@ -16,14 +16,15 @@ Generate release-unit development plan from triage-complete issues.
 
 ## Overview
 
-Reads GitHub issues labeled `triage-complete` (label renamed v1.1.83, #1734), groups them into cohesive release units, generates an ordered implementation plan, and assigns agents per issue type. Output is a structured release plan with issue list, agent assignments, verification steps, and estimated complexity. Input to the auto-dev pipeline. Run after `professor-triage` has labeled and prioritized issues.
+Reads the issues given as numbers (`/release-plan 12 15 [--release vX.Y.Z]`, any label; `/pipeline auto-dev` passes its release manifest and version), or without numbers all open issues labeled `triage-complete` (label renamed v1.1.83, #1734), and groups them into cohesive release units, generates an ordered implementation plan, and assigns agents per issue type. Output is a structured release plan with issue list, agent assignments, verification steps, and estimated complexity. Input to the auto-dev pipeline. Run after `professor-triage` has labeled and prioritized issues. An issue is excluded when GitHub's closing references of an open PR name it; if that query fails, the skill stops. With `--release` this check is skipped (the caller ran it), a given issue that is not open stops the run, and the version is fixed. Version bumps are patch-preferred: minor only for a new user-facing capability that changes how the harness is used, major for a compatibility break. With numbers given, the plan is exactly one release of those issues, only ordered; size limits do not split it and no other issue is added.
 
 ## Key Details
 
 - **Scope**: harness
 - **User-invocable**: yes
 - **Command**: `/release-plan`
-- **Effort**: not specified
+- **Argument hint**: `[<issue-number>...] [--release vX.Y.Z] [--next minor|patch] [--dry-run]`
+- **Effort**: medium
 
 ## Relationships
 
@@ -37,3 +38,7 @@ Reads GitHub issues labeled `triage-complete` (label renamed v1.1.83, #1734), gr
 
 - `.claude/skills/release-plan/SKILL.md` — skill definition
 - Content-drift resync 2026-09-25 (v1.1.83, #1734): renamed the collected label to `triage-complete` throughout (Usage, Phase 1 collection command, epic handling, Completeness Check, plan-file header) — meaning unchanged (triaged, not yet in a release).
+- Content-drift resync 2026-12-31 (v2.0.52): optional issue numbers, closing-keyword exclusion and patch-preferred bumps.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): `--release`, one release for given numbers, open-PR exclusion by GitHub closing references.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

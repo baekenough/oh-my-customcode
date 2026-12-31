@@ -1,6 +1,6 @@
 ---
 name: web-design-guidelines
-description: UI code review with 100+ rules for accessibility, performance, and UX
+description: UI code review with 44 rules for accessibility, performance, and UX
 scope: core
 user-invocable: false
 ---
@@ -28,6 +28,8 @@ user-invocable: false
 - aria-live for dynamic content
 - Descriptive aria-describedby
 ```
+
+Reference: guides/web-design/accessibility.md (WCAG, color contrast, keyboard navigation and ARIA)
 
 ### Focus States
 ```
@@ -76,6 +78,8 @@ user-invocable: false
 - Reduce time to interactive
 - Efficient CSS selectors
 ```
+
+Reference: guides/web-design/performance.md (Core Web Vitals and performance)
 
 ### Navigation
 ```

@@ -19,8 +19,10 @@
 # included) are never auto-answered either: a person approves them.
 #
 # Modes:
-#   (default)     add the missing entries. Requires OMCUSTOM_HERDR_AGY_AUTOALLOW=1
-#                 (else exit 2). Refuses to write while agy runs (`pgrep -x agy`;
+#   (default)     add the missing entries. The grants are permanent, so this
+#                 requires OMCUSTOM_HERDR_AGY_AUTOALLOW=1 and also
+#                 OMCUSTOM_HERDR_AGY_PERSIST=1 (else exit 2, nothing written).
+#                 Refuses to write while agy runs (`pgrep -x agy`;
 #                 if pgrep is missing it assumes agy runs): warning, exit 3.
 #                 Idempotent; only appends, never removes or reorders entries.
 #                 Before the first write it creates <settings>.bak-herdr-delegate
@@ -45,11 +47,11 @@
 # an agy session that persisted grants.
 #
 # Exit codes: 0 ok (or nothing missing with --check), 1 missing (--check),
-#             2 error, refused path or opt-in missing, 3 skipped because agy
+#             2 error, refused path or one of the two opt-ins missing, 3 skipped because agy
 #             runs, 8 disabled (OMCUSTOM_HERDR_ORCHESTRATION=off; every mode).
 # Env: OMCUSTOM_HERDR_ORCHESTRATION, AGY_SETTINGS (settings path, must stay under $HOME/.gemini/), AGY_LOG
-#      (agy cli.log), OMCUSTOM_HERDR_AGY_AUTOALLOW, HERDR_DELEGATE_AGY_PROCESS
-#      (process name for pgrep -x, default agy).
+#      (agy cli.log), OMCUSTOM_HERDR_AGY_AUTOALLOW, OMCUSTOM_HERDR_AGY_PERSIST,
+#      HERDR_DELEGATE_AGY_PROCESS (process name for pgrep -x, default agy).
 set -u
 
 # shellcheck source-path=SCRIPTDIR
@@ -75,7 +77,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check; shift ;;
     --list-tools) MODE=list; shift ;;
-    -h|--help) sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "agy-allow: unknown option $1" >&2; exit 2 ;;
     *)
       hd_only 'A-Za-z0-9_.-' "$1" || { echo "agy-allow: invalid tool name: $1" >&2; exit 2; }
@@ -91,8 +93,9 @@ fi
 hd_require_python || { echo "agy-allow: python3 not found: $HD_PYTHON_WHY" >&2; exit 2; }
 
 if [ "$MODE" = add ]; then
-  if ! hd_agy_autoallow_on; then
-    echo "agy-allow: the agy auto-allow is opt-in; set OMCUSTOM_HERDR_AGY_AUTOALLOW=1 to write $SETTINGS (--check is read-only)" >&2
+  # hd_agy_persist_on needs both switches: a grant written here is permanent.
+  if ! hd_agy_persist_on; then
+    echo "agy-allow: nothing written: these grants are permanent, so writing $SETTINGS needs both opt-ins, OMCUSTOM_HERDR_AGY_AUTOALLOW=1 and OMCUSTOM_HERDR_AGY_PERSIST=1 (the user's choice; --check is read-only)" >&2
     exit 2
   fi
 fi

@@ -222,7 +222,7 @@ if hd_is_agy_app "$APP"; then
   if hd_agy_autoallow_on; then
     if ! CHECK_OUT="$("$HERE/agy-allow.sh" --check ${AGY_TOOLS[@]+"${AGY_TOOLS[@]}"} 2>&1)"; then
       printf '%s\n' "$CHECK_OUT" | hd_sanitize >&2
-      echo "hc-dispatch: WARNING agy grants are missing. agy-allow.sh never writes while agy runs: quit agy in $TERMINAL, run agy-allow.sh, restart agy. Until then the watcher may answer allow-listed dialogs (opt-in)." >&2
+      echo "hc-dispatch: WARNING agy grants are missing. The watcher may answer allow-listed dialogs one at a time (opt-in). Grants that agy-allow.sh writes are permanent: only if the user wants that, quit agy in $TERMINAL (it never writes while agy runs), run agy-allow.sh with OMCUSTOM_HERDR_AGY_AUTOALLOW=1 and OMCUSTOM_HERDR_AGY_PERSIST=1, restart agy." >&2
     fi
     CWD_WHY="$(hd_same_cwd "$PROBE_JSON" "$DISPATCH_CWD")"
     if [ "$CWD_WHY" != same ]; then

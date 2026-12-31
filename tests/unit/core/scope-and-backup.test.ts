@@ -13,11 +13,14 @@ import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
 import { install } from '../../../src/core/installer.js';
 import {
-  countSkillDirectories,
+  countsFor,
+  listSkills,
   listSkippedPackageSkills,
-  withDeployedSkillCount,
+  withCounts,
+  withoutCounts,
 } from '../../../src/core/scope-filter.js';
 import { update } from '../../../src/core/updater.js';
+import { resolveTemplatePath } from '../../../src/utils/fs.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 
 const SKILL_PACKAGE = '---\nname: x\nscope: package\n---\nbody\n';
@@ -196,22 +199,39 @@ describe('skill scope helpers (#1937)', () => {
     ]);
   });
 
-  it('counts skill directories, 0 when the folder is missing', async () => {
-    await writeTree(dir, { 'a/SKILL.md': 'x', 'b/SKILL.md': 'x', 'file.txt': 'x' });
-    expect(await countSkillDirectories(dir)).toBe(2);
-    expect(await countSkillDirectories(join(dir, 'missing'))).toBe(0);
+  it('a skill is a folder with a SKILL.md; none when the folder is missing', async () => {
+    await writeTree(dir, {
+      'b/SKILL.md': 'x',
+      'a/SKILL.md': 'x',
+      'no-skill/readme.md': 'x',
+      'SKILL.md/x': 'x',
+      'file.txt': 'x',
+    });
+    expect(await listSkills(dir)).toEqual(['a', 'b']);
+    expect(await listSkills(join(dir, 'missing'))).toEqual([]);
   });
 
-  it('rewrites the count in both languages and leaves other text alone', () => {
-    expect(
-      withDeployedSkillCount('|   +-- skills/                  # 스킬 (114 디렉토리)', 108)
-    ).toBe('|   +-- skills/                  # 스킬 (108 디렉토리)');
-    expect(
-      withDeployedSkillCount('|   +-- skills/                  # Skills (114 directories)', 3)
-    ).toBe('|   +-- skills/                  # Skills (3 directories)');
-    expect(withDeployedSkillCount('no count here (114 디렉토리)', 1)).toBe(
-      'no count here (114 디렉토리)'
-    );
+  it('rewrites the counts in both languages and leaves other text alone', () => {
+    const tree = (agents: string, skills: string) =>
+      `.claude/agents/    # Agents (${agents})\n.claude/skills/    # Skills (${skills})\nSee agents/ (3 files)\n`;
+    const counts = { skills: 108, agents: 49 };
+    for (const [files, folders] of [
+      ['files', 'directories'],
+      ['파일', '디렉토리'],
+    ]) {
+      const text = tree(`7 ${files}`, `114 ${folders}`);
+      expect(withCounts(text, counts)).toBe(tree(`49 ${files}`, `108 ${folders}`));
+      expect(withoutCounts(text)).toBe(withoutCounts(withCounts(text, counts)));
+      expect(withoutCounts(text)).not.toBe(withoutCounts(`${text}more`));
+    }
+    expect(withCounts('no count here (114 디렉토리)', counts)).toBe('no count here (114 디렉토리)');
+  });
+
+  it('the number of agents is the one that the package ships', async () => {
+    const shipped = await readdir(resolveTemplatePath('.claude/agents'));
+    const { agents } = await countsFor(5);
+    expect(agents).toBe(shipped.filter((name) => name.endsWith('.md')).length);
+    expect(agents).toBeLessThan(shipped.length);
   });
 });
 
@@ -259,7 +279,7 @@ describe('update applies the init skill scope and backup layout', () => {
   it('states the deployed skill count in the entry doc', async () => {
     const result = await update({ targetDir: dir });
     expect(result.success).toBe(true);
-    const deployed = await countSkillDirectories(join(dir, '.claude/skills'));
+    const deployed = (await listSkills(join(dir, '.claude/skills'))).length;
     const entry = await readFile(join(dir, 'CLAUDE.md'), 'utf-8');
     expect(entry).toMatch(new RegExp(`skills/[^\\n(]*\\(${deployed} (디렉토리|directories)\\)`));
     expect(existsSync(join(dir, '.claude/skills/npm-publish'))).toBe(false);
@@ -326,7 +346,7 @@ describe('init --backup layout and entry doc count', () => {
   it('installs a CLAUDE.md whose skill count matches the installed skills', async () => {
     const result = await install({ targetDir: dir, language: 'ko' });
     expect(result.success).toBe(true);
-    const deployed = await countSkillDirectories(join(dir, '.claude/skills'));
+    const deployed = (await listSkills(join(dir, '.claude/skills'))).length;
     const entry = await readFile(join(dir, 'CLAUDE.md'), 'utf-8');
     expect(entry).toContain(`# 스킬 (${deployed} 디렉토리)`);
   });

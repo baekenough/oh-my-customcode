@@ -13,11 +13,11 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { LEGACY_OMCUSTOM_DESCRIPTIONS } from '../../../src/core/hook-group-merge.js';
 import {
   analyzeFileChangedMatcher,
   analyzeMatcher,
   buildGuardedCommand,
+  buildQuietGuardedCommand,
   CLASSIFICATION_TABLE,
   type ClassificationEntry,
   convertHookCommand,
@@ -292,6 +292,90 @@ describe('buildGuardedCommand', () => {
   });
 });
 
+describe('buildQuietGuardedCommand', () => {
+  const condition = '((.tool_input.command // "") | test("git push"))';
+  const push = JSON.stringify({ tool_input: { command: 'git push origin main' } });
+
+  it('gives the original command its input, and passes on its output and exit code', async () => {
+    for (const exit of [0, 1, 2]) {
+      const body = `cat; echo out; echo err >&2; exit ${exit}`;
+      const guarded = await runBashCommand(buildQuietGuardedCommand(condition, body), push);
+      expect(guarded).toEqual(await runBashCommand(body, push));
+      expect(guarded).toMatchObject({ stdout: `${push}out\n`, exitCode: exit });
+    }
+  });
+
+  it.each([
+    '',
+    '\n',
+    '\n\n',
+    '\r\n',
+    'x',
+    ' \n',
+  ])('the original command gets every byte of the input, also at its end (%j)', async (end) => {
+    const input = `{"a":true} ${end === 'x' ? '"x"' : end}`;
+    for (const body of ['cat', 'wc -c']) {
+      const guarded = await runBashCommand(buildQuietGuardedCommand('true', body), input);
+      expect(guarded).toEqual(await runBashCommand(body, input));
+    }
+  });
+
+  it.each([
+    ['the condition is false', condition, '{"tool_input":{"command":"ls"}}'],
+    ['the input is no JSON', condition, 'text'],
+    ['there is no input', condition, ''],
+    ['jq fails', 'this is not valid jq (((', push],
+  ])('is silent when %s', async (_name, program, input) => {
+    const guarded = buildQuietGuardedCommand(program, 'echo RAN; echo RAN >&2; exit 2');
+    expect(await runBashCommand(guarded, input)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+  });
+
+  it('the other guard stays as it was shipped, byte for byte', () => {
+    expect(buildGuardedCommand('C', 'BODY')).toBe(
+      [
+        'input=$(cat)',
+        "if printf '%s' \"$input\" | jq -e 'C' >/dev/null 2>&1; then",
+        '  printf \'%s\' "$input" | (',
+        'BODY',
+        '  )',
+        'else',
+        '  printf \'%s\' "$input"',
+        'fi',
+      ].join('\n')
+    );
+  });
+});
+
+describe('the hook for development servers', () => {
+  const event = 'PreToolUse';
+  const isDevServer = ({ description }: { description?: string }): boolean =>
+    description?.includes('foreground dev server') === true;
+
+  it('is the only one that is guarded quietly, and gives advice only for a foreground server', async () => {
+    const quiet = CLASSIFICATION_TABLE.filter(({ decision }) => decision === 'quiet-guard');
+    expect(quiet.map((entry) => [entry.event, isDevServer(entry)])).toEqual([[event, true]]);
+
+    const hooksJson = await loadRealHooksJson();
+    const body = hooksJson.hooks[event]?.find(isDevServer)?.hooks[0]?.command ?? '';
+    const converted =
+      convertHooksJson(hooksJson).hooks[event]?.find(isDevServer)?.hooks[0]?.command ?? '';
+    const bash = (command: string, more: object = {}): string =>
+      JSON.stringify({ tool_name: 'Bash', tool_input: { command, ...more } });
+
+    const foreground = await runBashCommand(converted, bash('npm run dev'));
+    expect(foreground).toEqual(await runBashCommand(body, bash('npm run dev')));
+    expect(JSON.parse(foreground.stdout).hookSpecificOutput.additionalContext).toBeString();
+    const silent = { stdout: '', stderr: '', exitCode: 0 };
+    for (const input of [
+      bash('npm run dev', { run_in_background: true }),
+      bash('git status'),
+      'text',
+    ]) {
+      expect(await runBashCommand(converted, input)).toEqual(silent);
+    }
+  });
+});
+
 // -------------------------------------------------------------------
 // convertHooksJson against the real repo hooks.json
 // -------------------------------------------------------------------
@@ -317,7 +401,7 @@ describe('convertHooksJson (real .claude/hooks/hooks.json)', () => {
     // Redundant fixed assertion: catches unnoticed drift in hooks.json entry count.
     // Update this literal (and re-verify the classification table) if hooks.json
     // intentionally gains/loses entries.
-    expect(sourceCount).toBe(37);
+    expect(sourceCount).toBe(38);
 
     const { hooks, warnings } = convertHooksJson(hooksJson);
     expect(warnings).toEqual([]);
@@ -389,7 +473,7 @@ describe('convertHooksJson (real .claude/hooks/hooks.json)', () => {
         // Script already self-guards: command must be byte-identical, unwrapped.
         expect(convertedCommand).toBe(originalCommand);
       } else {
-        // wrap-guard: command must differ (guarded) but still contain the full
+        // A guard: the command must differ but still contain the full
         // original command body verbatim, and the guard machinery.
         expect(convertedCommand).not.toBe(originalCommand);
         expect(convertedCommand as string).toContain('jq -e');
@@ -408,6 +492,7 @@ describe('mergeHooksIntoSettings', () => {
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'omcustom-hooks-settings-test-'));
+    await mkdir(join(tempDir, '.claude'));
   });
 
   afterEach(async () => {
@@ -415,7 +500,7 @@ describe('mergeHooksIntoSettings', () => {
   });
 
   it('replaces the hooks key while preserving pre-existing settings.json keys', async () => {
-    const settingsPath = join(tempDir, 'settings.json');
+    const settingsPath = join(tempDir, '.claude/settings.json');
     const hooksJsonPath = join(tempDir, 'hooks.json');
 
     await writeFile(
@@ -446,7 +531,7 @@ describe('mergeHooksIntoSettings', () => {
   });
 
   it('creates a fresh settings file (containing only hooks) when the target does not yet exist', async () => {
-    const settingsPath = join(tempDir, 'settings.local.json');
+    const settingsPath = join(tempDir, '.claude/settings.local.json');
     const hooksJsonPath = join(tempDir, 'hooks.json');
     await writeFile(hooksJsonPath, await readFile(HOOKS_JSON_PATH, 'utf-8'), 'utf-8');
 
@@ -468,7 +553,7 @@ describe('mergeHooksIntoSettings', () => {
   });
 
   it('is idempotent across repeated merges', async () => {
-    const settingsPath = join(tempDir, 'settings.json');
+    const settingsPath = join(tempDir, '.claude/settings.json');
     const hooksJsonPath = join(tempDir, 'hooks.json');
     await mkdir(join(tempDir), { recursive: true });
     await writeFile(settingsPath, JSON.stringify({ customUserKey: 'preserved' }), 'utf-8');
@@ -485,7 +570,7 @@ describe('mergeHooksIntoSettings', () => {
   });
 
   it('treats an invalid/malformed existing settings file as empty rather than throwing', async () => {
-    const settingsPath = join(tempDir, 'settings.json');
+    const settingsPath = join(tempDir, '.claude/settings.json');
     const hooksJsonPath = join(tempDir, 'hooks.json');
     await writeFile(settingsPath, '{ not valid json', 'utf-8');
     await writeFile(hooksJsonPath, await readFile(HOOKS_JSON_PATH, 'utf-8'), 'utf-8');
@@ -498,10 +583,10 @@ describe('mergeHooksIntoSettings', () => {
 });
 
 // -------------------------------------------------------------------
-// mergeHooksIntoSettings — preserveUserHooks / BOM / unparsable-file guard (#1768, #1776)
+// mergeHooksIntoSettings — whole replacement, BOM and unusable files (#1768, #1776)
 // -------------------------------------------------------------------
 
-describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
+describe('mergeHooksIntoSettings on an existing file (#1768 / #1776)', () => {
   const BOM = '\uFEFF';
   const userBashGroup = {
     matcher: 'Bash',
@@ -523,7 +608,8 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'omcustom-hooks-settings-opts-test-'));
-    settingsPath = join(tempDir, 'settings.local.json');
+    await mkdir(join(tempDir, '.claude'));
+    settingsPath = join(tempDir, '.claude/settings.local.json');
     hooksJsonPath = join(tempDir, 'hooks.json');
     await writeFile(hooksJsonPath, await readFile(HOOKS_JSON_PATH, 'utf-8'), 'utf-8');
   });
@@ -540,143 +626,8 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
     return JSON.parse((await readFile(settingsPath, 'utf-8')).replace(BOM, ''));
   }
 
-  describe('preserveUserHooks: true', () => {
-    it('keeps user hook groups (same event and other event) and other top-level keys', async () => {
-      const generated = await generatedHooks();
-      await writeFile(
-        settingsPath,
-        JSON.stringify({
-          enableAllProjectMcpServers: true,
-          hooks: { PreToolUse: [userBashGroup], Elicitation: [userElicitationGroup] },
-        }),
-        'utf-8'
-      );
-
-      const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-        preserveUserHooks: true,
-      });
-      expect(result.warnings).toEqual([]);
-
-      const merged = await readSettings();
-      expect(merged.enableAllProjectMcpServers).toBe(true);
-      expect(merged.hooks.PreToolUse).toEqual([
-        ...(generated.PreToolUse as unknown[]),
-        userBashGroup,
-      ]);
-      expect(merged.hooks.Elicitation).toEqual([userElicitationGroup]);
-      expect(merged.hooks.SessionStart).toEqual(generated.SessionStart);
-    });
-
-    it('drops a retired omcustom group instead of keeping it as a user hook', async () => {
-      const legacyDescription = LEGACY_OMCUSTOM_DESCRIPTIONS[0] as string;
-      await writeFile(
-        settingsPath,
-        JSON.stringify({
-          hooks: {
-            SubagentStop: [
-              {
-                hooks: [{ type: 'prompt', prompt: 'old auto-continue' }],
-                description: legacyDescription,
-              },
-            ],
-          },
-        }),
-        'utf-8'
-      );
-
-      await mergeHooksIntoSettings(settingsPath, hooksJsonPath, { preserveUserHooks: true });
-
-      const merged = await readSettings();
-      const generated = await generatedHooks();
-      expect(merged.hooks.SubagentStop).toEqual(generated.SubagentStop);
-    });
-
-    it('is byte-idempotent across repeated merges and leaves a fresh file with only generated hooks', async () => {
-      await mergeHooksIntoSettings(settingsPath, hooksJsonPath, { preserveUserHooks: true });
-      const fresh = await readSettings();
-      expect(fresh.hooks).toEqual(await generatedHooks());
-
-      await writeFile(
-        settingsPath,
-        JSON.stringify(
-          { ...fresh, hooks: { ...fresh.hooks, Elicitation: [userElicitationGroup] } },
-          null,
-          2
-        ),
-        'utf-8'
-      );
-      await mergeHooksIntoSettings(settingsPath, hooksJsonPath, { preserveUserHooks: true });
-      const first = await readFile(settingsPath, 'utf-8');
-      await mergeHooksIntoSettings(settingsPath, hooksJsonPath, { preserveUserHooks: true });
-      expect(await readFile(settingsPath, 'utf-8')).toBe(first);
-    });
-
-    it('parses a BOM-prefixed file, keeps its keys and user hooks, and keeps the BOM', async () => {
-      await writeFile(
-        settingsPath,
-        `${BOM}${JSON.stringify({ mySetting: 'keep-me', hooks: { Elicitation: [userElicitationGroup] } })}`,
-        'utf-8'
-      );
-
-      const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-        preserveUserHooks: true,
-      });
-      expect(result.warnings).toEqual([]);
-
-      const raw = await readFile(settingsPath, 'utf-8');
-      expect(raw.startsWith(BOM)).toBe(true);
-      expect(raw.endsWith('\n')).toBe(true);
-      const merged = await readSettings();
-      expect(merged.mySetting).toBe('keep-me');
-      expect(merged.hooks.Elicitation).toEqual([userElicitationGroup]);
-    });
-
-    it('refuses to overwrite an unparsable non-empty file and warns', async () => {
-      const original = '{ "mySetting": "keep-me", ';
-      await writeFile(settingsPath, original, 'utf-8');
-
-      const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-        preserveUserHooks: true,
-      });
-
-      expect(await readFile(settingsPath, 'utf-8')).toBe(original);
-      expect(result.failure).toContain(settingsPath);
-      expect(result.failure).toContain('hooks were NOT installed');
-      expect(result.failure).toContain('omcustom init');
-    });
-
-    it('refuses to overwrite a file whose top-level JSON value is not an object', async () => {
-      for (const original of ['[]', 'null', '42']) {
-        await writeFile(settingsPath, original, 'utf-8');
-
-        const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-          preserveUserHooks: true,
-        });
-
-        expect(await readFile(settingsPath, 'utf-8')).toBe(original);
-        expect(result.failure).toContain('not a JSON object');
-      }
-    });
-
-    it('treats empty, whitespace-only and BOM-only files as empty settings', async () => {
-      for (const original of ['', '  \n', BOM]) {
-        await writeFile(settingsPath, original, 'utf-8');
-
-        const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath, {
-          preserveUserHooks: true,
-        });
-
-        expect(result.warnings).toEqual([]);
-        expect((await readSettings()).hooks).toEqual(await generatedHooks());
-      }
-    });
-  });
-
-  describe('default mode (no option / preserveUserHooks: false)', () => {
-    it.each([
-      ['no options', undefined],
-      ['preserveUserHooks: false', { preserveUserHooks: false }],
-    ])('still replaces the whole hooks value (%s)', async (_label, options) => {
+  describe('whatever is in it', () => {
+    it('replaces the whole hooks value and keeps the other keys', async () => {
       await writeFile(
         settingsPath,
         JSON.stringify({
@@ -686,7 +637,7 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
         'utf-8'
       );
 
-      await mergeHooksIntoSettings(settingsPath, hooksJsonPath, options);
+      await mergeHooksIntoSettings(settingsPath, hooksJsonPath);
 
       const merged = await readSettings();
       expect(merged.keep).toBe(1);
@@ -704,13 +655,22 @@ describe('mergeHooksIntoSettings options (#1768 / #1776)', () => {
       expect((await readSettings()).mySetting).toBe('keep-me');
     });
 
-    it('treats a non-object top-level JSON value as empty instead of throwing', async () => {
-      await writeFile(settingsPath, 'null', 'utf-8');
+    it.each([
+      ['null', 'null'],
+      ['a list', '[]'],
+      ['no JSON', '{ "keep": 1, '],
+      ['nothing', ''],
+      ['white space', '  \n'],
+      ['a BOM only', BOM],
+    ])('treats %s as empty instead of throwing', async (_name, content) => {
+      await writeFile(settingsPath, content, 'utf-8');
 
       const result = await mergeHooksIntoSettings(settingsPath, hooksJsonPath);
 
-      expect(result.warnings).toEqual([]);
-      expect((await readSettings()).hooks).toEqual(await generatedHooks());
+      expect(result).toEqual({ warnings: [] });
+      const settings = await readSettings();
+      expect(Object.keys(settings)).toEqual(['hooks']);
+      expect(settings.hooks).toEqual(await generatedHooks());
     });
   });
 });

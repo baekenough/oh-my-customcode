@@ -2,49 +2,54 @@
  * Installer module - Install/copy templates
  */
 
-import { readFile as fsReadFile, lstat, readdir, rename, stat } from 'node:fs/promises';
-import { basename, join, relative } from 'node:path';
+import { statSync } from 'node:fs';
+import { readFile as fsReadFile, readdir, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative } from 'node:path';
+import { i18n } from '../i18n/index.js';
 import {
   copyDirectory,
   ensureDirectory,
   fileExists,
   getPackageRoot,
-  type JsonTextFormat,
-  parseJsonText,
   readJsonFile,
-  readTextFile,
   resolveTemplatePath,
-  stringifyJson,
 } from '../utils/fs.js';
-import { debug, error, info, success, warn } from '../utils/logger.js';
-import { parseJson } from '../utils/parse.js';
+import { debug, info, success, warn } from '../utils/logger.js';
 import { ensureAgentTeamsEnv } from './agent-teams-env.js';
 import {
-  backupEntryName,
   ensureBackupGitignore,
+  isInstructionFileName,
   logBackupRestoreHint,
+  type NestedRenameResult,
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
 import { installCodex, isCodexInstalled } from './codex-installer.js';
 import {
   assertConfigWritable,
+  CONFIG_FILE,
   ConfigError,
-  loadConfig,
+  type ConfigVersion,
   type OmccConfig,
+  readConfig,
   saveConfig,
 } from './config.js';
 import { wrapInManagedMarkers } from './entry-merger.js';
-import {
-  cleanupPreservation,
-  extractCriticalFiles,
-  type PreservationResult,
-  readModes,
-  restoreCriticalFiles,
-  restoreLinks,
-} from './file-preservation.js';
+import { readModes } from './file-preservation.js';
 import { injectGitWorkflowSection } from './git-workflow.js';
-import { migrateHookCommands, NEW_STATUSLINE_COMMAND } from './hook-command-migration.js';
-import { type HookChanges, registerMissingHooks } from './hook-registration.js';
+import {
+  type HookCalls,
+  type HookChanges,
+  type HookPlan,
+  hookOutcome,
+  planHookRegistration,
+} from './hook-registration.js';
+import {
+  findRoots,
+  InitTransaction,
+  RollbackError,
+  rollbackInit,
+  rolledBackText,
+} from './init-rollback.js';
 import {
   getComponentPath,
   getEntryTemplateName,
@@ -53,28 +58,39 @@ import {
 } from './layout.js';
 import {
   generateAndWriteLockfileForDir,
-  isShippedPath,
   LOCKFILE_NAME,
   type Lockfile,
-  readLockfile,
+  readLockfileFile,
 } from './lockfile.js';
+import { assertOwnFilesSeparate, isLeftToOther } from './own-files.js';
+import { lockProject, withFolder } from './project-lock-message.js';
+import { lstatOrNull, makeProjectFolder, outsideFolderReason } from './project-path.js';
 import {
-  lstatOrNull,
-  makeProjectFolder,
-  outsideFolderReason,
-  stricterMode,
-  writeSettingsFile,
-} from './project-path.js';
-import { type ReplacedFiles, ReplaceGuard, RunBackup, retiredBackupPath } from './replace-guard.js';
+  assertPackageComplete,
+  findReplacedOldFiles,
+  InitStoppedError,
+  placeNow,
+  planReinstall,
+  putBack,
+  type ReinstallPlan,
+  type ReplacedOldFile,
+  verifyReinstall,
+} from './reinstall.js';
+import { type GuardOptions, type ReplacedFiles, ReplaceGuard, RunBackup } from './replace-guard.js';
 import {
-  countSkillDirectories,
+  countsFor,
   getAgentDomain,
   getSkillScope,
+  listSkills,
+  normalizeDomain,
   shouldInstallAgent,
   shouldInstallSkill,
-  withDeployedSkillCount,
+  withCounts,
 } from './scope-filter.js';
-import { hookOptionsOf } from './updater.js';
+import { openSettings, type SettingsSession, settingsPathOf } from './settings-file.js';
+import { ensureStatusLine, reanchorCommands } from './settings-steps.js';
+import { hookOptionsOf, listPreserveEntries, loadCustomizationManifest } from './updater.js';
+import { ChangedMeanwhileError, type FileRead, readUserFile } from './user-file.js';
 
 /**
  * Options for installation
@@ -95,7 +111,7 @@ export interface InstallOptions {
   /**
    * Install only agents whose domain matches this value.
    * Universal agents are always installed regardless of this filter.
-   * When undefined, all agents are installed (backward compatible).
+   * All agents are installed when it is undefined, `all`, or no known domain (with a warning).
    */
   domain?: string;
   /**
@@ -111,11 +127,19 @@ export interface InstallOptions {
  */
 export type { InstallComponent };
 
+/** A file behind a link, which `init` writes last, and which could not be written. */
+export interface UnfinishedFile {
+  path: string;
+  reason: string;
+  /** What an update does not write into it, so that only the user can: JSON, or the file to copy */
+  byHand?: string;
+}
+
 /**
  * Result of installation
  */
 export interface InstallResult {
-  /** Whether installation was successful */
+  /** The installation ran to its end. Also true when a part failed: see `failedComponents`, `notWritten` */
   success: boolean;
   /** Path to installed directory */
   installedPath: string;
@@ -137,8 +161,19 @@ export interface InstallResult {
   replacedFiles?: ReplacedFiles;
   /** After an install over an existing one */
   hookRetirement?: HookChanges;
+  /** What the hooks call that is retired or missing */
+  hookCalls?: HookCalls;
   /** True when nothing was done because the config file cannot be read or written */
   configError?: true;
+  /** `error` is a complete message: what stopped the installation, and what the project is now */
+  isExplained?: true;
+  /**
+   * After an install over an existing one: files that the preserve settings name, and that were
+   * replaced or left in the backup `folder`
+   */
+  preservedReplaced?: { folder: string; files: ReplacedOldFile[] };
+  /** After an install over an existing one: files that are still to be written */
+  unfinished?: UnfinishedFile[];
 }
 
 /**
@@ -199,49 +234,6 @@ async function ensureTargetDirectory(targetDir: string): Promise<void> {
   if (!targetExists) {
     await ensureDirectory(targetDir);
   }
-}
-
-/**
- * Handle backup of existing installation
- */
-async function handleBackup(
-  targetDir: string,
-  shouldBackup: boolean,
-  guard: ReplaceGuard,
-  formerModes: Map<string, number>,
-  result: InstallResult
-): Promise<PreservationResult | null> {
-  if (!shouldBackup) return null;
-
-  const layout = getProviderLayout();
-  const rootDir = join(targetDir, layout.rootDir);
-
-  // Extract critical user files BEFORE backup moves .claude/ away
-  let preservation: PreservationResult | null = null;
-  if (await fileExists(rootDir)) {
-    const { createTempDir } = await import('../utils/fs.js');
-    const tempDir = await createTempDir('omcustom-preserve-');
-    preservation = await extractCriticalFiles(rootDir, tempDir);
-
-    if (preservation.extractedFiles.length > 0 || preservation.extractedDirs.length > 0) {
-      info('install.preserved', {
-        files: String(preservation.extractedFiles.length),
-        dirs: String(preservation.extractedDirs.length),
-      });
-    }
-  }
-
-  const modes = await readModes(targetDir, [layout.rootDir, 'guides', layout.entryFile]);
-  for (const [path, mode] of modes) formerModes.set(path, mode);
-
-  const backupPaths = await backupExistingInstallation(targetDir, guard.backup);
-  result.backedUpPaths.push(...backupPaths);
-  if (backupPaths.length > 0) {
-    info('install.backup', { path: backupPaths[0] });
-  }
-
-  if (preservation) await restoreLinks(rootDir, preservation, guard);
-  return preservation;
 }
 
 /**
@@ -425,300 +417,82 @@ async function installTestsConfig(
   debug('install.tests_config_installed', {});
 }
 
-/** The mode for a new settings file where the user had one that moved into the backup. */
-function formerSettingsMode(
-  formerModes: ReadonlyMap<string, number>,
-  path: string
-): number | undefined {
-  const former = formerModes.get(path);
-  return former === undefined ? undefined : stricterMode(former, 0o644);
-}
+const TESTS_CONFIG = 'tests/tsconfig.json';
 
 const settingsLocalName = (): string => `${getProviderLayout().rootDir}/settings.local.json`;
 
-/** Default refreshInterval (seconds) backfilled into an existing statusLine. */
-const STATUSLINE_REFRESH_INTERVAL = 10;
+/** What a run of `init` works with. */
+interface BaseContext {
+  options: InstallOptions;
+  /** As read before the first write */
+  config: OmccConfig;
+  /** The file that `config` was made from */
+  configRead: ConfigVersion;
+  lockfile: Lockfile | null;
+  /** The file that `lockfile` was made from; undefined when it cannot be read */
+  lockfileRead: FileRead | undefined;
+  settings: SettingsSession;
+  result: InstallResult;
+}
 
-/**
- * Update the statusLine of an existing settings.local.json object in place:
- * re-anchor the exact old default command only (#1769, custom commands are untouched) and
- * backfill a missing refreshInterval. Reports which changes were applied.
- */
-function updateExistingStatusLine(existing: Record<string, unknown>): {
-  commandMigrated: boolean;
-  refreshIntervalAdded: boolean;
-} {
-  const migrated = migrateHookCommands({ statusLine: existing.statusLine });
-  const commandMigrated = migrated.rewritten > 0;
-  if (commandMigrated) {
-    existing.statusLine = migrated.settings.statusLine;
-  }
-  const sl = existing.statusLine as Record<string, unknown>;
-  const refreshIntervalAdded = sl.refreshInterval === undefined;
-  if (refreshIntervalAdded) {
-    sl.refreshInterval = STATUSLINE_REFRESH_INTERVAL;
-  }
-  return { commandMigrated, refreshIntervalAdded };
+interface InstallContext extends BaseContext {
+  guard: ReplaceGuard;
 }
 
 /**
- * Merge the statusLine configuration into an existing, parsed settings.local.json
- * (adds a missing statusLine; otherwise re-anchors the exact old default and backfills
- * refreshInterval) and write the file back only when something changed, preserving the
- * file's BOM / trailing-newline conventions.
+ * Everything `init` does to the two settings files, planned: the user's own content stays, the status
+ * line and the environment of Agent Teams are added, and the hooks are registered like in an `update`
+ * (#1623, #1934). Claude Code loads hooks only from there, not from `.claude/hooks/hooks.json`, so
+ * without this step no hook would run. Null when no hooks were or will be installed. `isCopied`: the
+ * packaged file takes the place of the one in the project.
  */
-async function mergeStatusLineIntoExisting(
-  settingsPath: string,
-  existing: Record<string, unknown>,
-  format: JsonTextFormat,
-  defaults: { statusLine: Record<string, unknown> }
-): Promise<void> {
-  if (!existing.statusLine) {
-    existing.statusLine = defaults.statusLine;
-    await writeSettingsFile(settingsPath, stringifyJson(existing, format));
-    debug('install.settings_local_merged', {});
-    return;
-  }
-
-  const { commandMigrated, refreshIntervalAdded } = updateExistingStatusLine(existing);
-  if (!commandMigrated && !refreshIntervalAdded) {
-    debug('install.settings_local_skipped', { reason: 'statusLine exists' });
-    return;
-  }
-
-  await writeSettingsFile(settingsPath, stringifyJson(existing, format));
-  if (commandMigrated) {
-    debug('install.settings_local_statusline_migrated', {});
-  }
-  if (refreshIntervalAdded) {
-    debug('install.settings_local_refreshInterval_added', {});
-  }
+async function planSettings(
+  { options, config, settings, result }: BaseContext,
+  hasHooks: boolean,
+  isCopied?: (path: string) => boolean
+): Promise<HookPlan | null> {
+  const { targetDir } = options;
+  const local = settings.file('local');
+  reanchorCommands(local);
+  ensureStatusLine(local);
+  const plan = hasHooks
+    ? await planHookRegistration(settings, {
+        ...(await hookOptionsOf({ targetDir }, config)),
+        ...(isCopied ? { isCopied } : {}),
+      })
+    : null;
+  const { warning } = options.agentTeams ? ensureAgentTeamsEnv(settings.file('shared')) : {};
+  if (warning) markNotWritten(result, `${getProviderLayout().rootDir}/settings.json`, warning);
+  return plan;
 }
 
-/**
- * Create or merge settings.local.json with statusLine configuration
- */
-async function installSettingsLocal(
-  targetDir: string,
-  formerModes: ReadonlyMap<string, number>,
-  result: InstallResult
+/** Say what became of the hooks, after the settings are written. */
+async function reportHooks(
+  { settings, result }: InstallContext,
+  plan: HookPlan | null
 ): Promise<void> {
-  const layout = getProviderLayout();
-  const settingsPath = join(targetDir, layout.rootDir, 'settings.local.json');
-
-  const statusLineConfig = {
-    statusLine: {
-      type: 'command' as const,
-      command: NEW_STATUSLINE_COMMAND,
-      padding: 0,
-      refreshInterval: STATUSLINE_REFRESH_INTERVAL,
-    },
-  };
-
-  if (await fileExists(settingsPath)) {
-    try {
-      // parseJsonText tolerates a leading UTF-8 BOM (JSON.parse alone rejects it) and reports
-      // the file's text conventions so the write-back keeps them.
-      const { data: existing, format } = parseJsonText<Record<string, unknown>>(
-        await readTextFile(settingsPath)
-      );
-      await mergeStatusLineIntoExisting(settingsPath, existing, format, statusLineConfig);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      const warning = `Failed to parse existing settings.local.json, skipping statusLine config: ${reason}`;
-      markNotWritten(result, settingsLocalName(), warning);
-    }
-    return;
-  }
-
-  // As private as the one that is restored into it afterwards, also when that fails
-  await writeSettingsFile(settingsPath, JSON.stringify(statusLineConfig, null, 2), {
-    mode: formerSettingsMode(formerModes, settingsLocalName()),
-  });
-  debug('install.settings_local_created', {});
-}
-
-/**
- * Merge hooks.json wiring into settings.local.json (#1623).
- *
- * `.claude/hooks/hooks.json` is a human-readable declarative source, not a path CC
- * actually loads hooks from (see hook-wiring-research.md §A/§B). CC only recognizes
- * the `hooks` key inside `settings.json` / `settings.local.json`. Without this step,
- * every hook in `hooks.json` is copied to disk but never fires for end users running
- * `omcustom init`.
- *
- * Runs after the restore of `--backup`, on the user's own settings files, through the same
- * {@link registerMissingHooks} as `update`: the user's hooks and edits stay, omcustom's outdated
- * registrations go, and what is missing is added. A settings file that cannot be parsed is left
- * byte-identical and a warning is returned instead (#1768).
- *
- * A file that a settings file still names, but this release does not ship, moved into the backup with
- * everything else, the user's own scripts too: it is put back, so that no registration points at a
- * missing file.
- *
- * Skipped when the hooks component was not installed (hooks.json absent at the
- * target path) — e.g. `--components` excludes `hooks`, or the hooks template is
- * missing from this package build.
- */
-async function installHooksSettings(
-  targetDir: string,
-  config: OmccConfig,
-  guard: ReplaceGuard,
-  result: InstallResult
-): Promise<void> {
-  const hooksJsonPath = join(targetDir, getComponentPath('hooks'), 'hooks.json');
-
-  if (!(await fileExists(hooksJsonPath))) {
-    debug('install.hooks_settings_skipped', { reason: 'hooks.json not installed' });
-    return;
-  }
-
-  const formerPlace = (path: string): string => join(guard.backup.dir, retiredBackupPath(path));
-  try {
-    const { rootDir } = getProviderLayout();
-    const former = formerPlace(rootDir);
-    const outcome = await registerMissingHooks(targetDir, {
-      ...(await hookOptionsOf({ targetDir }, config)),
-      formerPlace,
-      formerFiles: (await listFiles(former)).map((path) => join(rootDir, relative(former, path))),
-    });
-    const { unregistered, replaced, kept, problem } = outcome;
-    result.hookRetirement = { unregistered, replaced, kept };
-    result.warnings.push(...outcome.warnings);
-    if (problem !== undefined) {
-      markNotWritten(
-        result,
-        settingsLocalName(),
-        `hooks: ${problem}; missing hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``
-      );
-    }
-    for (const [path, files] of outcome.inUse) {
-      await putScriptBack(targetDir, path, files, formerPlace(path), guard, result);
-    }
-    debug('install.hooks_settings_merged', {});
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const warning = `Failed to merge hooks into settings.local.json: ${message}`;
-    markNotWritten(result, settingsLocalName(), warning);
-    warn('install.hooks_settings_failed', { error: message });
-  }
-}
-
-/** The files below a folder; links are not followed, and a folder that cannot be read has none. */
-async function listFiles(dir: string): Promise<string[]> {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const nested = entries.map((entry) => {
-    const path = join(dir, entry.name);
-    return entry.isDirectory() ? listFiles(path) : [path];
-  });
-  return (await Promise.all(nested)).flat();
-}
-
-/** Put a file back from the backup while a settings file still names it. */
-async function putScriptBack(
-  targetDir: string,
-  path: string,
-  files: readonly string[],
-  original: string,
-  guard: ReplaceGuard,
-  result: InstallResult
-): Promise<void> {
-  const script = join(targetDir, path);
-  // A link is what the user has there, whatever it leads to
-  if ((await lstatOrNull(script)) !== null || (await lstatOrNull(original)) === null) return;
-  try {
-    await guard.copyFile(original, script);
-    result.warnings.push(
-      `${path} is not shipped, but was put back from the backup: still named in ${files.join(' and ')}, or that file cannot be read`
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+  if (plan === null) return;
+  const { unregistered, replaced, kept, calls, warnings } = await hookOutcome(settings, plan);
+  result.hookCalls = calls;
+  result.hookRetirement = { unregistered, replaced, kept };
+  result.warnings.push(...warnings);
+  if (plan.problem !== undefined) {
     markNotWritten(
       result,
-      path,
-      `Failed to put ${path} back: ${message}. The original is in ${original}`
+      settingsLocalName(),
+      `hooks: ${plan.problem}; missing hooks were NOT installed — fix or move the file, then re-run \`omcustom init\``
     );
   }
 }
 
-/**
- * Enable Claude Code Agent Teams in the project settings.json (#1934).
- *
- * MUST run after the `--backup` restore step: settings.json is a critical file that is moved
- * away with `.claude/` and restored afterwards, and restoreCriticalFiles() deep-merges the
- * user's old file over whatever is already there with the user's values winning. A write made
- * before the restore could be silently replaced (e.g. by a user `"env": null`) or could stand
- * in for a settings.json that restore failed to bring back; running last lets the helper see
- * the final user-owned content and merge into it (or warn and leave it alone).
- *
- * No-op unless `options.agentTeams` is true (the `--no-agent-teams` opt-out).
- */
-async function installAgentTeamsEnv(
-  targetDir: string,
-  options: InstallOptions,
-  formerModes: ReadonlyMap<string, number>,
-  result: InstallResult
-): Promise<void> {
-  if (!options.agentTeams) {
-    return;
-  }
-
-  const layout = getProviderLayout();
-  const settingsPath = join(targetDir, layout.rootDir, 'settings.json');
-  // The user has one that could not be restored: a new one would take its place
-  if (result.notWritten?.includes(`${layout.rootDir}/settings.json`)) return;
-  const mode = formerSettingsMode(formerModes, `${layout.rootDir}/settings.json`);
-  const outcome = await ensureAgentTeamsEnv(settingsPath, mode);
-
-  // Surfaced through result.warnings only: init prints them, and logger.ts has no message
-  // entry for this step (an unknown logger key would print as a raw key).
-  if (outcome.warning) {
-    markNotWritten(result, `${layout.rootDir}/settings.json`, outcome.warning);
-  }
-}
-
-/** UTF-8 byte order mark, as decoded by readFile(..., 'utf-8'). */
-const BOM = '\uFEFF';
-
-/**
- * Re-anchor cwd-relative omcustom hook commands in settings.local.json after the
- * `--backup` restore step (#1767).
- *
- * restoreCriticalFiles() deep-merges the user's OLD settings.local.json over the freshly
- * written one with preserved values winning and arrays replaced, so per-event hook arrays
- * from the old file bring back old relative commands. Rewrite-only: nothing is added or
- * removed, and the file is written back only when at least one command changed.
- */
-export async function migrateRestoredHookCommands(
-  targetDir: string,
-  result: InstallResult
-): Promise<void> {
-  const layout = getProviderLayout();
-  const settingsPath = join(targetDir, layout.rootDir, 'settings.local.json');
-
-  if (!(await fileExists(settingsPath))) {
-    return;
-  }
-
-  try {
-    const raw = await readTextFile(settingsPath);
-    // Strip a leading UTF-8 BOM before parsing (JSON.parse rejects it), and re-emit the same
-    // byte-order mark and trailing newline on write so the file keeps its original conventions.
-    const hasBom = raw.startsWith(BOM);
-    const trailingNewline = raw.endsWith('\n') ? '\n' : '';
-    const current = parseJson(hasBom ? raw.slice(BOM.length) : raw) as Record<string, unknown>;
-    const { settings, rewritten } = migrateHookCommands(current);
-    if (rewritten > 0) {
-      const body = `${JSON.stringify(settings, null, 2)}${trailingNewline}`;
-      await writeSettingsFile(settingsPath, hasBom ? `${BOM}${body}` : body);
-      debug('install.hook_commands_migrated', { rewritten: String(rewritten) });
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const warning = `Failed to migrate hook commands in settings.local.json: ${message}`;
-    markNotWritten(result, settingsLocalName(), warning);
-    warn('install.hook_commands_migration_failed', { error: message });
-  }
+/** The settings of a first installation, or of one that leaves the existing files where they are. */
+async function installSettings(context: InstallContext): Promise<void> {
+  const hooksJson = join(context.options.targetDir, getComponentPath('hooks'), 'hooks.json');
+  const plan = await planSettings(context, await fileExists(hooksJson));
+  const { settings, guard, result } = context;
+  await settings.commit(guard);
+  for (const { path, advice } of settings.problems) markNotWritten(result, path, advice);
+  await reportHooks(context, plan);
 }
 
 /**
@@ -744,11 +518,13 @@ async function installEntryDocWithTracking(
 /**
  * Update configuration after installation. `config` is the one read before the install began.
  */
-async function updateInstallConfig(
-  config: OmccConfig,
-  options: InstallOptions,
-  { installedComponents, failedComponents = [] }: InstallResult
-): Promise<void> {
+async function updateInstallConfig({
+  config,
+  configRead: version,
+  options,
+  guard,
+  result: { installedComponents, failedComponents = [] },
+}: InstallContext): Promise<void> {
   const manifest = await getTemplateManifest();
   config.version = manifest.version;
   config.language = options.language ?? DEFAULT_LANGUAGE;
@@ -768,7 +544,7 @@ async function updateInstallConfig(
         .map((component) => [component, manifest.version])
     ),
   };
-  await saveConfig(options.targetDir, config);
+  await saveConfig(options.targetDir, config, { version, guard });
 }
 
 /**
@@ -790,167 +566,370 @@ function installCodexIfNeeded(result: InstallResult): void {
   }
 }
 
-/**
- * Restore the critical user files extracted before `--backup` moved them away, then clean up
- */
-async function restorePreserved(
-  targetDir: string,
-  preservation: PreservationResult,
-  guard: ReplaceGuard,
-  result: InstallResult
-): Promise<void> {
-  const layout = getProviderLayout();
-  const rootDir = join(targetDir, layout.rootDir);
-  const restoration = await restoreCriticalFiles(rootDir, preservation, guard);
-
-  if (restoration.restoredFiles.length > 0 || restoration.restoredDirs.length > 0) {
-    info('install.restored', {
-      files: String(restoration.restoredFiles.length),
-      dirs: String(restoration.restoredDirs.length),
-    });
-  }
-
-  // One that could not even be read before the backup is not restored either
-  for (const failure of [...preservation.failures, ...restoration.failures]) {
-    const path = `${layout.rootDir}/${failure.path}`;
-    const original = join(guard.backup.dir, retiredBackupPath(path));
-    // Not JSON or not readable, and nothing took its place: it stays as it was, like in an update
-    const place = join(targetDir, path);
-    let kept = original;
-    if ((await lstatOrNull(place)) === null) {
-      try {
-        await guard.copyFile(original, place);
-      } catch {
-        // It cannot be copied, but it can go back; else it stays in the backup
-        kept = await rename(original, place).then(
-          () => place,
-          () => original
-        );
-      }
-    }
-    markNotWritten(
-      result,
-      path,
-      `Failed to restore ${failure.path}: ${failure.reason}. The original is in ${kept}`
-    );
-  }
-
-  await migrateRestoredHookCommands(targetDir, result);
-
-  await cleanupPreservation(preservation.tempDir);
-
-  // Restored skill directories change the count the entry doc was written with
-  if (result.installedComponents.includes('entry-md')) {
-    try {
-      await refreshEntryDocSkillCount(targetDir, guard);
-    } catch (err) {
-      // Cosmetic: a stale count must not fail an install that otherwise succeeded
-      const message = err instanceof Error ? err.message : String(err);
-      result.warnings.push(`Could not refresh the skill count in the entry doc: ${message}`);
-      warn('install.entry_count_refresh_failed', { error: message });
-    }
-  }
-}
-
-/** Generate the lockfile for three-way merge support (#316); a failure is a file not written. */
-async function installLockfile(
-  targetDir: string,
-  previous: Lockfile | null,
-  guard: ReplaceGuard,
-  result: InstallResult
-): Promise<void> {
+/** Generate the lockfile for three-way merge support (#316). */
+async function writeNewLockfile({
+  options: { targetDir },
+  lockfile,
+  lockfileRead: read,
+  guard,
+}: InstallContext): Promise<void> {
   const { fileCount, warning } = await generateAndWriteLockfileForDir(targetDir, {
-    shippedBaseline: previous,
+    shippedBaseline: lockfile,
     asInstalled: true,
     guard,
+    read,
   });
-  if (warning) {
-    markNotWritten(result, LOCKFILE_NAME, warning);
-    warn('install.lockfile_failed', { error: warning });
-  } else {
-    info('install.lockfile_generated', { files: String(fileCount) });
-  }
+  if (warning) throw new Error(warning);
+  info('install.lockfile_generated', { files: String(fileCount) });
 }
 
 /**
  * Install oh-my-customcode templates to target directory
  */
 export async function install(options: InstallOptions): Promise<InstallResult> {
-  const result = createInstallResult(options.targetDir);
   const { targetDir } = options;
-  const { backupDirPrefix, rootDir, entryFile } = getProviderLayout();
-  // The moved folders and the files replaced one by one share one backup folder
-  const backup = new RunBackup(targetDir, backupDirPrefix);
-  const formerModes = new Map<string, number>();
-  const guard = new ReplaceGuard(targetDir, backup, { writesToo: isShippedPath, formerModes });
-
+  const result = createInstallResult(targetDir);
+  const domain = normalizeDomain(options.domain, (unknown) =>
+    result.warnings.push(i18n.t('domainUnknown', { domain: unknown }))
+  );
+  const run = (): Promise<void> => runInstall({ ...options, domain }, result);
   try {
-    info('install.start', { targetDir });
-
-    // Before anything moves: the config is read once, and rewritten at the end of the install
-    const config = await loadConfig(targetDir);
-    await assertConfigWritable(targetDir);
     await ensureTargetDirectory(targetDir);
-    const previousLockfile = await readLockfile(targetDir);
-    const preservation = await handleBackup(
-      targetDir,
-      !!options.backup,
-      guard,
-      formerModes,
-      result
-    );
-    try {
-      // Left in place by the backup: the settings writers below would follow the link
-      const outside = await outsideFolderReason(targetDir, join(targetDir, rootDir));
-      if (outside !== null) throw new Error(outside);
-      await checkAndWarnExisting(targetDir, !!options.force, !!options.backup, result);
-      await verifyTemplateDirectory();
-
-      await installAllComponents(targetDir, options, guard, result);
-      const install = (path: string, write: () => Promise<void>): Promise<void> =>
-        installFile(path, result, write);
-      await install(`${rootDir}/statusline.sh`, () => installStatusline(targetDir, options, guard));
-      await install(`${rootDir}/schemas`, () => installSchemas(targetDir, options, guard));
-      await install('tests/tsconfig.json', () => installTestsConfig(targetDir, options, guard));
-      await install(`${rootDir}/settings.local.json`, () =>
-        installSettingsLocal(targetDir, formerModes, result)
-      );
-      await install(entryFile, () =>
-        installEntryDocWithTracking(targetDir, options, guard, result)
-      );
-    } finally {
-      // Restore critical user files AFTER installation, whatever failed in it
-      if (preservation) {
-        await restorePreserved(targetDir, preservation, guard, result);
-      }
-      await installHooksSettings(targetDir, config, guard, result);
-    }
-
-    // Must stay after the restore block above (see installAgentTeamsEnv)
-    await installAgentTeamsEnv(targetDir, options, formerModes, result);
-
-    await updateInstallConfig(config, options, result);
-
-    await installLockfile(targetDir, previousLockfile, guard, result);
-
-    // Install Codex CLI for AI-assisted development
-    installCodexIfNeeded(result);
-
-    result.success = true;
-    // A file that could not be written is named by the caller
-    if (!result.failedComponents && !result.notWritten) success('install.success');
+    await lockProject(targetDir, 'init', run, { marker: 'allow' });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    result.error = message;
-    if (err instanceof ConfigError) result.configError = true;
-    error('install.failed', { error: message });
-  }
-
-  if (guard.replaced) result.replacedFiles = guard.replaced;
-  if (result.backedUpPaths.length > 0 || guard.replaced?.files.length) {
-    await ensureBackupGitignore(targetDir);
+    result.error = err instanceof Error ? err.message : String(err);
   }
   return result;
+}
+
+/** The installation itself; every outcome, also a failure, goes into `result`. */
+async function runInstall(options: InstallOptions, result: InstallResult): Promise<void> {
+  const { targetDir } = options;
+  try {
+    const earlier = await rollbackInit(targetDir);
+    if (earlier !== null) {
+      result.warnings.push(
+        [i18n.t('init.rolledBackEarlier'), ...rolledBackText(earlier)].join('\n')
+      );
+    }
+    info('install.start', { targetDir });
+    // Before anything moves: the config is read once, and rewritten at the end of the install
+    const { config, version: configRead } = await readConfig(targetDir);
+    await assertConfigWritable(targetDir);
+    await assertOwnFilesSeparate(targetDir).catch((err: Error) => {
+      throw new InitStoppedError(err.message);
+    });
+    const { lockfile, read: lockfileRead } = await readLockfileFile(targetDir);
+    const settings = await openSettings(targetDir);
+    const base = { options, config, configRead, lockfile, lockfileRead, settings, result };
+    if (options.backup && (await hasInstallation(targetDir))) await reinstall(base);
+    else await installFresh(base);
+    result.success = true;
+    // A file that could not be written is named by the caller
+    const isComplete = !result.failedComponents && !result.notWritten && !result.unfinished;
+    if (isComplete) success('install.success');
+  } catch (err) {
+    result.error = err instanceof Error ? err.message : String(err);
+    if (err instanceof ConfigError) result.configError = true;
+    if (err instanceof InitStoppedError || err instanceof RollbackError) result.isExplained = true;
+  }
+}
+
+const PACKAGE_FILES: GuardOptions = { writesToo: isLeftToOther, isPackaged: () => true };
+
+const newGuard = (targetDir: string, backup: RunBackup, formerModes?: Map<string, number>) =>
+  new ReplaceGuard(targetDir, backup, { ...PACKAGE_FILES, formerModes });
+
+/** Everything but the settings, the config and the lockfile. */
+async function installFiles(
+  { options, guard, result }: InstallContext,
+  isSelected: (path: string) => boolean = () => true
+): Promise<void> {
+  const { targetDir } = options;
+  const { rootDir } = getProviderLayout();
+  await installAllComponents(targetDir, options, guard, result);
+  const files: Array<[string, () => Promise<void>]> = [
+    [`${rootDir}/statusline.sh`, () => installStatusline(targetDir, options, guard)],
+    [`${rootDir}/schemas`, () => installSchemas(targetDir, options, guard)],
+    [TESTS_CONFIG, () => installTestsConfig(targetDir, options, guard)],
+  ];
+  for (const [path, write] of files) if (isSelected(path)) await installFile(path, result, write);
+}
+
+/** Install where nothing is, or beside existing files that stay unless `force` is set. */
+async function installFresh(base: BaseContext): Promise<void> {
+  const { options, result } = base;
+  const { targetDir } = options;
+  const { backupDirPrefix, rootDir, entryFile } = getProviderLayout();
+  const guard = newGuard(targetDir, new RunBackup(targetDir, backupDirPrefix));
+  const context: InstallContext = { ...base, guard };
+  try {
+    // The settings writers below would follow the link
+    const outside = await outsideFolderReason(targetDir, join(targetDir, rootDir));
+    if (outside !== null) throw new Error(outside);
+    await checkAndWarnExisting(targetDir, !!options.force, !!options.backup, result);
+    await verifyTemplateDirectory();
+    await installFiles(context);
+    await installFile(entryFile, result, () =>
+      installEntryDocWithTracking(targetDir, options, guard, result)
+    );
+    await installSettings(context);
+    await updateInstallConfig(context);
+    await writeNewLockfile(context).catch((err: Error) => {
+      markNotWritten(result, LOCKFILE_NAME, err.message);
+    });
+    // Install Codex CLI for AI-assisted development
+    installCodexIfNeeded(result);
+  } finally {
+    if (guard.replaced?.files.length) await ensureBackupGitignore(targetDir, { guard });
+    if (guard.replaced) result.replacedFiles = guard.replaced;
+  }
+}
+
+/** Whether there is something that a new installation moves away. A broken link counts. */
+async function hasInstallation(targetDir: string): Promise<boolean> {
+  const { entryFile, rootDir } = getProviderLayout();
+  for (const path of [rootDir, 'guides']) {
+    if ((await lstatOrNull(join(targetDir, path))) !== null) return true;
+  }
+  return (await lstatOrNull(join(targetDir, entryFile)))?.isFile() === true;
+}
+
+/** Throws for the first thing that `result` says went wrong. */
+function assertAllInstalled({ failedComponents, notWritten, warnings }: InstallResult): void {
+  if (failedComponents || notWritten) throw new Error(warnings.at(-1) ?? 'not everything is there');
+}
+
+/**
+ * Install over an existing installation: plan, move the old files away, install, read back, and only
+ * then give the old state up. Whatever fails before that puts the old files back. What lies behind
+ * a link of the user, or outside of the moved folders, is written last, like in an update.
+ */
+async function reinstall(base: BaseContext): Promise<void> {
+  const { options, lockfile, settings, result } = base;
+  const { targetDir } = options;
+  const { backupDirPrefix } = getProviderLayout();
+  const components = options.components ?? getAllComponents();
+
+  await assertPackageComplete(components);
+  const refused = settings.problems.map(({ advice }) => withFolder(advice, targetDir));
+  if (refused.length > 0) throw new InitStoppedError(refused.join('\n'));
+  const split = settings.files.find((file) => settings.isSplit(file));
+  if (split !== undefined) {
+    const names = split.names.map(settingsPathOf).join(', ');
+    throw new InitStoppedError(i18n.t('settingsSplit', { names }));
+  }
+  const hookPlan = await planSettings(base, components.includes('hooks'), () => true);
+  const plan = await planReinstall(targetDir, settings, lockfile);
+  const roots = await findRoots(targetDir);
+  const formerModes = await readModes(
+    targetDir,
+    roots.map(({ path }) => path)
+  );
+
+  const transaction = await InitTransaction.begin(targetDir, backupDirPrefix, roots).catch(
+    (err: unknown) => {
+      throw new InitStoppedError(err instanceof Error ? err.message : String(err));
+    }
+  );
+  const backup = new RunBackup(targetDir, backupDirPrefix, 'changed', transaction.folder);
+  const installed = createInstallResult(targetDir);
+  const guard = newGuard(targetDir, backup, formerModes);
+  const context: InstallContext = { ...base, guard, result: installed };
+  const isRoot = (path: string): boolean =>
+    roots.some((root) => path === root.path || path.startsWith(`${root.path}/`));
+  try {
+    await transaction.moveAway();
+    settings.markMoved();
+    await assertMovedAsRead(context, plan, transaction);
+    await replaceRoots(context, { plan, transaction, isRoot });
+    await transaction.commit();
+  } catch (err) {
+    await goBack(targetDir, err);
+  }
+
+  result.installedComponents = installed.installedComponents;
+  result.skippedComponents = installed.skippedComponents;
+  result.warnings.push(...installed.warnings);
+  result.backedUpPaths = [transaction.folder];
+  info('install.backup', { path: transaction.folder });
+  await finishReinstall({ ...context, result }, { hookPlan, plan, transaction, isRoot });
+}
+
+const isSameRead = (one: Buffer | null, other: Buffer | null): boolean =>
+  one === null || other === null ? one === other : one.equals(other);
+
+/**
+ * Throws when the old config, lockfile or settings are not what was read before the plan. The ones that
+ * have moved are written as new files from now on: nothing else may be in their place.
+ */
+async function assertMovedAsRead(
+  context: InstallContext,
+  plan: ReinstallPlan,
+  transaction: InitTransaction
+): Promise<void> {
+  const { configRead, lockfileRead, settings } = context;
+  await settings.assertMovedAsRead((place) => placeNow(plan, transaction, place));
+  const gone: FileRead = { bytes: null };
+  for (const { path, stored } of transaction.roots) {
+    if (path !== CONFIG_FILE && path !== LOCKFILE_NAME) continue;
+    const { bytes } = await readUserFile(join(transaction.folder, stored));
+    const read = path === CONFIG_FILE ? configRead : lockfileRead;
+    if (read !== undefined && !isSameRead(bytes, read.bytes)) {
+      throw new Error(`${path}: ${new ChangedMeanwhileError().message}`);
+    }
+    if (path === CONFIG_FILE) context.configRead = gone;
+    else context.lockfileRead = gone;
+  }
+}
+
+/** Look again at a config or lockfile whose link leads through a folder that was made again. */
+async function readRebuilt(context: InstallContext, { rebuilt }: ReinstallPlan): Promise<void> {
+  const { targetDir } = context.options;
+  const readAgain = async (path: string, read: FileRead): Promise<FileRead> => {
+    const now = await readUserFile(join(targetDir, path));
+    if (isSameRead(now.bytes, read.bytes)) return now;
+    throw new Error(`${path}: ${new ChangedMeanwhileError().message}`);
+  };
+  if (rebuilt.includes(CONFIG_FILE)) {
+    context.configRead = await readAgain(CONFIG_FILE, context.configRead);
+  }
+  if (rebuilt.includes(LOCKFILE_NAME) && context.lockfileRead !== undefined) {
+    context.lockfileRead = await readAgain(LOCKFILE_NAME, context.lockfileRead);
+  }
+}
+
+interface ReinstallWork {
+  plan: ReinstallPlan;
+  transaction: InitTransaction;
+  /** Whether the old file at a path has moved away */
+  isRoot: (path: string) => boolean;
+}
+
+/** Make the new installation in the place of the old one, complete and read back. */
+async function replaceRoots(
+  context: InstallContext,
+  { plan, transaction, isRoot }: ReinstallWork
+): Promise<void> {
+  const { options, guard, settings, result } = context;
+  const { targetDir } = options;
+  const { entryFile } = getProviderLayout();
+  await installFiles(context, (path) => isRoot(path));
+  assertAllInstalled(result);
+  result.warnings.push(...(await putBack(targetDir, plan, transaction, guard)));
+  await readRebuilt(context, plan);
+  // After the skills are back, which it counts
+  if (isRoot(entryFile)) await installEntryDocWithTracking(targetDir, options, guard, result);
+
+  await settings.restoreOutsideLinks(guard);
+  await settings.commit(guard, (file) => settings.isInRoots(file));
+  const [problem] = settings.problems;
+  if (problem !== undefined) throw new Error(problem.problem);
+
+  if (isRoot(CONFIG_FILE)) await updateInstallConfig(context);
+  if (isRoot(LOCKFILE_NAME)) await writeNewLockfile(context);
+  await verifyReinstall(targetDir, plan);
+}
+
+/** Put the old installation back after `cause`, and throw what to tell the user. */
+async function goBack(targetDir: string, cause: unknown): Promise<never> {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  const undone = await rollbackInit(targetDir).catch((err: unknown) => {
+    // Both: the first failure can be the reason for the second one
+    throw new RollbackError(`${reason}\n${err instanceof Error ? err.message : String(err)}`);
+  });
+  const text = i18n.t('init.rolledBack', { reason });
+  throw new RollbackError([text, ...(undone ? rolledBackText(undone) : [])].join('\n'));
+}
+
+/** What is left when the new installation is in place. A failure here is named, and undoes nothing. */
+async function finishReinstall(
+  context: InstallContext,
+  { hookPlan, plan, transaction, isRoot }: ReinstallWork & { hookPlan: HookPlan | null }
+): Promise<void> {
+  const { options, guard, settings, result } = context;
+  const { targetDir } = options;
+  const { entryFile } = getProviderLayout();
+  const leave = (path: string, reason: string, byHand?: string): void => {
+    result.unfinished = [
+      ...(result.unfinished ?? []),
+      { path, reason, ...(byHand === undefined ? {} : { byHand }) },
+    ];
+  };
+  const finish = async (path: string, write: () => Promise<void>, byHand?: string) => {
+    if (isRoot(path)) return;
+    await write().catch((err: Error) => leave(path, err.message, byHand));
+  };
+  await finish(entryFile, () => installEntryDocWithTracking(targetDir, options, guard, result));
+  const testsConfig = resolveTemplatePath(TESTS_CONFIG);
+  await finish(TESTS_CONFIG, () => installTestsConfig(targetDir, options, guard), testsConfig);
+  await settings.commit(guard, (file) => !settings.isInRoots(file));
+  const stopped = settings.files.find(({ problem }) => problem !== undefined);
+  for (const file of settings.files) {
+    const isUntried = settings.untried.includes(file);
+    const reason = isUntried
+      ? i18n.t('settingsNotTried', { path: stopped?.path ?? '' })
+      : file.problem;
+    if (reason === undefined) continue;
+    // An update registers the hooks, but not these
+    const { env, statusLine } = settings.addedKeys(file);
+    leave(file.path, reason, env || statusLine ? JSON.stringify({ env, statusLine }) : undefined);
+  }
+  const { language, domain } = options;
+  const chosen = JSON.stringify({ language, domain });
+  await finish(CONFIG_FILE, () => updateInstallConfig(context), chosen);
+  await finish(LOCKFILE_NAME, () => writeNewLockfile(context));
+  await reportHooks(context, hookPlan);
+
+  await namePreserved(context, plan, transaction);
+  await ensureBackupGitignore(targetDir, { guard });
+  if (guard.replaced) result.replacedFiles = guard.replaced;
+  // Install Codex CLI for AI-assisted development
+  installCodexIfNeeded(result);
+}
+
+/**
+ * Finish the backup, and say in the result which files the preserve settings name although this
+ * installation has not kept them.
+ */
+async function namePreserved(
+  { options: { targetDir }, config, result }: InstallContext,
+  plan: ReinstallPlan,
+  transaction: InitTransaction
+): Promise<void> {
+  const manifest = await loadCustomizationManifest(targetDir).catch(() => null);
+  const entries = listPreserveEntries(config, manifest);
+  const files = await findReplacedOldFiles(targetDir, plan, transaction, entries);
+  const { collided, unchanged } = await nameBackup(transaction);
+  if (files.length === 0) return;
+  const names = new Map(collided.map(({ stored, original }) => [original, stored]));
+  for (const name of unchanged) names.set(name, name);
+  const nameNow = (name: string): string =>
+    isAbsolute(name) || !isInstructionFileName(basename(name))
+      ? name
+      : (names.get(name) ?? `${name}.backup`);
+  result.preservedReplaced = {
+    folder: transaction.folder,
+    files: files.map(({ path, backup }) => ({ path, backup: nameNow(backup) })),
+  };
+}
+
+/** Take the names from the instruction files in the backup under which they would be loaded. */
+async function nameBackup({ folder, roots, moved }: InitTransaction): Promise<NestedRenameResult> {
+  const nested: NestedRenameResult = { renamed: 0, collided: [], unchanged: [] };
+  for (const { stored } of roots) {
+    const place = join(folder, stored);
+    // Behind a link are the files of the user, not a backup
+    if (!(await lstatOrNull(place).catch(() => null))?.isDirectory()) continue;
+    const { renamed, collided, unchanged } = await renameNestedInstructionFilesDetailed(place);
+    nested.renamed += renamed;
+    nested.unchanged.push(...unchanged.map((name) => join(stored, name)));
+    for (const { stored: name, original } of collided) {
+      nested.collided.push({ stored: join(stored, name), original: join(stored, original) });
+    }
+  }
+  logBackupRestoreHint(folder, moved, nested.renamed, nested.collided);
+  return nested;
 }
 
 /**
@@ -962,10 +941,20 @@ export async function copyTemplates(
   options?: { overwrite?: boolean; preserveSymlinks?: boolean }
 ): Promise<void> {
   const { backupDirPrefix } = getProviderLayout();
-  const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, backupDirPrefix));
-  await guard.copyTree(resolveTemplatePath(templatePath), join(targetDir, templatePath), {
-    overwrite: options?.overwrite ?? false,
-    preserveTimestamps: true,
+  await ensureTargetDirectory(targetDir);
+  await lockProject(targetDir, 'copyTemplates', async () => {
+    const guard = new ReplaceGuard(targetDir, new RunBackup(targetDir, backupDirPrefix), {
+      ...PACKAGE_FILES,
+      isCovered: (linked) =>
+        !relative(templatePath, linked).startsWith('..') &&
+        statSync(resolveTemplatePath(linked), { throwIfNoEntry: false })?.isFile() === true,
+    });
+    await guard.tellCallerAfter(() =>
+      guard.copyTree(resolveTemplatePath(templatePath), join(targetDir, templatePath), {
+        overwrite: options?.overwrite ?? false,
+        preserveTimestamps: true,
+      })
+    );
   });
 }
 
@@ -975,9 +964,11 @@ export async function copyTemplates(
 export async function createDirectoryStructure(targetDir: string): Promise<void> {
   const layout = getProviderLayout();
   await ensureTargetDirectory(targetDir);
-  for (const dir of layout.directoryStructure) {
-    await makeProjectFolder(targetDir, join(targetDir, dir));
-  }
+  await lockProject(targetDir, 'createDirectoryStructure', async () => {
+    for (const dir of layout.directoryStructure) {
+      await makeProjectFolder(targetDir, join(targetDir, dir));
+    }
+  });
 }
 
 /**
@@ -1133,18 +1124,6 @@ async function installComponent(
   return true;
 }
 
-/** Re-state the deployed skill count in the entry doc this run wrote (#1937). */
-async function refreshEntryDocSkillCount(targetDir: string, guard: ReplaceGuard): Promise<void> {
-  const layout = getProviderLayout();
-  const entryPath = join(targetDir, layout.entryFile);
-  const content = await fsReadFile(entryPath, 'utf-8');
-  const updated = withDeployedSkillCount(
-    content,
-    await countSkillDirectories(join(targetDir, layout.rootDir, 'skills'))
-  );
-  if (updated !== content) await guard.writeText(entryPath, updated);
-}
-
 /**
  * Install entry doc with the selected language
  *
@@ -1179,24 +1158,16 @@ async function installEntryDoc(
   let content = injectGitWorkflowSection(await fsReadFile(srcPath, 'utf-8'), targetDir, language);
 
   // The template states the shipped count; package-scope skills are not installed (#1937).
-  content = withDeployedSkillCount(
-    content,
-    await countSkillDirectories(join(targetDir, layout.rootDir, 'skills'))
-  );
+  const skills = await listSkills(join(targetDir, layout.rootDir, 'skills'));
+  content = withCounts(content, await countsFor(skills.length));
 
-  await guard.writeText(destPath, wrapInManagedMarkers(content));
+  // Read last: what somebody writes into it from now on is noticed. One that appeared since it was
+  // looked for is not read: nobody asked to replace it
+  const old = destExists ? await readUserFile(destPath) : { bytes: null };
+  const { bytes: read, place }: FileRead = old;
+  await guard.replaceText(destPath, { read, place, next: wrapInManagedMarkers(content) });
   debug('install.entry_md_installed', { language, entry: layout.entryFile });
   return true;
-}
-
-/**
- * Backup existing directory or file
- */
-async function backupExisting(sourcePath: string, backupDir: string): Promise<string> {
-  const backupPath = join(backupDir, backupEntryName(basename(sourcePath)));
-
-  await rename(sourcePath, backupPath);
-  return backupPath;
 }
 
 /**
@@ -1217,42 +1188,4 @@ async function checkExistingPaths(targetDir: string): Promise<string[]> {
   }
 
   return existingPaths;
-}
-
-/**
- * Backup existing installation files to a timestamped directory
- */
-async function backupExistingInstallation(targetDir: string, backup: RunBackup): Promise<string[]> {
-  const { entryFile } = getProviderLayout();
-  // A linked entry doc stays where it is: the guard saves and writes the file it leads to
-  const entry = await lstat(join(targetDir, entryFile)).catch(() => null);
-  const existingPaths = (await checkExistingPaths(targetDir)).filter(
-    (path) => path !== entryFile || !entry?.isSymbolicLink()
-  );
-
-  if (existingPaths.length === 0) {
-    return [];
-  }
-
-  const backedUpNames: string[] = [];
-
-  for (const relativePath of existingPaths) {
-    const fullPath = join(targetDir, relativePath);
-    try {
-      const backupPath = await backupExisting(fullPath, await backup.claim());
-      backedUpNames.push(relativePath);
-      debug('install.backed_up', { from: relativePath, to: backupPath });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      warn('install.backup_failed', { path: relativePath, error: message });
-    }
-  }
-
-  if (backedUpNames.length === 0) {
-    await backup.removeEmpty();
-    return [];
-  }
-  const nested = await renameNestedInstructionFilesDetailed(backup.root);
-  logBackupRestoreHint(backup.root, backedUpNames, nested.renamed, nested.collided);
-  return [backup.root];
 }

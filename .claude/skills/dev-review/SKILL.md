@@ -1,8 +1,8 @@
 ---
 name: dev-review
-description: Review code against language-specific best practices
+description: Review code against language-specific best practices; --multi uses several models, --pr reviews a pull request on request
 scope: core
-argument-hint: "<file-or-directory> [--lang <language>]"
+argument-hint: "<file-or-directory> [--lang <language>] [--multi] | --pr <number>"
 user-invocable: true
 ---
 
@@ -21,18 +21,30 @@ Review code for best practices using language-specific expert agents.
 
 **Pre-execution check**: If the issue is purely formatting, run the appropriate formatter first.
 
+## Modes
+
+- With `--multi`, Read `.claude/skills/dev-review/multi-model.md` first and follow it. If it cannot be read, say so and stop.
+- With `--pr`, Read `.claude/skills/dev-review/pull-request.md` first and follow it. If it cannot be read, say so and stop.
+- `--pr` runs only when the user asks for it in this request; it reports and changes nothing without approval.
+- `--multi` and `--pr` are not used together; if both are given, say so and stop.
+
+Both modes run the pre-flight guards first.
+
 ## Pre-flight Guards
 
-Before executing the review workflow, the agent MUST run these checks:
+Before executing the review workflow, the agent MUST run these checks. In the commands, the name of the target goes only between the two `END_OF_TARGET` lines, where the shell does not expand it: a name like `routes/$lang/index.tsx` would otherwise become another file.
 
 ### Guard 1: Auto-generated Code Detection
 **Level**: WARN
 **Check**: Scan target files for auto-generation markers
 ```bash
-# Detection patterns (any match = WARN)
-grep -rl "DO NOT EDIT" {target} 2>/dev/null
-grep -rl "auto-generated" {target} 2>/dev/null
-grep -rl "@generated" {target} 2>/dev/null
+IFS= read -r -d '' target <<'END_OF_TARGET'
+{target}
+END_OF_TARGET
+target=${target%?} # without the line break at the end
+# Detection patterns: exit code 0 = WARN for the files shown, 1 = PASS,
+# any other = the check itself failed, report it
+grep -rl -e "DO NOT EDIT" -e "auto-generated" -e "@generated" -- "$target"
 # File pattern detection
 # *.gen.*, *.pb.go, */generated/*, */proto/*, *_generated.*, *.g.dart
 ```
@@ -42,10 +54,15 @@ grep -rl "@generated" {target} 2>/dev/null
 **Level**: INFO
 **Check**: If reviewing changed files (not full codebase), check if changes are formatting-only
 ```bash
-# If git diff is available for the target
-git diff --stat {target} | grep -E '^\s+\d+ files? changed'
+IFS= read -r -d '' target <<'END_OF_TARGET'
+{target}
+END_OF_TARGET
+target=${target%?} # without the line break at the end
+# If git diff is available for the target: staged and unstaged changes together
+# Before the first commit there is no HEAD and every file is new: skip this guard
+git --literal-pathspecs diff --shortstat HEAD -- "$target"
 # Compare with whitespace-ignored diff
-git diff -w {target}
+git --literal-pathspecs diff -w HEAD -- "$target"
 # If -w diff is empty but regular diff has changes → formatting only
 ```
 **Action**: `[Pre-flight] INFO: Changes in {file} appear to be formatting-only. Consider running the appropriate formatter instead (prettier, gofmt, black).`
@@ -66,7 +83,8 @@ target is exactly 1 file (not a directory)
 **Check**: Detect if a project-appropriate linter exists
 ```bash
 # Check for linter configs in project root
-ls .eslintrc* .prettierrc* biome.json .golangci.yml pyproject.toml .rubocop.yml 2>/dev/null
+find . -maxdepth 1 \( -name '.eslintrc*' -o -name 'eslint.config.*' -o -name '.prettierrc*' \
+  -o -name 'biome.json*' -o -name .golangci.yml -o -name pyproject.toml -o -name .rubocop.yml \)
 ```
 **Action**: `[Pre-flight] INFO: Linter config found ({config}). For style-only issues, run the linter directly.`
 
@@ -89,7 +107,7 @@ If only PASS/INFO: proceed automatically.
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| path | string | yes | File or directory to review |
+| path | string | yes, except with `--pr` | File or directory to review |
 
 ## Options
 
@@ -97,6 +115,8 @@ If only PASS/INFO: proceed automatically.
 --lang, -l       Language (auto-detected if not specified)
                  Values: go, python, rust, kotlin, typescript, java
 --focus, -f      Focus area (style, performance, security, all)
+--multi          Three models with different roles review in parallel (see "Modes")
+--pr <number>    Review the diff of a pull request, only on request (see "Modes")
 --verbose, -v    Detailed output
 ```
 
@@ -113,6 +133,16 @@ If only PASS/INFO: proceed automatically.
 6. **Artifact persistence** (optional): Review agent saves findings to:
    ```
    .claude/outputs/sessions/{YYYY-MM-DD}/dev-review-{HHmmss}.md
+   ```
+   With metadata header:
+   ```markdown
+   ---
+   skill: dev-review
+   date: {ISO-8601 with timezone}
+   query: "{original user query}"
+   ---
+   ```
+   The review agent creates the directory and writes the artifact before returning results (R010 compliance).
 
 ### Tool: Writing artifacts under .claude/outputs/
 
@@ -125,27 +155,16 @@ To write dev-review results under `.claude/outputs/sessions/`:
 
 Reference: R006/R010 sensitive-path handling (CC v2.1.121+), #1101.
 
-   ```
-   With metadata header:
-   ```markdown
-   ---
-   skill: dev-review
-   date: {ISO-8601 with timezone}
-   query: "{original user query}"
-   ---
-   ```
-   The review agent creates the directory and writes the artifact before returning results (R010 compliance).
-
 ## CRG Integration (Optional Token-Efficiency)
 
 `crg-integration` 스킬이 사용 가능한 경우 (MCP `code-review-graph` 연결 시), 리뷰 시작 전 먼저 호출하여 토큰 비용을 절감한다:
 
 | Phase | CRG Tool | Purpose |
 |-------|----------|---------|
-| Pre-review | `get_impact_radius` | 변경 영향 범위 사전 파악 (recall-우선) |
-| Search | `query_graph` | AST 기반 호출자/피호출자 추적 |
-| Diff analysis | `get_minimal_context` | 변경 코드의 최소 컨텍스트 |
-| Semantic check | `detect_changes` | 두 시점 의미적 차이 |
+| Pre-review | `get_impact_radius_tool` | 변경 영향 범위 사전 파악 (recall-우선) |
+| Search | `query_graph_tool` | AST 기반 호출자/피호출자 추적 |
+| Diff analysis | `get_minimal_context_tool` | 변경 코드의 최소 컨텍스트 |
+| Semantic check | `detect_changes_tool` | 두 시점 의미적 차이 |
 
 ### Fallback (CRG 미설치 시)
 
@@ -155,7 +174,7 @@ CRG MCP 미연결 시 자동 fallback:
 
 ### R013 Ecomode 정합
 
-context >= 60% 시 CRG 호출 적극 권장. 8.2× 토큰 절감 (`guides/token-efficiency/crg.md` 벤치마크).
+context >= 80% 시 CRG 호출 적극 권장. 8.2× 토큰 절감 (`guides/token-efficiency/crg.md` 벤치마크).
 
 Refs: #1171 (CRG 통합), #1180 (본 cross-ref 추가)
 
@@ -166,10 +185,11 @@ Refs: #1171 (CRG 통합), #1180 (본 cross-ref 추가)
 | .go | lang-golang-expert | go-best-practices |
 | .py | lang-python-expert | python-best-practices |
 | .rs | lang-rust-expert | rust-best-practices |
-| .kt | lang-kotlin-expert | kotlin-best-practices |
+| .kt | lang-kotlin-expert | `guides/kotlin/` |
 | .ts, .tsx | lang-typescript-expert | typescript-best-practices |
-| .java | be-springboot-expert | springboot-best-practices |
-| .jsx, .js (React) | fe-vercel-agent | react-best-practices |
+| .java | lang-java-expert | java-best-practices |
+| .java (Spring Boot) | be-springboot-expert | springboot-best-practices |
+| .jsx, .js (React) | fe-vercel-agent | web-design-guidelines |
 
 ## Output Format
 

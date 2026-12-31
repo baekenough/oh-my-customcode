@@ -31,11 +31,7 @@ When agents, skills, rules, or guides are created or modified, corresponding wik
 
 재동기화는 (a) 페이지 본문/`updated` 갱신과 (b) 매니페스트 재시딩을 **모두** 마쳐야 끝납니다. drift는 `updated`가 아니라 매니페스트의 SHA-256 대조로 판정하므로, 페이지만 갱신하면 drift가 남고 매니페스트만 재생성하면 페이지가 stale한 false-green이 됩니다.
 
-```bash
-bash .github/scripts/lib/source-hash.sh generate wiki/.source-hashes.json
-```
-
-재시딩 대상은 항상 `wiki/.source-hashes.json`이며 `templates/manifest.json`이 아닙니다.
+재시딩은 `wiki` 스킬 전체 갱신 Step 6(`.claude/skills/wiki/SKILL.md`)대로, 시작할 때(Step 2) 만든 스냅샷을 기록합니다. 끝에서 해시를 새로 만들면 작업 중 바뀐 소스가 최신으로 기록됩니다. 대상은 항상 `wiki/.source-hashes.json`이며 `templates/manifest.json`이 아닙니다.
 
 ## Delegation — All wiki writes via wiki-curator agent (R010).
 
@@ -51,7 +47,8 @@ Orchestrator
 │   ├── Reads source file
 │   ├── Creates/updates wiki page
 │   ├── Updates cross-references
-│   └── Updates index.yaml (and appends log.jsonl)
+│   ├── Updates index.yaml (and appends log.jsonl)
+│   └── Reseeds the manifest last, with the snapshot taken before the first source was read (`wiki` skill, Step 6)
 └── Verifies via wiki lint
 ```
 -->
@@ -103,6 +100,7 @@ How to Sync table (HEAD):
 Resync Completeness anti-pattern table (HEAD):
 | 페이지만 갱신하고 매니페스트 재시딩 누락 → drift 잔존 | 페이지 갱신 + 매니페스트 재시딩 두 단계 모두 수행 |
 | 매니페스트만 재생성 → false-green (drift 0이나 페이지 stale) | 페이지를 실제로 갱신한 뒤 재시딩 |
+| 작업이 끝난 뒤 해시를 새로 만들어 기록 → 작업 중 바뀐 소스가 최신으로 보임 (#2148) | 시작할 때 만든 스냅샷을 기록 (`wiki` 스킬 Step 6) |
 
 Origin: #1512 (v1.1.27 세션 — 71페이지 갱신 후 drift 71→68 잔존, 매니페스트 재시딩으로 drift 0 달성).
 Cross-reference: R017 (동기화 검증 — Phase 3 wiki sync), R020 (완료 검증 — actual outcome ≠ attempt).

@@ -26,7 +26,9 @@
 - A project newer than the CLI, judged by the highest version recorded in the config, lockfile and registry, is never written by `update`, not even with `--force` or `--force-overwrite-all`. `init` (also with `--from-snapshot`) refuses it with exit code `1` unless you pass `init --force`, which still makes a backup.
 - Before writing, `update` checks the folder. Without a config or a lockfile it is not an installation: `update` installs into the current folder, `update --all` writes nothing. A lockfile that is unreadable or has no version is written again by `update` when another record gives a version; otherwise `update` stops. `update --all` fails such a project, and also one whose config version is not a version, without writing (`update` repairs the latter).
 - If `.omcustomrc.json` exists but cannot be read or parsed, or a setting or preserve entry is of the wrong kind, `update` and `init` stop before any write, name the file and field, and exit non-zero, also with `--dry-run` and `init --from-snapshot`; with `--all` the other projects are still updated. A missing file is normal.
-- An `init` that fails after it started, also on a single component, on the lockfile, or on restoring or writing a settings file, exits with code `1`; `init --from-snapshot` too. Over an existing `.claude/`, `init` first moves `.claude/`, `guides/` and `CLAUDE.md` into `.claude-backup-<timestamp>/` and restores settings and agent memory; `init --from-snapshot` moves nothing and saves only the files the snapshot replaces there; when it refuses a path, it prints why.
+- An `init` that fails after it started, also on a single component, on the lockfile, or on restoring or writing a settings file, exits with code `1`; `init --from-snapshot` too. Over an existing installation, `init` moves `CLAUDE.md`, `.claude/`, `guides/`, `.omcustomrc.json`, `.omcustom.lock.json` and `tests/tsconfig.json` into `.claude-backup-<timestamp>/`, installs again, and puts back your settings, agent memory and every file or skill of yours that your hooks call. It stops before the first change when a settings file or a file your hooks call cannot be read or the package is damaged; a failed step puts the old installation back. After a killed run the next command changes nothing and says so: `init` restores and installs again, `init --rollback` only restores.
+- `init --from-snapshot` moves nothing and saves only the files the snapshot replaces; when it refuses a path, it prints why.
+- Commands that write in a project (`init`, `update`, `doctor --fix`, `sync --export`) lock it; a second one writes nothing and exits with `1`.
 
 ## What update keeps
 
@@ -36,7 +38,7 @@
 
 Before `init`, `init --from-snapshot` or `update` replaces a file with different content, the previous version is saved in this run's backup folder and read back; a file that cannot be saved (or is read-only) is not written and is reported as failed. `init` saves to `.claude-backup-<timestamp>/`, `update` to `.omcustom-backup-<timestamp>/retired/`. Only the owner can enter a backup folder, and no rewritten, merged, restored or replaced file or folder becomes accessible to more people than before; a new file gets the mode that your `umask` leaves. When a JSON or YAML file cannot be parsed, no message quotes it; messages about settings, the config, the lockfile and the rules index give the error kind and, when known, the line and column.
 
-- Without a copy: files the lockfile proves unedited (a lockfile from before 2.0.46 proves nothing), RTK leftovers that `update` deletes, and the text of `CLAUDE.md` between `<!-- omcustom:start -->` and `<!-- omcustom:end -->`, so write your own text outside the markers. `update --force` replaces the whole `CLAUDE.md` and saves it, as does `update` without a lockfile when there is text between the markers.
+- Without a copy: files the lockfile proves unedited (a lockfile from before 2.0.46 proves nothing). In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->`, so write your own text outside the markers; `update --force` replaces the whole document. The previous document is saved in both cases. When the markers are not exactly one start and then one end, `CLAUDE.md` stays as it is and a warning names the lines. RTK leftovers move to the backup folder.
 - Links to places inside the project are kept, and the target is saved and written. Nothing is written through a folder link that leads outside (the component fails); a file linked outside is replaced by a regular file, and the outside file stays as it is.
 
 ## sync --export
@@ -63,9 +65,9 @@ With `{ "preferences": { "autoRegisterHooks": false } }` in `.omcustomrc.json` n
 
 The audit log (`~/.claude/audit.jsonl`) is off by default since v2.0.51; `OMCUSTOM_AUDIT_LOG=1` (or `on`) keeps recording. An `update` that moves a project from an older version to 2.0.51 or later says so once per run when the log file exists and the variable is not set; existing log files are left as they are.
 
-`omcustom doctor` exits with `1` when at least one check still fails at the end; a check that `--fix` repaired and a warning do not count. `--fix` does not remove a broken link in a folder that is really outside the project (for example behind a linked `.claude/skills`); the check fails and names it.
+`omcustom doctor` exits with `1` when at least one check still fails at the end; a check that `--fix` repaired and a warning do not count. `--fix` writes inside the project only and removes no link.
 
-If `.omcustomrc.json` exists but cannot be read, `omcustom doctor` reports a failed `Config` check, and `--fix` does not register hooks or remove broken links until the file is fixed; it still creates missing directories and installs a missing Codex CLI.
+If `.omcustomrc.json` exists but cannot be read, `omcustom doctor` reports a failed `Config` check, and `--fix` does not register hooks until the file is fixed; it still creates missing directories and installs a missing Codex CLI.
 
 ---
 

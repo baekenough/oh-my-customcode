@@ -1,6 +1,8 @@
 #!/bin/bash
 # PreCompact hook: serialize active task state before context compaction
 # claude-md-reinject.sh reads this snapshot on SessionStart(compact).
+# The compaction of a subagent runs this hook too. It writes the same file from the same state of the
+# session, so the snapshot of the main conversation only becomes newer.
 
 # BEGIN omcustom-state-dir (#2048)
 # Per-user state directory, identical in every caller and in omcustom-state-dir.sh (pinned by
@@ -144,11 +146,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -161,13 +165,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -190,6 +194,19 @@ state_count_lines() {
 }
 # END omcustom-state-io
 
+# later_run A B -> rc 0 when the pipeline state file A was changed after B or, at the same time, when its
+# run started later: .claude-pipeline-<name>-<run>-<PPID>.json, <run> like 20261231T093000Z. The form
+# without <run> (until v2.0.51) counts as started earlier. `find`, because -nt of bash 3.2 compares
+# whole seconds.
+later_run() {
+  local a b run='-([0-9]{8}T[0-9]{6}Z)-[0-9]+\.json$'
+  [ -z "$(command find "$1" -prune -newer "$2" 2>/dev/null)" ] || return 0
+  [ -z "$(command find "$2" -prune -newer "$1" 2>/dev/null)" ] || return 1
+  [[ $1 =~ $run ]] && a=${BASH_REMATCH[1]} || a=""
+  [[ $2 =~ $run ]] && b=${BASH_REMATCH[1]} || b=""
+  [[ $a > $b ]]
+}
+
 # Every state file below is read only when it is this uid's own regular file (#2021); anything
 # else reads as absent. Each path uses the same expression as its writer.
 collect_state() {
@@ -198,15 +215,18 @@ collect_state() {
   local dev_stage=""
   local tool_count=""
   local raw=""
+  local f="" newest="" found=""
 
-  # Pipeline state (a planted name that sorts first is skipped)
+  # Pipeline state: one file per unfinished run, the one that was changed last. A file that is not ours
+  # or holds no single object is skipped. Other unfinished runs are not named: `/pipeline status` lists
+  # them, and here they would need one more jq per file and another field for the reader.
   for f in "${OMC_STATE_DIR}"/.claude-pipeline-*-"$PPID".json; do
-    if state_ok "$f"; then
-      raw=$(state_read "$f") || raw=''
-      if pipeline_state=$(printf '%s\n' "$raw" | jq -ces 'select(length == 1) | .[0] | objects | select(length > 0)' 2>/dev/null); then
-        break
-      fi
-      pipeline_state=""
+    state_ok "$f" || continue
+    [ -z "$newest" ] || later_run "$f" "$newest" || continue
+    raw=$(state_read "$f") || raw=''
+    if found=$(printf '%s\n' "$raw" | jq -ces 'select(length == 1) | .[0] | objects | select(length > 0)' 2>/dev/null); then
+      pipeline_state=$found
+      newest=$f
     fi
   done
 

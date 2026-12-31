@@ -1,21 +1,24 @@
 ---
 name: release-plan
-description: Generate release-unit development plans from professor-triage completed (triage-complete) issues, grouping by priority and size
+description: Generate release-unit development plans from given issue numbers or all triage-complete issues, grouping by priority and size
 scope: harness
 user-invocable: true
 effort: medium
+argument-hint: "[<issue-number>...] [--release vX.Y.Z] [--next minor|patch] [--dry-run]"
 ---
 
 # /release-plan — Release Unit Planning
 
 ## Purpose
 
-Collects open GitHub issues labeled `triage-complete` (triage-completed by `/professor-triage`), groups them into release units by priority and estimated size, and generates a structured release plan document. Plan only — no implementation, no commits.
+Collects the given open GitHub issues, or without issue numbers all open issues labeled `triage-complete` (triage-completed by `/professor-triage`), groups them into release units by priority and estimated size, and generates a structured release plan document. Plan only — no implementation, no commits.
 
 ## Usage
 
 ```
 /release-plan                    # Default: all triage-complete open issues
+/release-plan 12 15              # Only these issues, whatever their labels (`#12` works too), as one release
+/release-plan 12 15 --release vX.Y.Z  # The same with a fixed version (used by /pipeline auto-dev)
 /release-plan --next minor       # Force minor version bump
 /release-plan --next patch       # Force patch version bump
 /release-plan --dry-run          # Print plan to stdout only, no file write
@@ -25,15 +28,37 @@ Collects open GitHub issues labeled `triage-complete` (triage-completed by `/pro
 
 ### Phase 1: Collect Issues
 
+**With issue numbers** (`/pipeline auto-dev` always passes its release manifest): plan exactly these issues. Never add an issue from a label query.
+
 ```bash
-# Get all open issues labeled triage-complete
-gh issue list --state open --label triage-complete \
+# BEGIN collect-selected (ONE Bash call; replace <N1> <N2> with the given numbers)
+issues=$(printf '%s' '<N1> <N2>' | tr ' ,' '\n\n' | while IFS= read -r n || [ -n "$n" ]; do
+  n=${n#\#}
+  case "$n" in
+    ('') continue ;;
+    (*[!0-9]* | 0*) echo "[release-plan] HALT: not an issue number: $n" >&2; exit 1 ;;
+  esac
+  gh issue view "$n" --json number,title,labels,body,createdAt,state </dev/null || { echo "[release-plan] HALT: cannot read issue #$n" >&2; exit 1; }
+done) || exit 1
+[ -n "$issues" ] || { echo "[release-plan] HALT: no issue number was given" >&2; exit 1; }
+printf '%s' "$issues" | jq -s .
+# END collect-selected
+```
+
+A HALT line stops the plan; never continue with the label query instead. Leave out an issue whose `state` is not `OPEN` and report it. With `--release` stop instead: the caller has fixed the scope, and it must decide.
+
+**Without issue numbers**:
+
+```bash
+# BEGIN collect-labeled
+gh issue list --state open --label triage-complete --limit 1000 \
   --json number,title,labels,body,createdAt
+# END collect-labeled
 ```
 
 If `triage-complete` label returns 0 results, check label existence:
 ```bash
-gh label list | grep triage-complete
+gh label list --limit 1000 | grep triage-complete
 ```
 Report if label is missing and stop.
 
@@ -41,15 +66,17 @@ Report if label is missing and stop.
 
 ### Phase 2: Exclude Already-Planned Issues
 
-Detect issues already included in open PRs to avoid duplicate planning:
+Detect issues already included in open PRs to avoid duplicate planning. With `--release` skip this phase: the caller ran the same check when it chose the scope (`auto-dev.yaml`, scope-selection Step 1).
 
 ```bash
-# Get open PRs and extract referenced issue numbers
-gh pr list --state open --json number,title,body \
-  | jq -r '.[].body' | grep -oE '#[0-9]+' | tr -d '#' | sort -u
+# BEGIN issues-closed-by-open-prs (ONE Bash call)
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || exit 1
+prs=$(gh pr list --state open --limit 1000 --json number,closingIssuesReferences) || exit 1
+printf '%s' "$prs" | jq -r --arg repo "$repo" '[.[].closingIssuesReferences[] | select("\(.repository.owner.login)/\(.repository.name)" == $repo) | .number] | unique | .[]'
+# END issues-closed-by-open-prs
 ```
 
-Remove matching issue numbers from the candidate set. Report exclusions.
+GitHub itself resolves these references, so a mere mention, a quoted example and an issue of another repository do not count. Remove matching issue numbers from the candidate set. Report exclusions. If the command fails, stop and report: an empty result would plan an issue twice.
 
 ### Phase 3: Categorize Each Issue
 
@@ -86,8 +113,11 @@ Use title keywords as additional hints:
   - DO scan epic body for child issue references (#NNN)
   - Include any open child issues that have `triage-complete` label
   - If all child issues are closed, recommend closing the epic
+  - With issue numbers given: do not add a child issue that was not given; report it instead
 
 ### Phase 4: Group into Release Units
+
+With issue numbers given, the caller has chosen the scope: put all of them that Phases 1 and 2 left into ONE release and only order them. The size limits below do not split it; if the scope looks too large, say so under 참고 사항. The rules and the algorithm below are for a plan without issue numbers.
 
 Apply these grouping rules:
 
@@ -113,17 +143,16 @@ Read current version from `package.json`:
 jq -r '.version' package.json
 ```
 
-Version bump rules (unless overridden by `--next` flag):
+Version bump rules (unless overridden by `--release`, `--next` or the user's explicit version). They are the PATCH-PREFERRED policy of the release step in `auto-dev.yaml` (「Version decision (semver)」 in `.claude/skills/pipeline/workflows/auto-dev/17-release.yaml`), which also covers the first tag and a tag that is ahead of `package.json`; when in doubt, patch:
 | Release content | Bump |
 |-----------------|------|
-| Any P1 issue | patch |
-| Only P2/P3, no new features | patch |
-| New user-facing feature (any size) | minor |
-| Breaking change | minor (note in plan) |
+| Default, any priority: fixes, rule/doc/skill/config changes, a skill, agent or integration added or removed | patch |
+| A new user-facing capability that changes how the harness is used (a new workflow axis, a new command surface users must learn, a contract other components depend on) | minor |
+| A compatibility break in an existing CLI flag or public API, or an explicit major milestone | major (note in plan) |
 
 Apply semantic versioning to each release group in sequence:
-- Release 1: current → vX.Y.Z+1
-- Release 2: vX.Y.Z+1 → vX.Y.Z+2
+- Release 1: the current version with the bump of its content (patch: X.Y.Z → X.Y.Z+1, minor: X.Y.Z → X.Y+1.0)
+- Release 2: the version of release 1 with the bump of its own content
 - etc.
 
 ### Phase 6: Generate Plan Document
@@ -151,9 +180,10 @@ For each release group, produce:
 ### Completeness Check
 
 Before generating the plan document, verify:
-- Every triage-complete issue is assigned to a release bin (none dropped)
-- Epic child issues with triage-complete are included
-- Issue count in plan == issue count from Phase 1 collection (minus epics themselves)
+- Every issue collected in Phase 1, except epics and the exclusions reported in Phases 1 and 2, is assigned to a release bin (none dropped)
+- Epic child issues with triage-complete are included (without issue numbers only)
+- Issue count in plan == issue count from Phase 1 collection (minus epics themselves and the exclusions reported in Phases 1 and 2)
+- With issue numbers given: the plan contains no other issue and exactly one release, with the version of `--release` if it was given
 - No issue is deferred without explicit user approval
 
 If any issue is missing from release bins, halt and report the discrepancy.
@@ -162,7 +192,7 @@ If any issue is missing from release bins, halt and report the discrepancy.
 | 이슈 도메인 | 권장 에이전트 |
 |-------------|--------------|
 | 문서, CLAUDE.md, README | arch-documenter |
-| 규칙 (R00x) | mgr-claude-code-bible |
+| 규칙 (R00x) | arch-documenter |
 | 에이전트 (.claude/agents/) | mgr-creator / mgr-updater |
 | 스킬 (.claude/skills/) | mgr-creator / mgr-updater |
 | CI, GitHub Actions | mgr-gitnerd |
@@ -186,7 +216,7 @@ File header format:
 ```markdown
 # 릴리즈 계획 — YYYY-MM-DD 생성
 
-> 출처: YYYY-MM-DD 기준 `triage-complete` 라벨 오픈 이슈
+> 출처: YYYY-MM-DD 기준 `triage-complete` 라벨 오픈 이슈 (이슈 번호를 받았으면: 지정된 이슈 #NNN, #NNN)
 > 제외된 이슈 (이미 오픈 PR에 포함): #NNN, #NNN
 
 {릴리즈 그룹}
@@ -208,4 +238,4 @@ File header format:
 
 ## Permission Mode
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

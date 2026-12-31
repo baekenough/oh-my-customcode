@@ -1,7 +1,7 @@
 ---
 title: Deep Plan
 type: skill
-updated: 2026-12-02
+updated: 2026-12-31
 sources:
   - .claude/skills/deep-plan/SKILL.md
 related:
@@ -20,7 +20,7 @@ Research-validated planning — cross-references research findings against actua
 
 ## Overview
 
-Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/research`, (2) Reality-Check Planning with 3 Explore agents cross-referencing code, (3) Plan Verification via 3 focused verification teams. Produces a validated implementation plan before any code is written. Teams-compatible — works from main conversation (R010) and inside Agent Teams members. Full phase detail in `guides/deep-plan/phases.md`.
+Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/research`, (2) Reality-Check Planning with 3 Explore agents cross-referencing code, (3) Plan Verification via 3 focused verification teams. Produces a validated implementation plan before any code is written. Works from the main conversation (R010) and inside Agent Teams members. Full phase detail in `guides/deep-plan/phases.md`.
 
 ## Key Details
 
@@ -28,8 +28,7 @@ Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/res
 - **Version**: 1.0.0
 - **User-invocable**: yes
 - **Command**: `/deep-plan`
-- **Context**: fork
-- **Teams-compatible**: yes
+- **In Agent Teams**: can also run inside a team member (no `teams-compatible` field since v2.0.52)
 
 ## Workflow Contract
 
@@ -41,11 +40,11 @@ Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/res
 
 Max 2 REVISE cycles before escalation. At the limit the options include scope reduction (drop the non-converging item from this plan, register it as a follow-up issue, continue), applied automatically when `unattended_mode` is true (`pipeline auto-dev` pre-triage Phase 0.6) and offered to the user otherwise; a "don't ask, follow the recommendation" instruction never waives the cap (#1997).
 
-When the skill runs forked and cannot spawn its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step (#2017).
+The main conversation runs this skill and starts the agents of all phases; the skill no longer uses `context: fork`, because a fork may not delegate. Where it runs without the Agent tool (a member or subagent) and cannot start its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step (#2017).
 
 ## Lightweight Mode (conditional, v1.1.81)
 
-The full 3-phase pipeline MAY be substituted with a lightweight pass when the conditions defined in `auto-dev.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions itself; they are read from that section (see [[pipeline]] "Cross-tier — Lightweight Skill-Mode Substitution") before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
+The full 3-phase pipeline MAY be substituted with a lightweight pass when the conditions defined in `workflows/auto-dev/03-compression-mode.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions itself; they are read from that section (see [[pipeline]] "compression-mode-eval, triage, plan, deep-plan") before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
 
 ## Positive-Control Gate (Search/Retrieval Experiment Plans, v1.1.81)
 
@@ -66,11 +65,13 @@ Phase 3 verification reports written to `.claude/outputs/sessions/{date}/deep-pl
 ## Relationships
 
 - **Used by agents**: orchestrator, Agent Teams members
-- **Related skills**: [[research]], [[deep-verify]], [[structured-dev-cycle]], [[multi-model-verification]]
-- **See also**: [[R009]], [[R010]], [[R013]], [[R015]], [[R018]]
+- **Related skills**: [[research]], [[deep-verify]], [[structured-dev-cycle]], [[dev-review]]
+- **See also**: [[R009]], [[R010]], [[R013]], [[R015]], [[R018]], [[guides/deep-plan]] (phase details)
 
 ## Sources
 
 - `.claude/skills/deep-plan/SKILL.md` — skill definition (sensitive-path protocol added #1054)
 - Content-drift resync 2026-09-24 (v1.1.81): added "Lightweight Mode (conditional)" — the cross-tier substitution defined in `auto-dev.yaml`, with mode-labeling in the output — and "Positive-Control Gate (Search/Retrieval Experiment Plans)" — a negative/neutral search-experiment result is not trusted without a positive control confirming the measurement can detect an effect.
 - Content-drift resync 2026-12-02 (v2.0.32): REVISE-cap escalation gained scope reduction (#1997); forked-execution disclosure added (#2017).
+- Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): path of the lightweight-mode conditions.

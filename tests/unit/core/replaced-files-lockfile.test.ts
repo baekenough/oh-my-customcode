@@ -11,6 +11,7 @@ import {
   backupFolders,
   type Command,
   contentsBelow,
+  filesBelow,
   LOCKFILE,
   type LossLab,
   lab,
@@ -42,7 +43,7 @@ describe('what the lockfile proves', () => {
   }
 
   it(
-    'an unedited file is replaced without a backup, a folder or a word about it',
+    'an unedited file is replaced without a backup or a word about it; the old lockfile is kept',
     async () => {
       const project = await lab.project('installed');
       await recorded(project);
@@ -51,8 +52,10 @@ describe('what the lockfile proves', () => {
 
       expect(failure).toBeNull();
       expect(await text(project, AGENT)).toBe(await template(AGENT));
-      expect(await backupFolders(project)).toEqual([]);
-      expect(output.join('\n')).not.toContain('previous versions');
+      const [folder = '', ...others] = await backupFolders(project);
+      expect(others).toEqual([]);
+      expect(await filesBelow(join(project, folder))).toEqual(['retired/omcustom.lock.json']);
+      expect(output.join('\n')).not.toContain(AGENT);
     },
     SLOW_TEST_MS
   );

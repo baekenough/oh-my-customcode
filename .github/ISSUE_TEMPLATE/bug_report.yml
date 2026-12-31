@@ -71,7 +71,7 @@ body:
     attributes:
       label: Node.js Version
       description: Run `node --version` to get this.
-      placeholder: "v20.0.0"
+      placeholder: "v22.13.0"
     validations:
       required: true
 

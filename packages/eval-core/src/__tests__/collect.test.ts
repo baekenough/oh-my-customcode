@@ -7,7 +7,14 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type CollectResult, collect } from '../collect/index.js';
@@ -119,7 +126,14 @@ function insertLegacyRows(count: number): void {
   db.$client.close();
 }
 
-const NONE = { invocations: 0, duplicates: 0, sessions: 0, sessionsUpdated: 0, projects: 0 };
+const NONE = {
+  partial: false,
+  invocations: 0,
+  duplicates: 0,
+  sessions: 0,
+  sessionsUpdated: 0,
+  projects: 0,
+};
 
 describe('collect: input selection', () => {
   it('without a ppid imports nothing and creates no DB file', async () => {
@@ -143,6 +157,28 @@ describe('collect: input selection', () => {
     const result = await run();
     expect(result).toEqual({ ...NONE, records: 1, invocations: 1 });
     expect(rows().invocations.map((r) => r.agentType)).toEqual(['kept']);
+  });
+
+  it('compares points in time for --since and for the bounds of a session', async () => {
+    const at = (timestamp: string) => line({ sessionId: 's', timestamp, description: timestamp });
+    writeLedger(
+      at('2026-12-14T10:30:00.500Z'),
+      at('soon'),
+      at('2026-12-14T19:00:00+09:00'),
+      at('2026-12-14T10:30:00Z')
+    );
+    migratedDb().$client.close();
+    // 10:30 UTC. The record of 10:00 UTC is earlier, the time of "soon" is unknown.
+    expect((await run({ dryRun: true, since: '2026-12-14T19:30:00+09:00' })).records).toBe(2);
+    expect((await run()).records).toBe(4);
+    expect(rows().sessions).toMatchObject([
+      {
+        startedAt: '2026-12-14T19:00:00+09:00',
+        endedAt: '2026-12-14T10:30:00.500Z',
+        durationMs: 1_800_500,
+      },
+    ]);
+    await expect(run({ since: 'yesterday' })).rejects.toThrow('not an ISO 8601 time: yesterday');
   });
 
   it('--since keeps only records at or after the given time', async () => {
@@ -194,6 +230,16 @@ describe('collect: old-format records (no session_id/cwd)', () => {
   });
 });
 
+describe('collect: rows of internal agents, whose type is empty', () => {
+  it('are not imported, and make no session', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ agent: '', sessionId: 's1', cwd: '/work' }), line({ sessionId: 's2' }));
+    expect(await run()).toMatchObject({ records: 1, invocations: 1, sessions: 1, projects: 0 });
+    expect(rows().invocations.map((r) => r.agentType)).toEqual(['lang-typescript-expert']);
+    expect(rows().sessions.map((r) => r.sessionId)).toEqual(['s2']);
+  });
+});
+
 describe('collect: new-format records derive sessions and projects', () => {
   it('creates one session per session_id with min/max bounds, pid and project', async () => {
     migratedDb().$client.close();
@@ -205,6 +251,7 @@ describe('collect: new-format records derive sessions and projects', () => {
       line({ timestamp: '2026-12-14T12:00:00Z', agent: 'no-session' })
     );
     expect(await run()).toEqual({
+      partial: false,
       records: 5,
       invocations: 5,
       duplicates: 0,
@@ -261,6 +308,57 @@ describe('collect: new-format records derive sessions and projects', () => {
 });
 
 describe('collect: idempotent reruns', () => {
+  it('keeps earlier rows and widens the session across the 1 MiB boundary', async () => {
+    migratedDb().$client.close();
+    const first = line({ sessionId: 's', cwd: '/work/first' });
+    const last = line({ sessionId: 's', timestamp: '2026-12-14T10:15:00Z', cwd: '/work/last' });
+    const before = Buffer.from(`${first.padEnd(1_048_575 - last.length)}\n`);
+    writeFileSync(ledger, before);
+    expect((await run()).invocations).toBe(1);
+    expect(readFileSync(ledger).equals(before)).toBe(true);
+    appendFileSync(ledger, `${last}\n`);
+    const grown = readFileSync(ledger);
+    expect(grown.length).toBe(1_048_577);
+    const imported = await run();
+    expect(readFileSync(ledger).equals(grown)).toBe(true);
+    const snapshot = rows();
+    const repeated = await run();
+    expect(readFileSync(ledger).equals(grown)).toBe(true);
+    expect(imported).toEqual({
+      ...NONE,
+      partial: true,
+      records: 1,
+      invocations: 1,
+      sessionsUpdated: 1,
+    });
+    expect(repeated).toEqual({ ...NONE, partial: true, records: 1, duplicates: 1 });
+    expect(rows()).toEqual(snapshot);
+    expect(snapshot.invocations).toHaveLength(2);
+    expect(snapshot.sessions[0]).toMatchObject({
+      startedAt: '2026-12-14T10:00:00Z',
+      endedAt: '2026-12-14T10:15:00Z',
+      cwd: '/work/first',
+    });
+  });
+
+  it('retains partial on a dry run, after --since and without usable rows', async () => {
+    writeLedger('x'.repeat(1_048_576), line());
+    const before = readFileSync(ledger);
+    const dry = await run({ dryRun: true });
+    expect(readFileSync(ledger).equals(before)).toBe(true);
+    const filtered = await run({ dryRun: true, since: '2027-01-01T00:00:00Z' });
+    expect(readFileSync(ledger).equals(before)).toBe(true);
+    expect(existsSync(dbPath)).toBe(false);
+    migratedDb().$client.close();
+    writeLedger('x'.repeat(1_048_576), 'null', 'not json');
+    const invalid = readFileSync(ledger);
+    const empty = await run();
+    expect(readFileSync(ledger).equals(invalid)).toBe(true);
+    expect(dry).toMatchObject({ records: 1, invocations: 1, partial: true });
+    expect(filtered).toEqual({ ...NONE, records: 0, partial: true });
+    expect(empty).toEqual({ ...NONE, records: 0, partial: true });
+  });
+
   it('a second run over the same ledger inserts nothing', async () => {
     migratedDb().$client.close();
     writeLedger(
@@ -462,6 +560,46 @@ function cli(...args: string[]) {
 }
 
 describe('CLI', () => {
+  it('refuses an invalid --since with one line, before it touches the database', () => {
+    writeLedger(line());
+    for (const value of ['yesterday', '2026-02-31', '2026-13-01T10:00:00Z', '']) {
+      const result = cli('collect', '--ppid', PPID, '--db-path', dbPath, '--since', value);
+      expect(result).toEqual({
+        status: 1,
+        stdout: '',
+        stderr:
+          `error: option '--since <date>' argument '${value}' is invalid. ` +
+          'It must be an ISO 8601 date or time, for example 2026-12-31 or 2026-12-31T09:00:00+09:00.\n',
+      });
+    }
+    expect(existsSync(dbPath)).toBe(false);
+    expect(
+      cli('collect', '--ppid', PPID, '--db-path', dbPath, '--since', '2026-12-14').status
+    ).toBe(0);
+  }, 60_000);
+
+  it('collect prints the notice once after the summary only for a cut ledger', () => {
+    const notice =
+      'Only the newest 1 MiB of the ledger was read. Older entries are missing, and session counts and start times can be wrong.';
+    const summary =
+      'Imported from the outcome ledger of PPID 4242: 1 records, 1 new agent invocations ' +
+      '(0 already imported), 0 new sessions (0 updated), 0 new projects';
+    writeLedger(line());
+    const before = readFileSync(ledger);
+    const whole = cli('collect', '--ppid', PPID, '--db-path', dbPath);
+    expect(readFileSync(ledger).equals(before)).toBe(true);
+    expect(whole.status).toBe(0);
+    expect(whole.stdout.trim()).toBe(summary);
+    const last = line({ agent: 'new' });
+    writeLedger(line().padEnd(1_048_575 - last.length), last);
+    const grown = readFileSync(ledger);
+    expect(grown.length).toBe(1_048_577);
+    const cut = cli('collect', '--ppid', PPID, '--db-path', dbPath);
+    expect(readFileSync(ledger).equals(grown)).toBe(true);
+    expect(cut.status).toBe(0);
+    expect(cut.stdout.trim()).toBe(`${summary}\n${notice}`);
+  }, 60_000);
+
   it('collect --ppid <PID> (Stop hook argv) imports, then reports duplicates on rerun', () => {
     writeLedger(line({ sessionId: 'sess-cli-1', cwd: '/work/alpha' }));
     const first = cli('collect', '--ppid', PPID, '--db-path', dbPath);
@@ -486,6 +624,23 @@ describe('CLI', () => {
     expect(bare.stdout).toContain('Nothing to import: pass --ppid <pid>.');
     expect(existsSync(dbPath)).toBe(false);
     expect(cli('collect', '--help').stdout).not.toContain('omx');
+  }, 60_000);
+
+  it('show leaves out stored rows of internal agents, whose type is empty', async () => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId: 's1' }));
+    await run();
+    const db = createDb(dbPath);
+    const [call] = db.select().from(agentInvocations).all();
+    if (!call) throw new Error('nothing was imported');
+    const { id: _id, ...values } = call;
+    db.insert(agentInvocations)
+      .values({ ...values, agentType: '' })
+      .run();
+    db.$client.close();
+    const { stdout } = cli('show', 's1', '--db-path', dbPath, '--format', 'json');
+    const { invocations } = JSON.parse(stdout) as { invocations: Array<{ agentType: string }> };
+    expect(invocations.map((r) => r.agentType)).toEqual(['lang-typescript-expert']);
   }, 60_000);
 
   it('list and show point to the hook ledger when empty and print no turn columns', () => {

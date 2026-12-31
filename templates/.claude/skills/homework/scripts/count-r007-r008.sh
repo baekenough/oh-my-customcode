@@ -42,7 +42,8 @@
 # included, because the advisor counts the lines of its 200-line window before it parses them.
 # One pass over the transcript (`grep -b`) gives the byte offset of every line; each window is then
 # cut out by its offsets, and the next turn overwrites it (#2143: the work folder and the run time no
-# longer grow with the number of turns times the size of the transcript).
+# longer grow with the number of turns times the size of the transcript). `head` and `tail` get the
+# transcript as standard input: they would read a file name such as `-log` as an option (#2148 L6).
 #
 # The numbers come from the advisor's counts mode (OMCUSTOM_R007_COUNTS=on, one line of four
 # numbers), never from its advisory text: that text quotes tool names, which are transcript data
@@ -280,7 +281,7 @@ tool_use_no_text_total=$(
 # Output per turn: boundary line index, byte offset of the window, its length in bytes.
 # awk reads the cut points through ENVIRON, not -v, which would interpret backslashes in the path.
 SIZE=$(wc -c < "$TRANSCRIPT" | tr -d '[:space:]')
-if ! head -c "$SIZE" "$TRANSCRIPT" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -d: -f1 \
+if ! head -c "$SIZE" < "$TRANSCRIPT" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -d: -f1 \
   | CUTPOINTS="$CUTPOINTS_FILE" SIZE="$SIZE" LC_ALL=C awk '
     function emit(e, end,    first) {
       first = e > 199 ? e - 199 : 1
@@ -323,7 +324,7 @@ while IFS=$'\t' read -r boundary_idx window_start window_len; do
   turn_no=$((turn_no + 1))
   # `head` leaves before `tail` reaches the end of the transcript, hence `|| true`; the size test
   # below is what catches a short or failed copy.
-  { tail -c "+$((window_start + 1))" "$TRANSCRIPT" 2>/dev/null || true; } \
+  { tail -c "+$((window_start + 1))" < "$TRANSCRIPT" 2>/dev/null || true; } \
     | head -c "$window_len" > "$WINDOW"
   if [ "$(($(wc -c < "$WINDOW")))" -ne "$window_len" ]; then
     echo "count-r007-r008: could not copy the lines of turn ${turn_no} from $TRANSCRIPT" >&2

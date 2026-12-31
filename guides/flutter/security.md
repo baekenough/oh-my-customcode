@@ -70,9 +70,9 @@
 
 ### M9 — Insecure Data Storage
 
-- Sensitive data: `flutter_secure_storage` v10+ (iOS Keychain / Android EncryptedSharedPreferences)
+- Sensitive data: `flutter_secure_storage` v10+ (iOS Keychain / Android custom ciphers, [checked 2026-12-31](https://pub.dev/packages/flutter_secure_storage))
 - iOS: `IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device)`
-- Android: `AndroidOptions(encryptedSharedPreferences: true)`
+- Android: `AndroidOptions()`. v10 deprecated `encryptedSharedPreferences` and migrates existing data automatically by default. v11 removed the option, and data saved with deprecated options is unusable after it unless the app ran v10 first: ship a v10 build before v11. minSdk is 23 for v10 and 24 for v11 ([checked 2026-12-31](https://pub.dev/packages/flutter_secure_storage/changelog)).
 - Web WARNING: `flutter_secure_storage` uses localStorage on Web (XSS vulnerable) — use HttpOnly cookies or in-memory storage
 - Never use `SharedPreferences` for tokens, PII, or credentials
 - Screenshot protection: Android `FLAG_SECURE` via `flutter_windowmanager`
@@ -95,7 +95,7 @@
 
 ### Android
 
-- Keystore-backed encryption via `EncryptedSharedPreferences`
+- Use `AndroidOptions()` for AES-GCM storage with RSA-OAEP key wrapping
 - Network security config: pin certificates, block cleartext
 - Root detection: `flutter_jailbreak_detection` or `safe_device`
 - `allowBackup=false` in AndroidManifest.xml

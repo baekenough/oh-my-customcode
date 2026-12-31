@@ -313,12 +313,13 @@ describe('updateCommand orphan confirmation (real update)', () => {
     }
   }
 
-  /** The leftover's copy in the run's backup, or null when there is no backup. */
+  /** The leftover's copy in the run's backup, or null when it is not there. */
   async function backedUpLeftover(): Promise<string | null> {
     const roots = (await readdir(project)).filter((name) => name.startsWith('.omcustom-backup-'));
     if (roots.length === 0) return null;
     expect(roots).toHaveLength(1);
-    return readFile(join(project, roots[0] ?? '', 'retired', LEFTOVER), 'utf8');
+    // The previous config and CLAUDE.md are there in any case
+    return readFile(join(project, roots[0] ?? '', 'retired', LEFTOVER), 'utf8').catch(() => null);
   }
 
   const logged = (): string[] =>

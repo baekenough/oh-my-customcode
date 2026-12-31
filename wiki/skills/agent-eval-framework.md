@@ -1,68 +1,57 @@
 ---
 title: Agent Eval Framework
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/agent-eval-framework/SKILL.md
+  - .claude/skills/agent-eval-framework/se-benchmark.md
 related:
-  - [[harness-eval]]
   - [[evaluator-optimizer]]
   - [[deep-verify]]
-  - [[multi-model-verification]]
   - [[mgr-creator]]
-  - [[worker-reviewer-pipeline]]
+  - [[r020]]
+  - [[agent-eval]]
 ---
 
 # Agent Eval Framework
 
-Quantitative, trajectory-based agent evaluation using a 4-metric framework.
+4-metric agent evaluation and the manual 15-task SE benchmark.
 
 ## Overview
 
-Fills the measurement gap in the existing evaluation stack: harness-eval covers SE task correctness, evaluator-optimizer handles qualitative rubric loops, but neither measures *how efficiently* an agent reached its answer. This skill adds trajectory comparison — correctness AND efficiency — relative to a hand-annotated ideal run.
+Measures not only whether an agent succeeded but how efficiently, against a hand-annotated ideal trajectory (stored under `.claude/outputs/evals/trajectories/`).
 
-## The 4-Metric Framework
+| Metric | Meaning | Acceptable |
+|--------|---------|------------|
+| correctness | pass or fail per task | gate: at least 0.80 |
+| step_ratio | observed / ideal steps | at most 1.5 |
+| tool_call_ratio | observed / ideal tool calls | at most 1.3 |
+| latency_ratio | observed / ideal seconds | at most 2.0 |
 
-| Metric | Formula | Direction |
-|--------|---------|-----------|
-| correctness | pass/fail per task | Phase 1 gate — must pass first |
-| step_ratio | observed_steps / ideal_steps | lower is better |
-| tool_call_ratio | observed_tool_calls / ideal_tool_calls | lower is better |
-| latency_ratio | observed_latency / ideal_latency | lower is better |
+Correctness must pass before efficiency is compared; a ratio that rises by more than 20% is flagged. Tasks are spread over six capability categories (file operations, retrieval, tool use, memory, conversation, summarization).
 
-Default thresholds: step_ratio ≤ 1.5, tool_call_ratio ≤ 1.3, latency_ratio ≤ 2.0.
+## Commands
 
-## Phased Opt-in Gate
+`measure <agent> <task>`, `compare <variant-a> <variant-b>`, `gate <agent>` (PASS or FAIL) and `benchmark [all|quick|<task>]`. The benchmark (`se-benchmark.md`) has no runner: one agent carries out each task, a second scores it on four quality dimensions. It replaces the removed harness-eval skill.
 
-1. **Phase 1 — Correctness**: correctness ≥ 0.80 required before efficiency measurement. Failures are diagnosed and re-evaluated.
-2. **Phase 2 — Efficiency**: step/tool_call/latency ratios computed, aggregated by capability category, compared to baseline. Regressions > 20% flagged.
+Results are optional [[r020]] evidence, for example when a new agent is created.
 
-> Note: renamed from "Phased Gate" to "Phased Opt-in Gate" in v0.114.0 (#1037) to clarify opt-in nature for new agents.
+## Key Details
 
-## Capability Taxonomy
-
-Six categories map to oh-my-customcode tools: `file_operations` (Write/Edit), `retrieval` (Glob/Grep/Read), `tool_use` (Agent/Bash), `memory` (native auto-memory), `conversation` (routing skills), `summarization` (result-aggregation). Aim for ≥ 3 tasks per category.
-
-## Ideal Trajectories
-
-Hand-annotated YAML files stored in `.claude/outputs/evals/trajectories/`, specifying `ideal_steps`, `ideal_tool_calls`, and `ideal_latency_seconds` per task.
-
-## Usage
-
-```
-/omcustom:agent-eval-framework measure <agent> <task-id>
-/omcustom:agent-eval-framework compare <variant-a> <variant-b>
-/omcustom:agent-eval-framework gate <agent>   # correctness → efficiency
-```
+- **Scope**: harness
+- **User-invocable**: yes
+- **Command**: `/omcustom:agent-eval-framework`
+- **Version**: 1.0.0
 
 ## Relationships
 
-- **Complements**: [[harness-eval]] (adds efficiency layer to 15 SE tasks), [[evaluator-optimizer]] (efficiency gate after rubric pass)
-- **Integrates with**: [[mgr-creator]] (Phase 1 gate before new agent deployment), [[worker-reviewer-pipeline]] (efficiency regression = re-review trigger)
-- **Provides R020 evidence**: quantitative gate results as `[Done]` completion evidence
-- **Guide**: [Agent Eval guide](../guides/agent-eval.md)
+- **Used by agents**: [[mgr-creator]] (opt-in gate)
+- **Related skills**: [[evaluator-optimizer]] (efficiency gate among passing variants), [[deep-verify]]
+- **See also**: [[agent-eval]] guide
+- **Old name**: [[skills/harness-eval|harness-eval]] (moved-name notice)
 
 ## Sources
 
-- `.claude/skills/agent-eval-framework/SKILL.md` — skill definition
-- `guides/agent-eval/README.md` — measurement methodology detail
+- `.claude/skills/agent-eval-framework/SKILL.md`
+- `.claude/skills/agent-eval-framework/se-benchmark.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): the SE benchmark of harness-eval became the `benchmark` argument.

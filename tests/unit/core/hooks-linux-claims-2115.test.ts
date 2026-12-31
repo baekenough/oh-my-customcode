@@ -33,8 +33,8 @@ const CLAIM_HOOKS = [
   'git-delegation-guard.sh',
   'omcustom-auto-update.sh',
   'plugin-cache-check.sh',
+  'repeated-failure-advisor.sh',
   'session-env-check.sh',
-  'stuck-detector.sh',
 ];
 const BLOCK = /^# BEGIN omcustom-claim-dir\n[\s\S]*?^# END omcustom-claim-dir$/m;
 const BASH = Bun.which('bash') ?? '/bin/bash';

@@ -1,9 +1,8 @@
 /**
- * End-to-end tests for the installer's hooks -> settings.local.json step opting into
- * `preserveUserHooks` (#1768).
+ * End-to-end tests for the installer's hooks -> settings.local.json step: the user's own hooks stay
+ * (#1768).
  *
- * Runs install() for real against a temp project with the REAL mergeHooksIntoSettings (it is
- * never mocked here). Only the Codex installer is replaced, since they would shell out to
+ * Runs install() for real against a temp project. Only the Codex installer is replaced, since they would shell out to
  * package managers; the originals are re-registered in afterAll so the mocks do not leak into
  * other test files (#1772).
  */
@@ -12,7 +11,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } fr
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LEGACY_OMCUSTOM_DESCRIPTIONS } from '../../../src/core/hook-group-merge.js';
 import { COST_CAP_SCRIPT } from '../../../src/core/retired-hooks.js';
 
 // Capture the real modules before any mock.module call (bun's mock.module persists across files).
@@ -149,7 +147,9 @@ describe('installer hooks step preserves user hooks (#1768)', () => {
 
   it('keeps a hook that has only the description of an old omcustom group', async () => {
     const own = {
-      description: LEGACY_OMCUSTOM_DESCRIPTIONS[0],
+      // Shipped in v1.1.53..v1.1.55
+      description:
+        'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory on subagent completion (autonomous-loop re-entry, #1545)',
       hooks: [{ type: 'command', command: STALE_COMMAND }],
     };
     await seedSettings(JSON.stringify({ hooks: { SubagentStop: [own] } }));
@@ -202,8 +202,9 @@ describe('installer hooks step preserves user hooks (#1768)', () => {
 
     expect(result.success).toBe(true);
     expect(await readFile(settingsPath, 'utf-8')).toBe(broken);
-    const warning = result.warnings.find((w) => w.includes('hooks were NOT installed'));
-    expect(warning).toBeDefined();
-    expect(warning).toContain('omcustom init');
+    expect(result.notWritten).toEqual(['.claude/settings.local.json']);
+    const warnings = result.warnings.filter((w) => w.includes('.claude/settings.local.json'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('Repair the file, then run the command again.');
   });
 });
