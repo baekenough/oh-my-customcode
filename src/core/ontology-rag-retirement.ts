@@ -11,7 +11,14 @@
 import { chmod, lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseJson } from '../utils/parse.js';
-import { assertReplaceable, swapFile } from './project-path.js';
+import { assertReplaceable } from './project-path.js';
+import type { RunBackup } from './run-backup.js';
+import {
+  ChangedMeanwhileError,
+  type KeptOriginal,
+  removeLeftovers,
+  replaceOriginal,
+} from './user-file.js';
 
 /** The project-relative MCP configuration file Claude Code reads. */
 export const MCP_CONFIG_FILE = '.mcp.json';
@@ -132,30 +139,20 @@ export type McpEntryKeptReason =
 
 /** The outcome for the `ontology-rag` server entry in `.mcp.json`. */
 export type McpEntryRetirement =
-  | { status: 'removed'; backupPath: string }
+  /** `late`: somebody wrote into the original while it was replaced, or may have */
+  | { status: 'removed'; backupPath: string; late?: KeptOriginal }
   | { status: 'would-remove' }
-  | { status: 'kept'; reason: McpEntryKeptReason }
+  /** `backupPath`: where the file is that somebody replaced meanwhile */
+  | { status: 'kept'; reason: McpEntryKeptReason; backupPath?: string }
   | { status: 'unreadable'; detail: string }
   | { status: 'failed'; detail: string };
-
-/** A backup of the original `.mcp.json` bytes, made by the caller. */
-export interface McpConfigBackup {
-  /** Where the original bytes were written. */
-  path: string;
-  /** Remove the backup again (the original was not rewritten). Must not throw. */
-  discard(): Promise<void>;
-}
 
 export interface McpConfigRetirementOptions {
   dryRun: boolean;
   /** Non-null when `.mcp.json` must be kept as it is (checked before `dryRun`). */
   preservedBy: McpConfigPreservedBy | null;
-  /**
-   * Write `original` exclusively into this run's backup with the permission bits `mode` (those of
-   * `.mcp.json`, so a private file gets a private backup) and verify it; throws when the backup
-   * could not be made (then `.mcp.json` is not rewritten).
-   */
-  backup(original: Buffer, mode: number): Promise<McpConfigBackup>;
+  /** Gets the original */
+  backup: RunBackup;
 }
 
 /** Strict UTF-8: invalid bytes throw instead of becoming U+FFFD; a BOM is kept in the text. */
@@ -253,51 +250,40 @@ function decideRetirement(
   return { kind: 'rewrite', content: plan.content };
 }
 
-/**
- * Back up the original bytes, read the file again (a change since the first read, including a
- * symlink or other non-regular file in its place, keeps it and discards the backup), then replace
- * it with `content`. The window between that re-read and the `rename` is not locked: a change
- * made in it is overwritten (its bytes are not in the backup).
- */
-async function rewriteWithBackup(
-  path: string,
-  original: Buffer,
+/** Replace the file with `content`, made from `read`; a change since it was read keeps it. */
+async function rewrite(
+  targetDir: string,
+  read: Buffer,
   content: string,
   mode: number,
-  options: McpConfigRetirementOptions
+  backup: RunBackup
 ): Promise<McpEntryRetirement> {
-  let backup: McpConfigBackup;
+  const original = { file: join(targetDir, MCP_CONFIG_FILE), read, name: MCP_CONFIG_FILE };
+  // Created with the permission bits of the original, never wider
+  const make = async (temporary: string): Promise<void> => {
+    await writeFile(temporary, content, { flag: 'wx', mode: mode & 0o777 });
+    await chmod(temporary, mode & 0o777);
+  };
   try {
-    backup = await options.backup(original, mode);
+    await removeLeftovers(targetDir, MCP_CONFIG_FILE);
+    const result = await replaceOriginal(targetDir, original, make, backup);
+    const isLate = result.editedMeanwhile || result.unread;
+    return { status: 'removed', backupPath: result.kept, ...(isLate ? { late: result } : {}) };
   } catch (err) {
-    return failed(`backup failed: ${errorDetail(err)}`);
-  }
-  try {
-    // lstat, not stat: a symlink put in place meanwhile is never written through.
-    const current = (await lstat(path)).isFile() ? await readFile(path) : null;
-    if (current === null || !current.equals(original)) {
-      await backup.discard();
-      return { status: 'kept', reason: 'changed' };
+    if (err instanceof ChangedMeanwhileError) {
+      const { kept } = err;
+      return { status: 'kept', reason: 'changed', ...(kept ? { backupPath: kept } : {}) };
     }
-    // Created with the permission bits of the original, never wider
-    await swapFile(path, async (temporary) => {
-      await writeFile(temporary, content, { flag: 'wx', mode: mode & 0o777 });
-      await chmod(temporary, mode & 0o777);
-    });
-  } catch (err) {
-    await backup.discard();
     return failed(errorDetail(err));
   }
-  return { status: 'removed', backupPath: backup.path };
 }
 
 /**
  * Remove init's `ontology-rag` server from `<targetDir>/.mcp.json` (#1960). Returns null when
  * there is nothing to report (no file, no entry). A symlink or non-regular file, a preserved
  * file and a user-edited entry are kept; malformed JSON is reported and left alone; a dry run
- * reports `would-remove` and writes nothing. Otherwise the original bytes are backed up through
- * `options.backup`, the file is read again (a change since the first read keeps it and discards
- * the backup), and the rewritten content replaces it. Never throws.
+ * reports `would-remove` and writes nothing. Otherwise the rewritten content replaces the file, and
+ * the original goes into `options.backup`; a change since the file was read keeps it. Never throws.
  */
 export async function retireOntologyRagMcpServer(
   targetDir: string,
@@ -317,7 +303,7 @@ export async function retireOntologyRagMcpServer(
     return failed(errorDetail(err));
   }
   if (options.dryRun) return { status: 'would-remove' };
-  return rewriteWithBackup(path, original, decision.content, mode, options);
+  return rewrite(targetDir, original, decision.content, mode, options.backup);
 }
 
 /**

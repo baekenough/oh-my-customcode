@@ -88,6 +88,7 @@ function call(route: string, step: string, address: string, fields: Record<strin
       env: {
         ...process.env,
         HOME: home,
+        OMCUSTOM_REGISTRY_DIR: '',
         OMCUSTOM_PROJECT_ROOT: main,
         PATH: `${join(base, 'bin')}:${process.env.PATH}`,
       },

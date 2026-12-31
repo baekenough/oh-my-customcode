@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import packageJson from '../../../package.json';
 import type { InstallOptions, InstallResult } from '../../../src/core/installer.js';
 import { i18n, initI18n } from '../../../src/i18n/index.js';
+import { resolveTemplatePath } from '../../../src/utils/fs.js';
 
 const realInstaller = { ...(await import('../../../src/core/installer.js')) };
 const realRegistry = { ...(await import('../../../src/core/registry.js')) };
@@ -167,6 +168,19 @@ describe('initCommand', () => {
       expect(warnSpy.mock.calls.map((c: unknown[]) => String(c[0]))).toContain(
         'Warning: something to look at'
       );
+    });
+
+    it('names the plugin commands of CLAUDE.md, marketplaces first, in both languages', async () => {
+      await initCommand({ yes: true, lang: 'en' });
+
+      const commandsIn = (lines: readonly string[]): string[] =>
+        lines.map((line) => line.trim()).filter((line) => line.startsWith('/plugin '));
+      const printed = commandsIn(logged());
+      expect(printed.length).toBeGreaterThan(5);
+      for (const language of ['en', 'ko']) {
+        const template = await readFile(resolveTemplatePath(`CLAUDE.md.${language}`), 'utf-8');
+        expect(printed).toEqual(commandsIn(template.split('\n')));
+      }
     });
 
     it('lists the paths that were backed up', async () => {

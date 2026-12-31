@@ -4,17 +4,31 @@
     {
       "path": ".claude/rules/SHOULD-agent-teams.md",
       "reason": "Renamed to MUST-agent-teams.md",
-      "since": "0.17.0"
+      "since": "0.17.0",
+      "sha256": [
+        "285ac5ae785706bea1917137054cacd8e0eec0fb80433a45befcba55ed4016f7",
+        "3b89fcd55050f301da3afa8757535417b9e870ad56c95cbb436c5669ee51dd4f",
+        "5d0eea8a35d4fdb2ef5399d70a4b3b11768433c007ec1bb0eabc1faa7f0e3395",
+        "90aedd3123753b4782de5a20e917d328ffd2d84d250156dbf497c6f2525d24d4",
+        "d7688801f2b80d1c84c34b72e3795cba506c5d587b05e2d218e146bdfa55f602"
+      ]
     },
     {
       "path": ".claude/install-hooks.sh",
       "reason": "Removed: it copied a folder that is no longer shipped",
-      "since": "2.0.48"
+      "since": "2.0.48",
+      "sha256": [
+        "ab8efca7c006d1eae126b28fa0e9a61fce593c7702206fd2936905bfd6e141e9",
+        "f70748be620ee78907e01377f1f29f0467b01ee6a35c498ea9812be1cf76d440"
+      ]
     },
     {
       "path": ".claude/uninstall-hooks.sh",
       "reason": "Removed: it deleted every hook in ~/.claude/settings.json",
-      "since": "2.0.48"
+      "since": "2.0.48",
+      "sha256": [
+        "5c4dd7ea5d7a44b16b4e5a66bc9932948d2418641cd92ec369509d19a2151cc2"
+      ]
     }
   ]
 }

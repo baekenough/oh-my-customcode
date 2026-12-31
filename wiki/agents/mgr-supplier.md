@@ -1,7 +1,7 @@
 ---
 title: mgr-supplier
 type: agent
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/agents/mgr-supplier.md
 related:
@@ -18,7 +18,7 @@ Dependency validation specialist for auditing agent skill/guide references, dete
 
 `mgr-supplier` validates the dependency graph of the agent ecosystem — scanning agent frontmatter for skill/guide references, checking that each referenced skill and guide exists on disk, detecting orphaned or broken links, and suggesting missing skills based on agent capabilities. It is intentionally lightweight (haiku model, read-only tools, low effort) to run quickly as part of the R017 verification pipeline.
 
-Operates in three modes: Audit (scan and report), Supply (suggest missing skills), Fix (detect and recreate broken links).
+Operates in three modes: Audit (scan and report), Supply (suggest missing skills), Fix (detect broken refs, find the correct paths and report the corrections; [[mgr-creator]] makes them).
 
 ## Key Details
 
@@ -26,7 +26,7 @@ Operates in three modes: Audit (scan and report), Supply (suggest missing skills
 - **Domain**: universal
 - **Tools**: Read, Grep, Glob (read-only, no Write/Edit/Bash)
 - **Skills**: `audit-agents`
-- **Memory**: local
+- **Memory**: none
 - **Effort**: low
 - **Limitations**: cannot modify agent files, cannot create new agents
 

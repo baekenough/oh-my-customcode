@@ -39,7 +39,7 @@ const STATUSLINE_FILES = [
 ];
 
 /** sha256 of the frozen block text (markers included, trailing newline). */
-const FROZEN_BLOCK_SHA256 = '2b2f764751065a1acbd9f46d386a307720f155d3dfdd25f4bd28c6df847669d7';
+const FROZEN_BLOCK_SHA256 = 'f40c379cdf22592fad5a977da7dfe5a757f2c9cec6cad185cced996828fb44a5';
 const BEGIN_MARKER = '# BEGIN omcustom-state-io';
 const END_MARKER = '# END omcustom-state-io';
 
@@ -708,7 +708,7 @@ const POINTS: Point[] = [
     path: statePath(`.claude-agent-starts-${PID}`),
     input: () => JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x', model: 'm' }),
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toContain('"agent_type":"x"'),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () => {
       const lines = fileLines(join(sb.state, `.claude-agent-starts-${PID}`));
       expect(lines.length).toBeGreaterThanOrEqual(3);
@@ -721,7 +721,7 @@ const POINTS: Point[] = [
     path: statePath(`.claude-tool-history-${PID}`),
     input: () => JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'make build' } }),
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toContain('make build'),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () => {
       const lines = fileLines(join(sb.state, `.claude-tool-history-${PID}`));
       expect(JSON.parse(lines[lines.length - 1]).path).toBe('make build');
@@ -740,7 +740,7 @@ const POINTS: Point[] = [
         `${['s1', 's2', 's3'].map((s) => JSON.stringify({ tool: 'Grep', path: s })).join('\n')}\n`
       ),
     refused: (r) => {
-      expect(r.stdout).toBe(`${readInput()}\n`);
+      expect(r.stdout).toBe('');
       expect(fileLines(join(sb.state, `.claude-tool-history-${PID}`))).toHaveLength(4);
     },
     positive: () =>
@@ -754,7 +754,7 @@ const POINTS: Point[] = [
     path: statePath(`.claude-task-outcomes-${PID}`),
     input: () => subagentStop('x'),
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toBe(`${subagentStop('x')}\n`),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () => {
       const lines = fileLines(join(sb.state, `.claude-task-outcomes-${PID}`));
       expect(JSON.parse(lines[lines.length - 1]).agent_type).toBe('x');
@@ -785,7 +785,7 @@ const POINTS: Point[] = [
     env: () => ({ OMCUSTOM_AUDIT_LOG: '1' }), // opt-in
     input: readInput,
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () =>
       expect(readFileSync(join(sb.state, `.claude-hook-perf-${PID}.log`), 'utf-8')).toContain(
         '[Hook Perf] audit-log.sh:'
@@ -798,7 +798,7 @@ const POINTS: Point[] = [
     env: nanosecondClock,
     input: readInput,
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () =>
       expect(readFileSync(join(sb.state, `.claude-hook-perf-${PID}.log`), 'utf-8')).toContain(
         '[Hook Perf] context-budget-advisor.sh:'
@@ -814,7 +814,7 @@ const POINTS: Point[] = [
     }),
     input: readInput,
     bait: () => VICTIM_TEXT,
-    refused: (r) => expect(r.stdout).toBe(`${readInput()}\n`),
+    refused: (r) => expect(r.stdout).toBe(''),
     positive: () =>
       expect(readFileSync(join(sb.state, 'budget.perf.log'), 'utf-8')).toContain('[Hook Perf]'),
   },
@@ -971,5 +971,59 @@ describe('#2021 env precedence and append-only recorders', () => {
     const input = JSON.stringify({ hook_event_name: 'SubagentStart', agent_type: 'x' });
     expectCleanExit(runHook('agent-start-recorder.sh', input));
     expect(readdirSync(sb.state)).toEqual([`.claude-agent-starts-${PID}`]);
+  });
+});
+
+// -------------------------------------------------------------------
+// Full disk (v2.0.52): bash 3.2 keeps the text of a failed write and prints it with the next output,
+// so a line of the state file came out on stdout, before the JSON or instead of nothing.
+// -------------------------------------------------------------------
+
+describe('a full disk puts no state text on stdout', () => {
+  // No write succeeds beyond a file size of 0; without the signal, as on a full disk.
+  const FULL = `trap '' XFSZ; ulimit -f 0; `;
+  const onFullDisk = (name: string, payload: unknown, extra: Record<string, string> = {}) =>
+    spawnRun(
+      ['/bin/bash', '-c', `${FULL}exec /bin/bash "$1"`, '-', join(SCRIPTS_DIR, name)],
+      JSON.stringify(payload),
+      hookEnv(extra)
+    );
+
+  it('state_append and state_write: rc 0, silent, and an existing file stays as it was', () => {
+    const [log, value] = [join(sb.state, 'log'), join(sb.state, 'value')];
+    for (const file of [log, value]) writeFileSync(file, 'before\n');
+    const r = runHelper(`${FULL}state_append "$1" LINE; state_write "$2" VALUE`, [log, value]);
+    expectHelperOk(r, '');
+    for (const file of [log, value]) expect(readFileSync(file, 'utf-8')).toBe('before\n');
+    expect(readdirSync(sb.state).sort()).toEqual(['log', 'value']);
+  });
+
+  it('git-delegation-guard.sh prints its JSON object only', () => {
+    const r = onFullDisk('git-delegation-guard.sh', {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'general-purpose', prompt: 'git commit and git push' },
+    });
+    expect(r.exitCode).toBe(0);
+    expect(Object.keys(JSON.parse(r.stdout))).toEqual(['hookSpecificOutput']);
+  });
+
+  it.each([
+    ['agent-start-recorder.sh', { session_id: 's', agent_id: 'a', agent_type: 'qa' }],
+    ['context-budget-advisor.sh', { tool_name: 'Bash', tool_input: { command: 'x' } }],
+    ['audit-log.sh', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: {} }],
+    ['session-autofix.sh', { hook_event_name: 'SessionStart', source: 'startup' }],
+  ])('%s prints nothing', (name, payload) => {
+    const r = onFullDisk(name, payload, { OMCUSTOM_AUDIT_LOG: '1', CLAUDE_PROJECT_DIR: sb.root });
+    expect([r.exitCode, r.stdout]).toEqual([0, '']);
+  });
+
+  it('content-hash-validator.sh prints nothing when it stores', () => {
+    const payload = { hook_event_name: 'PostToolUse', tool_name: 'Read' };
+    const r = onFullDisk('content-hash-validator.sh', {
+      ...payload,
+      tool_input: { file_path: sb.victim },
+    });
+    expect([r.exitCode, r.stdout]).toEqual([0, '']);
   });
 });

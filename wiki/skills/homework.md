@@ -120,3 +120,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content-drift resync 2026-12-31 (v2.0.52): transcript extraction reads real record types; one artifact per run, written before the gate (SKILL.md).
 - Content-drift resync 2026-12-31 (v2.0.52, after review): session-ID transcript, text-free row list with masked record reads, non-overwriting artifact.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): multi-session mining moved to `skill-extractor --days`.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

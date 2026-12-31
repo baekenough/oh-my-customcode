@@ -48,7 +48,6 @@ The hook `context-pack-injector.sh` injects 2 event packs once per session and a
 | `/omcustom:npm-version` | Manage semantic versions |
 | `/omcustom:npm-audit` | Audit dependencies |
 | `/omcustom-release-notes` | Generate release notes from git history |
-| `/codex-exec` | Execute Codex CLI prompts |
 | `/optimize-analyze` | Analyze bundle and performance; `--report` for a report |
 | `/optimize-bundle` | Optimize bundle size |
 | `/research` | 10-team parallel deep analysis and cross-verification |

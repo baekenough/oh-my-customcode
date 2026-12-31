@@ -2,6 +2,7 @@
  * Tells the user which files a command replaced and where their previous versions are (#2128).
  */
 
+import { join } from 'node:path';
 import type { ReplacedFiles } from '../core/replace-guard.js';
 import { i18n } from '../i18n/index.js';
 
@@ -20,7 +21,7 @@ export function printSome(header: string, lines: readonly string[], limit = SHOW
 /** Prints nothing when nothing was replaced. `dryRun`: everything that the command would replace. */
 export function printReplacedFiles(replaced: ReplacedFiles | undefined, dryRun = false): void {
   if (!replaced) return;
-  const { folder, files, links } = replaced;
+  const { folder, files, links, edited = [], unread = [] } = replaced;
   const limit = dryRun ? Number.POSITIVE_INFINITY : undefined;
   printSome(
     dryRun
@@ -36,4 +37,10 @@ export function printReplacedFiles(replaced: ReplacedFiles | undefined, dryRun =
     links.map(({ path, target }) => `${path} -> ${target}`),
     limit
   );
+  for (const { path, backup } of edited) {
+    console.warn(i18n.t('editedMeanwhile', { path, kept: join(folder, backup) }));
+  }
+  for (const { path, backup } of unread) {
+    console.warn(i18n.t('originalUnread', { path, kept: join(folder, backup) }));
+  }
 }

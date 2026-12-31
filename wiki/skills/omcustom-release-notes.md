@@ -49,3 +49,4 @@ Actors follow [[r010]] Root Meta-File Delegation: [[arch-documenter]] edits CHAN
 - Content-drift resync 2026-11-09 (v2.0.18, #1917): the source `### Output` citation of `scripts/backfill_changelog.py` dropped its line numbers and keeps the content anchor; the page never cited those lines, so only `updated` changed.
 - Content-drift resync 2026-12-31 (v2.0.52): milestone-based issue selection, `--previous-tag` checks and the new backfill script path.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): first release, issue limits between releases and the refusal of an existing `--output` file.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

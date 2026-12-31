@@ -25,8 +25,9 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { unitOf } from '../../../src/core/called-files.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
+import { getDefaultConfig } from '../../../src/core/config.js';
 import * as lockfileModule from '../../../src/core/lockfile.js';
 import type { RetiredTemplatePathEntry } from '../../../src/core/retired-template-paths.js';
 import * as retiredModule from '../../../src/core/retired-template-paths.js';
@@ -38,6 +39,7 @@ import {
 } from '../../../src/core/updater.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
 import * as logger from '../../../src/utils/logger.js';
+import { overwriteConfig } from '../../helpers/config-file.js';
 import { installShippedFiles, writeShippedEntryDoc } from '../../helpers/installed-state.js';
 
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
@@ -124,7 +126,7 @@ async function seedRtk(): Promise<void> {
       component: path === RTK_HOOK ? 'hooks' : 'skills',
     };
   }
-  await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock));
+  await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock, null, 2));
 }
 
 /** Old install: leftovers, a custom skill, modified leftovers; the old lock records them all. */
@@ -132,7 +134,7 @@ async function seedOldInstall(): Promise<void> {
   const config = getDefaultConfig();
   config.version = '0.1.0';
   config.preserveFiles = [PRESERVED];
-  await saveConfig(project, config);
+  await overwriteConfig(project, config);
 
   const files: Record<string, string> = {
     [UNMODIFIED_SKILL]: SHIPPED,
@@ -175,28 +177,47 @@ async function seedOldInstall(): Promise<void> {
   };
   await writeFile(
     join(project, '.omcustom.lock.json'),
-    JSON.stringify({
-      lockfileVersion: 1,
-      generatorVersion: '0.1.0',
-      templateVersion: '0.1.0',
-      generatedAt: '2025-01-01T00:00:00.000Z',
-      files: lockFiles,
-    })
+    JSON.stringify(
+      {
+        lockfileVersion: 1,
+        generatorVersion: '0.1.0',
+        templateVersion: '0.1.0',
+        generatedAt: '2025-01-01T00:00:00.000Z',
+        files: lockFiles,
+      },
+      null,
+      2
+    )
   );
 }
 
 const errno = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(`${code}: simulated`), { code });
 
-function reasonOf(result: Awaited<ReturnType<typeof update>>, path: string): string | undefined {
-  return result.orphanRetirement?.preserved.find((entry) => entry.path === path)?.reason;
-}
+type Result = Awaited<ReturnType<typeof update>>;
 
-function keptByOf(result: Awaited<ReturnType<typeof update>>, path: string): string | undefined {
-  return result.orphanRetirement?.preserved.find((entry) => entry.path === path)?.keptBy;
-}
+/** The entry of the unit that a path belongs to: a folder stays or moves as a whole. */
+const keptEntry = (result: Result, path: string) =>
+  result.orphanRetirement?.preserved.find((entry) => entry.path === unitOf(path));
+const reasonOf = (result: Result, path: string) => keptEntry(result, path)?.reason;
+const keptByOf = (result: Result, path: string) => keptEntry(result, path)?.keptBy;
+
+/** Why a unit stays */
+const OWN = 'its content was never shipped';
+const UNPROVEN = 'the lockfile does not record it with this content';
+const LINK = 'it is a link';
 
 /** The `.omcustom-backup-*` directories at the project root, sorted. */
+/** What the backups hold, besides the previous versions of the files that every update records in */
+async function backedUpRetired(): Promise<string[]> {
+  const RECORDS =
+    /^(retired|(retired\/)?(omcustomrc\.json|omcustom\.lock\.json|CLAUDE\.md\.backup|claude(\/rules(\/index\.yaml)?)?))$/;
+  const found = await Promise.all(
+    (await backupDirs()).map((name) => readdir(join(project, name), { recursive: true }))
+  );
+  return found.flat().filter((path) => !RECORDS.test(path));
+}
+
 async function backupDirs(): Promise<string[]> {
   return (await readdir(project)).filter((name) => name.startsWith('.omcustom-backup-')).sort();
 }
@@ -244,13 +265,13 @@ describe('update orphan retirement (#1935)', () => {
     expect(await exists('.claude/skills')).toBe(true);
     expect(await exists('guides')).toBe(true);
 
-    expect(reasonOf(result, MODIFIED)).toBe('user-modified file');
+    expect(reasonOf(result, MODIFIED)).toBe(OWN);
     expect(reasonOf(result, PRESERVED)).toBe('explicitly preserved');
-    expect(reasonOf(result, UNSHIPPED_CONTENT)).toBe('content does not match any shipped version');
-    expect(reasonOf(result, NOT_IN_LOCK)).toBe('missing or invalid old ownership');
-    expect(reasonOf(result, BAD_LOCK_HASH)).toBe('missing or invalid old ownership');
-    expect(reasonOf(result, SYMLINK_FILE)).toBe('not a regular owned file');
-    expect(reasonOf(result, THROUGH_LINK)).toBe('path goes through a symlinked directory');
+    expect(reasonOf(result, UNSHIPPED_CONTENT)).toBe(OWN);
+    expect(reasonOf(result, NOT_IN_LOCK)).toBe(UNPROVEN);
+    expect(reasonOf(result, BAD_LOCK_HASH)).toBe(UNPROVEN);
+    expect(reasonOf(result, SYMLINK_FILE)).toBe(OWN);
+    expect(reasonOf(result, THROUGH_LINK)).toBe(LINK);
     const kept = [
       MODIFIED,
       PRESERVED,
@@ -261,22 +282,24 @@ describe('update orphan retirement (#1935)', () => {
       THROUGH_LINK,
     ];
     expect(result.orphanRetirement?.preserved.map((entry) => entry.path).sort()).toEqual(
-      [...kept].sort()
+      kept.map(unitOf).sort()
     );
     for (const path of kept) {
       expect(await exists(path)).toBe(true);
     }
-    // Actionable keeps get a warning and count as preserved files (#1938-1) ...
-    for (const path of kept.filter((keptPath) => keptPath !== PRESERVED)) {
+    // The user's own files are named, the others get a warning; all count as preserved (#1938-1) ...
+    for (const path of [MODIFIED, UNSHIPPED_CONTENT, SYMLINK_FILE]) {
+      expect(keptEntry(result, path)).toMatchObject({ keptBy: 'own', files: [path] });
       expect(result.preservedFiles).toContain(path);
-      expect(result.warnings).toContainEqual(
-        expect.stringContaining(`Orphan retirement preserved ${path}:`)
-      );
+    }
+    for (const path of [NOT_IN_LOCK, BAD_LOCK_HASH, THROUGH_LINK].map(unitOf)) {
+      expect(result.preservedFiles).toContain(path);
+      expect(result.warnings).toContainEqual(expect.stringContaining(`${path}: `));
     }
     // ... a leftover the preserve settings cover is a deliberate keep: no warning, and orphan
     // retirement does not count it again (the skills update already lists the preserve entry).
     expect(result.orphanRetirement?.preserved).toContainEqual({
-      path: PRESERVED,
+      path: unitOf(PRESERVED),
       reason: 'explicitly preserved',
       keptBy: 'preserve-settings',
     });
@@ -328,7 +351,7 @@ describe('update orphan retirement (#1935)', () => {
       [UNMODIFIED_GUIDE, UNMODIFIED_SCRIPT, UNMODIFIED_SKILL].sort()
     );
     expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(reasonOf(result, MODIFIED)).toBe('user-modified file');
+    expect(reasonOf(result, MODIFIED)).toBe(OWN);
     for (const path of [UNMODIFIED_SKILL, UNMODIFIED_SCRIPT, UNMODIFIED_GUIDE, MODIFIED, CUSTOM]) {
       expect(await exists(path)).toBe(true);
     }
@@ -347,19 +370,44 @@ describe('update orphan retirement (#1935)', () => {
     expect(await exists(UNMODIFIED_GUIDE)).toBe(false);
   });
 
-  it('keeps a directory that still holds other files after a removal', async () => {
+  it('a folder with one file more, or one edited, stays as a whole, and the file is named', async () => {
     await seedOldInstall();
-    await put('.claude/skills/old-skill/notes.md', 'user notes\n');
+    const notes = '.claude/skills/old-skill/notes.md';
+    await put(notes, 'user notes\n');
 
     const result = await update({ targetDir: project, components: ['skills'] });
 
-    expect(result.orphanRetirement?.removed).toContain(UNMODIFIED_SKILL);
-    expect(await exists(UNMODIFIED_SKILL)).toBe(false);
-    expect(await exists(UNMODIFIED_SCRIPT)).toBe(false);
-    expect(await exists('.claude/skills/old-skill/scripts')).toBe(false);
-    expect(await readFile(join(project, '.claude/skills/old-skill/notes.md'), 'utf8')).toBe(
-      'user notes\n'
-    );
+    expect(result.orphanRetirement?.removed).toEqual([]);
+    expect(keptEntry(result, notes)).toMatchObject({ keptBy: 'own', files: [notes] });
+    for (const path of [UNMODIFIED_SKILL, UNMODIFIED_SCRIPT, notes]) {
+      expect(await exists(path)).toBe(true);
+    }
+    expect(result.warnings.some((warning) => warning.includes('old-skill'))).toBe(false);
+  });
+
+  it('a move that fails leaves the folder, and the run is a failure', async () => {
+    await seedOldInstall();
+    const realRename = fsPromises.rename;
+    const renameSpy = spyOn(fsPromises, 'rename').mockImplementation((async (
+      from: string,
+      to: string
+    ) => {
+      if (String(from).endsWith('old-skill')) throw errno('EXDEV');
+      return realRename(from, to);
+    }) as typeof fsPromises.rename);
+    try {
+      const result = await update({ targetDir: project });
+      expect(result.failedRepairs).toEqual([
+        '.claude/skills/old-skill: not moved to the backup: EXDEV: simulated',
+      ]);
+      expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
+      expect(await exists(UNMODIFIED_SCRIPT)).toBe(true);
+    } finally {
+      renameSpy.mockRestore();
+    }
+    const next = await update({ targetDir: project });
+    expect(next.failedRepairs).toBeUndefined();
+    expect(next.orphanRetirement?.removed.sort()).toEqual([UNMODIFIED_SKILL, UNMODIFIED_SCRIPT]);
   });
 
   it('skips the step with a warning when the retired list cannot be read', async () => {
@@ -374,12 +422,12 @@ describe('update orphan retirement (#1935)', () => {
     expect(await exists(UNMODIFIED_SKILL)).toBe(true);
   });
 
-  it('leaves RTK paths to the RTK flow, which deletes them even with unparsable settings', async () => {
+  it('leaves RTK paths to the RTK flow, which moves them even with unparsable settings', async () => {
     await seedOldInstall();
     await put(RTK_HOOK, SHIPPED);
     const lock = await readLock();
     lock.files[RTK_HOOK] = { templateHash: sha256(SHIPPED), size: 1, component: 'hooks' };
-    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock));
+    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock, null, 2));
     await put('.claude/settings.local.json', '{ bad json');
 
     const result = await update({ targetDir: project, components: ['hooks'] });
@@ -404,7 +452,7 @@ describe('update orphan retirement (#1935)', () => {
     loaderSpy.mockRestore();
     const config = getDefaultConfig();
     config.version = '0.1.0';
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     const leftover = '.claude/skills/memory-save/SKILL.md';
     await put(leftover, 'not a shipped version\n');
     await writeFile(
@@ -428,7 +476,7 @@ describe('update orphan retirement (#1935)', () => {
     const result = await update(options);
 
     expect(result.success).toBe(true);
-    expect(reasonOf(result, leftover)).toBe('content does not match any shipped version');
+    expect(reasonOf(result, leftover)).toBe(OWN);
     expect(await readFile(join(project, leftover), 'utf8')).toBe('not a shipped version\n');
     expect((await readLock()).files[leftover]).toBeUndefined();
     // Only template-owned files are recorded.
@@ -502,8 +550,8 @@ describe('orphan ownership carried forward (#1935 follow-up)', () => {
     expect(await readFile(join(project, MODIFIED), 'utf8')).toBe('user edits\n');
     // A full update still keeps them: ownership cannot be proven.
     const full = await update({ targetDir: project });
-    expect(reasonOf(full, NOT_IN_LOCK)).toBe('missing or invalid old ownership');
-    expect(reasonOf(full, MODIFIED)).toBe('missing or invalid old ownership');
+    expect(reasonOf(full, NOT_IN_LOCK)).toBe(UNPROVEN);
+    expect(reasonOf(full, MODIFIED)).toBe(OWN);
     expect(await exists(MODIFIED)).toBe(true);
   });
 
@@ -516,7 +564,7 @@ describe('orphan ownership carried forward (#1935 follow-up)', () => {
 
     expect((await readLock()).files[UNMODIFIED_SKILL]).toBeUndefined();
     const full = await update({ targetDir: project });
-    expect(reasonOf(full, UNMODIFIED_SKILL)).toBe('missing or invalid old ownership');
+    expect(reasonOf(full, UNMODIFIED_SKILL)).toBe(OWN);
     expect(await readFile(join(project, UNMODIFIED_SKILL), 'utf8')).toBe(
       'edited after the partial update\n'
     );
@@ -583,14 +631,26 @@ describe('orphan ownership carried forward (#1935 follow-up)', () => {
     );
   });
 
-  it('carries nothing without an old lock', async () => {
+  it('without a lockfile the content is proof, and the first lockfile records what stayed', async () => {
     await seedOldInstall();
     await rm(join(project, '.omcustom.lock.json'));
 
     const result = await update({ targetDir: project, components: ['guides'] });
 
-    expect(result.success).toBe(true);
-    expect((await readLock()).files[UNMODIFIED_SKILL]).toBeUndefined();
+    expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
+    const { files } = await readLock();
+    expect(files[UNMODIFIED_SKILL]).toMatchObject({ templateHash: sha256(SHIPPED) });
+    // Not so an edit, or what is not ours
+    for (const path of [MODIFIED, CUSTOM, SYMLINK_FILE]) expect(files[path]).toBeUndefined();
+    const full = await update({ targetDir: project });
+    expect(full.orphanRetirement?.removed).toContain(UNMODIFIED_SKILL);
+  });
+
+  it('a damaged lockfile proves nothing', async () => {
+    await seedOldInstall();
+    await writeFile(join(project, '.omcustom.lock.json'), '{ damaged');
+    const { orphanRetirement } = await update({ targetDir: project });
+    expect(orphanRetirement?.removed ?? []).toEqual([]);
     expect(await exists(UNMODIFIED_SKILL)).toBe(true);
   });
 });
@@ -616,7 +676,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     config.componentVersions = Object.fromEntries(
       ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'].map((c) => [c, version])
     );
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     await installShippedFiles(project);
     await put(TEMPLATE_RULE, userRule);
     const lock = await readLock();
@@ -625,7 +685,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
       size: 1,
       component: 'rules',
     };
-    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock));
+    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock, null, 2));
   }
 
   it('removes an owned leftover and drops only no-longer-owned leftover entries from the lock', async () => {
@@ -641,7 +701,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
       [UNMODIFIED_GUIDE, UNMODIFIED_SCRIPT, UNMODIFIED_SKILL].sort()
     );
     expect(await exists(UNMODIFIED_SKILL)).toBe(false);
-    expect(reasonOf(result, MODIFIED)).toBe('user-modified file');
+    expect(reasonOf(result, MODIFIED)).toBe(OWN);
 
     const lock = await readLock();
     for (const path of [UNMODIFIED_SKILL, UNMODIFIED_SCRIPT, UNMODIFIED_GUIDE, MODIFIED]) {
@@ -689,7 +749,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     ]) {
       delete lock.files[path];
     }
-    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock));
+    await writeFile(join(project, '.omcustom.lock.json'), JSON.stringify(lock, null, 2));
     const before = await readFile(join(project, '.omcustom.lock.json'), 'utf8');
 
     const result = await update({ targetDir: project, components: ['skills'] });
@@ -699,7 +759,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     expect(await readFile(join(project, '.omcustom.lock.json'), 'utf8')).toBe(before);
   });
 
-  it('an unreadable list or a missing lock changes nothing', async () => {
+  it('an unreadable list changes nothing, and a missing lock makes none', async () => {
     await seedUpToDate();
     const before = await readFile(join(project, '.omcustom.lock.json'), 'utf8');
     loaderSpy.mockRejectedValue(new Error('corrupt list'));
@@ -717,8 +777,8 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     await cp(resolveTemplatePath(TEMPLATE_RULE), join(project, TEMPLATE_RULE));
     const unowned = await update({ targetDir: project });
 
-    expect(reasonOf(unowned, UNMODIFIED_SKILL)).toBe('missing or invalid old ownership');
-    expect(await exists(UNMODIFIED_SKILL)).toBe(true);
+    // The content alone proves what it is
+    expect(unowned.orphanRetirement?.removed).toContain(UNMODIFIED_SKILL);
     expect(await exists('.omcustom.lock.json')).toBe(false);
   });
 
@@ -734,13 +794,13 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     expect(
       await readFile(join(result.retiredBackupDir ?? '', 'claude/rules/MUST-safety.md'), 'utf8')
     ).toBe(userRule);
-    expect(reasonOf(result, UNMODIFIED_SKILL)).toBe('missing or invalid old ownership');
-    expect(await exists(UNMODIFIED_SKILL)).toBe(true);
+    expect(result.orphanRetirement?.removed).toContain(UNMODIFIED_SKILL);
   });
 
-  it('#1939 A2: deletes RTK files (no backup), moves orphans, and drops the RTK lock entries', async () => {
+  it('#1939 A2: moves RTK files and orphans, and drops the RTK lock entries', async () => {
     await seedUpToDate();
     await seedRtk();
+    const earlier = await backupDirs();
 
     const result = await update({ targetDir: project });
 
@@ -749,18 +809,18 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     expect(result.rtkRetirement?.removed.sort()).toEqual(Object.keys(RTK_CONTENT).sort());
     for (const path of Object.keys(RTK_CONTENT)) expect(await exists(path)).toBe(false);
     await expect(lstat(join(project, '.claude/skills/rtk-exec'))).rejects.toThrow();
-    // The backup holds the orphans only.
     const backupDir = result.retiredBackupDir ?? '';
     expect(backupDir).toBe(result.orphanRetirement?.backupDir ?? 'orphans did not move');
-    expect(await backupDirs()).toHaveLength(1);
-    await expect(lstat(join(backupDir, 'claude/skills/rtk-exec'))).rejects.toThrow();
-    await expect(lstat(join(backupDir, 'claude/hooks'))).rejects.toThrow();
+    expect(await backupDirs()).toHaveLength(earlier.length + 1);
+    for (const [path, content] of Object.entries(RTK_CONTENT)) {
+      expect(await readFile(join(backupDir, retiredBackupPath(path)), 'utf8')).toBe(content);
+    }
     const lock = await readLock();
     for (const path of Object.keys(RTK_CONTENT)) expect(lock.files[path]).toBeUndefined();
     expect(lock.files[TEMPLATE_RULE]).toBeDefined();
   });
 
-  it('#1939 A2: deletes RTK files even with unparsable settings or a component selection', async () => {
+  it('#1939 A2: moves RTK files even with unparsable settings or a component selection', async () => {
     await seedUpToDate();
     await seedRtk();
     await put('.claude/settings.local.json', '{ bad json');
@@ -774,7 +834,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     for (const path of Object.keys(RTK_CONTENT)) expect(lock.files[path]).toBeUndefined();
   });
 
-  it('#1939 A2: an unreadable retired list still deletes RTK files and leaves orphan ownership alone', async () => {
+  it('#1939 A2: an unreadable retired list still moves RTK files and leaves orphan ownership alone', async () => {
     await seedUpToDate();
     await seedRtk();
     await writeShippedEntryDoc(project);
@@ -792,10 +852,11 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     expect(result.warnings.some((warning) => warning.includes('carried forward'))).toBe(false);
   });
 
-  it('#1939 A2: dry-run lists the RTK deletions and changes nothing', async () => {
+  it('#1939 A2: dry-run lists the RTK files and changes nothing', async () => {
     await seedUpToDate();
     await seedRtk();
     const before = await readFile(join(project, '.omcustom.lock.json'), 'utf8');
+    const earlier = await backupDirs();
 
     const result = await update({ targetDir: project, dryRun: true });
 
@@ -803,7 +864,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
     expect(result.rtkRetirement?.removed).toEqual([]);
     for (const path of Object.keys(RTK_CONTENT)) expect(await exists(path)).toBe(true);
     expect(await readFile(join(project, '.omcustom.lock.json'), 'utf8')).toBe(before);
-    expect(await backupDirs()).toEqual([]);
+    expect(await backupDirs()).toEqual(earlier);
   });
 
   it('#1944 L4: an lstat error while carrying ownership keeps the old entry (no-update path)', async () => {
@@ -828,7 +889,7 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
 
   it('reports a lock write failure as a warning', async () => {
     await seedUpToDate();
-    const writeSpy = spyOn(lockfileModule, 'writeLockfile').mockRejectedValue(
+    const writeSpy = spyOn(lockfileModule, 'replaceLockfile').mockRejectedValue(
       new Error('disk full')
     );
     try {
@@ -843,12 +904,22 @@ describe('orphan retirement when there are no component updates (#1935 follow-up
   });
 });
 
-describe('deprecated files share the run backup; RTK is deleted outside it (#1939 A2)', () => {
+describe('deprecated files and RTK share the run backup (#1939 A2)', () => {
   const BACKUP_DIR = /\/\.omcustom-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\/retired$/;
   const DEPRECATED_CONTENT = 'deprecated rule bytes\n';
-  const realLink = fsPromises.link;
-  const errno = (code: string): NodeJS.ErrnoException =>
-    Object.assign(new Error(`${code}: simulated`), { code });
+  const LINKED = `Kept ${DEPRECATED}: ${LINK}`;
+  let deprecatedSpy: ReturnType<typeof spyOn>;
+  const listed = (hashes: string[]) =>
+    deprecatedSpy.mockResolvedValue([
+      { path: DEPRECATED, reason: 'Renamed', since: '0.17.0', sha256: hashes },
+    ]);
+  beforeEach(() => {
+    deprecatedSpy = spyOn(retiredModule, 'loadDeprecatedFiles');
+    listed([sha256(DEPRECATED_CONTENT)]);
+  });
+  afterEach(() => {
+    deprecatedSpy.mockRestore();
+  });
 
   /** Old install with orphans, RTK files and a deprecated file. */
   async function seedAll(): Promise<void> {
@@ -857,7 +928,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     await put(DEPRECATED, DEPRECATED_CONTENT);
   }
 
-  it('moves orphans and the deprecated file into one backup folder and deletes RTK outside it', async () => {
+  it('moves orphans, the deprecated file and RTK into one backup folder', async () => {
     await seedAll();
 
     const result = await update({ targetDir: project });
@@ -870,6 +941,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     const moved: Record<string, string> = {
       [DEPRECATED]: DEPRECATED_CONTENT,
       [UNMODIFIED_GUIDE]: SHIPPED,
+      ...RTK_CONTENT,
     };
     for (const [path, content] of Object.entries(moved)) {
       expect(await exists(path)).toBe(false);
@@ -878,11 +950,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
       );
       expect(result.removedDeprecatedFiles).toContain(path);
     }
-    // RTK is deleted, not backed up.
     expect(result.rtkRetirement?.removed.sort()).toEqual(Object.keys(RTK_CONTENT).sort());
-    for (const path of Object.keys(RTK_CONTENT)) expect(await exists(path)).toBe(false);
-    await expect(lstat(join(backupDir, 'claude/skills/rtk-exec'))).rejects.toThrow();
-    await expect(lstat(join(backupDir, 'claude/hooks'))).rejects.toThrow();
     const lock = await readLock();
     for (const path of [...Object.keys(RTK_CONTENT), DEPRECATED]) {
       expect(lock.files[path]).toBeUndefined();
@@ -890,7 +958,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     await expect(lstat(join(dirname(backupDir), '.claude'))).rejects.toThrow();
   });
 
-  it('an RTK-only run creates no backup folder', async () => {
+  it('an RTK-only run names its files and the backup, and no orphan backup', async () => {
     await seedOldInstall();
     await seedRtk();
     loaderSpy.mockResolvedValue([]);
@@ -898,8 +966,35 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     const result = await update({ targetDir: project });
 
     expect(result.rtkRetirement?.removed).toHaveLength(3);
-    expect(result.retiredBackupDir).toBeUndefined();
-    expect(await backupDirs()).toEqual([]);
+    expect(result.retiredBackupDir).toMatch(BACKUP_DIR);
+    expect(result.orphanRetirement?.backupDir).toBeUndefined();
+  });
+
+  it('RTK that is preserved stays, quietly, also with forceOverwriteAll', async () => {
+    await seedOldInstall();
+    await seedRtk();
+    const config = getDefaultConfig();
+    config.version = '0.1.0';
+    // Something in the folder is enough for the folder
+    config.preserveFiles = [RTK_WRAPPER];
+    await overwriteConfig(project, config);
+
+    const result = await update({ targetDir: project, forceOverwriteAll: true });
+
+    expect(result.rtkRetirement?.removed).toEqual([RTK_HOOK]);
+    expect(await exists(RTK_PATH)).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('rtk-exec'))).toBe(false);
+  });
+
+  it("a deprecated file with other content is the user's, and without hashes nothing moves", async () => {
+    await seedOldInstall();
+    await put(DEPRECATED, 'edited\n');
+    const edited = await update({ targetDir: project });
+    expect(keptByOf(edited, DEPRECATED)).toBe('own');
+    await put(DEPRECATED, DEPRECATED_CONTENT);
+    listed([]);
+    expect(keptByOf(await update({ targetDir: project }), DEPRECATED)).toBe('own');
+    expect(await exists(DEPRECATED)).toBe(true);
   });
 
   it('a deprecated-file-only run creates the backup on the first move', async () => {
@@ -928,37 +1023,12 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     }
   });
 
-  it('a failed move keeps the deprecated file with a warning; RTK deletion is unaffected', async () => {
-    await seedAll();
-    loaderSpy.mockResolvedValue([]);
-    const linkSpy = spyOn(fsPromises, 'link').mockImplementation((async (
-      from: string,
-      to: string
-    ) => {
-      if (String(to).includes('/retired/')) throw errno('EACCES');
-      return realLink(from, to);
-    }) as typeof fsPromises.link);
-    try {
-      const result = await update({ targetDir: project });
-
-      expect(result.warnings).toContain(`Deprecated file kept ${DEPRECATED}: EACCES: simulated`);
-      expect(await readFile(join(project, DEPRECATED), 'utf8')).toBe(DEPRECATED_CONTENT);
-      expect(result.removedDeprecatedFiles).not.toContain(DEPRECATED);
-      expect(result.retiredBackupDir).toBeUndefined();
-      expect(await backupDirs()).toEqual([]);
-      expect(result.rtkRetirement?.removed).toHaveLength(3);
-      for (const path of Object.keys(RTK_CONTENT)) expect(await exists(path)).toBe(false);
-    } finally {
-      linkSpy.mockRestore();
-    }
-  });
-
   it('L2: keeps a deprecated file covered by preserve settings, quietly, even when it was edited', async () => {
     await seedOldInstall();
     const config = getDefaultConfig();
     config.version = '0.1.0';
     config.preserveFiles = [DEPRECATED];
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     await put(DEPRECATED, 'edited by the user\n');
 
     const result = await update({ targetDir: project });
@@ -976,26 +1046,22 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
     const result = await update({ targetDir: project, forceOverwriteAll: true });
 
     expect(await exists(DEPRECATED)).toBe(true);
-    expect(result.warnings).toContain(
-      `Deprecated file kept ${DEPRECATED}: customization manifest unreadable`
-    );
+    expect(result.warnings).toContain(`Kept ${DEPRECATED}: customization manifest unreadable`);
   });
 
   it('A6: a symlinked directory on the way keeps the deprecated file where it is', async () => {
     await seedOldInstall();
     const outside = `${project}-outside`;
     await mkdir(outside, { recursive: true });
-    await writeFile(join(outside, 'SHOULD-agent-teams.md'), 'outside bytes\n');
+    await writeFile(join(outside, 'SHOULD-agent-teams.md'), DEPRECATED_CONTENT);
     await rm(join(project, '.claude/rules'), { recursive: true, force: true });
     await symlink(outside, join(project, '.claude/rules'));
     try {
       const result = await update({ targetDir: project });
 
-      expect(result.warnings.some((w) => w.startsWith(`Deprecated file kept ${DEPRECATED}:`))).toBe(
-        true
-      );
+      expect(result.warnings.some((w) => w.startsWith(`Kept ${DEPRECATED}:`))).toBe(true);
       expect(await readFile(join(outside, 'SHOULD-agent-teams.md'), 'utf8')).toBe(
-        'outside bytes\n'
+        DEPRECATED_CONTENT
       );
       expect(result.removedDeprecatedFiles).not.toContain(DEPRECATED);
     } finally {
@@ -1013,7 +1079,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
         const config = getDefaultConfig();
         config.version = '0.1.0';
         config.preserveFiles = [DEPRECATED];
-        await saveConfig(project, config);
+        await overwriteConfig(project, config);
       }
 
       const dry = await update({ targetDir: project, dryRun: true });
@@ -1033,25 +1099,11 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
 
     const result = await update({ targetDir: project });
 
-    expect(result.warnings).toContain(
-      `Deprecated file kept ${DEPRECATED}: not a regular owned file`
-    );
+    expect(result.warnings).toContain(LINKED);
+    expect((await update({ targetDir: project, dryRun: true })).warnings).toContain(LINKED);
     expect((await lstat(join(project, DEPRECATED))).isSymbolicLink()).toBe(true);
     expect(await readFile(join(project, 'outside-deprecated.md'), 'utf8')).toBe('elsewhere\n');
     expect(result.removedDeprecatedFiles).not.toContain(DEPRECATED);
-  });
-
-  it('dry-run warns about an unsafe deprecated path exactly like the real run (#1949)', async () => {
-    await seedOldInstall();
-    await put('outside-deprecated.md', 'elsewhere\n');
-    await mkdir(dirname(join(project, DEPRECATED)), { recursive: true });
-    await symlink(join(project, 'outside-deprecated.md'), join(project, DEPRECATED));
-
-    const dry = await update({ targetDir: project, dryRun: true });
-
-    expect(dry.warnings).toContain(`Deprecated file kept ${DEPRECATED}: not a regular owned file`);
-    expect(dry.removedDeprecatedFiles).not.toContain(DEPRECATED);
-    expect((await lstat(join(project, DEPRECATED))).isSymbolicLink()).toBe(true);
   });
 
   it('dry-run stays quiet about an absent deprecated entry (#1949)', async () => {
@@ -1059,9 +1111,7 @@ describe('deprecated files share the run backup; RTK is deleted outside it (#193
 
     const dry = await update({ targetDir: project, dryRun: true });
 
-    expect(dry.warnings.some((w) => w.startsWith(`Deprecated file kept ${DEPRECATED}:`))).toBe(
-      false
-    );
+    expect(dry.warnings.some((w) => w.startsWith(`Kept ${DEPRECATED}:`))).toBe(false);
   });
 });
 
@@ -1159,7 +1209,7 @@ describe('preserve entry forms in deletion decisions (review P1)', () => {
     const config = getDefaultConfig();
     config.version = '0.1.0';
     config.preserveFiles = preserveFiles;
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
   }
 
   function manifestOf(fields: Record<string, unknown>): Record<string, unknown> {
@@ -1205,7 +1255,19 @@ describe('preserve entry forms in deletion decisions (review P1)', () => {
 
     expect(reasonOf(result, UNMODIFIED_SCRIPT)).toBe('explicitly preserved');
     expect(reasonOf(result, UNMODIFIED_GUIDE)).toBe('explicitly preserved');
-    expect(result.orphanRetirement?.removed).toContain(UNMODIFIED_SKILL);
+    // Something in the folder is enough for the folder
+    expect(result.orphanRetirement?.removed).toEqual([]);
+  });
+
+  it('a pattern keeps everything below its fixed part, and one without a fixed part everything', async () => {
+    await seedOldInstall();
+    await setConfigPreserve(['.claude/skills/*/SKILL.md']);
+    const skills = await update({ targetDir: project, dryRun: true });
+    expect(reasonOf(skills, UNMODIFIED_SKILL)).toBe('explicitly preserved');
+    expect(skills.orphanRetirement?.wouldRemove).toEqual([UNMODIFIED_GUIDE]);
+    await setConfigPreserve(['**/x']);
+    const all = await update({ targetDir: project, dryRun: true });
+    expect(all.orphanRetirement?.wouldRemove).toEqual([]);
   });
 
   it('entries with a ./ prefix (single and repeated) keep the file', async () => {
@@ -1217,7 +1279,7 @@ describe('preserve entry forms in deletion decisions (review P1)', () => {
 
     expect(reasonOf(result, UNMODIFIED_SKILL)).toBe('explicitly preserved');
     expect(reasonOf(result, UNMODIFIED_GUIDE)).toBe('explicitly preserved');
-    expect(result.orphanRetirement?.removed).toContain(UNMODIFIED_SCRIPT);
+    expect(result.orphanRetirement?.removed).toEqual([PRESERVED]);
   });
 
   it('bare-slash, ./ and empty entries are ignored and do not preserve everything', async () => {
@@ -1321,6 +1383,8 @@ describe('preserve entry forms in deletion decisions (review P1)', () => {
 describe('confirmation before orphan removal (#1941)', () => {
   const CANDIDATES = [UNMODIFIED_GUIDE, UNMODIFIED_SCRIPT, UNMODIFIED_SKILL].sort();
 
+  const UNITS = [...new Set(CANDIDATES.map(unitOf))];
+
   /** A confirmation that records every call and answers `answer`. */
   function recorder(answer: boolean | Error) {
     const calls: string[][] = [];
@@ -1349,13 +1413,11 @@ describe('confirmation before orphan removal (#1941)', () => {
       expect(reasonOf(result, path)).toBe(reason);
       expect(keptByOf(result, path)).toBe(declined ? 'declined' : undefined);
       expect(await exists(path)).toBe(true);
-      expect(result.preservedFiles.includes(path)).toBe(!declined);
+      expect(result.preservedFiles.includes(unitOf(path))).toBe(!declined);
       expect(result.removedDeprecatedFiles).not.toContain(path);
-      expect(result.warnings.includes(`Orphan retirement preserved ${path}: ${reason}`)).toBe(
-        !declined
-      );
+      expect(result.warnings.includes(`Kept ${unitOf(path)}: ${reason}`)).toBe(!declined);
     }
-    expect(await backupDirs()).toEqual([]);
+    expect(await backedUpRetired()).toEqual([]);
   }
 
   it('asks once with the sorted candidates and removes them on true', async () => {
@@ -1368,7 +1430,7 @@ describe('confirmation before orphan removal (#1941)', () => {
     expect(result.orphanRetirement?.removed.sort()).toEqual(CANDIDATES);
     for (const path of CANDIDATES) expect(await exists(path)).toBe(false);
     // Files that failed a condition are kept before asking and are not part of the question.
-    expect(reasonOf(result, MODIFIED)).toBe('user-modified file');
+    expect(reasonOf(result, MODIFIED)).toBe(OWN);
   });
 
   it('false keeps every candidate, carries ownership, and the next update asks again', async () => {
@@ -1463,12 +1525,15 @@ describe('confirmation before orphan removal (#1941)', () => {
       },
     });
 
-    expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_SCRIPT]);
-    expect(reasonOf(result, UNMODIFIED_SKILL)).toBe('user-modified file');
+    // Neither is what was asked about any more: the user has to run the command again
+    expect(result.orphanRetirement?.removed).toEqual([]);
+    const changed = 'not moved to the backup: it changed during this run. Run the command again';
+    expect(result.failedRepairs?.sort()).toEqual([
+      `.claude/skills/old-skill: ${changed}`,
+      `guides/old-guide: ${changed}`,
+    ]);
     expect(await readFile(join(project, UNMODIFIED_SKILL), 'utf8')).toBe('edited while asked\n');
-    // A file that disappeared is neither removed nor kept.
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBeUndefined();
-    expect(result.orphanRetirement?.removed).not.toContain(UNMODIFIED_GUIDE);
+    expect(await exists(UNMODIFIED_SCRIPT)).toBe(true);
   });
 
   describe('when there are no component updates', () => {
@@ -1486,7 +1551,7 @@ describe('confirmation before orphan removal (#1941)', () => {
           manifest.version,
         ])
       );
-      await saveConfig(project, config);
+      await overwriteConfig(project, config);
       await installShippedFiles(project);
     }
 
@@ -1506,6 +1571,26 @@ describe('confirmation before orphan removal (#1941)', () => {
       // Only the no-longer-owned modified leftover is dropped from the old lock.
       expect(lock.files[MODIFIED]).toBeUndefined();
       expect(before).toContain(MODIFIED);
+    });
+
+    it('a "no" with --backup and nothing else to do makes no folder; a later "yes" moves', async () => {
+      await seedOldInstall();
+      await markUpToDate();
+      const once = await update({ targetDir: project, confirmOrphanRemoval: async () => false });
+      expect(once.success).toBe(true);
+      const before = await backupDirs();
+
+      const no = await update({
+        targetDir: project,
+        backup: true,
+        confirmOrphanRemoval: async () => false,
+      });
+      expect(no.unchanged).toBe(true);
+      expect(no.backedUpPaths).toEqual([]);
+      expect(await backupDirs()).toEqual(before);
+
+      const yes = await update({ targetDir: project });
+      expect(yes.orphanRetirement?.removed.sort()).toEqual(CANDIDATES);
     });
 
     it('dry-run does not ask', async () => {
@@ -1545,25 +1630,29 @@ describe('confirmation before orphan removal (#1941)', () => {
       await seedOldInstall();
       await put(DEPRECATED, 'old rule\n');
 
+      const deprecatedSpy = spyOn(retiredModule, 'loadDeprecatedFiles').mockResolvedValue([
+        { path: DEPRECATED, reason: 'Renamed', since: '1', sha256: [sha256('old rule\n')] },
+      ]);
       const result = await update({ targetDir: project });
+      deprecatedSpy.mockRestore();
 
       expect(result.success).toBe(true);
       expect(await exists(DEPRECATED)).toBe(false);
       const backupDir = result.orphanRetirement?.backupDir ?? '';
       expect(callsFor('update.retired_file_moved_to_backup')).toEqual(
         expect.arrayContaining(
-          CANDIDATES.map((path) => ({
+          UNITS.map((path) => ({
             path,
             backup: join(backupDir, path.replace(/^\.claude\//, 'claude/')),
           }))
         )
       );
-      expect(callsFor('update.retired_file_moved_to_backup')).toHaveLength(CANDIDATES.length);
+      expect(callsFor('update.retired_file_moved_to_backup')).toHaveLength(UNITS.length);
       expect(callsFor('update.retired_file_removed')).toEqual([]);
       expect(callsFor('update.deprecated_file_moved_to_backup')).toEqual([
         {
           path: DEPRECATED,
-          reason: 'Renamed to MUST-agent-teams.md',
+          reason: 'Renamed',
           backup: join(backupDir, 'claude/rules/SHOULD-agent-teams.md'),
         },
       ]);
@@ -1618,9 +1707,6 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     [UNMODIFIED_GUIDE]: SHIPPED,
   };
   const BACKUP_DIR = /\/\.omcustom-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\/retired$/;
-  const realLink = fsPromises.link;
-  const realCopyFile = fsPromises.copyFile;
-  const realUnlink = fsPromises.unlink;
   const realMkdir = fsPromises.mkdir;
   /** Put something in the way inside the folder of this run, once the run has made it. */
   function onceBackupIsMade(prepare: (backupDir: string) => Promise<void>): void {
@@ -1643,7 +1729,6 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
 
   const errno = (code: string): NodeJS.ErrnoException =>
     Object.assign(new Error(`${code}: simulated`), { code });
-  const inBackup = (path: unknown): boolean => String(path).includes('/retired/');
   /** The backup location of a project path (leading `.claude/` -> `claude/`). */
   const backupPathOf = (backupDir: string, path: string): string =>
     join(backupDir, path.replace(/^\.claude\//, 'claude/'));
@@ -1658,16 +1743,6 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     return names;
   }
 
-  /** link() fails with `code` for moves into the backup; other links are real. */
-  function failLinkIntoBackup(code: string): void {
-    spies.push(
-      spyOn(fsPromises, 'link').mockImplementation((async (from: string, to: string) => {
-        if (inBackup(to)) throw errno(code);
-        return realLink(from, to);
-      }) as typeof fsPromises.link)
-    );
-  }
-
   async function expectKeptForBackupFailure(
     result: Awaited<ReturnType<typeof update>>,
     paths: readonly string[],
@@ -1677,10 +1752,8 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
       expect(await readFile(join(project, path), 'utf8')).toBe(CONTENT[path] ?? '');
       expect(reasonOf(result, path)).toBe(`not moved to the backup: ${reason}`);
       expect(keptByOf(result, path)).toBeUndefined();
-      expect(result.preservedFiles).toContain(path);
-      expect(result.warnings).toContain(
-        `Orphan retirement preserved ${path}: not moved to the backup: ${reason}`
-      );
+      expect(result.preservedFiles).toContain(unitOf(path));
+      expect(result.failedRepairs).toContain(`${unitOf(path)}: not moved to the backup: ${reason}`);
       expect(result.orphanRetirement?.removed).not.toContain(path);
     }
   }
@@ -1780,71 +1853,16 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     expect(result.orphanRetirement?.backupDir).toBe(contexts[0]?.backupDir);
   });
 
-  it('falls back to copy, hash check and unlink when the link crosses file systems (EXDEV)', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const copySpy = spyOn(fsPromises, 'copyFile');
-    spies.push(copySpy);
-
-    const result = await update({ targetDir: project });
-
-    expect(result.orphanRetirement?.removed.sort()).toEqual(MOVED);
-    const backupDir = result.orphanRetirement?.backupDir ?? '';
-    for (const path of MOVED) {
-      expect(await exists(path)).toBe(false);
-      expect(await readFile(backupPathOf(backupDir, path), 'utf8')).toBe(CONTENT[path] ?? '');
-    }
-    const backupCopies = copySpy.mock.calls.filter((call: unknown[]) => inBackup(call[1]));
-    expect(backupCopies).toHaveLength(MOVED.length);
-    expect(result.warnings.some((warning) => warning.includes('not moved'))).toBe(false);
-  });
-
-  it('a copy that does not verify keeps the original with a warning and ownership; the next update moves it', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    spies.push(
-      spyOn(fsPromises, 'copyFile').mockImplementation((async (from: string, to: string) => {
-        if (!inBackup(to)) return realCopyFile(from, to);
-        await writeFile(to, 'corrupted copy\n');
-      }) as typeof fsPromises.copyFile)
-    );
-
-    const result = await update({ targetDir: project });
-
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(result.orphanRetirement?.backupDir).toBeUndefined();
-    await expectKeptForBackupFailure(result, MOVED, 'the backup copy does not match the original');
-    // Nothing is left in the backup: the bad copies and the empty directories are removed.
-    expect(await backupDirs()).toEqual([]);
-    const lock = await readLock();
-    for (const path of MOVED) expect(lock.files[path]).toBeDefined();
-
-    for (const spy of spies.splice(0)) spy.mockRestore();
-    const next = await update({ targetDir: project, force: true });
-    expect(next.orphanRetirement?.removed.sort()).toEqual(MOVED);
-  });
-
-  it('a link failure that is no "links unsupported" code keeps the original and leaves no backup directory', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EACCES');
-
-    const result = await update({ targetDir: project });
-
-    await expectKeptForBackupFailure(result, MOVED, 'EACCES: simulated');
-    expect(await backupDirs()).toEqual([]);
-  });
-
   it('never overwrites a file that already exists in the backup; earlier moves stay in the backup', async () => {
     await seedOldInstall();
     let occupied = '';
     let backupDirAsked = '';
     onceBackupIsMade(async (backupDir) => {
-      occupied = backupPathOf(backupDir, UNMODIFIED_GUIDE);
+      occupied = backupPathOf(backupDir, 'guides/old-guide');
       await mkdir(dirname(occupied), { recursive: true });
       await writeFile(occupied, 'already in the backup\n');
     });
 
-    // The guide is the third candidate: the skill and the script are moved before it fails.
     const result = await update({
       targetDir: project,
       confirmOrphanRemoval: async (_paths, { backupDir }) => {
@@ -1865,120 +1883,6 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     for (const path of moved) {
       expect(await readFile(backupPathOf(backupDirAsked, path), 'utf8')).toBe(CONTENT[path] ?? '');
     }
-  });
-
-  it('a copy that meets an existing file (EEXIST) leaves that file alone', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    spies.push(
-      spyOn(fsPromises, 'copyFile').mockImplementation((async (from: string, to: string) => {
-        if (!inBackup(to)) return realCopyFile(from, to);
-        await writeFile(to, 'appeared meanwhile\n');
-        throw errno('EEXIST');
-      }) as typeof fsPromises.copyFile)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    await expectKeptForBackupFailure(result, [UNMODIFIED_GUIDE], 'EEXIST: simulated');
-    const [root = ''] = await backupDirs();
-    expect(await readFile(join(project, root, 'retired/guides/old-guide/intro.md'), 'utf8')).toBe(
-      'appeared meanwhile\n'
-    );
-  });
-
-  it('a copy that fails part-way is removed again', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    spies.push(
-      spyOn(fsPromises, 'copyFile').mockImplementation((async (from: string, to: string) => {
-        if (!inBackup(to)) return realCopyFile(from, to);
-        await writeFile(to, 'partial');
-        throw errno('ENOSPC');
-      }) as typeof fsPromises.copyFile)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    await expectKeptForBackupFailure(result, [UNMODIFIED_GUIDE], 'ENOSPC: simulated');
-    expect(await backupDirs()).toEqual([]);
-  });
-
-  it('when the original cannot be unlinked after a verified copy, the copy is removed and the original kept', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const source = join(project, UNMODIFIED_GUIDE);
-    spies.push(
-      spyOn(fsPromises, 'unlink').mockImplementation((async (path: string) => {
-        if (String(path) === source) throw errno('EPERM');
-        return realUnlink(path);
-      }) as typeof fsPromises.unlink)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    await expectKeptForBackupFailure(result, [UNMODIFIED_GUIDE], 'EPERM: simulated');
-    expect(await backupDirs()).toEqual([]);
-    expect((await readLock()).files[UNMODIFIED_GUIDE]).toBeDefined();
-  });
-
-  it('a copy that cannot be removed again stays in the backup; the original is still kept', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const source = join(project, UNMODIFIED_GUIDE);
-    spies.push(
-      spyOn(fsPromises, 'unlink').mockImplementation((async (path: string) => {
-        if (String(path) === source || inBackup(path)) throw errno('EPERM');
-        return realUnlink(path);
-      }) as typeof fsPromises.unlink)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    await expectKeptForBackupFailure(result, [UNMODIFIED_GUIDE], 'EPERM: simulated');
-    const [root = ''] = await backupDirs();
-    expect(await readFile(join(project, root, 'retired/guides/old-guide/intro.md'), 'utf8')).toBe(
-      SHIPPED
-    );
-    expect(result.orphanRetirement?.backupDir).toBeUndefined();
-  });
-
-  it('an original that disappears after its copy was verified counts as moved', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const source = join(project, UNMODIFIED_GUIDE);
-    spies.push(
-      spyOn(fsPromises, 'unlink').mockImplementation((async (path: string) => {
-        if (String(path) !== source) return realUnlink(path);
-        await realUnlink(path);
-        throw errno('ENOENT');
-      }) as typeof fsPromises.unlink)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
-    const backupDir = result.orphanRetirement?.backupDir ?? '';
-    expect(await readFile(backupPathOf(backupDir, UNMODIFIED_GUIDE), 'utf8')).toBe(SHIPPED);
-    expect(await exists(UNMODIFIED_GUIDE)).toBe(false);
-  });
-
-  it('a file that disappears during the move is neither moved nor kept', async () => {
-    await seedOldInstall();
-    spies.push(
-      spyOn(fsPromises, 'link').mockImplementation((async (from: string, to: string) => {
-        if (!inBackup(to)) return realLink(from, to);
-        await realUnlink(from);
-        throw errno('ENOENT');
-      }) as typeof fsPromises.link)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBeUndefined();
-    expect(result.warnings.some((warning) => warning.includes(UNMODIFIED_GUIDE))).toBe(false);
-    expect(await backupDirs()).toEqual([]);
   });
 
   it('refuses a backup location that goes through a symlink', async () => {
@@ -2008,81 +1912,10 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     const unreadable = await update({ targetDir: project, dryRun: true, forceOverwriteAll: true });
     expect(reasonOf(unreadable, PRESERVED)).toBe('customization manifest unreadable');
     expect(keptByOf(unreadable, PRESERVED)).toBeUndefined();
-    expect(unreadable.preservedFiles).toContain(PRESERVED);
+    expect(unreadable.preservedFiles).toContain(unitOf(PRESERVED));
     expect(unreadable.warnings).toContain(
-      `Orphan retirement preserved ${PRESERVED}: customization manifest unreadable`
+      `Kept ${unitOf(PRESERVED)}: customization manifest unreadable`
     );
-  });
-
-  it('L1: a non-ENOENT unlink error after a verified copy counts as moved when the original is gone; the copy is kept', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const source = join(project, UNMODIFIED_GUIDE);
-    spies.push(
-      spyOn(fsPromises, 'unlink').mockImplementation((async (path: string) => {
-        if (String(path) !== source) return realUnlink(path);
-        await realUnlink(path);
-        throw errno('EIO');
-      }) as typeof fsPromises.unlink)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
-    const backupDir = result.orphanRetirement?.backupDir ?? '';
-    expect(await readFile(backupPathOf(backupDir, UNMODIFIED_GUIDE), 'utf8')).toBe(SHIPPED);
-    expect(await exists(UNMODIFIED_GUIDE)).toBe(false);
-    expect(result.preservedFiles).not.toContain(UNMODIFIED_GUIDE);
-    expect(result.warnings.some((warning) => warning.includes(UNMODIFIED_GUIDE))).toBe(false);
-  });
-
-  it('L2: a move that reports an error after the file was moved is recorded as moved', async () => {
-    await seedOldInstall();
-    spies.push(
-      spyOn(fsPromises, 'link').mockImplementation((async (from: string, to: string) => {
-        await realLink(from, to);
-        if (!inBackup(to)) return;
-        await realUnlink(from);
-        throw errno('EIO');
-      }) as typeof fsPromises.link)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
-    expect(result.removedDeprecatedFiles).toContain(UNMODIFIED_GUIDE);
-    const backupDir = result.orphanRetirement?.backupDir ?? '';
-    expect(backupDir).toMatch(BACKUP_DIR);
-    expect(await readFile(backupPathOf(backupDir, UNMODIFIED_GUIDE), 'utf8')).toBe(SHIPPED);
-    expect(await exists(UNMODIFIED_GUIDE)).toBe(false);
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBeUndefined();
-    expect(result.warnings.some((warning) => warning.includes(UNMODIFIED_GUIDE))).toBe(false);
-  });
-
-  it('L3: an original edited between the copy and the unlink is kept as user-modified; the copy is removed', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    spies.push(
-      spyOn(fsPromises, 'copyFile').mockImplementation((async (from: string, to: string) => {
-        await realCopyFile(from, to);
-        if (inBackup(to)) await writeFile(from, 'edited meanwhile\n');
-      }) as typeof fsPromises.copyFile)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(await readFile(join(project, UNMODIFIED_GUIDE), 'utf8')).toBe('edited meanwhile\n');
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBe('user-modified file');
-    expect(keptByOf(result, UNMODIFIED_GUIDE)).toBeUndefined();
-    expect(result.preservedFiles).toContain(UNMODIFIED_GUIDE);
-    expect(result.warnings).toContain(
-      `Orphan retirement preserved ${UNMODIFIED_GUIDE}: user-modified file`
-    );
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(result.orphanRetirement?.backupDir).toBeUndefined();
-    expect(await backupDirs()).toEqual([]);
-    // The edited file is no longer the owned copy, so its ownership is not carried.
-    expect((await readLock()).files[UNMODIFIED_GUIDE]).toBeUndefined();
   });
 
   it('L4: never creates a directory through a symlinked backup component and leaves a pre-existing empty directory there alone', async () => {
@@ -2149,17 +1982,15 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
   it('L5: a preserved retired path that is or sits under a symlink is a quiet keep and is never moved', async () => {
     await seedOldInstall();
     const linked = [SYMLINK_FILE, THROUGH_LINK];
-    // Not preserved: these are actionable keeps with a warning.
+    // Not preserved: a link in the folder is the user's, a folder that is a link is named
     const before = await update({ targetDir: project, dryRun: true });
-    for (const path of linked) {
-      expect(keptByOf(before, path)).toBeUndefined();
-      expect(before.preservedFiles).toContain(path);
-    }
+    expect(keptByOf(before, SYMLINK_FILE)).toBe('own');
+    expect(reasonOf(before, THROUGH_LINK)).toBe(LINK);
 
     const config = getDefaultConfig();
     config.version = '0.1.0';
     config.preserveFiles = [PRESERVED, ...linked, ABSENT];
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     // A dry run isolates the orphan step's preservedFiles (component updates add their own).
     const dryRun = await update({ targetDir: project, dryRun: true });
     for (const path of linked) {
@@ -2179,118 +2010,6 @@ describe('retired leftovers are moved to a backup, not deleted (#1938)', () => {
     expect(await readFile(join(project, 'outside.md'), 'utf8')).toBe(SHIPPED);
     // A preserved path that does not exist is not recorded at all.
     expect(result.orphanRetirement?.preserved.some((entry) => entry.path === ABSENT)).toBe(false);
-  });
-
-  it('#1944 L-B: moves with a hard link, without copying, where the file system allows it', async () => {
-    await seedOldInstall();
-    const copySpy = spyOn(fsPromises, 'copyFile');
-    spies.push(copySpy);
-
-    const result = await update({ targetDir: project });
-
-    expect(result.orphanRetirement?.removed.sort()).toEqual(MOVED);
-    expect(copySpy.mock.calls.filter((call: unknown[]) => inBackup(call[1]))).toHaveLength(0);
-    const backupDir = result.orphanRetirement?.backupDir ?? '';
-    for (const path of MOVED) {
-      expect(await exists(path)).toBe(false);
-      expect(await readFile(backupPathOf(backupDir, path), 'utf8')).toBe(CONTENT[path] ?? '');
-    }
-  });
-
-  for (const code of ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK']) {
-    it(`#1944 L-B: a link that reports ${code} falls back to the exclusive copy`, async () => {
-      await seedOldInstall();
-      failLinkIntoBackup(code);
-      const copySpy = spyOn(fsPromises, 'copyFile');
-      spies.push(copySpy);
-
-      const result = await update({ targetDir: project, components: ['guides'] });
-
-      expect(result.orphanRetirement?.removed).toEqual([UNMODIFIED_GUIDE]);
-      expect(copySpy.mock.calls.filter((call: unknown[]) => inBackup(call[1]))).toHaveLength(1);
-      const backupDir = result.orphanRetirement?.backupDir ?? '';
-      expect(await readFile(backupPathOf(backupDir, UNMODIFIED_GUIDE), 'utf8')).toBe(SHIPPED);
-      expect(await exists(UNMODIFIED_GUIDE)).toBe(false);
-    });
-  }
-
-  it('#1944 L-B: a file created at the destination after the existence check is never overwritten', async () => {
-    await seedOldInstall();
-    spies.push(
-      spyOn(fsPromises, 'link').mockImplementation((async (from: string, to: string) => {
-        // The racing process wins; the real link() then fails with EEXIST.
-        if (inBackup(to)) await writeFile(to, 'raced into place\n');
-        return realLink(from, to);
-      }) as typeof fsPromises.link)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toContain('not moved to the backup: EEXIST');
-    expect(await readFile(join(project, UNMODIFIED_GUIDE), 'utf8')).toBe(SHIPPED);
-    const [root = ''] = await backupDirs();
-    expect(await readFile(join(project, root, 'retired/guides/old-guide/intro.md'), 'utf8')).toBe(
-      'raced into place\n'
-    );
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect((await readLock()).files[UNMODIFIED_GUIDE]).toBeDefined();
-  });
-
-  it('#1944 L-B: an original edited in place right after the link is kept as user-modified; the link is removed', async () => {
-    await seedOldInstall();
-    spies.push(
-      spyOn(fsPromises, 'link').mockImplementation((async (from: string, to: string) => {
-        await realLink(from, to);
-        // Both names share the inode, so this edit changes the backup name too.
-        if (inBackup(to)) await writeFile(from, 'edited meanwhile\n');
-      }) as typeof fsPromises.link)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(await readFile(join(project, UNMODIFIED_GUIDE), 'utf8')).toBe('edited meanwhile\n');
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBe('user-modified file');
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(await backupDirs()).toEqual([]);
-    expect((await readLock()).files[UNMODIFIED_GUIDE]).toBeUndefined();
-  });
-
-  it('#1944 L-A: an lstat error other than ENOENT/ENOTDIR is not read as "the original is gone"', async () => {
-    await seedOldInstall();
-    failLinkIntoBackup('EXDEV');
-    const source = join(project, UNMODIFIED_GUIDE);
-    const realLstat = fsPromises.lstat;
-    let unlinkAttempted = false;
-    // The three lstat calls that decide the move's outcome all hit the EIO; later ones are real.
-    let eioLeft = 3;
-    spies.push(
-      spyOn(fsPromises, 'unlink').mockImplementation((async (path: string) => {
-        if (String(path) !== source) return realUnlink(path);
-        unlinkAttempted = true;
-        throw errno('EPERM');
-      }) as typeof fsPromises.unlink),
-      spyOn(fsPromises, 'lstat').mockImplementation((async (path: string) => {
-        if (String(path) === source && unlinkAttempted && eioLeft > 0) {
-          eioLeft--;
-          throw errno('EIO');
-        }
-        return realLstat(path);
-      }) as typeof fsPromises.lstat)
-    );
-
-    const result = await update({ targetDir: project, components: ['guides'] });
-
-    expect(eioLeft).toBe(0);
-    expect(result.orphanRetirement?.removed).toEqual([]);
-    expect(await readFile(source, 'utf8')).toBe(SHIPPED);
-    expect(reasonOf(result, UNMODIFIED_GUIDE)).toBe('not moved to the backup: EPERM: simulated');
-    expect(result.warnings.filter((warning) => warning.includes(UNMODIFIED_GUIDE))).toHaveLength(1);
-    // The lock entry stays, so the next update tries again; the verified copy stays in the backup.
-    expect((await readLock()).files[UNMODIFIED_GUIDE]).toBeDefined();
-    const [root = ''] = await backupDirs();
-    expect(await readFile(join(project, root, 'retired/guides/old-guide/intro.md'), 'utf8')).toBe(
-      SHIPPED
-    );
   });
 
   it('#1944 L4: an lstat error while carrying ownership keeps the old lock entry (full update)', async () => {

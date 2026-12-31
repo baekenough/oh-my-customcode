@@ -31,6 +31,7 @@ import {
   placeToWrite,
 } from './project-path.js';
 import { ReplaceGuard, RunBackup } from './replace-guard.js';
+import { type FileRead, readUserFile, writtenAs } from './user-file.js';
 
 export const LOCKFILE_NAME = '.omcustom.lock.json';
 export const LOCKFILE_VERSION = 1 as const;
@@ -251,6 +252,8 @@ export interface LockfileWriteOptions extends LockfileGenerationOptions {
   carriedAreShipped?: boolean;
   /** The guard of the run, which saves a file that is not a lockfile of ours */
   guard?: ReplaceGuard;
+  /** The lockfile file that `shippedBaseline` was read from: only that one is replaced */
+  read?: FileRead;
   /** Also record the version as installed, in the same write (`init`) */
   asInstalled?: boolean;
 }
@@ -411,17 +414,19 @@ const OWN_KEYS: ReadonlySet<string> = new Set([
 
 /** What is at the place of the lockfile. No file, one that cannot be read and another format differ. */
 export type LockfileState =
-  | { kind: 'absent' }
+  | { kind: 'absent'; read: FileRead }
   | { kind: 'unreadable'; reason: string }
   | {
       kind: 'present';
+      /** The file as it was read, which is the only one that may be replaced */
+      read: FileRead;
       /** The parsed file; undefined when it is not JSON */
       data: unknown;
       /** Why it is not JSON */
       reason?: string;
       /** It has the shape of a lockfile, or of the record that a snapshot install writes */
       isRecord: boolean;
-      /** A record that holds nothing but what we wrote: it may be replaced without a copy */
+      /** A record with no key of somebody else */
       isOurs: boolean;
     };
 
@@ -439,22 +444,35 @@ function isRecordShape(data: unknown): data is Record<string, unknown> {
 }
 
 export async function readLockfileState(targetDir: string): Promise<LockfileState> {
-  let text: string;
   try {
-    text = await readFile(join(targetDir, LOCKFILE_NAME), 'utf-8');
+    return stateOfLockfile(await readUserFile(join(targetDir, LOCKFILE_NAME)));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
     return { kind: 'unreadable', reason: String(err) };
   }
+}
+
+/** What a lockfile that was read is. */
+function stateOfLockfile(read: FileRead): LockfileState {
+  if (read.bytes === null) return { kind: 'absent', read };
+  const text = read.bytes.toString('utf-8');
   try {
     const data = parseJsonWithoutBom(text);
     const isRecord = isRecordShape(data);
     const isOurs = isRecord && Object.keys(data).every((key) => OWN_KEYS.has(key));
-    return { kind: 'present', data, isRecord, isOurs };
+    return { kind: 'present', read, data, isRecord, isOurs };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    return { kind: 'present', data: undefined, reason, isRecord: false, isOurs: false };
+    return { kind: 'present', read, data: undefined, reason, isRecord: false, isOurs: false };
   }
+}
+
+/** The lockfile in a state, or null when it is none. Says nothing about why. */
+export function lockfileOf(state: LockfileState): Lockfile | null {
+  if (state.kind !== 'present' || state.reason !== undefined) return null;
+  const { data } = state;
+  const isLockfile =
+    isObject(data) && data.lockfileVersion === LOCKFILE_VERSION && isObject(data.files);
+  return isLockfile ? (data as unknown as Lockfile) : null;
 }
 
 /**
@@ -462,27 +480,26 @@ export async function readLockfileState(targetDir: string): Promise<LockfileStat
  * Returns null if the file does not exist or has an invalid lockfileVersion.
  */
 export async function readLockfile(targetDir: string): Promise<Lockfile | null> {
+  return (await readLockfileFile(targetDir)).lockfile;
+}
+
+/** {@link readLockfile} with what was read, for a run that writes a new one; undefined: unreadable. */
+export async function readLockfileFile(
+  targetDir: string
+): Promise<{ lockfile: Lockfile | null; read: FileRead | undefined }> {
   const path = join(targetDir, LOCKFILE_NAME);
   const state = await readLockfileState(targetDir);
-  if (state.kind === 'absent') {
-    debug('lockfile.not_found', { path });
-    return null;
+  const read = state.kind === 'unreadable' ? undefined : state.read;
+  const lockfile = lockfileOf(state);
+  if (state.kind === 'absent') debug('lockfile.not_found', { path });
+  else if (state.kind === 'unreadable' || state.reason !== undefined) {
+    warn('lockfile.read_failed', { path, error: state.reason ?? '' });
+  } else if (lockfile === null) {
+    const isVersion = isObject(state.data) && state.data.lockfileVersion === LOCKFILE_VERSION;
+    if (isVersion) warn('lockfile.invalid_structure', { path });
+    else warn('lockfile.invalid_version', { path });
   }
-  const reason = state.reason;
-  if (state.kind === 'unreadable' || reason !== undefined) {
-    warn('lockfile.read_failed', { path, error: reason ?? '' });
-    return null;
-  }
-  const { data } = state;
-  if (!isObject(data) || data.lockfileVersion !== LOCKFILE_VERSION) {
-    warn('lockfile.invalid_version', { path });
-    return null;
-  }
-  if (typeof data.files !== 'object' || data.files === null) {
-    warn('lockfile.invalid_structure', { path });
-    return null;
-  }
-  return data as unknown as Lockfile;
+  return { lockfile, read };
 }
 
 /** The guard of a command that has none of its own. */
@@ -502,33 +519,39 @@ const isSameRecord = (next: Lockfile, previous: Lockfile | null): boolean =>
   next.recordsShipped === previous.recordsShipped &&
   hasSameLockfileContent(next, previous);
 
-/**
- * The one writer of the lockfile. A file there that is not provably ours, for example notes that a
- * link of that name leads to, is saved like every other file, or nothing is written.
- */
-async function replaceLockfile(
-  targetDir: string,
-  content: string,
-  carriesOld: (state: LockfileState) => boolean,
-  guard: ReplaceGuard
-): Promise<void> {
-  await assertLockfileReplaceable(targetDir);
-  const merged = carriesOld(await readLockfileState(targetDir));
-  await guard.writeText(join(targetDir, LOCKFILE_NAME), content, { merged, inProject: true });
+/** What a new lockfile replaces, and how. */
+export interface LockfileWrite {
+  /** The guard of the run, which knows what was replaced afterwards */
+  guard?: ReplaceGuard;
+  /** The file that the new content was made from; without it, what is there now */
+  read?: FileRead;
+  /** Permission bits of the new content; an existing file can be stricter */
+  mode?: number;
 }
 
-const holdsOnlyOurs = (state: LockfileState): boolean => state.kind === 'present' && state.isOurs;
-
 /**
- * Write a lockfile to targetDir with 2-space indented JSON.
+ * The one writer of the lockfile. It replaces only what `read` says. The old one always
+ * stays in the backup. Returns what is there now.
  */
-export async function writeLockfile(
+export async function replaceLockfile(
   targetDir: string,
-  lockfile: Lockfile,
-  guard: ReplaceGuard = ownGuard(targetDir)
-): Promise<void> {
-  await replaceLockfile(targetDir, JSON.stringify(lockfile, null, 2), holdsOnlyOurs, guard);
-  debug('lockfile.written', { path: join(targetDir, LOCKFILE_NAME) });
+  lockfile: object,
+  { guard, read, mode }: LockfileWrite = {}
+): Promise<FileRead> {
+  const path = join(targetDir, LOCKFILE_NAME);
+  await assertLockfileReplaceable(targetDir);
+  const old = read ?? (await readUserFile(path));
+  const next = Buffer.from(JSON.stringify(lockfile, null, 2));
+  const writer = guard ?? ownGuard(targetDir);
+  const bits = old.bytes === null ? { createMode: mode } : { mode };
+  const change = { read: old.bytes, place: old.place, next, ...bits };
+  await writer.replaceText(path, change).catch((err: unknown) => {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`${LOCKFILE_NAME}: ${reason}`, { cause: err });
+  });
+  if (guard === undefined) writer.tellCaller();
+  debug('lockfile.written', { path });
+  return writer.isPreview ? old : writtenAs(path, next);
 }
 
 /** The keys that say which version is installed, and since when. */
@@ -546,17 +569,13 @@ function installRecord(previous: unknown, version: string): Record<string, strin
 export async function recordInstalledVersion(
   targetDir: string,
   version: string,
-  guard: ReplaceGuard = ownGuard(targetDir)
+  guard?: ReplaceGuard
 ): Promise<void> {
   const state = await readLockfileState(targetDir);
+  if (state.kind === 'unreadable') throw new Error(state.reason);
   const existing = state.kind === 'present' && state.isRecord ? state.data : undefined;
   const record = { ...(isObject(existing) ? existing : {}), ...installRecord(existing, version) };
-  await replaceLockfile(
-    targetDir,
-    JSON.stringify(record, null, 2),
-    (current) => current.kind === 'present' && current.isRecord,
-    guard
-  );
+  await replaceLockfile(targetDir, record, { guard, read: state.read });
 }
 
 /**
@@ -578,7 +597,7 @@ export function resolveLockfileComponent(relativePath: string): string {
   return 'unknown';
 }
 
-/** Whether init and update write `path`: a component file or the entry doc. */
+/** Whether init and update write `path`: a component file, a folder of them, or the entry doc. */
 export async function isShippedPath(path: string): Promise<boolean> {
   if (path === getProviderLayout().entryFile) return true;
   return (
@@ -1104,7 +1123,7 @@ export async function generateAndWriteLockfileForDir(
   options: LockfileWriteOptions = {}
 ): Promise<{ fileCount: number; warning?: string }> {
   try {
-    const { guard, asInstalled, ...generation } = options;
+    const { guard, read, asInstalled, ...generation } = options;
     const generated = await generateLockfileForDir(targetDir, generation);
     const previous =
       generation.shippedBaseline === undefined
@@ -1121,7 +1140,7 @@ export async function generateAndWriteLockfileForDir(
     const lockfile = isRecorded
       ? { ...kept, ...installRecord(previous, kept.generatorVersion) }
       : kept;
-    await writeLockfile(targetDir, lockfile, guard);
+    await replaceLockfile(targetDir, lockfile, { guard, read });
     return { fileCount: Object.keys(lockfile.files).length };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

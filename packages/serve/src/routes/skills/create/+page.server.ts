@@ -9,6 +9,7 @@ import {
 	checkTarget,
 	createFolder,
 	projectToWrite,
+	saveLocked,
 	saveTarget
 } from '#lib/server/save-definition.js';
 import { isClaudeAvailable, generateSkillWithClaude } from '#lib/server/claude-cli.js';
@@ -97,7 +98,7 @@ export const actions: Actions = {
 	save: async ({ request, url }) => {
 		const data = await request.formData();
 		const content = String(data.get('content') ?? '');
-		const { name, error: nameError } = checkName(String(data.get('name') ?? ''), 'Skill', 'react-best-practices');
+		const { name, error: nameError } = checkName(String(data.get('name') ?? ''), 'Skill', 'go-best-practices');
 
 		if (nameError) {
 			return fail(400, { error: nameError });
@@ -114,13 +115,17 @@ export const actions: Actions = {
 		if (project.refusal) {
 			return fail(project.refusal.status, { error: project.refusal.error });
 		}
-		const target = await saveTarget(project.root, '.claude', 'skills');
-		const refusal = checkTarget(target, String(data.get('outside') ?? ''));
+		const refusal = await saveLocked(project.root, async () => {
+			const target = await saveTarget(project.root, '.claude', 'skills');
+			const reason = checkTarget(target, String(data.get('outside') ?? ''));
+			if (reason) return reason;
+			const created = await createFolder(target.dir, name, 'SKILL.md', content);
+			return created
+				? undefined
+				: { error: `Skill "${name}" already exists. Choose a different name.` };
+		});
 		if (refusal) {
 			return fail(409, refusal);
-		}
-		if (!(await createFolder(target.dir, name, 'SKILL.md', content))) {
-			return fail(409, { error: `Skill "${name}" already exists. Choose a different name.` });
 		}
 
 		throw redirect(303, projectLink(`/skills/${name}`, project.slug));

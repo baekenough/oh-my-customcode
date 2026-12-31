@@ -13,8 +13,9 @@
  */
 
 import { resolve } from 'node:path';
-import { printHookChanges } from '../src/cli/hook-report.js';
-import { syncHooksSettings } from '../src/core/hooks-settings-sync.js';
+import { printHookCalls, printHookChanges, printSyncedHooks } from '../src/cli/hook-report.js';
+import { printReplacedFiles } from '../src/cli/replaced-files.js';
+import { HooksSyncError, syncHooksSettings } from '../src/core/hooks-settings-sync.js';
 import { initI18n } from '../src/i18n/index.js';
 
 const KNOWN_FLAGS = new Set(['--check', '--local']);
@@ -29,12 +30,14 @@ const check = args.includes('--check');
 const local = args.includes('--local');
 const rootDir = resolve(import.meta.dir, '..');
 
+await initI18n('en');
 let result: Awaited<ReturnType<typeof syncHooksSettings>>;
 try {
   result = await syncHooksSettings({ rootDir, check, local });
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err);
   console.error(`sync-hooks-settings: ${message}`);
+  if (err instanceof HooksSyncError) printReplacedFiles(err.replacedFiles);
   process.exit(1);
 }
 
@@ -44,10 +47,13 @@ for (const warning of result.warnings) {
 for (const file of result.files) {
   console.log(`sync-hooks-settings: ${file.status.padEnd(9)} ${file.file}`);
 }
+printReplacedFiles(result.replacedFiles);
+const isPreview = check || result.warnings.length > 0;
 if (result.localChanges) {
-  await initI18n('en');
-  printHookChanges(result.localChanges, check || result.warnings.length > 0);
+  printHookChanges(result.localChanges, isPreview);
+  printHookCalls(result.localChanges.calls, result.localChanges);
 }
+printSyncedHooks(result, isPreview);
 
 if (result.warnings.length > 0) {
   console.error('sync-hooks-settings: converter warnings present; nothing was written');

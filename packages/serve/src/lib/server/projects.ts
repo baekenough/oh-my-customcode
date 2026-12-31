@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { readFile } from 'fs/promises';
-import { homedir } from 'os';
+import { homedir, userInfo } from 'os';
 import { basename, join } from 'path';
 import { getProjectRoot } from './data.js';
 
@@ -38,14 +38,20 @@ export function projectSlug(projectPath: string): string {
 	return `${slugify(basename(projectPath)) || 'project'}-${hash}`;
 }
 
+/** Where the CLI keeps the registry: the rule of `registryDir()` in src/core/registry.ts. */
+function registryPath(): string {
+	const home = () => process.env.HOME || homedir() || userInfo().homedir;
+	const dir = process.env.OMCUSTOM_REGISTRY_DIR || join(home(), '.oh-my-customcode');
+	return join(dir, 'projects.json');
+}
+
 /**
  * Read the local registry file directly.
  * Avoids cross-package imports by reading the JSON file via fs.
  */
 async function readLocalRegistry(): Promise<Registry> {
-	const registryPath = join(homedir(), '.oh-my-customcode', 'projects.json');
 	try {
-		const content = await readFile(registryPath, 'utf-8');
+		const content = await readFile(registryPath(), 'utf-8');
 		const parsed = JSON.parse(content) as unknown;
 		if (
 			typeof parsed === 'object' &&

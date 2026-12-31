@@ -155,13 +155,13 @@ The table lists selected guides by category; `guides/` holds 56 directories (mea
 
 The hook system provides cross-cutting concerns across all agent operations. Hooks are advisory-first by design (R021): most PostToolUse/PreToolUse hooks warn or record state but never block; a small set (stage-blocker, rule-deletion-guard) hard-blocks via `exit 2`. The dev-server tmux hook is advisory only (always exit 0). Matching hooks of one event run in parallel, so no order between them is guaranteed, and text a hook writes to stderr before exiting 0 is seen neither by the user nor by the model.
 
-**Source → build artifact**: `.claude/hooks/hooks.json` is a **source file** — Claude Code does not load it directly. The actual load path is the `hooks` block inside `.claude/settings.json` (+ `.claude/settings.local.json`, + `templates/` mirrors), compiled from `hooks.json` by `src/core/hooks-settings.ts` and merged in during `omcustom init` via `installer.ts`. Editing `hooks.json` alone does not change runtime behavior until the settings files are regenerated — this source/build split was discovered and fixed in v1.1.53 after `hooks.json` had silently gone unloaded for prior releases. Measured (verify-template-sync output): 35 hook scripts, 37 hook matchers.
+**Source → build artifact**: `.claude/hooks/hooks.json` is a **source file** — Claude Code does not load it directly. The actual load path is the `hooks` block inside `.claude/settings.json` (+ `.claude/settings.local.json`, + `templates/` mirrors), compiled from `hooks.json` by `src/core/hooks-settings.ts` and merged in during `omcustom init` via `installer.ts`. Editing `hooks.json` alone does not change runtime behavior until the settings files are regenerated — this source/build split was discovered and fixed in v1.1.53 after `hooks.json` had silently gone unloaded for prior releases. Of the 36 hook scripts, 35 are registered and one is a helper (`omcustom-state-dir.sh`). Including two inline commands and repeated uses of scripts, there are 41 registrations in 38 matcher groups across 9 events.
 
 **Anchored command form and sync**: Hook commands use `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` because hooks run in the session cwd (measured with a `claude -p` probe on CC 2.1.288), so a cwd-relative path breaks when the cwd is not the project root. Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and `:-.` keeps the old behavior if it is unset. Flow: `.claude/hooks/hooks.json` (source of truth) → generated `.claude/settings.json` (+ `templates/`) via `bun run sync:hooks` (`scripts/sync-hooks-settings.ts`, logic in `src/core/hooks-settings-sync.ts`); `bun run build` ends with this step, and `tests/unit/core/hooks-wiring.test.ts` guards against drift. In installed projects, `omcustom update` (full update or hooks component) rewrites old relative hook commands in `.claude/settings.local.json` (`src/core/hook-command-migration.ts`); the migration is rewrite-only and leaves custom hooks untouched. After it, `update` registers in `.claude/settings.local.json` the hooks of `hooks.json` that neither project settings file registers, and `omcustom doctor` reports them and repairs them with `--fix` (`src/core/hook-registration.ts`); `update`, `init` and `doctor --fix` also remove hooks that omcustom retired and replace hooks that an older version registered, only where they are unmodified (the session cost cap hook is always removed); hooks you edited and your own hooks stay, and the output names every change. A hook whose script is missing is not registered; the command names the script. With `preferences.autoRegisterHooks: false` in `.omcustomrc.json` nothing is registered or replaced; retired hooks without a successor are still removed. Accepted behavior change: subagents spawned with `isolation: worktree` run the main checkout's hook scripts (`CLAUDE_PROJECT_DIR` = main checkout, cwd = worktree).
 
 | Event | Scripts / Handlers | Purpose |
 |-------|--------------------|---------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates (without a terminal to ask on, a new version is shown on the user's screen through `systemMessage`, once per version); record the Agent Teams state, show one message on screen when Claude Code is older than the minimum version, and report a refused state directory to the model; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); show plugins with missing dependencies on the user's screen through `systemMessage`, once per session; on compact re-entry, emit the task-state restore note and a herdr delegation note (CLAUDE.md itself only with `OMCUSTOM_CLAUDEMD_REINJECT=1` or `on`). session-env-check.sh and session-autofix.sh do not run on the compact re-entry (matcher `startup\|resume\|clear`) |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | Check for oh-my-customcode updates (without a terminal to ask on, a new version is shown on the user's screen through `systemMessage`, once per version); record the Agent Teams state, show one message on screen when Claude Code is older than the minimum version, and report a refused state directory to the model; detect previous-session issues (uncommitted changes, template sync, counts, wiki staleness); show plugins with missing dependencies on the user's screen through `systemMessage`, once per session; on compact re-entry, emit the task-state restore note and a herdr delegation note (CLAUDE.md itself only with `OMCUSTOM_CLAUDEMD_REINJECT=1` or `on`). session-env-check.sh and session-autofix.sh do not run on the compact re-entry (matchers `startup\|resume\|clear\|fork` and `startup\|resume\|clear`, respectively) |
 | PreToolUse (Write/Edit) | stage-blocker.sh | Block writes outside implement stage |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact counter: advisory (exits 0; its only explicit exit) manual-compaction reminder at logical intervals, given to the model as one stdout JSON line (`hookSpecificOutput.additionalContext`) with no stdin passthrough and no stderr reminder (#2053); counter state read and written through the omcustom-state-io helper block |
 | PreToolUse (Bash dev server) | inline script | Advisory (always exit 0): additionalContext when a foreground dev server starts outside tmux/background |
@@ -171,12 +171,13 @@ The hook system provides cross-cutting concerns across all agent operations. Hoo
 | PreToolUse (Agent/Task) | git-delegation-guard.sh, agent-teams-advisor.sh, herdr-idle-advisor.sh, herdr-finished-children-advisor.sh | R010 git-delegation advisory, R018 advisory, idle-herdr-agent advisory (advisories delivered as additionalContext; herdr-idle-advisor.sh only acts inside herdr, is throttled, and is off with `OMCUSTOM_HERDR_ORCHESTRATION=off`; herdr-finished-children-advisor.sh only acts inside herdr before a commit/push delegation to mgr-gitnerd, names this session's finished herdr children that are still open, and has the same off switch) |
 | PostToolUse (Edit) | post-edit-checks.sh | In this order: format (prettier, gofmt, ruff; only when the tool is on PATH and the file's project uses it; the formatter works on stdin and stdout, and the file is replaced atomically only after a successful run on unchanged content), store the content hash, check types (tsc errors of the edited file only, at most 10 lines; ty). Own time limit 45 s, registration 60 s; findings reach the model as additionalContext (always exit 0) |
 | PostToolUse (Read/Write) | content-hash-validator.sh | Store/refresh content hashes for staleness detection (after an Edit, post-edit-checks.sh calls it) |
-| PostToolUse (Bash/Read) | secret-filter.sh | Detect potential secrets in output (advisory: tells the model the kind, field and line number, never the value; does not mask or block) |
+| PostToolUse (Bash/Read/Grep) | secret-filter.sh | Detect potential secrets in output (advisory: tells the model the kind, field and line number, never the value; does not mask or block) |
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | Append-only audit log for state-changing operations (opt-in: `OMCUSTOM_AUDIT_LOG=1` or `on`) |
 | PostToolUse (any tool) | context-budget-advisor.sh, stuck-detector.sh | Ecomode advisory, loop detection |
 | SubagentStart | agent-start-recorder.sh | Record the subagent start for the outcome duration |
 | PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task), repeated-failure-advisor.sh (Edit/Write/Bash) | Silent failure telemetry; subagent failure advisory via additionalContext; one hint when the same call failed with the same error 3 times in the last 10 failures |
-| SubagentStop | task-outcome-recorder.sh, r007-r008-drift-advisor.sh | Record each completion (always outcome=success; no failure signal on this event); R007/R008 drift advisory (never continues or blocks the workflow) |
+| SubagentStop | task-outcome-recorder.sh | Record each completion (always outcome=success; no failure signal on this event) |
+| UserPromptSubmit and PostToolUse | r007-r008-drift-advisor.sh | Advise the main conversation about R007/R008 drift |
 | Stop | eval-core-batch-save.sh, session-reflection.sh | Batch evaluation save, session reflection |
 
 #### Observability Hooks (Harness Engineering)
@@ -186,7 +187,7 @@ Four hooks form the observability backbone, added as part of the Harness Enginee
 | Hook | Type | Description |
 |------|------|-------------|
 | audit-log.sh | PostToolUse | Append-only audit trail of all state-changing tool calls (Edit, Write, Bash, Agent). Writes to `${HOME}/.claude/audit.jsonl`. Off by default; on with `OMCUSTOM_AUDIT_LOG=1` (or `on`). |
-| secret-filter.sh | PostToolUse | Pattern-based detection of secrets (API keys, tokens, passwords) in Bash/Read output. Advisory warning only. |
+| secret-filter.sh | PostToolUse | Pattern-based detection of secrets (API keys, tokens, passwords) in Bash/Read/Grep output. Advisory warning only. |
 | schema-validator.sh | PreToolUse | Validates tool input structure against expected schemas. Phase 1 advisory mode; findings are delivered as `additionalContext` (stdout JSON), silent when clean. |
 | content-hash-validator.sh | Pre+PostToolUse | On PostToolUse Read and Write it stores or refreshes the file's MD5 hash; for Edit, `post-edit-checks.sh` stores it after formatting (so edits made through the Edit/Write tools do not trigger a false warning; hashes are stored as per-path atomic entries in `.claude-content-hashes-${PPID}.d/` in the per-user state directory). On PreToolUse Edit, warns via `additionalContext` only if the file changed with no PostToolUse in between (external change). A file rewritten afterwards (for example by a Bash edit) can still trigger the warning. |
 
@@ -283,7 +284,7 @@ Active only when BOTH `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` AND the `TeamCrea
 
 Lifecycle: `TeamCreate -> TaskCreate -> Agent(spawn all members in one message) -> SendMessage -> TaskUpdate -> TeamDelete`
 
-Agent Teams members are peers, not hierarchical subagents. Members can spawn sub-agents via the Agent tool (R010 exception) only when their tool set includes Agent; members without it use file channels and orchestrator relay. When dedicated Glob/Grep tools are absent, read-only Bash (`find`/`git grep`) is used for searching. This enables teams-compatible skills like `/research` and `/deep-plan` to run inside team members that have the Agent tool.
+Agent Teams members are peers, not hierarchical subagents. Members can spawn sub-agents via the Agent tool (R010 exception) only when their tool set includes Agent; members without it use file channels and orchestrator relay. When dedicated Glob/Grep tools are absent, read-only Bash (`find`/`git grep`) is used for searching. This enables skills like `/research` and `/deep-plan` to run inside team members that have the Agent tool.
 
 ### 5.3 Evaluator-Optimizer Pattern
 
@@ -324,7 +325,7 @@ Phase 2: Plan generation informed by research findings
 Phase 3: Plan verification against research constraints
 ```
 
-The deep-plan skill is teams-compatible (`teams-compatible: true` in frontmatter) and runs inside Agent Teams members when the feature is enabled.
+When Agent Teams is enabled, the deep-plan skill can also run inside a team member. A member without the Agent tool runs the phases itself, and the caller then runs one fresh independent plan review before any implement step.
 
 ### 5.6 Structured Development Cycle (/structured-dev-cycle)
 
@@ -524,7 +525,7 @@ Exports:
   templates/    — .claude/ directory structure for target projects
 ```
 
-Runtime deps: commander, i18next, yaml. Build/runtime: bun. Node >=18 required.
+Runtime deps: @clack/prompts, @inquirer/prompts, commander, i18next, yaml. Build/runtime: bun. Node >= 22.13.0 required.
 
 npm publish is triggered only by the CI/CD pipeline on `release/*` branches — never run locally. Release workflow: create `release/*` branch + GitHub Release tag, CI handles the rest.
 
@@ -596,14 +597,14 @@ The omcustom-takeover skill enables reverse compilation: analyzing an existing c
 |---------|-----------|-----------|------------------|
 | Subagent tool name | Task | Agent | Dual support (Agent/Task) |
 | subagent_type field | Yes | Yes (unchanged) | Yes |
-| Hook matcher | `tool == "Task"` | `tool == "Agent"` | `tool == "Task" \|\| tool == "Agent"` |
+| Hook matcher | `Task` | `Agent` | `Task\|Agent` in settings; `tool == "Task" \|\| tool == "Agent"` is only the source form in `hooks.json`, converted by `bun run sync:hooks` |
 | SubagentStart event | No | Yes | Yes (v0.23.0+) |
 | SubagentStop event | No | Yes | Yes (v0.23.0+) |
 | Agent Teams | No | Yes (experimental) | Yes, enforced by R018 when enabled |
-| Agent isolation/background | No | Yes | Yes (frontmatter: isolation, background) |
+| Agent isolation/background | No | Yes | Yes (frontmatter: `isolation: worktree`, the only documented value, and `background`) |
 | Agent maxTurns | No | Yes | Yes (frontmatter: maxTurns) |
 | Agent hooks | No | Yes | Yes (frontmatter: hooks) |
-| Agent permissionMode | No | Yes | Yes (frontmatter: permissionMode) |
+| Agent permissionMode | No | Yes | Yes (frontmatter: permissionMode) — applies only when the parent is in `default` or `dontAsk`; cannot raise to `bypassPermissions` |
 | PostCompact hook event | No | Yes (v2.1.72+) | Not wired since v2.0.51 (the prompt hook did not run on this event; Claude Code itself reloads CLAUDE.md and the always-loaded rules) |
 | Skill effort frontmatter | No | Yes (v2.1.80+) | Yes (R006 documented) |
 | Statusline rate_limits | No | Yes (v2.1.80+) | Yes (statusline.sh, R012) |
@@ -620,7 +621,7 @@ The omcustom-takeover skill enables reverse compilation: analyzing an existing c
 | MCP result size override 500K | No | Yes (v2.1.91+) | Compatible — MCP tools benefit from larger payloads |
 | `forceRemoteSettingsRefresh` | No | Yes (v2.1.92+) | Compatible — enterprise policy setting |
 | Effort default medium→high | No | Yes (v2.1.94+) | Yes (R006 documented) — agents use explicit effort field |
-| `keep-coding-instructions` | No | Yes (v2.1.94+) | Yes (R006 documented) — plugin output style field |
+| `keep-coding-instructions` | No | Yes (v2.1.94+) | Yes — output style frontmatter field, not a skill field (R006); set in `.claude/output-styles/korean-engineer.md` |
 | Plugin skill name from frontmatter | No | Yes (v2.1.94+) | Already compatible — omcustom uses `name:` frontmatter |
 | `refreshInterval` statusline setting | No | Yes (v2.1.97+) | Yes (R012 documented) — auto-refresh interval for status line command |
 | Bash tool permission hardening | No | Yes (v2.1.97+) | Compatible — security improvements, no action required |
@@ -644,7 +645,7 @@ The omcustom-takeover skill enables reverse compilation: analyzing an existing c
 | Write tool IDE diff feedback | No | Yes (v2.1.110+) | Compatible — informs model when user edits proposed content |
 | `--resume`/`--continue` scheduled task resurrection | No | Yes (v2.1.110+) | Compatible — resurrects unexpired scheduled tasks |
 | `/focus` command | No | Yes (v2.1.110+) | Compatible — focus view separated from Ctrl+O |
-| `xhigh` effort level | No | Yes (v2.1.111+) | Yes (R006 documented) — Opus 4.7 exclusive, other models fall back to `high` |
+| `xhigh` effort level | No | Yes (v2.1.111+) | Yes (R006 documented) — Opus 4.7 only at introduction; now available levels depend on the model, and an unsupported level falls back to the highest supported level at or below it |
 | `/effort` interactive slider | No | Yes (v2.1.111+) | Compatible — arrow-key navigation when called without arguments |
 | Auto mode without `--enable-auto-mode` | No | Yes (v2.1.111+) | Compatible — auto mode available by default for Max subscribers |
 | PowerShell tool | No | Yes (v2.1.111+) | Yes (R002 documented) — progressive rollout, `CLAUDE_CODE_USE_POWERSHELL_TOOL` env var |

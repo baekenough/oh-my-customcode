@@ -49,3 +49,4 @@ With CRG connected, `get_impact_radius_tool`, `query_graph_tool`, `get_minimal_c
 - `.claude/skills/adversarial-review/SKILL.md`
 - `.claude/skills/adversarial-review/pre-flight.md`
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): gained the `--pre` mode.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

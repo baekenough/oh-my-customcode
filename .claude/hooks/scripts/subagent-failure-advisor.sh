@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Read stdin to its end also when there is nothing to do: else its writer gets a broken pipe.
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 # Subagent Failure Advisor Hook
 # Trigger: PostToolUseFailure (matcher: Agent / Task tool)

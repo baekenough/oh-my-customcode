@@ -47,3 +47,4 @@ At session start and before every spawn or dispatch (not before or during a wait
 - Content-drift resync 2026-08-15 (v1.1.47, #1582): documented the Step 1/Step 2 routing order and the tightened Agent Teams availability check — env var **AND** `TeamCreate` present (previously "env var or TeamCreate/SendMessage present"), plus the newly added explicit fallback that a **No** Detection skips Step 1 and routes via the Agent tool under [[R009]]/[[R010]].
 - Content-drift resync 2026-12-31 (v2.0.52): added the herdr Delegation section.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed, automatic triggering claim dropped, herdr exit 2 handling.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

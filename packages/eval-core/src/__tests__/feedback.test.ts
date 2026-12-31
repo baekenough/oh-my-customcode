@@ -11,6 +11,7 @@ import type { EvalDb } from '../db/client.js';
 import * as schema from '../db/schema.js';
 import {
   type FeedbackQueryOptions,
+  filterCooldowns,
   getAgentFailurePatterns,
   getImprovementSuggestions as getImprovementSuggestionsWithFetcher,
   getPendingImprovementActions,
@@ -104,9 +105,137 @@ function seedInvocation(
     .run();
 }
 
+describe('rows of internal agents, whose type is empty', () => {
+  it('are in no rate and in no list', async () => {
+    const { db } = makeDb();
+    const more = { skillName: 'a-skill' };
+    seedInvocation(db, 'general-purpose', 'failure', more);
+    seedInvocation(db, 'worker', 'failure', more);
+    for (let i = 0; i < 6; i++) seedInvocation(db, '', i < 3 ? 'success' : 'failure', more);
+
+    const options = { minSessions: 1, skillMinInvocations: 1, skillSuccessRateThreshold: 1 };
+    const routing = await getRoutingMissPatterns(db, options);
+    expect([routing.totalInvocations, routing.missRate]).toEqual([2, 0.5]);
+    const agents = await getAgentFailurePatterns(db, options);
+    expect(agents.map((a) => a.agentType).sort()).toEqual(['general-purpose', 'worker']);
+    const [skill] = await getSkillEffectiveness(db, options);
+    expect([skill?.totalInvocations, skill?.successRate]).toEqual([2, 0]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // getAgentFailurePatterns
 // ---------------------------------------------------------------------------
+
+describe('compares points in time, not texts', () => {
+  // 10:00, 10:30, 10:30:00.500 and 11:00 UTC; the last one is unknown.
+  const times = [
+    '2026-01-02T19:00:00+09:00',
+    '2026-01-02T10:30:00Z',
+    '2026-01-02T10:30:00.500Z',
+    '2026-01-02 11:00:00',
+    'yesterday',
+  ];
+
+  function seedTimes(): EvalDb {
+    const { db } = makeDb();
+    for (const time of times) {
+      seedInvocation(db, 'general-purpose', 'failure', {
+        since: time,
+        skillName: 'x',
+        errorSummary: time,
+        description: time,
+      });
+    }
+    return db;
+  }
+
+  it('for --since', async () => {
+    const db = seedTimes();
+    const since = '2026-01-02T19:30:00+09:00'; // 10:30 UTC
+    const [agent] = await getAgentFailurePatterns(db, { since, minSessions: 1 });
+    expect(agent?.totalInvocations).toBe(3);
+    expect(agent?.commonErrors).toEqual([times[3], times[2], times[1]] as string[]);
+    const [skill] = await getSkillEffectiveness(db, { since, skillMinInvocations: 1 });
+    expect(skill?.totalInvocations).toBe(3);
+    expect((await getRoutingMissPatterns(db, { since })).totalInvocations).toBe(3);
+  });
+
+  it('for the agents of a skill', async () => {
+    const { db } = makeDb();
+    const use = (agent: string, since: string) =>
+      seedInvocation(db, agent, 'failure', { since, skillName: 'x' });
+    use('Explore', '2026-02-01T00:00:00.1239Z');
+    use('Explore', 'yesterday');
+    use('earlier', '2026-01-31T23:59:59Z');
+    use('bad-date', '2026-02-31');
+    const query = async (since?: string) => {
+      const [skill] = await getSkillEffectiveness(db, { since, skillMinInvocations: 1 });
+      return [skill?.totalInvocations, [...(skill?.agentTypes ?? [])].sort()];
+    };
+    expect(await query('2026-02-01T00:00:00.1239Z')).toEqual([1, ['Explore']]);
+    expect(await query()).toEqual([4, ['Explore', 'bad-date', 'earlier']]);
+  });
+
+  it('for the latest call and the order of the examples', async () => {
+    const db = seedTimes();
+    seedInvocation(db, 'general-purpose', 'success', { since: '2026-01-03T00:00:00Z' });
+    const [agent] = await getAgentFailurePatterns(db, { minSessions: 1 });
+    expect(agent?.lastFailureAt).toBe(times[3] as string);
+    expect(agent?.commonErrors[0]).toBe(times[3] as string);
+    const [skill] = await getSkillEffectiveness(db, { skillMinInvocations: 1 });
+    expect(skill?.lastUsedAt).toBe(times[3] as string);
+    const { recentMisses } = await getRoutingMissPatterns(db);
+    expect(recentMisses.map((m) => m.description).slice(1)).toEqual([
+      times[3],
+      times[2],
+      times[1],
+      times[0],
+    ] as string[]);
+  });
+
+  it('gives no last failure when its time is unknown', async () => {
+    const { db } = makeDb();
+    seedInvocation(db, 'a', 'failure', { since: 'yesterday', skillName: 'x' });
+    expect((await getAgentFailurePatterns(db, { minSessions: 1 }))[0]?.lastFailureAt).toBeNull();
+    const [skill] = await getSkillEffectiveness(db, { skillMinInvocations: 1 });
+    expect(skill?.lastUsedAt).toBeNull();
+  });
+
+  it('refuses a since that is no time', async () => {
+    const { db } = makeDb();
+    const options = { since: 'yesterday' };
+    for (const query of [getAgentFailurePatterns, getSkillEffectiveness, getRoutingMissPatterns]) {
+      await expect(query(db, options)).rejects.toThrow('since is not an ISO 8601 time: yesterday');
+    }
+  });
+
+  it('for the cooldown: created_at of SQLite has a space where ISO has a T', async () => {
+    const { db, sqlite } = makeDb();
+    const add = (target: string, ageMs: number) => {
+      const createdAt = new Date(Date.now() - ageMs).toISOString().replace('T', ' ').slice(0, 19);
+      sqlite.run(
+        `INSERT INTO improvement_actions (feedback_source, target_type, target_name, action_type, description, confidence, status, created_at)
+         VALUES ('auto_analysis', 'agent', ?, 'revise', 'd', 'low', 'applied', ?)`,
+        [target, createdAt]
+      );
+    };
+    const week = 7 * 86_400_000;
+    // Hours that keep the same day as the limit are the ones that the text got wrong.
+    add('inside', week - 120_000);
+    add('outside', week + 120_000);
+    const suggestion = (target: string) => ({
+      target,
+      targetType: 'agent' as const,
+      actionType: 'revise' as const,
+      description: 'd',
+      confidence: 'low' as const,
+      evidence: { metric: 'm', value: 1, threshold: 0, sessionCount: 1 },
+    });
+    const left = await filterCooldowns(db, ['inside', 'outside'].map(suggestion));
+    expect(left.map((s) => s.target)).toEqual(['outside']);
+  });
+});
 
 describe('getAgentFailurePatterns', () => {
   it('returns empty array on empty DB', async () => {

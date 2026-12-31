@@ -65,7 +65,12 @@ function ask(
     {
       encoding: 'utf8',
       cwd: REPO,
-      env: { ...process.env, HOME: home, OMCUSTOM_PROJECT_ROOT: DEFAULT },
+      env: {
+        ...process.env,
+        HOME: home,
+        OMCUSTOM_REGISTRY_DIR: '',
+        OMCUSTOM_PROJECT_ROOT: DEFAULT,
+      },
     }
   );
   if (!stdout) throw new Error(stderr);

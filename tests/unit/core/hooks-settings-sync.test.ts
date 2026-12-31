@@ -5,12 +5,25 @@
  * files are only ever read (the drift guard at the bottom runs in check mode).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsp from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { loadConfig, saveConfig } from '../../../src/core/config.js';
-import { syncHooksSettings } from '../../../src/core/hooks-settings-sync.js';
+import { HooksSyncError, syncHooksSettings } from '../../../src/core/hooks-settings-sync.js';
 import {
   allNew,
   brokenScripts,
@@ -24,11 +37,13 @@ import {
   OLD,
   OLD_HOOKS,
   openHookLab,
+  SAME,
   SCRIPT,
   scriptBody,
   toHooks,
   toHooksJson,
 } from '../../helpers/hook-lab.js';
+import { runWithPlan } from '../../helpers/kill-at.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
@@ -161,6 +176,101 @@ describe('syncHooksSettings — drift detection and repair', () => {
   });
 });
 
+describe('syncHooksSettings — the text that it replaces', () => {
+  const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] };
+
+  it('keeps the whole original of every file it writes, and names it', async () => {
+    // A hook that nobody committed, a big integer and a double key, which JSON cannot carry over
+    const originals = new Map<string, string>();
+    for (const rel of [ROOT_SETTINGS, TEMPLATE_SETTINGS]) {
+      const settings = await readJson(rel);
+      const text = JSON.stringify({ ...settings, hooks: { Stop: [own] } }, null, 2).replace(
+        '{',
+        '{\n  "mine": 12345678901234567890,\n  "model": "a",\n  "model": "b",'
+      );
+      originals.set(rel, text);
+      await writeFile(join(root, rel), text);
+    }
+
+    const { files, replacedFiles } = await syncHooksSettings({ rootDir: root });
+
+    expect(files.map(({ status }) => status)).toEqual(['updated', 'updated']);
+    expect(await readText(ROOT_SETTINGS)).not.toContain('echo mine');
+    // No `.claude` folder in the backup, from which Claude Code would load the old settings
+    expect(replacedFiles?.files).toEqual([
+      { path: ROOT_SETTINGS, backup: 'claude/settings.json' },
+      { path: TEMPLATE_SETTINGS, backup: 'templates/claude/settings.json' },
+    ]);
+    for (const { path, backup } of replacedFiles?.files ?? []) {
+      const kept = await readFile(join(replacedFiles?.folder ?? '', backup), 'utf-8');
+      expect(kept).toBe(originals.get(path) ?? '');
+    }
+
+    expect((await syncHooksSettings({ rootDir: root })).replacedFiles).toBeUndefined();
+  });
+
+  const OUT_OF_DATE = { hooks: {}, mine: 1 };
+
+  it.skipIf(process.getuid?.() === 0)(
+    'writes neither file when one of them cannot be written',
+    async () => {
+      for (const rel of [ROOT_SETTINGS, TEMPLATE_SETTINGS]) await writeJson(rel, OUT_OF_DATE);
+      const before = await readText(ROOT_SETTINGS);
+      await chmod(join(root, TEMPLATE_SETTINGS), 0o444);
+      await expect(syncHooksSettings({ rootDir: root })).rejects.toThrow('EACCES');
+      expect(await readText(ROOT_SETTINGS)).toBe(before);
+      expect((await readdir(root)).sort()).toEqual(['.claude', 'templates']);
+    }
+  );
+
+  it('a failure in the middle says where the original of the first file is, also as a script', async () => {
+    for (const rel of [ROOT_SETTINGS, TEMPLATE_SETTINGS]) await writeJson(rel, OUT_OF_DATE);
+    const before = await readText(ROOT_SETTINGS);
+    const original = fsp.rename;
+    const spy = spyOn(fsp, 'rename').mockImplementation((async (from: string, to: string) => {
+      if (to.endsWith(TEMPLATE_SETTINGS)) throw new Error('EIO: planned');
+      return original(from, to);
+    }) as typeof fsp.rename);
+    const err = await syncHooksSettings({ rootDir: root }).then(
+      () => null,
+      (reason: unknown) => reason
+    );
+    spy.mockRestore();
+    expect(err).toBeInstanceOf(HooksSyncError);
+    const { message, replacedFiles } = err as HooksSyncError;
+    expect(message).toContain('EIO: planned');
+    const [entry] = replacedFiles?.files ?? [];
+    expect(entry?.path).toBe(ROOT_SETTINGS);
+    const kept = join(replacedFiles?.folder ?? '', entry?.backup ?? '');
+    expect(await readFile(kept, 'utf-8')).toBe(before);
+    expect(await readJson(ROOT_SETTINGS)).not.toEqual(OUT_OF_DATE);
+
+    // The script works in the folder above its own
+    await writeJson(ROOT_SETTINGS, OUT_OF_DATE);
+    await mkdir(join(root, 'scripts'));
+    const script = 'scripts/sync-hooks-settings.ts';
+    await writeFile(join(root, script), await readFile(join(REPO_ROOT, script)));
+    await symlink(join(REPO_ROOT, 'src'), join(root, 'src'));
+    // The second rename that replaces a file; the first ones are of the lock
+    const run = async (at?: number) => {
+      const plan = { at, error: 'EIO', below: join(await realpath(root), 'templates') };
+      return runWithPlan([join(root, script)], plan);
+    };
+    const output = (await run(1)).output;
+    expect(output).toContain('sync-hooks-settings: EIO: planned');
+    expect(output).toContain('.claude/settings.json -> claude/settings.json');
+  });
+
+  it('--check makes no folder', async () => {
+    await writeJson(ROOT_SETTINGS, { ...(await readJson(ROOT_SETTINGS)), hooks: { Stop: [own] } });
+    const before = await readdir(root);
+    const result = await syncHooksSettings({ rootDir: root, check: true });
+    expect(result.drifted).toContain(ROOT_SETTINGS);
+    expect(result.replacedFiles).toBeUndefined();
+    expect(await readdir(root)).toEqual(before);
+  });
+});
+
 describe('syncHooksSettings — missing / invalid inputs', () => {
   it('rejects with an explicit message when hooks.json is missing', async () => {
     await rm(join(root, '.claude/hooks/hooks.json'));
@@ -189,7 +299,7 @@ describe('syncHooksSettings — missing / invalid inputs', () => {
 
   it('rejects invalid JSON in a settings file instead of clobbering it', async () => {
     await writeFile(join(root, ROOT_SETTINGS), '{ not json', 'utf-8');
-    await expect(syncHooksSettings({ rootDir: root })).rejects.toThrow(/invalid JSON/);
+    await expect(syncHooksSettings({ rootDir: root })).rejects.toThrow(/not valid JSON/);
     expect(await readText(ROOT_SETTINGS)).toBe('{ not json');
   });
 });
@@ -448,18 +558,51 @@ describe('syncHooksSettings — hooks that omcustom no longer ships, in settings
     }
   });
 
-  it('writes settings.json only as generated, though the list of retired hooks is not up to date', async () => {
-    await seedRepository([]);
-    // Brought back in hooks.json, and the generator of the list was not run yet
-    const again = JSON.stringify(toHooksJson([...NEW_HOOKS, OLD.collector]));
-    for (const path of [HOOKS_JSON, `templates/${HOOKS_JSON}`]) await lab.put(path, again);
+  it('leaves retired hooks that hooks.json still declares out of every file, and names them once', async () => {
+    await seedRepository([OLD.collector]);
+    const old = JSON.stringify(toHooksJson([...NEW_HOOKS, OLD.collector, OLD.pause]));
+    for (const path of [HOOKS_JSON, `templates/${HOOKS_JSON}`]) await lab.put(path, old);
+    const run = (check = false) => syncHooksSettings({ rootDir: lab.project, local: true, check });
+    const names = [
+      { event: 'Stop', label: SCRIPT.collector },
+      { event: 'PreToolUse', label: OLD.pause.description },
+    ];
 
-    const run = () => syncHooksSettings({ rootDir: lab.project, local: true });
-    await run();
+    for (const { leftOut, warnings } of [await run(true), await run()]) {
+      // The condition of the pause is not in the table of the converter: no matter, it is retired
+      expect(warnings).toEqual([]);
+      expect(leftOut).toHaveLength(2);
+      expect(leftOut).toEqual(expect.arrayContaining(names));
+    }
 
-    expect(namesOf(await lab.hooks(ROOT_SETTINGS))).toEqual(allNew('old collector'));
+    for (const path of [ROOT_SETTINGS, TEMPLATE_SETTINGS]) {
+      expect(namesOf(await lab.hooks(path))).toEqual(allNew());
+    }
+    expect(namesOf(await lab.hooks(LOCAL_SETTINGS))).toEqual([]);
+    expect(await lab.text(HOOKS_JSON)).toBe(old);
     const { files } = await run();
     expect(files.map(({ status }) => status)).toEqual(['unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('names the hooks that settings.json registers as well, and no kept hook of settings.json', async () => {
+    const own = { ...OLD.collector, hook: { type: 'command', command: 'echo mine' } };
+    await seedRepository([SAME.audit, SAME.sound, own]);
+    // A preserved hooks.json that keeps an old hook: it is generated, so it is nobody's own
+    const old = JSON.stringify(toHooksJson([...Object.values(SAME), OLD.notify]));
+    for (const path of [HOOKS_JSON, `templates/${HOOKS_JSON}`]) await lab.put(path, old);
+    const audit = { event: 'Stop', label: SAME.audit.hook.command?.match(/\.claude[^"]+/)?.[0] };
+    const sound = { event: 'Notification', label: SAME.sound.description };
+
+    for (const check of [true, false]) {
+      const result = await syncHooksSettings({ rootDir: lab.project, local: true, check });
+      expect(result.localChanges?.dropped).toHaveLength(2);
+      expect(result.localChanges?.dropped).toEqual(expect.arrayContaining([audit, sound]));
+      expect(result.localChanges?.kept).toEqual([
+        { file: 'local', event: 'Stop', label: own.description, reason: 'own' },
+      ]);
+    }
+    const again = await syncHooksSettings({ rootDir: lab.project, local: true });
+    expect(again.localChanges?.dropped).toEqual([]);
   });
 
   it('names what it took out, and keeps the call of a script that is preserved', async () => {

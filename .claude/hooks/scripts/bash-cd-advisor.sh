@@ -45,8 +45,11 @@
 
 set -uo pipefail
 
-[ "${OMCUSTOM_CD_ADVISOR:-}" = "off" ] && exit 0
-command -v jq >/dev/null 2>&1 || exit 0
+# 끝낼 때도 stdin 은 끝까지 읽는다. 아니면 쓰는 쪽이 닫힌 파이프를 만난다.
+if [ "${OMCUSTOM_CD_ADVISOR:-}" = "off" ] || ! command -v jq >/dev/null 2>&1; then
+  command cat >/dev/null 2>&1
+  exit 0
+fi
 
 input=$(cat) || exit 0
 cmd=$(printf '%s' "$input" | jq -r 'if type == "object" then (.tool_input.command // "" | if type == "string" then . else "" end) else "" end' 2>/dev/null) || exit 0

@@ -325,7 +325,10 @@ describe('sync --export', () => {
       expect(changed.output).toContain(`  - ${AGENT} -> claude/agents/lang-python-expert.md`);
       const [folder = '', ...others] = await backupFolders(snapshot);
       expect(others).toEqual([]);
-      expect(await readdir(join(snapshot, folder))).toEqual(['claude']);
+      expect((await readdir(join(snapshot, folder))).sort()).toEqual([
+        'claude',
+        'omcustom.lock.json',
+      ]);
       expect(changed.output).toContain(`(${first.size} files)`);
 
       // The backup does not reach a project that installs the snapshot
@@ -416,7 +419,9 @@ describe('files of the target that the project does not have', () => {
       expect(one.output).toContain(`  - ${AGENT}`);
       expect(one.output).not.toContain('  - README.md');
       expect((await lstat(join(target, AGENT))).isFile()).toBe(true);
-      expect(await backupFolders(target)).toEqual([]);
+      const [folder = '', ...others] = await backupFolders(target);
+      expect(others).toEqual([]);
+      expect(await readdir(join(target, folder))).toEqual(['omcustom.lock.json']);
 
       for (let i = 0; i < 12; i++) await put(target, `guides/mine/${i}.md`, TEXT);
       const many = await runExport(project, target);

@@ -49,3 +49,4 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
 - Content-drift resync 2026-12-31 (v2.0.52): stricter URL guard, fail-closed duplicate check and label setup.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

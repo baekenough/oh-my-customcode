@@ -1,6 +1,6 @@
 /**
- * What `omcustom init` says at its end: a settings file or a restore that failed is a failure of the
- * run, the original is in the backup and named, and the outcome is the last line.
+ * What `omcustom init` says at its end: settings that cannot be used stop it before the first change,
+ * a file that could not be written is a failure of the run, and the outcome is the last line.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -33,6 +33,12 @@ function expectFailed({ failure, output }: CommandOutcome): void {
   expect(output.join('\n')).not.toMatch(/Successfully initialized|Installed from snapshot:/);
 }
 
+async function expectStopped(outcome: CommandOutcome, project: string): Promise<void> {
+  expect(outcome.failure).not.toBeNull();
+  expect(outcome.output.at(-1)).toStartWith('init stopped. Nothing was changed. ');
+  expect((await readdir(project)).filter((entry) => /backup/.test(entry))).toEqual([]);
+}
+
 describe('init', () => {
   it.each(COMMANDS)(
     '%s that succeeds says so in its last line',
@@ -44,41 +50,42 @@ describe('init', () => {
     SLOW_TEST_MS
   );
 
-  it.skipIf(asRoot).each(COMMANDS)(
-    '%s with a read-only lockfile: the last line is the failure',
-    async (_name, command) => {
+  it.skipIf(asRoot)(
+    'a snapshot over a read-only lockfile: the last line is the failure; init makes a new one',
+    async () => {
       const project = await lab.project('installed');
       await chmod(join(project, LOCKFILE), 0o444);
-      expectFailed(await command()(project));
+      expectFailed(await lab.snapshot(project));
+      expect((await lab.init(project)).failure).toBeNull();
     },
     SLOW_TEST_MS
   );
 
   it.each(['settings.local.json', 'settings.json'])(
-    'a broken %s is not restored: a failure, with the place of the original',
+    'a broken %s: nothing is installed, and the file is named',
     async (name) => {
       const project = await lab.project('installed');
       await put(project, `.claude/${name}`, '{ BROKEN_CANARY');
 
       const outcome = await lab.init(project);
 
-      expectFailed(outcome);
-      const backup = (await readdir(project)).find((entry) => entry.startsWith('.claude-backup-'));
-      const original = join(project, backup ?? '', 'claude', name);
-      expect(await readFile(original, 'utf-8')).toBe('{ BROKEN_CANARY');
-      expect(outcome.output.join('\n')).toContain(`The original is in ${original}`);
+      await expectStopped(outcome, project);
+      const said = outcome.output.join('\n');
+      expect(said).toContain(`.claude/${name}`);
+      expect(said).not.toContain('CANARY');
+      expect(await readFile(join(project, '.claude', name), 'utf-8')).toBe('{ BROKEN_CANARY');
     },
     SLOW_TEST_MS
   );
 
   it.skipIf(asRoot)(
-    'settings that cannot even be read count too, and so does an "env" that is no object',
+    'settings that cannot even be read stop it too; an "env" that is no object does not',
     async () => {
       const project = await lab.project('installed');
       await chmod(join(project, '.claude/settings.local.json'), 0o000);
       const outcome = await lab.init(project);
-      expectFailed(outcome);
-      expect(outcome.output.join('\n')).toContain('The original is in ');
+      await expectStopped(outcome, project);
+      await chmod(join(project, '.claude/settings.local.json'), 0o644);
 
       const other = await lab.project('installed');
       await put(other, '.claude/settings.json', '{"env": "text"}');

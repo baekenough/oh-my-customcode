@@ -26,7 +26,7 @@ non-empty, else `$(getconf DARWIN_USER_TEMP_DIR)omcustom-state-<uid>` on macOS a
 | `secret-filter.sh` | Bash, Read, Grep | none (scans stdin output) | none | never (exit 0) |
 | `post-edit-checks.sh` | Edit | the edited file (and tsconfig for tsc) | the edited file (formatters) and, through `content-hash-validator.sh`, the hash store | never (exit 0) |
 
-`r007-r008-drift-advisor.sh` also runs on PostToolUse. It keeps a dedup marker under `${TMPDIR:-/tmp}`; the marker for SubagentStop is a separate one, ending in `-subagentstop`.
+`r007-r008-drift-advisor.sh` also runs on PostToolUse. It keeps a dedup marker under `${TMPDIR:-/tmp}`.
 
 ---
 

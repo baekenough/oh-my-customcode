@@ -27,15 +27,14 @@ From v2.0.52 no hook script prints its input unchanged. A script reads stdin to 
 |-------|--------|------|
 | SubagentStart | `agent-start-recorder.sh` | Record spawn timestamp |
 | SubagentStop | `task-outcome-recorder.sh` | Read start time, record outcome with duration |
-| SubagentStop | `r007-r008-drift-advisor.sh` | Advise the stopping subagent on R007/R008 drift |
 | PostToolUse | `stuck-detector.sh` | Stop a loop of identical successful calls |
 | PostToolUse | `post-edit-checks.sh` | Format and check the edited file |
 | PostToolUse | `playwright-compress.sh` | Summarize long browser output (only when switched on) |
-| PostToolUseFailure | `failure-ledger.sh` | Record every failed tool call |
+| PostToolUseFailure | `failure-ledger.sh` | Record each tool call that failed while it ran |
 | PostToolUseFailure | `subagent-failure-advisor.sh` | Advise on a failed Agent or Task call |
 | PostToolUseFailure | `repeated-failure-advisor.sh` | Advise when the same call keeps failing with the same error |
 
-This table lists the hooks this guide describes, not all of them; `.claude/hooks/hooks.json` is the full list.
+This table covers the hooks described here. The package ships 36 hook scripts. Including inline commands and scripts used more than once, `.claude/hooks/hooks.json` lists 41 registrations in 38 matcher groups across 9 events.
 
 ---
 
@@ -46,33 +45,36 @@ This table lists the hooks this guide describes, not all of them; `.claude/hooks
 ```
 SubagentStart event
   └─ agent-start-recorder.sh
-       reads:  stdin JSON (agent_type, model, description, session_id, agent_id)
-       writes: <state-dir>/.claude-agent-starts-$PPID  (appends 1 JSON line)
+       reads:  stdin JSON (agent_type, session_id, agent_id)
+       writes: <state-dir>/.claude-agent-starts-$PPID  (appends 1 JSON line: start_epoch, agent_type, session_id, agent_id)
 
-SubagentStop event  [matching hooks run in parallel — no order is guaranteed]
-  │
-  ├─ task-outcome-recorder.sh
-  │       reads:  stdin JSON — SubagentStop carries `agent_type` (+ `last_assistant_message`) but no `model`, no `description`, no `is_error`. Actual reads:
-  │               agent_type  = `(.agent_type? // .tool_input?.subagent_type? // "unknown") | tostring`
-  │               model       = `(.model? // .tool_input?.model? // "inherit") | tostring`  → always "inherit" here
-  │               description = first non-empty of `.tool_input?.description?`, `.description?`, `.last_assistant_message?` (strings only) → in practice `last_assistant_message`
-  │               is_error    = `(.tool_response?.is_error? // .tool_output?.is_error? // false) | tostring` → always false here, so outcome is always "success"
-  │               (`.outcome` is never read from stdin)
-  │       reads:  <state-dir>/.claude-agent-starts-$PPID  (duration calc — start entry matched by session_id and agent_id; 0 when none matches)
-  │       writes: <state-dir>/.claude-task-outcomes-$PPID  (appends 1 JSON line: timestamp, agent_type, model, outcome, pattern_used, skill, description, error_summary, duration_seconds, then session_id and cwd appended last — empty strings when the stdin JSON has none)
-  │       prints: nothing
-  │
-  └─ r007-r008-drift-advisor.sh   (R007/R008 header/prefix drift advisory; not part of the record flow)
+SubagentStop event
+  └─ task-outcome-recorder.sh
+         reads:  stdin JSON — SubagentStop carries `agent_type` and `last_assistant_message`, but no `description` and no `is_error`. Actual reads:
+                 agent_type  = `(.agent_type? // .tool_input?.subagent_type? // "unknown") | tostring`
+                 model       = `(.model? // .tool_input?.model? // "inherit") | tostring`  → the full model name on CC 2.1.358 (the documentation does not list the field)
+                 description = first non-empty of `.tool_input?.description?`, `.description?`, `.last_assistant_message?` (strings only) → in practice `last_assistant_message`
+                 is_error    = `(.tool_response?.is_error? // .tool_output?.is_error? // false) | tostring` → always false here, so outcome is always "success"
+                 (`.outcome` is never read from stdin)
+         reads:  <state-dir>/.claude-agent-starts-$PPID  (duration calc — start entry matched by session_id and agent_id; 0 when none matches)
+         writes: <state-dir>/.claude-task-outcomes-$PPID  (nothing when `agent_type` is empty, else appends 1 JSON line: timestamp, agent_type, model, outcome, pattern_used, skill, description, error_summary, duration_seconds, then session_id and cwd appended last — empty strings when the stdin JSON has none)
+         prints: nothing
 
-Wired SubagentStop commands, listed in array order, which is not an execution order (`jq '[.hooks.SubagentStop[].hooks[].command]' .claude/settings.json`, one matcher `*`):
-task-outcome-recorder.sh, r007-r008-drift-advisor.sh.
+`task-outcome-recorder.sh` is the only command on SubagentStop (`jq '[.hooks.SubagentStop[].hooks[].command]' .claude/settings.json`).
 ```
 
-### What the SubagentStop hooks do not do
+### What the outcome rows hold
+
+The [hooks documentation](https://code.claude.com/docs/en/hooks) was compared on 2026-12-31 with the 810 rows that this repository recorded from 2026-12-22 to 2026-12-31.
+
+- **Description:** it is the start of `last_assistant_message`. For a subagent that reports through `SubagentHandback`, the documentation says that this field holds the closing text and not the report; the changelog of 2.1.353 says that it holds the report. Of the 498 rows with an agent type, 359 begin with a delivered report and 14 with a text written after one. To be sure of the report, match a `PreToolUse` or `PostToolUse` hook on `SubagentHandback` and read `tool_input.message`.
+- **Rows without an agent type:** internal agents of Claude Code, such as prompt suggestions and `/btw` questions, fire SubagentStop as well. Their `agent_type` is empty, or the name of the session agent when the session runs with `--agent`. From v2.0.52 an event with an empty `agent_type` gets no row. Up to v2.0.51 it got one: 312 of the 810 rows, all with the outcome `success` and the duration 0. Leave such rows out when you count agents. With `--agent` an internal agent still gets a row, under the name of the session agent.
+
+### What the SubagentStop hook does not do
 
 - Nothing continues the work by itself: the orchestrator reads the returned results and decides the next step (R010).
-- These hooks fire only when a subagent completes; none wakes an idle model (no `asyncRewake` in `.claude/hooks/hooks.json` or `.claude/settings.json`). Use foreground parallel agents (R009) when you need a deterministic follow-up.
-- `r007-r008-drift-advisor.sh` returns `additionalContext` on R007/R008 drift. It reaches the stopping subagent, which continues its own turn to answer; this does not continue the orchestrator's workflow.
+- The hook fires only when a subagent completes; it does not wake an idle model (no `asyncRewake` in `.claude/hooks/hooks.json` or `.claude/settings.json`). Use foreground parallel agents (R009) when you need a deterministic follow-up.
+- It gives no advice. The `additionalContext` of a SubagentStop hook goes to the stopping subagent, which then gets another turn. Up to v2.0.51 `r007-r008-drift-advisor.sh` ran here too, so its notice about the main conversation reached the subagent. It now runs on UserPromptSubmit and PostToolUse only.
 - Failure notices for Agent/Task calls come from `PostToolUseFailure` (`subagent-failure-advisor.sh`), not from SubagentStop. See "Failure events".
 
 The hooks are active by default. In this repository `.claude/settings.json` registers them; installed projects get the wiring merged into `.claude/settings.local.json`, except for hooks that one of the two settings files of the project already registers.
@@ -81,7 +83,9 @@ The hooks are active by default. In this repository `.claude/settings.json` regi
 
 ## Failure events
 
-A failed tool call is a `PostToolUseFailure` event, not a `PostToolUse` event. Its input has the error as text in the top-level field `error`, and `is_interrupt` when the user stopped the call; it has no `tool_response`.
+A tool call that fails while it runs is a `PostToolUseFailure` event, not a `PostToolUse` event. Its input has the error as text in the top-level field `error`; it has no `tool_response`. `is_interrupt` is true when the failure reached Claude Code as an abort and not as an error of the tool. A user who cancels a running tool does not cause this event.
+
+**A call that is rejected before it runs causes no such event:** an unknown tool name, input that fails the schema or the validation of the tool, or a denied permission. Claude gets a rejected input back as a `tool_use_error`, and no `PreToolUse` hook runs for it either. Most failed edits are of this kind, for example when the text to replace is in the file twice, or the file has changed since it was read. In the transcripts of this repository from 2026-11-26 to 2026-12-31, the input of 46 Edit calls and 1 Write call was rejected; the error ledger has 3 rows for Edit and none for Write. (A `tool_use_error` can also say that a call did not run because a message came first; 35 more Edit and 10 more Write calls have that one.) So the hooks below see mainly Bash, and the ledger is no count of failed edits.
 
 | Script | Tools | What it does |
 |--------|-------|--------------|
@@ -99,7 +103,7 @@ None of them blocks: the tool has already failed.
 [Repeated Failure] The same call failed with the same error 3 times in the last 10 failures. Change the approach instead of repeating it.
 ```
 
-The script stays silent for an interrupted call, without a session id and without an error text, and always exits 0. Whether the model receives `additionalContext` for this event in an interactive session is not measured. One `claude -p` run on CC 2.1.310 showed it for `subagent-failure-advisor.sh`, but the prompt of that run named the marker, so it is weak evidence (#1775).
+The script stays silent for an abort (`is_interrupt`), without a session id and without an error text, and always exits 0. Whether the model receives `additionalContext` for this event in an interactive session is not measured. One `claude -p` run on CC 2.1.310 showed it for `subagent-failure-advisor.sh`, but the prompt of that run named the marker, so it is weak evidence (#1775).
 
 ### Repeated successful calls
 
@@ -171,7 +175,7 @@ While `omcustom init` is unfinished (`.omcustom-init-unfinished.json` in the pro
 
 | File | Writer | Readers | Lifecycle |
 |------|--------|---------|-----------|
-| `<state-dir>/.claude-agent-starts-$PPID` | `agent-start-recorder.sh` (append) | `task-outcome-recorder.sh` (read) | Session-scoped via PPID; append-only, not trimmed; a row counts only for the same `session_id` and `agent_id` (otherwise the duration is 0); rows do not expire and rows of the old format are not read |
+| `<state-dir>/.claude-agent-starts-$PPID` | `agent-start-recorder.sh` (append) | `task-outcome-recorder.sh` (read) | Session-scoped via PPID; append-only, not trimmed; rows up to v2.0.51 also have `model` (always `inherit`) and `description` (always empty), which nothing reads; a row counts only for the same `session_id` and `agent_id` (otherwise the duration is 0); rows do not expire and rows of the old format are not read |
 | `<state-dir>/.claude-task-outcomes-$PPID` | `task-outcome-recorder.sh` (append) | `eval-core-batch-save.sh` (at Stop; runs `eval-core collect --ppid`, which imports the ledger and derives sessions and projects from each record's `session_id` and `cwd`; reruns deduplicate); the `skill-extractor` skill | Session-scoped via PPID; append-only, not trimmed; success rows only — SubagentStop carries no failure signal and no currently wired hook path writes a failure row (the recorder's failure branch needs `is_error`, which SubagentStop never carries). Every record says `outcome=success`: do not read the file as a failure count |
 | `<state-dir>/.claude-tool-history-$PPID` | `stuck-detector.sh` (append) | `stuck-detector.sh` | Session-scoped via PPID; the last 100 calls: time, tool, file path or Bash command, edit key, read-only flag; no error field |
 | `<state-dir>/.claude-failures-<checksum of the session id>` | `repeated-failure-advisor.sh` (append) | `repeated-failure-advisor.sh` | Session-scoped via the session id; the last 100 failures, each as time and checksum, so neither the command nor the error text is stored; the directory `<that file>-advised-<checksum>` marks a hint that was given |
@@ -240,14 +244,14 @@ Residuals. The squatting measurements below were taken against paths in the shar
 - Debug-log preemption: a node another uid places at `.claude-statusline-debug-$PPID.jsonl` makes `state_append` skip the append, so debug lines are dropped. This applies only when `STATUSLINE_DEBUG` is set. Measured with the #2040 Linux setup (the statusline debug block): a 60-run swap race hung 0 of 60 runs and no plant was appended through.
 - A worker file that `state_ok` refuses is removed and session reflection is skipped for that Stop event (from the code). Measured with the #2040 Linux setup (the worker lines): with the attacker rewriting, renaming and unlinking visible worker names, the victim's content ran 60 of 60 times and the attacker's content 0 times. Because the worker is executed, `OMCUSTOM_STATE_DIR` and the other overrides must name private directories (owned by the user and not writable by others).
 - Concurrent Edit/Write calls can lose counter increments, because the read-increment-write sequence is not locked (pre-existing; the inline command had the same race).
-- If a user changed the description of the old StrategicCompact hook group, `omcustom update` keeps that group as user-owned and adds the new script group beside it, so the counter is incremented twice per call; with the description unchanged the old group is replaced cleanly (measured with `mergeHookBlocks`).
+- Two counters after an update: only if a user changed both the command and the description of the StrategicCompact hook of v2.0.34 or earlier, `omcustom update` keeps that hook as the user's and adds the script hook beside it. The count then goes up twice per call when both use the same counter file. A hook whose command is as shipped is replaced, whatever its description says; one with a changed command under the old description stands for the script hook, which is not added (measured with `registerMissingHooks` of v2.0.51 and v2.0.52 on both inline commands that were shipped). Up to v2.0.50 a changed description alone was enough for a second hook.
 - Adjacent, pre-existing and newly documented: another uid that pre-creates the #2009 `mkdir`-claim markers (`.claude-destructive-git-threshold-$PPID`, `.claude-r010-threshold-$PPID`, `.claude-budget-blocked-$PPID`) suppresses their once-per-session output or gate (from the code; not measured). v2.0.35 does not change these markers. The hooks claim all three with the `claim_dir` helper, which returns rc 0 only to the caller whose mkdir(2), made through `perl`, created the directory; without `perl` it falls back to `mkdir`, and uutils `mkdir` can then give rc 0 to several concurrent callers (#2115).
 
 ---
 
 ## Execution Order
 
-Matching hooks of one event run in parallel, so the order of the `SubagentStop` array is not an execution order. The record flow does not depend on one: `task-outcome-recorder.sh` finds its start entry by `session_id` and `agent_id`.
+Matching hooks of one event run in parallel, so the order of an array in `hooks.json` is not an execution order. The record flow does not depend on one: `task-outcome-recorder.sh` finds its start entry by `session_id` and `agent_id`.
 
 Hook commands are anchored to the project root with `${CLAUDE_PROJECT_DIR:-.}`: hooks run in the session cwd, Claude Code injects `CLAUDE_PROJECT_DIR` into hook processes, and the `:-.` fallback keeps the relative-path behavior when it is unset. `hooks.json` is the source; the tracked `settings.json` hooks blocks are generated from it by `bun run sync:hooks` (also run at the end of `bun run build`) — never hand-edit them.
 

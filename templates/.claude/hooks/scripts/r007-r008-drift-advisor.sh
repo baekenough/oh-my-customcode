@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # r007-r008-drift-advisor.sh — PROACTIVE R007/R008 drift advisory (#1229, #1545, #1547, #1553)
 #
-# Wired to THREE trigger points:
+# Wired to TWO trigger points:
 #   1. UserPromptSubmit — fires before Claude responds to a user-typed prompt (#1229).
-#   2. SubagentStop — fires when a background subagent (Agent tool) completes, covering
-#      autonomous-loop re-entry (e.g. /fsd) where the orchestrator resumes WITHOUT a
-#      UserPromptSubmit event. Prior to #1545, autonomous-loop re-entry had zero R007/R008
-#      advisory coverage since UserPromptSubmit never fires in that path.
-#   3. PostToolUse — fires after every tool call, covering the remaining structural gap
-#      (#1553): an orchestrator-only stretch BEFORE the first subagent spawn satisfies
-#      neither UserPromptSubmit (no user input) nor SubagentStop (no subagent yet).
-#      Measured 2026-08-05: 7/8 responses in such a stretch had missing R007 headers with
-#      zero advisory fires.
+#   2. PostToolUse — fires after every tool call, so it also covers what the orchestrator does
+#      without user input, e.g. in an autonomous loop (#1553). Measured 2026-08-05: 7/8 responses
+#      in such a stretch had missing R007 headers with zero advisory fires.
+# Not on SubagentStop (#1545, until v2.0.51): the additionalContext of that event goes to the stopping
+# subagent (hooks.md, 2026-12-31). It got a notice about the turn of the main conversation, and
+# another turn to answer it.
 #
 # Inspects the LAST completed assistant TURN in the session transcript for R007/R008
 # compliance. If the turn drifted (missing identification header / tool prefix), delivers
@@ -27,8 +24,7 @@
 #
 # Scope gate (#1650 D): the advisor judges the ORCHESTRATOR's turns only. When the hook fires
 # from INSIDE a subagent session (the payload carries `agent_id`) it exits immediately — see
-# the measured rationale at the gate itself. SubagentStart/SubagentStop are exempt because
-# `agent_id` is a required TARGET identifier there, not an in-subagent marker.
+# the measured rationale at the gate itself.
 #
 # ── Transcript schema (MEASURED 2026-08-05, #1553) ────────────────────────────────────
 # Claude Code JSONL lines do NOT carry a TOP-LEVEL `role`/`content`. The measured top-level
@@ -106,8 +102,7 @@
 # ── Dedup ─────────────────────────────────────────────────────────────────────────────
 # PostToolUse fires repeatedly within a single turn. The turn's first assistant line `uuid`
 # is recorded in a per-session marker file; the same turn never produces a second advisory.
-# SubagentStop has a marker of its own: an advisory given there must not silence the one of the
-# main turn. The marker is transcript content only (no `date`, no randomness), so it is testable.
+# The marker is transcript content only (no `date`, no randomness), so it is testable.
 #
 # ── Delivery mechanism (#1547 fix) ────────────────────────────────────────────────────
 #   Per the official Claude Code hook spec, stderr on exit 0 is NEVER fed into the model's
@@ -117,8 +112,8 @@
 #     {"hookSpecificOutput": {"hookEventName": "<event>", "additionalContext": "<text>"}}
 #   `hookEventName` MUST echo the ACTUAL firing event — a wrong value invalidates the output,
 #   so a missing `hook_event_name` field is a hard `exit 0` (no default is guessed).
-#   This is NOT the same as `"decision": "block"` — that would force Stop/SubagentStop to
-#   block, exactly the behavior R021 (advisory-first enforcement) forbids here. Exit code MUST
+#   This is NOT the same as `"decision": "block"` — that would block,
+#   exactly the behavior R021 (advisory-first enforcement) forbids here. Exit code MUST
 #   stay 0 — exit 2 causes Claude Code to discard JSON output and treat stderr as a blocking
 #   error instead.
 #   The stderr line is kept purely as a human-visible audit trail.
@@ -182,20 +177,10 @@ fi
 #   * transcript_path의 `agent-*.jsonl` 경로 패턴 — 같은 이유로 그 경로가 오지 않는다
 #     (`agent_transcript_path`는 SubagentStop 페이로드에만 추가되는 별도 필드다).
 #
-# SubagentStart/SubagentStop은 예외다: 두 이벤트의 스키마는 agent_id를 **필수**로 두고 그 값은
-# "대상 서브에이전트"의 식별자다(`Ae().and({hook_event_name:"SubagentStop", agent_id, ...})`).
-# 즉 이 두 이벤트에서 agent_id는 "서브에이전트 안에서 발화했다"는 표지가 아니므로, 여기서
-# 게이트를 걸면 #1545 자율 루프 커버리지가 통째로 사라진다.
-case "$hook_event_name" in
-  SubagentStart|SubagentStop)
-    : # agent_id는 대상 식별자 — 판별 신호로 쓰지 않는다
-    ;;
-  *)
-    if [ -n "$agent_id" ]; then
-      exit 0
-    fi
-    ;;
-esac
+# SubagentStop 입력에는 agent_id가 항상 있으므로, 사용자가 남겨 둔 옛 등록도 여기서 조용히 끝난다.
+if [ -n "$agent_id" ]; then
+  exit 0
+fi
 
 # hook_event_name이 없으면 hookSpecificOutput.hookEventName을 정확히 채울 수 없다.
 # 잘못된 기본값은 출력을 무효화하므로 추측하지 않고 즉시 종료한다 (fallback 제거).
@@ -222,7 +207,7 @@ fi
 #
 # ── 역방향 신호는 이 advisor 전용 (session-reflection.sh에 복제하지 않는다) ────────────
 # forward 판정식은 session-reflection.sh(Stop 훅)와 공유되지만(#2137 응답 단위 제외 포함), 역방향 신호는 의도적으로
-# 여기에만 둔다. 근거: 역방향이 잡는 결함 턴은 tool_use가 0건이라 PostToolUse/SubagentStop이
+# 여기에만 둔다. 근거: 역방향이 잡는 결함 턴은 tool_use가 0건이라 PostToolUse가
 # 애초에 발화하지 않고, Stop 훅은 세션이 끝난 뒤라 그 턴을 교정할 기회가 이미 없다. 두
 # 파일에 복제하면 같은 결함을 두 번 보고하면서 교정 기회는 여전히 0인 상태가 된다.
 # 기본 off(OMCUSTOM_R008_REVERSE)인 실험 신호를 복제하면 되돌릴 지점도 두 곳이 된다.
@@ -433,7 +418,7 @@ fi
 
 # 역방향 신호는 OPT-IN, 기본 off.
 # 측정 정밀도는 3/3이지만 표본이 3건뿐이고, 배선 구조상 "예방"이 불가능하다:
-# 결함 턴은 tool_use가 0이라 PostToolUse/SubagentStop이 발화하지 않고, UserPromptSubmit은
+# 결함 턴은 tool_use가 0이라 PostToolUse가 발화하지 않고, UserPromptSubmit은
 # 사용자가 이미 개입한 뒤에 발화한다. 기본 on 전환 전에 Stop 배선을 별도로 실측해야 한다.
 if [ "${OMCUSTOM_R008_REVERSE:-off}" != "on" ]; then
   r008_reverse=0
@@ -497,11 +482,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -514,13 +501,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -548,9 +535,6 @@ state_count_lines() {
 MARKER_DIR="${OMCUSTOM_R007_MARKER_DIR:-${TMPDIR:-/tmp}}"
 marker_key=$(printf '%s' "$session_id" | tr -c 'A-Za-z0-9._-' '_')
 MARKER_FILE="${MARKER_DIR}/.omcustom-r007-advisor-${marker_key}"
-if [ "$hook_event_name" = "SubagentStop" ]; then
-  MARKER_FILE="${MARKER_FILE}-subagentstop"
-fi
 
 # Only this uid's own regular marker counts (#2021); the trailing newline state_write adds is
 # dropped by the command substitution.
@@ -635,7 +619,7 @@ fi
 printf '%s\n' "$advisory_text" >&2
 
 # #1547 fix: hookSpecificOutput.additionalContext로 모델 컨텍스트에 실제 전달.
-# decision 필드는 절대 포함하지 않는다 — "block"을 쓰면 Stop/SubagentStop 정지를
+# decision 필드는 절대 포함하지 않는다 — "block"을 쓰면 정지를
 # 강제로 막아버려 advisory-only 원칙(R021)을 위반하게 된다. exit code는 반드시 0.
 # The text goes through stdin: an argument has a size limit (128 KiB on Linux). --rawfile: see above.
 printf '%s' "$advisory_text" | jq -cn --rawfile ctx /dev/stdin --arg event "$hook_event_name" \

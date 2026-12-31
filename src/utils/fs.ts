@@ -399,15 +399,6 @@ export async function readTextFile(path: string): Promise<string> {
 }
 
 /**
- * Write a text file
- */
-export async function writeTextFile(path: string, content: string): Promise<void> {
-  const fs = await import('node:fs/promises');
-  await ensureDirectory(dirname(path));
-  await fs.writeFile(path, content, 'utf-8');
-}
-
-/**
  * Delete a file or directory
  */
 export async function remove(path: string): Promise<void> {

@@ -2,7 +2,7 @@
  * Tests for r007-r008-drift-advisor.sh hook (proactive R007/R008 drift advisory,
  * #1229, #1545, #1547, #1553).
  *
- * The script is wired to UserPromptSubmit, SubagentStop AND PostToolUse:
+ * The script is wired to UserPromptSubmit and PostToolUse:
  * - Reads the hook JSON from stdin (`session_id`, `hook_event_name`, `transcript_path`)
  * - Resolves the transcript: OMCUSTOM_TRANSCRIPT_BASE override wins (test isolation), then
  *   the payload's `transcript_path`, then the default project transcript directory.
@@ -85,11 +85,6 @@ function runScript(stdinJson: string, env: Record<string, string> = {}): Promise
 /** Build a UserPromptSubmit JSON payload (hook_event_name defaults to UserPromptSubmit). */
 function promptInput(sessionId: string, hookEventName = 'UserPromptSubmit'): string {
   return JSON.stringify({ session_id: sessionId, prompt: 'Hello', hook_event_name: hookEventName });
-}
-
-/** Build a SubagentStop JSON payload. */
-function subagentStopInput(sessionId: string): string {
-  return JSON.stringify({ session_id: sessionId, hook_event_name: 'SubagentStop' });
 }
 
 /** Build a PostToolUse JSON payload (#1553 wiring). */
@@ -435,7 +430,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 1c: isSidechain filtering', () 
       }),
     ]);
 
-    const r = await runScript(subagentStopInput(sid), testEnv());
+    const r = await runScript(postToolUseInput(sid), testEnv());
 
     expect(r.exitCode).toBe(0);
     expect(r.stdout.trim()).toBe('');
@@ -454,7 +449,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 1c: isSidechain filtering', () 
       }),
     ]);
 
-    const r = await runScript(subagentStopInput(sid), testEnv());
+    const r = await runScript(postToolUseInput(sid), testEnv());
 
     expect(r.exitCode).toBe(0);
     const parsed = parseAdvisoryOutput(r.stdout);
@@ -1677,19 +1672,6 @@ describe('r007-r008-drift-advisor.sh — Fixture 7: only-last-turn semantics', (
 // ════════════════════════════════════════════════════════════════
 
 describe('r007-r008-drift-advisor.sh — Fixture 8: hookSpecificOutput delivery contract (#1547)', () => {
-  it('emits valid JSON with hookSpecificOutput.additionalContext for a violating SubagentStop turn', async () => {
-    const sid = `hso-subagentstop-${Date.now()}`;
-    await writeTranscript(sid, [
-      ...assistantTurn([{ type: 'text', text: 'No header on subagent completion.' }]),
-    ]);
-
-    const r = await runScript(subagentStopInput(sid), testEnv());
-
-    expect(r.exitCode).toBe(0);
-    const parsed = parseAdvisoryOutput(r.stdout);
-    expect(parsed.hookSpecificOutput.hookEventName).toBe('SubagentStop');
-  });
-
   it('emits valid JSON with hookSpecificOutput.additionalContext for a violating UserPromptSubmit turn', async () => {
     const sid = `hso-userpromptsubmit-${Date.now()}`;
     await writeTranscript(sid, [
@@ -1725,7 +1707,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 8: hookSpecificOutput delivery 
       ]),
     ]);
 
-    const r = await runScript(subagentStopInput(sid), testEnv());
+    const r = await runScript(postToolUseInput(sid), testEnv());
 
     expect(r.exitCode).toBe(0);
     const parsed = JSON.parse(r.stdout.trim());
@@ -1734,13 +1716,13 @@ describe('r007-r008-drift-advisor.sh — Fixture 8: hookSpecificOutput delivery 
     expect(parsed).not.toHaveProperty('stopReason');
   });
 
-  it('emits empty stdout for a clean SubagentStop turn (no advisory, no JSON)', async () => {
-    const sid = `hso-clean-subagentstop-${Date.now()}`;
+  it('emits empty stdout for a clean PostToolUse turn (no advisory, no JSON)', async () => {
+    const sid = `hso-clean-posttooluse-${Date.now()}`;
     await writeTranscript(sid, [
       ...assistantTurn([{ type: 'text', text: '[claude][sonnet] → Tool: Read' }]),
     ]);
 
-    const r = await runScript(subagentStopInput(sid), testEnv());
+    const r = await runScript(postToolUseInput(sid), testEnv());
 
     expect(r.exitCode).toBe(0);
     expect(r.stdout.trim()).toBe('');
@@ -1899,9 +1881,8 @@ describe('r007-r008-drift-advisor.sh — Fixture 10: transcript_path + performan
 // Without the gate the advisor analyses the ORCHESTRATOR's last turn and injects the advisory
 // into the SUBAGENT (the hook-feedback encroachment of R020 8항).
 //
-// SubagentStart/SubagentStop are EXEMPT: their schemas make `agent_id` a REQUIRED field that
-// names the TARGET subagent (`uoe = Ae().and({hook_event_name:"SubagentStop", agent_id, ...})`),
-// so it is not an in-subagent marker there. Gating on it would kill the #1545 wiring.
+// SubagentStop was exempt until v2.0.51 (#1545). Its additionalContext goes to the stopping subagent, so
+// the notice about the main conversation had the wrong recipient; the registration is gone.
 // ════════════════════════════════════════════════════════════════
 
 /** Build a payload as it arrives when the hook fires from INSIDE a subagent (#1650 D). */
@@ -1961,28 +1942,13 @@ describe('r007-r008-drift-advisor.sh — Fixture 11: subagent-session suppressio
     expect(r.stdout.trim()).toBe('');
   });
 
-  it('D-EXEMPT: SubagentStop still fires even though its schema always carries agent_id (#1545)', async () => {
-    // SubagentStop fires on the MAIN thread and its agent_id names the completed subagent.
-    // Gating on agent_id here would silently delete the autonomous-loop coverage of #1545.
-    const sid = `d-exempt-${Date.now()}`;
+  it('D-STOP: is silent on SubagentStop, for a user who kept the old registration', async () => {
+    const sid = `d-stop-${Date.now()}`;
     await violatingTranscript(sid);
 
     const r = await runScript(inSubagentInput(sid, 'SubagentStop'), testEnv());
 
-    expect(r.exitCode).toBe(0);
-    const parsed = parseAdvisoryOutput(r.stdout);
-    expect(parsed.hookSpecificOutput.hookEventName).toBe('SubagentStop');
-  });
-
-  it('D-EXEMPT2: SubagentStart is likewise exempt (agent_id is a required target id there)', async () => {
-    const sid = `d-exempt2-${Date.now()}`;
-    await violatingTranscript(sid);
-
-    const r = await runScript(inSubagentInput(sid, 'SubagentStart'), testEnv());
-
-    expect(r.exitCode).toBe(0);
-    const parsed = parseAdvisoryOutput(r.stdout);
-    expect(parsed.hookSpecificOutput.hookEventName).toBe('SubagentStart');
+    expect(r).toEqual({ stdout: '', stderr: '', exitCode: 0 });
   });
 
   it('source guard: the gate keys on agent_id, not agent_type (#1650 D)', async () => {
@@ -2308,7 +2274,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 14: api-request-blob exclusion 
 // shape on each wired event? The shape is a role=user message carrying a `<task-notification>` /
 // `<system-reminder>` and NO tool_result block (a turn boundary per the script's `$bi` test),
 // followed by an assistant turn that is only a tool_use (no text block). Measured on this tree:
-// it fires on UserPromptSubmit, SubagentStop and PostToolUse; no script change was needed.
+// it fires on UserPromptSubmit and PostToolUse; no script change was needed.
 // ════════════════════════════════════════════════════════════════
 
 describe('r007-r008-drift-advisor.sh — Fixture 15: notification-turn R008 miss (#1947)', () => {
@@ -2331,7 +2297,6 @@ describe('r007-r008-drift-advisor.sh — Fixture 15: notification-turn R008 miss
 
   const EVENTS: ReadonlyArray<readonly [string, (sid: string) => string]> = [
     ['UserPromptSubmit', (sid) => promptInput(sid)],
-    ['SubagentStop', (sid) => subagentStopInput(sid)],
     ['PostToolUse', (sid) => postToolUseInput(sid)],
   ];
 
@@ -2430,7 +2395,6 @@ describe('r007-r008-drift-advisor.sh — Fixture 15: notification-turn R008 miss
 describe('r007-r008-drift-advisor.sh — Fixture 16: text-less turn signal (#1950)', () => {
   const EVENTS: ReadonlyArray<readonly [string, (sid: string) => string]> = [
     ['UserPromptSubmit', (sid) => promptInput(sid)],
-    ['SubagentStop', (sid) => subagentStopInput(sid)],
     ['PostToolUse', (sid) => postToolUseInput(sid)],
   ];
   const TEXTLESS = 'text 블록이 없는 응답 턴 1건';
@@ -3317,7 +3281,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 19: per-response R008 verdict (
 });
 
 // ════════════════════════════════════════════════════════════════
-// Fixture 20: the window is read from the file, SubagentStop has its own marker (v2.0.51)
+// Fixture 20: the window is read from the file, one marker per session (v2.0.51)
 // ════════════════════════════════════════════════════════════════
 
 describe('r007-r008-drift-advisor.sh — Fixture 20: window and markers (v2.0.51)', () => {
@@ -3343,18 +3307,6 @@ describe('r007-r008-drift-advisor.sh — Fixture 20: window and markers (v2.0.51
 
   const orders: ReadonlyArray<readonly [string[], number[]]> = [
     [
-      ['SubagentStop', 'PostToolUse', 'UserPromptSubmit'],
-      [1, 1, 0],
-    ],
-    [
-      ['PostToolUse', 'SubagentStop'],
-      [1, 1],
-    ],
-    [
-      ['SubagentStop', 'SubagentStop'],
-      [1, 0],
-    ],
-    [
       ['PostToolUse', 'PostToolUse'],
       [1, 0],
     ],
@@ -3364,20 +3316,17 @@ describe('r007-r008-drift-advisor.sh — Fixture 20: window and markers (v2.0.51
     ],
   ];
   for (const [events, expected] of orders) {
-    it(`gives the advisory once per marker: ${events.join(' > ')}`, async () => {
+    it(`gives the advisory once per turn: ${events.join(' > ')}`, async () => {
       await writeTranscript('order', violating('turn-1'));
       expect(await fire('order', events)).toEqual(expected);
     });
   }
 
-  it('names the marker files, and a marker of an older version still counts for the main turn', async () => {
+  it('names the marker file, and a marker of an older version still counts', async () => {
     await writeTranscript('names', violating('turn-1'));
     await writeFile(join(markerDir, '.omcustom-r007-advisor-names'), 'turn-1\n');
-    expect(await fire('names', ['PostToolUse', 'SubagentStop', 'SubagentStop'])).toEqual([0, 1, 0]);
-    expect((await readdir(markerDir)).sort()).toEqual([
-      '.omcustom-r007-advisor-names',
-      '.omcustom-r007-advisor-names-subagentstop',
-    ]);
+    expect(await fire('names', ['PostToolUse', 'UserPromptSubmit'])).toEqual([0, 0]);
+    expect(await readdir(markerDir)).toEqual(['.omcustom-r007-advisor-names']);
   });
 
   it('judges a window without a boundary up to 199 lines, whatever ends the file', async () => {

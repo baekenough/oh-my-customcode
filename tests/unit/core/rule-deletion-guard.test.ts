@@ -299,7 +299,7 @@ describe('rule-deletion-guard: payload shapes', () => {
     expect(runRaw('', project).code).toBe(0);
   });
 
-  it('echoes an allowed payload back on stdout', () => {
+  it('prints nothing for an allowed payload', () => {
     const payload = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } });
     const r = Bun.spawnSync(['bash', GUARD], {
       cwd: project,
@@ -307,7 +307,7 @@ describe('rule-deletion-guard: payload shapes', () => {
       stdin: new TextEncoder().encode(payload),
     });
     expect(r.exitCode).toBe(0);
-    expect(new TextDecoder().decode(r.stdout).trim()).toBe(payload);
+    expect(new TextDecoder().decode(r.stdout)).toBe('');
   });
 
   it('resolves relative paths against the payload cwd when present', () => {

@@ -18,8 +18,9 @@ import { tmpdir } from 'node:os';
 import { basename, join, join as pathJoin } from 'node:path';
 import packageJson from '../../../package.json';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
+import { getDefaultConfig } from '../../../src/core/config.js';
 import { getProviderLayout } from '../../../src/core/layout.js';
+import * as retiredModule from '../../../src/core/retired-template-paths.js';
 import {
   applyUpdates,
   checkForUpdates,
@@ -27,9 +28,11 @@ import {
   getAgentVersions,
   preserveCustomizations,
   type UpdateComponent,
+  type UpdateResult,
   update,
 } from '../../../src/core/updater.js';
 import * as fsUtils from '../../../src/utils/fs.js';
+import { overwriteConfig } from '../../helpers/config-file.js';
 import { installShippedFiles } from '../../helpers/installed-state.js';
 
 // Per-test timeout for tests that run several install()/update() steps (each copies the whole
@@ -42,6 +45,17 @@ const slowIt = (name: string, fn: () => Promise<void>) => it(name, fn, SLOW_TEST
 const MANIFEST_VERSION = JSON.parse(
   readFileSync(pathJoin(import.meta.dir, '../../../templates/manifest.json'), 'utf-8')
 ).version;
+
+/** What the package says was shipped at `paths` once. */
+const deprecated = (content: string, paths: readonly string[]) =>
+  spyOn(retiredModule, 'loadDeprecatedFiles').mockResolvedValue(
+    paths.map((path) => ({
+      path,
+      reason: 'Renamed',
+      since: '0.17.0',
+      sha256: [createHash('sha256').update(content).digest('hex')],
+    }))
+  );
 
 describe('updater', () => {
   let tempDir: string;
@@ -62,7 +76,7 @@ describe('updater', () => {
     if (componentVersions) {
       config.componentVersions = componentVersions;
     }
-    await saveConfig(tempDir, config);
+    await overwriteConfig(tempDir, config);
   }
 
   /** Records of the five components other than `component`, all at the shipped version. */
@@ -1241,9 +1255,11 @@ describe('updater', () => {
       const old = ['install-hooks.sh', 'uninstall-hooks.sh'].map(
         (name) => `${layout.rootDir}/${name}`
       );
-      for (const path of old) await createDirStructure({ [path]: 'EDITED BY THE USER\n' });
+      for (const path of old) await createDirStructure({ [path]: 'SHIPPED\n' });
 
+      const spy = deprecated('SHIPPED\n', old);
       const result = await update({ targetDir: tempDir });
+      spy.mockRestore();
 
       expect(result.syncedRootFiles).toEqual(['statusline.sh', 'schemas/tool-inputs.json']);
       const fs = await import('node:fs/promises');
@@ -1253,7 +1269,7 @@ describe('updater', () => {
       for (const path of old) {
         expect(await fs.readdir(join(tempDir, layout.rootDir))).not.toContain(basename(path));
         const saved = join(result.retiredBackupDir ?? '', path.replace('.claude', 'claude'));
-        expect(await readFile(saved, 'utf-8')).toBe('EDITED BY THE USER\n');
+        expect(await readFile(saved, 'utf-8')).toBe('SHIPPED\n');
       }
       // Non-.sh schema file is not forced executable
       const schemaStats = await fs.stat(
@@ -1285,6 +1301,15 @@ describe('updater', () => {
   });
 
   describe('removeDeprecatedFiles (Bug #202)', () => {
+    const RULE = '.claude/rules/SHOULD-agent-teams.md';
+    let deprecatedSpy: ReturnType<typeof deprecated>;
+    beforeEach(() => {
+      deprecatedSpy = deprecated('# Old agent teams rule', [RULE]);
+    });
+    afterEach(() => {
+      deprecatedSpy.mockRestore();
+    });
+
     it('should remove deprecated files during full update', async () => {
       await createConfig('0.1.0');
 
@@ -1307,7 +1332,7 @@ describe('updater', () => {
       expect(exists).toBeNull();
     });
 
-    it('should not remove deprecated files when specific components are updated', async () => {
+    it('should remove a deprecated file with its component, and not with another one', async () => {
       await createConfig('0.1.0');
 
       const layout = getProviderLayout();
@@ -1317,7 +1342,7 @@ describe('updater', () => {
 
       const result = await update({
         targetDir: tempDir,
-        components: ['rules'],
+        components: ['agents'],
       });
 
       expect(result.success).toBe(true);
@@ -1327,6 +1352,8 @@ describe('updater', () => {
       const deprecatedPath = join(tempDir, layout.rootDir, 'rules', 'SHOULD-agent-teams.md');
       const content = await readFile(deprecatedPath, 'utf-8');
       expect(content).toBe('# Old agent teams rule');
+      const withRules = await update({ targetDir: tempDir, components: ['rules'] });
+      expect(withRules.removedDeprecatedFiles).toEqual([RULE]);
     });
 
     it('should skip deprecated files that do not exist in target', async () => {
@@ -1557,7 +1584,7 @@ afterEach(() => {
   expect(syncCommandCalls).toBe(0);
 });
 
-describe('update RTK retirement lifecycle (RTK is deleted, but for a script that a settings file still names)', () => {
+describe('update RTK retirement lifecycle (RTK moves to the backup, but for what a settings file still names)', () => {
   let project: string;
   const skillDir = '.claude/skills/rtk-exec';
   const skill = `${skillDir}/SKILL.md`;
@@ -1568,16 +1595,11 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
   const hash = createHash('sha256').update(owned).digest('hex');
   const paths = [skill, wrapper, hook];
   const everything = [skill, wrapper, extra, hook];
-  const retiredNote = (path: string, why: string) =>
-    `RTK is retired: deleted ${path} although it was ${why}`;
-  const MODIFIED_NOTE = 'modified or not recorded in the lockfile';
-  const PRESERVED_NOTE = 'covered by your preserve settings';
-
   beforeEach(async () => {
     project = await mkdtemp(join(tmpdir(), 'omcustom-retirement-update-'));
     const config = getDefaultConfig();
     config.version = '0.1.0';
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     for (const path of everything) {
       await mkdir(join(project, path, '..'), { recursive: true });
       await writeFile(join(project, path), owned);
@@ -1620,14 +1642,12 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     expect(Object.keys(lock.files).length).toBeGreaterThan(0);
   }
 
-  async function noBackupDirs(): Promise<void> {
-    expect((await readdir(project)).filter((name) => name.startsWith('.omcustom-backup-'))).toEqual(
-      []
-    );
-  }
+  /** The content of an RTK file in the backup of this run. */
+  const savedIn = (result: UpdateResult, path: string): Promise<string> =>
+    readFile(join(result.retiredBackupDir ?? '', path.replace('.claude', 'claude')), 'utf8');
 
   slowIt(
-    'deletes the RTK skill directory and hook script without a backup and keeps other files',
+    'moves the RTK skill directory and hook script to the backup and keeps other files',
     async () => {
       const result = await update({ targetDir: project });
       expect(result.success).toBe(true);
@@ -1637,12 +1657,8 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
         'non-RTK sentinel'
       );
       await expectLockWithoutRtk();
-      await noBackupDirs();
-      expect(result.retiredBackupDir).toBeUndefined();
-      // Unmodified, owned, unpreserved files are deleted without a note.
-      expect(result.warnings.filter((warning) => warning.startsWith('RTK is retired'))).toEqual([
-        retiredNote(extra, MODIFIED_NOTE),
-      ]);
+      for (const path of everything) expect(await savedIn(result, path)).toBe(owned);
+      expect(result.warnings.filter((warning) => warning.includes('rtk'))).toEqual([]);
       expect(codexCheckSpy).toHaveBeenCalledTimes(1);
       expect(codexInstallSpy).not.toHaveBeenCalled();
 
@@ -1653,22 +1669,23 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     }
   );
 
-  it('deletes a modified file and says why', async () => {
+  it('moves a modified file as well', async () => {
     await writeFile(join(project, wrapper), 'user-custom wrapper');
     const result = await update({ targetDir: project });
     expect(result.rtkRetirement?.removed).toContain(wrapper);
     await expectAllGone();
-    expect(result.warnings).toContain(retiredNote(wrapper, MODIFIED_NOTE));
-    expect(result.warnings).not.toContain(retiredNote(skill, MODIFIED_NOTE));
+    expect(await savedIn(result, wrapper)).toBe('user-custom wrapper');
   });
 
-  it('deletes a file it cannot read and notes that it could not be checked', async () => {
-    await chmod(join(project, extra), 0o000);
-    const result = await update({ targetDir: project });
-    expect(result.rtkRetirement?.removed).toContain(extra);
-    expect(result.warnings).toContain(retiredNote(extra, MODIFIED_NOTE));
-    await expectAllGone();
-  });
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps a folder with a file that it cannot read',
+    async () => {
+      await chmod(join(project, extra), 0o000);
+      const result = await update({ targetDir: project });
+      expect(result.rtkRetirement?.removed).toEqual([hook]);
+      expect(result.warnings).toContain(`Kept ${skillDir}: a file in it cannot be read`);
+    }
+  );
 
   slowIt(
     'deletes with no prior lock, an unreadable lock or a malformed ownership hash',
@@ -1676,9 +1693,6 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
       await rm(join(project, '.omcustom.lock.json'));
       const unowned = await update({ targetDir: project });
       expect(unowned.rtkRetirement?.removed.sort()).toEqual([...everything].sort());
-      for (const path of everything) {
-        expect(unowned.warnings).toContain(retiredNote(path, MODIFIED_NOTE));
-      }
       await expectAllGone();
 
       for (const path of everything) {
@@ -1704,33 +1718,24 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     });
   }
 
-  it('deletes files covered by config preserveFiles, even with forceOverwriteAll, and says so', async () => {
+  it('keeps a folder that preserveFiles or the manifest names, quietly, also when forced', async () => {
     const config = getDefaultConfig();
     config.version = '0.1.0';
-    config.preserveFiles = [skill, '.claude/skills/rtk-exec/scripts/'];
-    await saveConfig(project, config);
+    config.preserveFiles = ['.claude/skills/rtk-exec/scripts/'];
+    await overwriteConfig(project, config);
     const result = await update({ targetDir: project, forceOverwriteAll: true });
-    expect(result.success).toBe(true);
-    await expectAllGone();
-    expect(result.warnings).toContain(retiredNote(skill, PRESERVED_NOTE));
-    expect(result.warnings).toContain(retiredNote(wrapper, PRESERVED_NOTE));
-    expect(result.warnings).not.toContain(retiredNote(hook, PRESERVED_NOTE));
-    await expectLockWithoutRtk();
-  });
+    expect(result.rtkRetirement?.removed).toEqual([hook]);
+    expect(await readFile(join(project, skill), 'utf8')).toBe(owned);
+    expect(result.warnings.filter((warning) => warning.includes('rtk'))).toEqual([]);
 
-  it('deletes files covered by customization-manifest preservation and ancestor custom components', async () => {
-    const manifest = {
-      modifiedFiles: [wrapper],
-      preserveFiles: ['./.claude/skills/rtk-exec/scripts/'],
-      customComponents: [`./${skill}`, '.claude/skills/rtk-exec'],
-      lastUpdated: new Date().toISOString(),
-    };
+    // As if the user took the entry out
+    const raw = await readFile(join(project, '.omcustomrc.json'), 'utf8');
+    const { preserveFiles: _gone, ...rest } = JSON.parse(raw);
+    await writeFile(join(project, '.omcustomrc.json'), JSON.stringify(rest));
+    const manifest = { customComponents: [`./${skillDir}`], lastUpdated: '' };
     await writeFile(join(project, '.omcustom-customizations.json'), JSON.stringify(manifest));
-    const result = await update({ targetDir: project });
-    expect(result.success).toBe(true);
-    await expectAllGone();
-    expect(result.warnings).toContain(retiredNote(skill, PRESERVED_NOTE));
-    expect(result.warnings).toContain(retiredNote(wrapper, PRESERVED_NOTE));
+    expect((await update({ targetDir: project })).rtkRetirement?.removed).toEqual([]);
+    await expectLockWithoutRtk();
   });
 
   for (const components of [['rules'], ['skills'], ['hooks']] as UpdateComponent[][]) {
@@ -1803,21 +1808,15 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
         '.claude/settings.json',
         '.claude/settings.local.json',
       ]);
-      // Redacted warnings: event, matcher and script path only, split by whether the script is
-      // the one of the project.
-      const failing = result.warnings.filter((warning) =>
-        warning.includes('RTK retirement kept 3 hook(s) in .claude/settings.json')
-      );
-      expect(failing).toHaveLength(1);
-      expect(failing[0]).toContain('the script stays as long as they do');
-      expect(failing[0]).toContain('PreToolUse[Bash] .claude/hooks/scripts/rtk-intercept.sh');
+      // Event and script path only, split by whether the script is the one of the project
+      const named = { file: 'shared', event: 'PreToolUse', label: hook } as const;
+      expect(result.hookCalls?.retired).toEqual([named, named, named]);
       const elsewhere = result.warnings.filter((warning) =>
         warning.includes('use an rtk-intercept.sh at another path')
       );
       expect(elsewhere).toHaveLength(1);
       expect(elsewhere[0]).toContain('PreToolUse[Bash] /owned/user/rtk-intercept.sh');
       expect(elsewhere[0]).toContain('PreToolUse[Bash] $HOME/tools/hooks/scripts/rtk-intercept.sh');
-      expect(elsewhere[0]).not.toContain('the script stays');
       expect(elsewhere[0]).toContain('that script is not deleted');
       expect(result.warnings.join('\n')).not.toContain('abc123');
       expect(result.warnings.join('\n')).not.toContain('TOKEN');
@@ -1826,12 +1825,12 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
       // A second run does not repeat the note about the other-path scripts.
       const repeat = await update({ targetDir: project, components: ['agents'], force: true });
       expect(repeat.warnings.some((w) => w.includes('at another path'))).toBe(false);
-      expect(repeat.warnings.some((w) => w.includes('the script stays'))).toBe(true);
+      expect(repeat.hookCalls?.retired).toHaveLength(3);
     }
   );
 
   slowIt(
-    'classifies every spelling of the project script: pure forms are stripped, anything else that runs it warns on every run',
+    'classifies every spelling of the project script: pure forms are stripped, anything else that runs it is named on every run',
     async () => {
       const hooksOf = (...commands: string[]) => ({
         hooks: {
@@ -1873,18 +1872,14 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
         otherPath,
         otherProject,
       ]);
-      const failing = first.warnings.filter((warning) => warning.includes('the script stays'));
-      expect(failing).toHaveLength(1);
-      expect(failing[0]).toContain('kept 2 hook(s)');
+      expect(first.hookCalls?.retired).toHaveLength(2);
       expect(first.warnings.join('\n')).not.toContain('s3cr3t');
       expect(first.warnings.join('\n')).not.toContain('API_TOKEN');
       // The other-project script and the plain other path get the once-per-change notice.
       expect(first.warnings.filter((w) => w.includes('at another path'))).toHaveLength(1);
 
       const second = await update({ targetDir: project, components: ['agents'], force: true });
-      expect(
-        second.warnings.filter((warning) => warning.includes('the script stays'))
-      ).toHaveLength(1);
+      expect(second.hookCalls?.retired).toHaveLength(2);
       expect(second.warnings.some((w) => w.includes('at another path'))).toBe(false);
       expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual(next);
     }
@@ -1928,9 +1923,7 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
       // Nothing is stripped: look-alikes are not the script, separated ones are not "only the script".
       expect(commands).toEqual([...lookAlikes, ...separated]);
       for (const result of [first, second]) {
-        const failing = result.warnings.filter((warning) => warning.includes('the script stays'));
-        expect(failing).toHaveLength(1);
-        expect(failing[0]).toContain('kept 2 hook(s)');
+        expect(result.hookCalls?.retired).toHaveLength(2);
       }
     }
   );
@@ -1963,9 +1956,11 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     const result = await update({ targetDir: project });
     expect(result.success).toBe(true);
     expect(await readFile(join(project, '.claude/settings.local.json'), 'utf8')).toBe('{ bad json');
-    expect(result.warnings).toContain(
-      'RTK retirement could not safely migrate .claude/settings.local.json'
-    );
+    // Once, though several steps change this file
+    expect(result.warnings.filter((text) => text.includes('settings.local.json'))).toEqual([
+      expect.stringContaining('.claude/settings.local.json is not valid JSON'),
+    ]);
+    expect(result.failedRepairs).toHaveLength(1);
     await expectAllGone();
   });
 
@@ -2030,12 +2025,8 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     try {
       const result = await update({ targetDir: project });
       expect(result.success).toBe(true);
-      expect(result.rtkRetirement?.preserved).toContainEqual({
-        path: skillDir,
-        reason: 'its parent directory resolves outside the project',
-      });
       expect(result.warnings).toContain(
-        `RTK retirement did not delete ${skillDir}: its parent directory resolves outside the project`
+        `Kept ${skillDir}: its parent directory resolves outside the project`
       );
       expect(await readFile(join(outside, 'rtk-exec', 'SKILL.md'), 'utf8')).toBe(
         'outside sentinel'
@@ -2047,31 +2038,24 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     }
   });
 
-  slowIt('warns on a deletion failure, keeps the file and retries on the next run', async () => {
-    const realRm = fsPromises.rm;
-    const rmSpy = spyOn(fsPromises, 'rm').mockImplementation((async (
-      target: string,
-      rmOptions?: Parameters<typeof fsPromises.rm>[1]
+  slowIt('a move that fails keeps the folder, and the next run tries again', async () => {
+    const realRename = fsPromises.rename;
+    const renameSpy = spyOn(fsPromises, 'rename').mockImplementation((async (
+      from: string,
+      to: string
     ) => {
-      if (String(target).endsWith('rtk-exec')) {
-        throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' });
-      }
-      return realRm(target, rmOptions);
-    }) as typeof fsPromises.rm);
+      if (String(from).endsWith('rtk-exec')) throw new Error('EXDEV: simulated');
+      return realRename(from, to);
+    }) as typeof fsPromises.rename);
     try {
       const failed = await update({ targetDir: project });
-      expect(failed.success).toBe(true);
-      expect(failed.rtkRetirement?.preserved).toContainEqual({
-        path: skillDir,
-        reason: 'EACCES: simulated',
-      });
-      expect(failed.warnings).toContain(
-        `RTK retirement did not delete ${skillDir}: EACCES: simulated`
-      );
+      expect(failed.failedRepairs).toEqual([
+        `${skillDir}: not moved to the backup: EXDEV: simulated`,
+      ]);
       expect(await readFile(join(project, skill), 'utf8')).toBe(owned);
       await expect(lstat(join(project, hook))).rejects.toThrow();
     } finally {
-      rmSpy.mockRestore();
+      renameSpy.mockRestore();
     }
     const retry = await update({ targetDir: project, force: true });
     expect(retry.rtkRetirement?.removed.sort()).toEqual([skill, wrapper, extra].sort());
@@ -2102,9 +2086,6 @@ describe('update RTK retirement lifecycle (RTK is deleted, but for a script that
     expect(result.rtkRetirement?.wouldRemove.sort()).toEqual([...everything].sort());
     expect(result.rtkRetirement?.wouldChangeSettings).toContain(settingsPath);
     expect(result.rtkRetirement?.removed).toEqual([]);
-    expect(result.warnings).toContain(
-      `RTK is retired: would delete ${wrapper} although it was ${MODIFIED_NOTE}`
-    );
     expect(result.backedUpPaths).toEqual([]);
     expect(codexCheckSpy).not.toHaveBeenCalled();
     expect(codexInstallSpy).not.toHaveBeenCalled();

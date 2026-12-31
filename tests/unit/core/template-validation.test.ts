@@ -241,7 +241,7 @@ function hasField(result: FrontmatterResult, fieldName: string): boolean {
  *   broadening the allow-list without an explicit reject-pattern would let this
  *   exact defect recur silently.
  */
-const TIER1_MODEL_ALIASES = new Set(['sonnet', 'opus', 'haiku', 'opusplan', 'inherit']);
+const TIER1_MODEL_ALIASES = new Set(['sonnet', 'opus', 'haiku', 'fable', 'inherit']);
 
 const TIER2_MODEL_ID_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?(?:\[1m\])?$/;
 
@@ -639,7 +639,7 @@ describe('Template Validation', () => {
       }
 
       // Tier 1 CC-native aliases must remain valid.
-      for (const model of ['sonnet', 'opus', 'haiku', 'opusplan', 'inherit']) {
+      for (const model of ['sonnet', 'opus', 'haiku', 'fable', 'inherit']) {
         expect(isValidModelValue(model)).toBe(true);
       }
 

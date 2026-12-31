@@ -158,15 +158,13 @@ async function isEditedScript(place: string, shipped: readonly string[]): Promis
 export interface HookRetirementOptions {
   /** Whether the preserve settings cover a path */
   isPreserved?: (path: string) => boolean;
-  /** Where a script is when it is not in the project: the backup of `init` */
-  formerPlace?: (path: string) => string;
 }
 
 /** Read what is retired and look at the retired scripts this project still has. */
 export async function loadHookRetirement(
   targetDir: string,
   projectDirs: readonly string[],
-  { isPreserved, formerPlace }: HookRetirementOptions = {}
+  { isPreserved }: HookRetirementOptions = {}
 ): Promise<HookRetirement> {
   let hooks: Map<string, RetiredHook>;
   let scripts: RetiredTemplatePathEntry[] = [];
@@ -191,8 +189,7 @@ export async function loadHookRetirement(
   const keptScripts = new Set<string>();
   for (const { path, sha256 } of scripts) {
     if (NEVER_KEPT.has(path)) continue;
-    const here = await isEditedScript(join(targetDir, path), sha256);
-    const isEdited = here ?? (formerPlace ? await isEditedScript(formerPlace(path), sha256) : null);
+    const isEdited = await isEditedScript(join(targetDir, path), sha256);
     if (isEdited || (isEdited === false && isPreserved?.(path))) keptScripts.add(path);
   }
   const replaced = new Set(

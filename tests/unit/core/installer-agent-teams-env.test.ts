@@ -106,8 +106,11 @@ describe('installer Agent Teams env step (#1934)', () => {
 
     expect(result.success).toBe(true);
     expect(await readFile(settingsPath, 'utf-8')).toBe(original);
-    expect(agentTeamsWarnings(result.warnings)).toHaveLength(1);
-    expect(agentTeamsWarnings(result.warnings)[0]).toContain(settingsPath);
+    expect(result.notWritten).toEqual(['.claude/settings.json']);
+    // Named once, for everything that would have been written into it
+    expect(result.warnings.filter((text) => text.includes('.claude/settings.json'))).toHaveLength(
+      1
+    );
   });
 
   it('leaves a non-object env byte-identical and adds a warning', async () => {
@@ -184,11 +187,6 @@ describe('installer Agent Teams env step (#1934)', () => {
       expect((await readSettings()).env).toEqual({ [KEY]: '0' });
     });
 
-    // Fails if the env write runs BEFORE restoreCriticalFiles(): restore deep-merges the
-    // preserved file over the freshly written one and the preserved `"env": null` replaces the
-    // written env object, so the write is silently lost and no warning is produced. Running
-    // AFTER the restore, the helper sees the restored `"env": null`, leaves the file alone and
-    // reports it.
     it('reports a restored non-object env instead of silently losing the write', async () => {
       await seedSettings('{"env":null,"keep":true}');
 
@@ -200,21 +198,15 @@ describe('installer Agent Teams env step (#1934)', () => {
       expect(agentTeamsWarnings(result.warnings)[0]).toContain('"env" is not an object');
     });
 
-    it('leaves an invalid settings.json in place, and a copy in the backup', async () => {
+    it('stops on an invalid settings.json before the first change', async () => {
       await seedSettings('{ not json');
 
       const result = await runInstall({ agentTeams: true, backup: true });
 
-      expect(result.success).toBe(true);
-      expect(result.warnings.some((w) => w.includes('Failed to restore settings.json'))).toBe(true);
+      expect(result.success).toBe(false);
+      expect(result.error).toStartWith('init stopped. Nothing was changed. .claude/settings.json');
       expect(await readFile(settingsPath, 'utf-8')).toBe('{ not json');
-      // The user's original (invalid) file is still in the backup directory
-      const backupRoot = result.backedUpPaths[0] as string;
-      expect(await readFile(join(backupRoot, 'claude', 'settings.json'), 'utf-8')).toBe(
-        '{ not json'
-      );
-      expect(existsSync(join(backupRoot, '.claude'))).toBe(false);
-      expect((await readdir(tempDir)).some((n) => n.startsWith('.claude-backup-'))).toBe(true);
+      expect(await readdir(tempDir)).toEqual(['.claude']);
     });
 
     it('writes nothing to the restored settings.json when agentTeams is not enabled', async () => {

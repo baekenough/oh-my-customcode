@@ -285,6 +285,56 @@ export function validateInventoryClaims(
   return mismatches;
 }
 
+// Remove the notices in the first release after v2.0.52 that is at least 14 days
+// after its publication. Confirm this provisional date when v2.0.52 ships.
+const EARLIEST_NOTICE_REMOVAL = '2027-01-21';
+
+export const MOVED_SKILLS: ReadonlyArray<{
+  folder: string;
+  command: string;
+  successorFolder: string;
+  earliestRemoval: string;
+}> = [
+  {
+    folder: 'sec-agentshield-wrapper',
+    command: '/adversarial-review --pre',
+    successorFolder: 'adversarial-review',
+    earliestRemoval: EARLIEST_NOTICE_REMOVAL,
+  },
+  {
+    folder: 'harness-eval',
+    command: '/omcustom:agent-eval-framework benchmark',
+    successorFolder: 'agent-eval-framework',
+    earliestRemoval: EARLIEST_NOTICE_REMOVAL,
+  },
+  {
+    folder: 'instinct-extractor',
+    command: '/skill-extractor --days 14',
+    successorFolder: 'skill-extractor',
+    earliestRemoval: EARLIEST_NOTICE_REMOVAL,
+  },
+  {
+    folder: 'help',
+    command: '/omcustom:lists --help',
+    successorFolder: 'lists',
+    earliestRemoval: EARLIEST_NOTICE_REMOVAL,
+  },
+  {
+    folder: 'optimize-report',
+    command: '/optimize-analyze --report',
+    successorFolder: 'optimize-analyze',
+    earliestRemoval: EARLIEST_NOTICE_REMOVAL,
+  },
+];
+
+export function warnMovedSkills(now: Date, entries = MOVED_SKILLS): void {
+  const today = now.toISOString().slice(0, 10);
+  const due = entries.filter((entry) => today > entry.earliestRemoval).map((entry) => entry.folder);
+  if (due.length > 0) {
+    console.log(`⚠️ Remove the notices and their MOVED_SKILLS entries: ${due.join(', ')}`);
+  }
+}
+
 /** A command table row whose command a user cannot call. */
 export interface StaleCommand {
   file: string;
@@ -307,10 +357,7 @@ export const COMMAND_TABLE_FILES: readonly string[] = [
  */
 export const KNOWN_STALE_COMMANDS: ReadonlyArray<
   Omit<StaleCommand, 'line'> & { defect: string; fixedBy: string }
-> = [
-  { file: 'templates/CLAUDE.md.en', command: 'codex-exec', defect: 'D8', fixedBy: 'A14' },
-  { file: 'templates/CLAUDE.md.ko', command: 'codex-exec', defect: 'D8', fixedBy: 'A14' },
-];
+> = [];
 
 /**
  * The commands that users can call: the folder and the frontmatter `name` of every skill, without
@@ -372,21 +419,25 @@ export function validateCommandTables(baseDir: string = '.'): StaleCommand[] {
 }
 
 /** True when the row is listed in KNOWN_STALE_COMMANDS. */
-export function isKnownStaleCommand(hit: StaleCommand): boolean {
-  return KNOWN_STALE_COMMANDS.some((k) => k.file === hit.file && k.command === hit.command);
+export function isKnownStaleCommand(hit: StaleCommand, knownCommands = KNOWN_STALE_COMMANDS): boolean {
+  return knownCommands.some((k) => k.file === hit.file && k.command === hit.command);
 }
 
 /**
  * Prints the command table result and the documents that are missing. Returns false when a document
  * is missing or a stale row is not a known one.
  */
-function printStaleCommands(staleCommands: StaleCommand[], missingDocuments: string[]): boolean {
+export function printStaleCommands(
+  staleCommands: StaleCommand[],
+  missingDocuments: string[],
+  knownCommands = KNOWN_STALE_COMMANDS,
+): boolean {
   for (const file of missingDocuments) {
     console.log(`❌ ${file}: document is missing, so its counts and commands were not checked`);
   }
-  const unlisted = staleCommands.filter((hit) => !isKnownStaleCommand(hit));
+  const unlisted = staleCommands.filter((hit) => !isKnownStaleCommand(hit, knownCommands));
   for (const hit of staleCommands) {
-    const known = isKnownStaleCommand(hit);
+    const known = isKnownStaleCommand(hit, knownCommands);
     const note = known ? ' (known, see KNOWN_STALE_COMMANDS)' : '';
     console.log(`${known ? '⚠️' : '❌'} ${hit.file}:${hit.line}: /${hit.command} is no command of a skill that users can call${note}`);
   }
@@ -1928,6 +1979,7 @@ async function main() {
     const descriptionBudget = measureDescriptionBudget(collectDescriptionFiles());
     const staleCommands = validateCommandTables();
     const missingDocuments = findMissingDocuments();
+    warnMovedSkills(new Date());
 
     if (programmaticOnly) {
       const passed = printProgrammaticResults(

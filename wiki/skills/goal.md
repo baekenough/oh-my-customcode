@@ -77,3 +77,4 @@ A thin orchestrator skill that wires together the full task lifecycle in a fixed
 
 - `.claude/skills/goal/SKILL.md` — skill definition
 - Content-drift resync 2026-10-26 (v2.0.8): the skill's usage, example, description trigger and stability note now use `/omcustom:goal` instead of `/goal`.
+- Sync check 2026-12-31 (v2.0.52): the source changed only the argument hint in its description (`[task]`); no statement on this page changes.

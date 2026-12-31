@@ -344,9 +344,10 @@ export async function runPreflightCheck(options: PreflightOptions = {}): Promise
     };
   }
 
-  // Build a timeout promise
+  // Build a timeout promise. The timer would keep the process alive after the check
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise: Promise<PreflightResult> = new Promise((resolve) => {
-    setTimeout(() => {
+    timer = setTimeout(() => {
       resolve({
         tools: [],
         hasUpdates: false,
@@ -374,7 +375,7 @@ export async function runPreflightCheck(options: PreflightOptions = {}): Promise
   });
 
   // Race: whichever resolves first wins
-  return Promise.race([collectPromise, timeoutPromise]);
+  return Promise.race([collectPromise, timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
 /**

@@ -1,6 +1,6 @@
 /**
- * Regenerate templates/retired-template-paths.json (#1935) and templates/retired-hooks.json (#2143)
- * from git history.
+ * Regenerate templates/retired-template-paths.json (#1935), templates/retired-hooks.json (#2143) and
+ * the hashes in templates/deprecated-files.json from git history.
  *
  *   bun run scripts/generate-retired-template-paths.ts           # write the file
  *   bun run scripts/generate-retired-template-paths.ts --check   # exit 1 when it is stale
@@ -30,6 +30,8 @@ import { LEGACY_SUCCESSORS } from '../src/core/hook-group-merge.js';
 import {
   type ClassificationEntry,
   convertHooksJson,
+  HOOK_DECISIONS,
+  type HookDecision,
   type RawHooksJson,
   type SettingsHookCommand,
 } from '../src/core/hooks-settings.js';
@@ -43,6 +45,8 @@ import {
   type RetiredHooksFile,
 } from '../src/core/retired-hooks.js';
 import {
+  DEPRECATED_FILES_FILE,
+  type DeprecatedFilesFile,
   isRetirablePath,
   RETIRED_TEMPLATE_PATHS_DESCRIPTION,
   RETIRED_TEMPLATE_PATHS_FILE,
@@ -74,9 +78,13 @@ function runGit(repoRoot: string, args: string[], input?: string): Buffer {
 
 /**
  * Parse `git log --raw --no-abbrev -z --format=` output into install path → regular-file blob ids.
- * Only paths under `templates/` that map into a lockfile component are kept.
+ * Only paths under `templates/` that `isWanted` are kept; by default those inside a lockfile
+ * component.
  */
-export function parseRawLog(output: string): Map<string, Set<string>> {
+export function parseRawLog(
+  output: string,
+  isWanted: (path: string) => boolean = isRetirablePath
+): Map<string, Set<string>> {
   const blobs = new Map<string, Set<string>>();
   const tokens = output.split('\0');
   for (let index = 0; index < tokens.length; index++) {
@@ -87,7 +95,7 @@ export function parseRawLog(output: string): Map<string, Set<string>> {
     index++;
     const templatePath = tokens[index] ?? '';
     const path = templatePath.slice(TEMPLATES_PREFIX.length);
-    if (!templatePath.startsWith(TEMPLATES_PREFIX) || !isRetirablePath(path)) {
+    if (!templatePath.startsWith(TEMPLATES_PREFIX) || !isWanted(path)) {
       continue;
     }
     const [srcMode, dstMode, srcBlob, dstBlob] = header.slice(1).split(' ');
@@ -155,10 +163,13 @@ function sortCodeUnits(values: Iterable<string>): string[] {
 }
 
 /**
- * Compute the retired template paths of the checkout at `repoRoot`.
+ * The hashes of every version that the history has of the wanted paths, sorted.
  * @throws when git fails or the checkout is shallow
  */
-export function generateRetiredTemplatePaths(repoRoot: string): RetiredTemplatePathsFile {
+function readShippedVersions(
+  repoRoot: string,
+  isWanted: (path: string) => boolean
+): Map<string, string[]> {
   const shallow = runGit(repoRoot, ['rev-parse', '--is-shallow-repository'])
     .toString('utf-8')
     .trim();
@@ -185,11 +196,8 @@ export function generateRetiredTemplatePaths(repoRoot: string): RetiredTemplateP
     '--',
     TEMPLATES_PREFIX,
   ]).toString('utf-8');
-  const retired = new Map(
-    [...parseRawLog(log)].filter(([path]) => !existsInWorkingTree(repoRoot, path))
-  );
-
-  const blobIds = sortCodeUnits(new Set([...retired.values()].flatMap((ids) => [...ids])));
+  const blobs = parseRawLog(log, isWanted);
+  const blobIds = sortCodeUnits(new Set([...blobs.values()].flatMap((ids) => [...ids])));
   const hashes =
     blobIds.length === 0
       ? new Map<string, string>()
@@ -197,19 +205,47 @@ export function generateRetiredTemplatePaths(repoRoot: string): RetiredTemplateP
           runGit(repoRoot, ['cat-file', '--batch'], `${blobIds.join('\n')}\n`),
           blobIds
         );
+  return new Map(
+    sortCodeUnits(blobs.keys()).map((path) => [
+      path,
+      sortCodeUnits(new Set([...(blobs.get(path) ?? [])].map((id) => hashes.get(id) ?? ''))),
+    ])
+  );
+}
 
-  const paths = sortCodeUnits(retired.keys()).map((path) => ({
-    path,
-    sha256: sortCodeUnits(
-      new Set([...(retired.get(path) ?? [])].map((id) => hashes.get(id) ?? ''))
-    ),
-  }));
-
+/**
+ * Compute the retired template paths of the checkout at `repoRoot`.
+ * @throws when git fails or the checkout is shallow
+ */
+export function generateRetiredTemplatePaths(repoRoot: string): RetiredTemplatePathsFile {
+  const versions = readShippedVersions(
+    repoRoot,
+    (path) => isRetirablePath(path) && !existsInWorkingTree(repoRoot, path)
+  );
   return {
     description: RETIRED_TEMPLATE_PATHS_DESCRIPTION,
     schemaVersion: RETIRED_TEMPLATE_PATHS_SCHEMA_VERSION,
-    paths,
+    paths: [...versions].map(([path, sha256]) => ({ path, sha256 })),
   };
+}
+
+/**
+ * `templates/deprecated-files.json`, which is written by hand, with the hashes of every version that
+ * was shipped at each path. Two of these paths are outside the lockfile components.
+ * @throws when git fails, or when the history has no version of a path
+ */
+export function generateDeprecatedFiles(repoRoot: string): DeprecatedFilesFile {
+  const file = JSON.parse(
+    readFileSync(join(repoRoot, TEMPLATES_PREFIX, DEPRECATED_FILES_FILE), 'utf-8')
+  ) as DeprecatedFilesFile;
+  const wanted = new Set(file.files.map(({ path }) => path));
+  const versions = readShippedVersions(repoRoot, (path) => wanted.has(path));
+  const files = file.files.map((entry) => {
+    const sha256 = versions.get(entry.path);
+    if (sha256 === undefined) throw new Error(`no release shipped ${entry.path}`);
+    return { ...entry, sha256 };
+  });
+  return { ...file, files };
 }
 
 const HOOKS_JSON = 'templates/.claude/hooks/hooks.json';
@@ -274,12 +310,14 @@ export function parseClassification(source: string): ClassificationEntry[] {
   const table = source.slice(start, source.indexOf('\n];', start));
   const text = "'((?:[^'\\\\]|\\\\.)*)'";
   const entry = new RegExp(`event: ${text},\\s*description:\\s*${text},\\s*decision: ${text}`, 'g');
-  const entries = [...table.matchAll(entry)].map(([, event, description, decision]) => ({
-    event,
-    description: description.replace(/\\(.)/g, '$1'),
-    decision: decision as ClassificationEntry['decision'],
-    reason: '',
-  }));
+  const isDecision = (text: string): text is HookDecision =>
+    (HOOK_DECISIONS as readonly string[]).includes(text);
+  const entries = [...table.matchAll(entry)].flatMap(([, event, description, decision]) =>
+    // An unknown one is left out, and the count below stops the run
+    isDecision(decision)
+      ? [{ event, description: description.replace(/\\(.)/g, '$1'), decision, reason: '' }]
+      : []
+  );
   const expected = table.match(/^\s*decision:/gm)?.length ?? 0;
   if (start === -1 || entries.length !== expected || expected === 0) {
     throw new Error(`understood ${entries.length} of ${expected} classification entries`);
@@ -384,7 +422,7 @@ export function generateRetiredHooks(repoRoot: string): RetiredHooksFile {
 
 /** Serialize exactly as committed: 2-space JSON with a trailing newline. */
 export function serializeRetiredTemplatePaths(
-  file: RetiredTemplatePathsFile | RetiredHooksFile
+  file: RetiredTemplatePathsFile | RetiredHooksFile | DeprecatedFilesFile
 ): string {
   return `${JSON.stringify(file, null, 2)}\n`;
 }
@@ -398,6 +436,7 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
   try {
     const paths = generateRetiredTemplatePaths(repoRoot);
     const hooks = generateRetiredHooks(repoRoot);
+    const deprecated = generateDeprecatedFiles(repoRoot);
     files = [
       {
         name: RETIRED_TEMPLATE_PATHS_FILE,
@@ -408,6 +447,11 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
         name: RETIRED_HOOKS_FILE,
         expected: serializeRetiredTemplatePaths(hooks),
         count: `${hooks.hooks.flatMap(({ hashes }) => hashes).length} hooks`,
+      },
+      {
+        name: DEPRECATED_FILES_FILE,
+        expected: serializeRetiredTemplatePaths(deprecated),
+        count: `${deprecated.files.flatMap(({ sha256 }) => sha256).length} hashes`,
       },
     ];
   } catch (err) {

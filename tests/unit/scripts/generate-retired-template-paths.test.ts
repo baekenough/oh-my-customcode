@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
+  generateDeprecatedFiles,
   generateRetiredTemplatePaths,
   main,
   parseCatFileBatch,
@@ -153,6 +154,39 @@ describe('generateRetiredTemplatePaths', () => {
   });
 });
 
+describe('generateDeprecatedFiles', () => {
+  const entry = (path: string) => ({ path, reason: 'Renamed', since: '1.0.0' });
+  const DEPRECATED = 'templates/deprecated-files.json';
+
+  it('adds the hashes of every shipped version, also outside the components', async () => {
+    git(repo, 'init', '-q');
+    await put('templates/.claude/install-hooks.sh', 'v1\n');
+    await put('templates/.claude/rules/old.md', 'rule\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'add');
+    await put('templates/.claude/install-hooks.sh', 'v2\n');
+    git(repo, 'commit', '-q', '-am', 'modify');
+    git(repo, 'rm', '-q', 'templates/.claude/install-hooks.sh', 'templates/.claude/rules/old.md');
+    git(repo, 'commit', '-q', '-m', 'remove');
+    const files = [entry('.claude/install-hooks.sh'), entry('.claude/rules/old.md')];
+    await put(DEPRECATED, JSON.stringify({ description: 'by hand', files }));
+
+    expect(generateDeprecatedFiles(repo)).toEqual({
+      description: 'by hand',
+      files: [
+        { ...entry('.claude/install-hooks.sh'), sha256: [sha256('v1\n'), sha256('v2\n')].sort() },
+        { ...entry('.claude/rules/old.md'), sha256: [sha256('rule\n')] },
+      ],
+    });
+  });
+
+  it('refuses a path that no release shipped: it would never move', async () => {
+    await seedHistory();
+    await put(DEPRECATED, JSON.stringify({ description: '', files: [entry('.claude/typo.sh')] }));
+    expect(() => generateDeprecatedFiles(repo)).toThrow('no release shipped .claude/typo.sh');
+  });
+});
+
 describe('main', () => {
   let logSpy: ReturnType<typeof spyOn>;
   let errorSpy: ReturnType<typeof spyOn>;
@@ -171,6 +205,8 @@ describe('main', () => {
     await seedHistory();
     // What the second file is made from (hook-retirement-registry.test.ts): a release without hooks
     await put('templates/.claude/hooks/hooks.json', '{ "hooks": {} }');
+    const files = [{ path: '.claude/rules/keep.md', reason: 'x', since: '1.0.0' }];
+    await put('templates/deprecated-files.json', JSON.stringify({ description: '', files }));
     git(repo, 'tag', 'v1.1.53');
     const target = join(repo, 'templates', 'retired-template-paths.json');
 
@@ -179,6 +215,9 @@ describe('main', () => {
       serializeRetiredTemplatePaths(generateRetiredTemplatePaths(repo))
     );
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('(4 paths)'));
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining('deprecated-files.json (1 hashes)')
+    );
 
     expect(main(['--check'], repo)).toBe(0);
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('up to date (4 paths)'));

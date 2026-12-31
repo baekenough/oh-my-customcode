@@ -34,3 +34,4 @@ Applies bundle size optimizations based on analysis findings: dynamic imports fo
 
 - `.claude/skills/optimize-bundle/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.
+- Sync check 2026-12-31 (v2.0.52): the source now says tool-optimizer must not modify source code, an instruction and not a technical limit; no statement on this page changes.

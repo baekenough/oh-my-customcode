@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import packageJson from '../../../package.json';
 import { printUpdateResults, reportProjectUpdateResult } from '../../../src/cli/update.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { getDefaultConfig, getDefaultPreferences, saveConfig } from '../../../src/core/config.js';
+import { getDefaultConfig, getDefaultPreferences } from '../../../src/core/config.js';
 import {
   inspectHookRegistration,
   registerMissingHooks,
@@ -34,6 +34,7 @@ import {
 import { type UpdateOptions, update } from '../../../src/core/updater.js';
 import { initI18n } from '../../../src/i18n/index.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
+import { overwriteConfig } from '../../helpers/config-file.js';
 import { installShippedFiles } from '../../helpers/installed-state.js';
 
 const HOOKS_JSON = '.claude/hooks/hooks.json';
@@ -79,7 +80,7 @@ async function configure(autoRegisterHooks?: boolean): Promise<void> {
   if (autoRegisterHooks !== undefined) {
     config.preferences = { ...getDefaultPreferences(), autoRegisterHooks };
   }
-  await saveConfig(project, config);
+  await overwriteConfig(project, config);
 }
 
 const runUpdate = (options: Partial<UpdateOptions> = {}) =>
@@ -131,7 +132,7 @@ describe('update() registers missing hooks (#2117)', () => {
   it('restores them when the project is already up to date', async () => {
     const { version } = packageJson;
     const components = ['rules', 'agents', 'skills', 'guides', 'hooks', 'contexts'];
-    await saveConfig(project, {
+    await overwriteConfig(project, {
       ...getDefaultConfig(),
       version,
       componentVersions: Object.fromEntries(components.map((name) => [name, version])),
@@ -216,16 +217,18 @@ describe('update() registers missing hooks (#2117)', () => {
   });
 
   it('keeps a user command inside an incomplete omcustom group', async () => {
-    const [group] = structuredClone(generated.SubagentStop ?? []) as unknown as Group[];
-    if (!group) throw new Error('no SubagentStop group');
+    const groups = structuredClone(generated.PreToolUse ?? []) as unknown as Group[];
+    const group = groups.find(({ hooks }) => hooks.length > 1);
+    if (!group) throw new Error('no PreToolUse group with several hooks');
     const partial = { ...group, hooks: [command('printf mine'), ...group.hooks.slice(0, 1)] };
-    await put(LOCAL, pretty({ hooks: { SubagentStop: [partial] } }));
+    await put(LOCAL, pretty({ hooks: { PreToolUse: [partial] } }));
 
     await runUpdate();
 
-    expect((await readSettings()).hooks.SubagentStop).toEqual([
-      { ...partial, hooks: [...partial.hooks, ...group.hooks.slice(1)] },
-    ]);
+    expect((await readSettings()).hooks.PreToolUse).toContainEqual({
+      ...partial,
+      hooks: [...partial.hooks, ...group.hooks.slice(1)],
+    });
   });
 
   it.each([
@@ -337,7 +340,7 @@ describe('update() registers missing hooks (#2117)', () => {
     const config = getDefaultConfig();
     config.version = '0.1.0';
     config.preserveFiles = [HOOKS_JSON];
-    await saveConfig(project, config);
+    await overwriteConfig(project, config);
     await put(HOOKS_JSON, pretty({ hooks: { Stop: [{ hooks: [command('mine')] }] } }));
 
     const result = await runUpdate({ dryRun: true });
@@ -399,23 +402,62 @@ describe('update() registers missing hooks (#2117)', () => {
     expect(copies).toContain(before);
   });
 
-  it('--all prints the registration warning, which it would otherwise hide', async () => {
+  it('--all prints the registration failure with what to do, once, as one project does', async () => {
     await initI18n('en');
     await put(LOCAL, '{ bad json');
     const result = await runUpdate();
+    const printed: string[] = [];
+    const spies = (['log', 'warn'] as const).map((name) =>
+      spyOn(console, name).mockImplementation((line: string) => {
+        printed.push(line);
+      })
+    );
+    try {
+      for (const print of [
+        () => reportProjectUpdateResult({ name: 'p', version: null }, result, '9.9.9'),
+        () => printUpdateResults(result),
+      ]) {
+        printed.length = 0;
+        print();
+        const lines = printed.filter((line) => line.includes('settings.local.json is not valid'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('Hook registrations could not be updated');
+        expect(lines[0]).toContain("Fix the file and run 'omcustom update' again");
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('--all prints what of a preserved hooks.json cannot be registered; one project once', async () => {
+    await initI18n('en');
+    const config = getDefaultConfig();
+    config.version = '0.1.0';
+    config.preserveFiles = [HOOKS_JSON];
+    await overwriteConfig(project, config);
+    const retired = '.claude/hooks/scripts/cost-cap-advisor.sh';
+    const groups = [
+      { matcher: '&& (', hooks: [command('echo mine')] },
+      { matcher: 'tool == "Bash"', hooks: [command(`bash ${retired}`)] },
+    ];
+    await put(HOOKS_JSON, pretty({ hooks: { PreToolUse: groups } }));
+
+    const result = await runUpdate();
+
+    expect(result.hookWarnings).toHaveLength(2);
+    expect(result.hookWarnings?.[1]).toContain('still declares 1 hook(s)');
     const printed: string[] = [];
     const spy = spyOn(console, 'warn').mockImplementation((line: string) => {
       printed.push(line);
     });
     try {
       reportProjectUpdateResult({ name: 'p', version: null }, result, '9.9.9');
-      expect(printed).toEqual([expect.stringContaining('settings.local.json is not valid JSON')]);
-
+      expect(printed).toEqual(result.hookWarnings ?? []);
       printed.length = 0;
       printUpdateResults(result);
-      expect(
-        printed.filter((l) => l.startsWith('Hook registrations could not be updated'))
-      ).toHaveLength(1);
+      for (const warning of result.hookWarnings ?? []) {
+        expect(printed.filter((line) => line === warning)).toHaveLength(1);
+      }
     } finally {
       spy.mockRestore();
     }
@@ -483,7 +525,7 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
     const before = await read(LOCAL);
 
     const result = await registerMissingHooks(project);
-    expect(result).toMatchObject({ expected: 0, missing: [], registered: 0, changedFiles: [] });
+    expect(result).toMatchObject({ expected: 0, missing: [], registered: 0 });
     expect(result.problem).toBeUndefined();
     expect(await read(LOCAL)).toBe(before);
   });
@@ -521,7 +563,7 @@ describe('registerMissingHooks / inspectHookRegistration', () => {
     await rm(join(project, HOOKS_JSON));
     await mkdir(join(project, HOOKS_JSON));
     expect((await inspectHookRegistration(project)).problem).toBe(
-      '.claude/hooks/hooks.json cannot be read'
+      '.claude/hooks/hooks.json cannot be read; .claude/settings.local.json cannot be read'
     );
   });
 

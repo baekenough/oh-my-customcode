@@ -4,6 +4,7 @@ type: skill
 updated: 2026-12-31
 sources:
   - .claude/skills/evaluator-optimizer/SKILL.md
+  - .claude/skills/evaluator-optimizer/test-coverage.md
 related:
   - [[structured-dev-cycle]]
   - [[agent-eval-framework]]
@@ -34,7 +35,7 @@ The verdict is structured JSON; with `severity_gate` it must list `issues` with 
 
 The preset replaces the removed worker-reviewer-pipeline skill: one agent implements, another reviews, with `severity_gate` at zero Critical and Major. Without a pass at the limit the result is reported as partial with its open issues. Nothing is committed automatically. With Agent Teams active both are members; otherwise sequential Agent calls.
 
-Other presets cover documentation, test coverage and UI generation (originality over craft over functionality). The SE benchmark rubric of [[agent-eval-framework]] can be loaded as criteria.
+Other presets cover documentation, test coverage (configuration and parameters in `test-coverage.md`, read before such a loop) and UI generation (originality over craft over functionality). The SE benchmark rubric of [[agent-eval-framework]] can be loaded as criteria.
 
 ## Key Details
 

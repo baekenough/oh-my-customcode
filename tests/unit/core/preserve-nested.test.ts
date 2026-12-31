@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { existsSync } from 'node:fs';
 import {
   lstat,
   mkdir,
@@ -310,8 +311,13 @@ describe('the built-in protected list (MUST rules) in update()', () => {
   });
 
   const OTHER_MUST = '.claude/rules/MUST-permissions.md';
+  /** The backup folders that hold a rule; every changed config is in one too */
   const backups = async () =>
-    (await readdir(project)).filter((name) => name.startsWith('.omcustom-backup-'));
+    (await readdir(project)).filter(
+      (name) =>
+        name.startsWith('.omcustom-backup-') &&
+        existsSync(join(project, name, 'retired/claude/rules'))
+    );
   const dropLockEntry = async (path: string) => {
     const lock = JSON.parse(await read('.omcustom.lock.json'));
     delete lock.files[path];
@@ -337,6 +343,7 @@ describe('the built-in protected list (MUST rules) in update()', () => {
     expect(result.preservedFiles).toEqual([]);
     const [name] = await backups();
     expect(result.retiredBackupDir).toBe(join(project, name ?? '', 'retired'));
+    expect(result.replacedFiles?.files.map(({ path }) => path) ?? []).not.toContain(MUST_RULE);
     expect(result.protectedFiles).toEqual({ keptEdited: [], backedUp: [MUST_RULE] });
     // The backup holds no `.claude` directory, so the old rule is never loaded.
     expect(await read(`${name}/retired/claude/rules/MUST-safety.md`)).toBe(EDIT);
@@ -410,7 +417,7 @@ describe('the built-in protected list (MUST rules) in update()', () => {
     expect((await lstat(join(project, MUST_RULE))).isSymbolicLink()).toBe(true);
     expect(await read('shared.md')).toBe(await template(MUST_RULE));
     expect(result.protectedFiles?.backedUp).toEqual([MUST_RULE]);
-    expect(result.replacedFiles).toBeUndefined();
+    expect(result.replacedFiles?.files.map(({ path }) => path)).toEqual(['.omcustomrc.json']);
     const [name] = await backups();
     expect(await read(`${name}/retired/claude/rules/MUST-safety.md`)).toBe(EDIT);
   });

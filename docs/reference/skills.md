@@ -27,6 +27,21 @@ The categories are a documentation grouping; the skill files carry no category f
 
 Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 14 Package skills and the 5 moved names above are the ones with `scope: package`; they are not installed into projects that do not already have them, so a new installation has 77 skills.
 
+### Skills that a new installation leaves out
+
+| Command | What happens to the 19 skills with `scope: package` |
+|---------|------------------------------------------------------|
+| `omcustom init` in a new project | Not installed |
+| `omcustom update` | The ones that the project has stay and are updated; no others are added |
+| `omcustom init` over an existing project | Moved to the backup folder and not installed again. The output names the folder, but not each skill |
+
+To get one of the 14 Package skills, copy its whole folder into `.claude/skills/`. From then on `update` keeps it current. You find it in one of these places:
+
+- `claude/skills/<name>/` in the backup folder that `init` named (`.claude-backup-<timestamp>/`)
+- `templates/.claude/skills/<name>/` in the installed package; for a global npm installation, the package is in `$(npm root -g)/oh-my-customcode`
+
+The 5 moved names need no copy: use the new command from the table below.
+
 ## Names that changed in v2.0.52
 
 24 skills were merged into others or removed. Run a full `omcustom update`: with `--skills` alone, the agents still point to the old names. If an agent of your own lists an old name in `skills:`, change it by hand.

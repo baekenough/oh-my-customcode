@@ -100,7 +100,6 @@ function makeInput(opts: {
   command?: string;
   /** Edit/Write payload content — feeds edit_hash (#1641). */
   old_string?: string;
-  is_error?: boolean;
   output?: string;
 }): string {
   return JSON.stringify({
@@ -110,10 +109,7 @@ function makeInput(opts: {
       ...(opts.command !== undefined ? { command: opts.command } : {}),
       ...(opts.old_string !== undefined ? { old_string: opts.old_string } : {}),
     },
-    tool_output: {
-      is_error: opts.is_error ?? false,
-      output: opts.output ?? '',
-    },
+    tool_response: { stdout: opts.output ?? '', stderr: '', interrupted: false },
   });
 }
 
@@ -208,7 +204,7 @@ describe('stuck-detector.sh', () => {
             mode === 'unset'
           );
           expect(result.exitCode).toBe(0);
-          expect(result.stdout).toBe(`${input}\n`);
+          expect(result.stdout).toBe('');
           expect(existsSync(defaultPath)).toBe(true);
           expect(existsSync(historyFilePath())).toBe(false);
           const lines = (await readFile(defaultPath, 'utf-8')).trim().split('\n');
@@ -251,14 +247,14 @@ describe('stuck-detector.sh', () => {
   });
 
   // #2009 r1 H1: `>>` followed a symlink planted at the predictable history path, and the
-  // appended JSON (tool output preview) runs as shell code once a shell sources the target.
+  // appended JSON (a preview of the output then) ran as shell code once a shell sourced the target.
   describe('history append refuses a planted symlink (#2009 r1 H1)', () => {
     const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
     const hostile = (marker: string) =>
       JSON.stringify({
         tool_name: 'Bash',
         tool_input: { command: 'cat notes.txt' },
-        tool_output: { is_error: false, output: `hello $(touch ${marker}) world` },
+        tool_response: { stdout: `hello $(touch ${marker}) world` },
       });
 
     it('does not write through a symlink to an rc file', async () => {
@@ -298,10 +294,7 @@ describe('stuck-detector.sh', () => {
         timestamp: '2026-01-01T00:00:00Z',
         tool: 'Read',
         path: `/src/seed-${i}.ts`,
-        is_error: 'false',
-        error_hash: '',
         edit_hash: '',
-        preview: '',
         readonly: 'false',
       });
 
@@ -381,20 +374,20 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Basic pass-through behavior
+  // Basic output
   // -----------------------------------------------------------------
 
-  describe('basic pass-through', () => {
+  describe('basic output', () => {
     it('should exit 0 on first call (no history yet)', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/foo.ts' });
       const result = await runStuckDetector(input);
       expect(result.exitCode).toBe(0);
     });
 
-    it('should pass stdin through to stdout on first call', async () => {
+    it('should print nothing on first call', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/foo.ts' });
       const result = await runStuckDetector(input);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
     });
 
     it('should exit 0 when history has fewer than 3 entries', async () => {
@@ -405,124 +398,14 @@ describe('stuck-detector.sh', () => {
       }
     });
 
-    it('should pass stdin through to stdout even when a call is blocked', async () => {
+    it('should print nothing on stdout when a call is blocked', async () => {
       // Three identical edits of one file
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/loop.ts' });
       // Need 3+ entries to pass the recent_count check, and 3+ of same file to trigger
       const results = await runNTimesAll(input, 4);
       const last = results[results.length - 1];
-      // Regardless of the block, stdout must always contain the original input
-      expect(last.stdout.trim()).toBe(input);
-    });
-  });
-
-  // -----------------------------------------------------------------
-  // Signal 1: Repeated error hash (advisory at 3+, hard-block at 3+)
-  // -----------------------------------------------------------------
-
-  describe('Signal 1: Repeated error hash detection', () => {
-    const ERROR_OUTPUT = 'TypeError: Cannot read property of undefined';
-
-    function makeErrorInput(output = ERROR_OUTPUT): string {
-      return makeInput({
-        tool_name: 'Bash',
-        command: 'npm test',
-        is_error: true,
-        output,
-      });
-    }
-
-    it('should say nothing on the first 2 error occurrences', async () => {
-      const input = makeErrorInput();
-      const results = await runNTimesAll(input, 2);
-      for (const r of results) {
-        expect(r.stderr).not.toContain('[Stuck Detection]');
-      }
-    });
-
-    it('should hard-block when same error appears 3 times', async () => {
-      const input = makeErrorInput();
-      const results = await runNTimesAll(input, 3);
-      const third = results[2];
-      // At threshold=3, hard-block fires (exit 2).
-      expect(third.exitCode).toBe(2);
-      expect(third.stderr).toContain('[Stuck Detection] HARD BLOCK');
-    });
-
-    it('should include occurrence count in hard-block message (error)', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('3');
-    });
-
-    it('should include recovery suggestion in hard-block message (error)', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Recovery');
-    });
-
-    it('should hard-block at 4 consecutive identical errors (threshold=3)', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 4);
-      expect(result.exitCode).toBe(2);
-    });
-
-    it('should hard-block (exit 2) when same error hash appears 3 consecutive times', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.exitCode).toBe(2);
-    });
-
-    it('should emit HARD BLOCK message to stderr on 3rd consecutive same-error', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('[Stuck Detection] HARD BLOCK');
-    });
-
-    it('should include hard-block reason mentioning consecutive repetitions', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('consecutive');
-    });
-
-    it('should still pass stdin to stdout even when hard-blocking', async () => {
-      const input = makeErrorInput();
-      const result = await runNTimes(input, 3);
-      expect(result.exitCode).toBe(2);
-      expect(result.stdout.trim()).toBe(input);
-    });
-
-    it('should NOT hard-block when errors have different content (different hash)', async () => {
-      // Alternate between two different errors — neither reaches 3 consecutive identical.
-      // Use different commands to avoid triggering the tool+target consecutive hard-block.
-      for (let i = 0; i < 3; i++) {
-        await runStuckDetector(
-          makeInput({
-            tool_name: 'Bash',
-            command: `cmd-a-${i}`,
-            is_error: true,
-            output: `Error A occurrence ${i}`,
-          })
-        );
-        await runStuckDetector(
-          makeInput({
-            tool_name: 'Bash',
-            command: `cmd-b-${i}`,
-            is_error: true,
-            output: `Error B occurrence ${i}`,
-          })
-        );
-      }
-      const last = await runStuckDetector(
-        makeInput({
-          tool_name: 'Bash',
-          command: 'cmd-a-final',
-          is_error: true,
-          output: 'Error A occurrence final',
-        })
-      );
-      // Every output is different: no error repeats, and no block
-      expect(last.exitCode).toBe(0);
+      expect(last.exitCode).toBe(2);
+      expect(last.stdout).toBe('');
     });
   });
 
@@ -558,7 +441,7 @@ describe('stuck-detector.sh', () => {
       for (let i = 0; i < 6; i++) {
         const input = makeInput({ tool_name: 'Edit', file_path: TARGET_FILE, old_string: `v${i}` });
         expect(await runStuckDetector(input)).toEqual({
-          stdout: `${input}\n`,
+          stdout: '',
           stderr: '',
           exitCode: 0,
         });
@@ -664,10 +547,10 @@ describe('stuck-detector.sh', () => {
       expect(result.stderr).toContain('build.sh');
     });
 
-    it('should still pass stdin through when hard-blocking', async () => {
+    it('should print nothing on stdout when hard-blocking a tool+target', async () => {
       const input = makeBashInput();
       const result = await runNTimes(input, 3);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
     });
 
     it('should NOT hard-block when same tool is used on different targets', async () => {
@@ -690,7 +573,7 @@ describe('stuck-detector.sh', () => {
       for (let i = 0; i < 8; i++) {
         const input = makeInput({ tool_name: 'Bash', command: `run-${i}` });
         expect(await runStuckDetector(input)).toEqual({
-          stdout: `${input}\n`,
+          stdout: '',
           stderr: '',
           exitCode: 0,
         });
@@ -730,30 +613,28 @@ describe('stuck-detector.sh', () => {
       expect(last.exitCode).toBe(0);
     });
 
-    it('should reset error consecutive count when a non-error call interrupts', async () => {
+    it('should reset the count when a call on another file interrupts', async () => {
       const errorOutput = 'SyntaxError: Unexpected token';
-      const errorInput = makeInput({
+      const repeatedInput = makeInput({
         tool_name: 'Edit',
         file_path: '/src/compile-target.ts',
-        is_error: true,
         output: errorOutput,
       });
-      // Use a different file for the success to break the consecutive same-file run
-      const successInput = makeInput({
+      // Use a different file to break the consecutive same-file run
+      const otherInput = makeInput({
         tool_name: 'Read',
         file_path: '/src/different-file.ts',
-        is_error: false,
         output: 'Success',
       });
 
-      // Several consecutive errors on same file (some will hard-block at count=3)
+      // Several consecutive calls on same file (some will hard-block at count=3)
       for (let i = 0; i < 4; i++) {
-        await runStuckDetector(errorInput);
+        await runStuckDetector(repeatedInput);
       }
-      // One success on a different file interrupts the consecutive same-file run
-      await runStuckDetector(successInput);
-      // Now back to error — consecutive count for same file+tool restarted
-      const last = await runStuckDetector(errorInput);
+      // One call on a different file interrupts the consecutive same-file run
+      await runStuckDetector(otherInput);
+      // Now back to the first — consecutive count for same file+tool restarted
+      const last = await runStuckDetector(repeatedInput);
       // Only 1 consecutive same-file call after the interruption — no hard block
       expect(last.exitCode).toBe(0);
     });
@@ -839,10 +720,13 @@ describe('stuck-detector.sh', () => {
       expect(result.stderr).toContain('3');
     });
 
-    it('should include "Blocking this tool call" message', async () => {
+    it('says that the call has already run and is not undone', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/stuck.ts' });
       const result = await runNTimes(input, 3);
-      expect(result.stderr).toContain('Blocking this tool call');
+      expect(result.stderr).toContain(
+        'This call has already run and is not undone. Do not repeat it.'
+      );
+      expect(result.stderr).not.toContain('Blocking');
     });
 
     it('should include recovery advice in hard-block message', async () => {
@@ -851,22 +735,10 @@ describe('stuck-detector.sh', () => {
       expect(result.stderr).toContain('Recovery');
     });
 
-    it('should still pass stdin to stdout when hard-blocking', async () => {
+    it('should print nothing on stdout when hard-blocking', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/stuck.ts' });
       const result = await runNTimes(input, 3);
-      // Even on hard block, input is echoed back (hook protocol)
-      expect(result.stdout.trim()).toBe(input);
-    });
-
-    it('should hard-block at count=3 for same error hash', async () => {
-      const input = makeInput({
-        tool_name: 'Bash',
-        command: 'test',
-        is_error: true,
-        output: 'ReferenceError: x is not defined',
-      });
-      const result = await runNTimes(input, 3);
-      expect(result.exitCode).toBe(2);
+      expect(result.stdout).toBe('');
     });
 
     it('should hard-block at count=3 for same tool+target', async () => {
@@ -891,88 +763,6 @@ describe('stuck-detector.sh', () => {
   });
 
   // -----------------------------------------------------------------
-  // Repeated error, not in a row: advisory to the model (additionalContext)
-  // -----------------------------------------------------------------
-
-  describe('repeated-error advisory for the model', () => {
-    let seq = 0;
-    /** A failed call with its own command, so that only the error can repeat. */
-    function failed(output: string): string {
-      seq += 1;
-      return makeInput({ tool_name: 'Bash', command: `make t${seq}`, is_error: true, output });
-    }
-    const other = (): string => makeInput({ tool_name: 'Bash', command: `make ok${++seq}` });
-    const text = (count: number): string =>
-      `[Stuck Detection] The same error appeared ${count} times in the last 10 tool calls. Rephrase the task or try a different approach.`;
-
-    /** Third occurrence of `output`, never two in a row. */
-    async function third(
-      output: string,
-      env?: Record<string, string>
-    ): Promise<{ input: string; result: ScriptResult }> {
-      for (let i = 0; i < 2; i++) {
-        const input = failed(output);
-        expect((await runStuckDetector(input)).stdout).toBe(`${input}\n`);
-        await runStuckDetector(other());
-      }
-      const input = failed(output);
-      return { input, result: await runStuckDetector(input, env) };
-    }
-
-    it('gives it once per error, as the only JSON object on stdout', async () => {
-      const { result } = await third('Error: "가"\nline 2');
-      expect([result.exitCode, result.stderr]).toEqual([0, '']);
-      expect(JSON.parse(result.stdout)).toEqual({
-        hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text(3) },
-      });
-
-      await runStuckDetector(other());
-      const again = failed('Error: "가"\nline 2');
-      expect((await runStuckDetector(again)).stdout).toBe(`${again}\n`);
-
-      // Another error has its own advisory.
-      await runStuckDetector(other());
-      expect((await third('another error')).result.stdout).toContain(text(3));
-    });
-
-    it('is given to one of several calls that end at the same time', async () => {
-      for (let i = 0; i < 2; i++) {
-        await runStuckDetector(failed('E'));
-        await runStuckDetector(other());
-      }
-      // Threshold 20: the parallel failures are "in a row" and must not become a block here.
-      const env = { CLAUDE_STUCK_THRESHOLD: '20' };
-      const results = await Promise.all([1, 2, 3, 4].map(() => runStuckDetector(failed('E'), env)));
-      expect(results.map((r) => r.exitCode)).toEqual([0, 0, 0, 0]);
-      expect(results.filter((r) => r.stdout.includes('additionalContext'))).toHaveLength(1);
-    });
-
-    it('leaves the block to exit 2: the third error in a row gives no advisory', async () => {
-      const results: ScriptResult[] = [];
-      const input = failed('E');
-      for (let i = 0; i < 3; i++) results.push(await runStuckDetector(input));
-      expect(results.map((r) => r.exitCode)).toEqual([0, 0, 2]);
-      expect(results[2].stdout).toBe(`${input}\n`);
-      expect(results[2].stderr).toStartWith('\n=== [Stuck Detection] HARD BLOCK ===\n');
-      expect(readdirSync(testRuntime).filter((name) => name.includes('-advised-'))).toEqual([]);
-    });
-
-    it('passes the input through and keeps the advisory for later when jq cannot write it', async () => {
-      const bin = join(testRuntime, 'bin');
-      mkdirSync(bin);
-      writeFileSync(
-        join(bin, 'jq'),
-        `#!/bin/bash\ncase "$*" in *hookSpecificOutput*) exit 5 ;; esac\nexec '${Bun.which('jq')}' "$@"\n`,
-        { mode: 0o755 }
-      );
-      const { input, result } = await third('E', { PATH: `${bin}:${process.env.PATH}` });
-      expect(result).toEqual({ stdout: `${input}\n`, stderr: '', exitCode: 0 });
-      await runStuckDetector(other());
-      expect((await runStuckDetector(failed('E'))).stdout).toContain(text(4));
-    });
-  });
-
-  // -----------------------------------------------------------------
   // Hard-block output format validation
   // -----------------------------------------------------------------
 
@@ -981,7 +771,7 @@ describe('stuck-detector.sh', () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/hb.ts' });
       const result = await runNTimes(input, 3);
       expect(result.stderr).toContain('HARD BLOCK');
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
     });
 
     it('should emit opening and closing block delimiters', async () => {
@@ -1063,18 +853,6 @@ describe('stuck-detector.sh', () => {
       const input = makeInput({ tool_name: 'Bash', command: 'gh api repos/o/r/issues -f title=x' });
       const result = await runNTimes(input, 3);
       expect(result.exitCode).toBe(2);
-    });
-
-    it('should still hard-block on repeated identical error even for a read-only command (Check 2 unaffected)', async () => {
-      const input = makeInput({
-        tool_name: 'Bash',
-        command: 'git status',
-        is_error: true,
-        output: 'fatal: not a git repository',
-      });
-      const result = await runNTimes(input, 3);
-      expect(result.exitCode).toBe(2);
-      expect(result.stderr).toContain('[Stuck Detection] HARD BLOCK');
     });
   });
 
@@ -1252,7 +1030,7 @@ describe('stuck-detector.sh', () => {
 
     it('should handle minimal valid JSON input (no tool fields)', async () => {
       const result = await runStuckDetector('{}');
-      // jq extracts defaults: tool_name="unknown", file_path="", is_error=false
+      // jq extracts defaults: tool_name="unknown", file_path=""
       expect(result.exitCode).toBe(0);
     });
 
@@ -1260,32 +1038,6 @@ describe('stuck-detector.sh', () => {
       const input = makeInput({ tool_name: 'unknown', file_path: '' });
       const result = await runStuckDetector(input);
       expect(result.exitCode).toBe(0);
-    });
-
-    it('should NOT emit error detection when is_error is false', async () => {
-      const input = makeInput({
-        tool_name: 'Bash',
-        command: 'echo hello',
-        is_error: false,
-        output: 'hello',
-      });
-      const result = await runNTimes(input, 4);
-      // No error hash generated, so error repetition signal cannot trigger
-      expect(result).toEqual({ stdout: `${input}\n`, stderr: '', exitCode: 0 });
-    });
-
-    it('should NOT generate error_hash when is_error is false', async () => {
-      // Even if we have the same "output" text, non-error calls do not build error_hash
-      const successInput = makeInput({
-        tool_name: 'Bash',
-        command: 'run',
-        is_error: false,
-        output: 'same output text repeated',
-      });
-      // No error detection should trigger since is_error=false
-      await runNTimes(successInput, 2);
-      const entries = readFileSync(historyFilePath(), 'utf8').trim().split('\n');
-      expect(entries.map((line) => JSON.parse(line).error_hash)).toEqual(['', '']);
     });
 
     it('should create history file after first call', async () => {
@@ -1659,25 +1411,10 @@ describe('stuck-detector.sh', () => {
       expect(JSON.parse(lines[0]).readonly).toBe('true');
       expect(JSON.parse(lines[1]).readonly).toBe('false');
     });
-
-    it('should build an error hash from output containing backslashes', async () => {
-      const result = await runStuckDetector(
-        makeInput({
-          tool_name: 'Bash',
-          command: 'false',
-          is_error: true,
-          output: 'ENOENT: no such file \\n C:\\temp\\x',
-        })
-      );
-      expect(result.exitCode).toBe(0);
-      const content = await readFile(historyFilePath(), 'utf-8');
-      const entry = JSON.parse(content.trim().split('\n')[0]);
-      expect(entry.error_hash).not.toBe('');
-    });
   });
 
   // -----------------------------------------------------------------
-  // Newline decomposition + SIGPIPE-safe preview (#1647 M-5 / M-6)
+  // Newline decomposition + large output (#1647 M-5 / M-6)
   // -----------------------------------------------------------------
 
   describe('newline separators and large tool output (#1647)', () => {
@@ -1828,15 +1565,7 @@ describe('stuck-detector.sh', () => {
       expect(result.exitCode).toBe(0);
       const raw = await readFile(historyFilePath(), 'utf-8');
       expect(raw.trim().split('\n').length).toBe(1);
-      expect(lastEntry().preview.length).toBe(200);
-    }, 30000);
-
-    it('should keep the 200-byte preview cap for a below-buffer output (unchanged)', async () => {
-      const result = await runStuckDetector(
-        makeInput({ tool_name: 'Bash', command: 'ls small', output: 'Y'.repeat(70000) })
-      );
-      expect(result.exitCode).toBe(0);
-      expect(lastEntry().preview).toBe('Y'.repeat(200));
+      expect(raw).not.toContain('XXX');
     }, 30000);
 
     it('should append every entry when large and small outputs are interleaved', async () => {
@@ -1846,7 +1575,7 @@ describe('stuck-detector.sh', () => {
       await runStuckDetector(makeInput({ tool_name: 'Bash', command: 'ls b', output: 'B' }));
       const raw = await readFile(historyFilePath(), 'utf-8');
       expect(raw.trim().split('\n').length).toBe(2);
-      expect(lastEntry().preview).toBe('B');
+      expect(lastEntry().path).toBe('ls b');
     }, 30000);
   });
 
@@ -2210,11 +1939,11 @@ describe('stuck-detector.sh', () => {
       expect(result.stdout).toBe('');
     });
 
-    it('POSITIVE: should still pass a well-formed object through to stdout', async () => {
+    it('POSITIVE: should print nothing for a well-formed object', async () => {
       const input = makeInput({ tool_name: 'Edit', file_path: '/src/foo.ts' });
       const result = await runStuckDetector(input);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe(input);
+      expect(result.stdout).toBe('');
     });
 
     it('POSITIVE: should still hard-block after a non-object payload is swallowed', async () => {
@@ -2445,41 +2174,11 @@ describe('stuck-detector.sh', () => {
       expect(history()).toEqual([]);
     });
 
-    it('passes a payload of two JSON documents through and records it', async () => {
+    it('records a payload of two JSON documents', async () => {
       const record = makeInput({ tool_name: 'Edit', file_path: '/a.ts', old_string: 'x' });
       const result = await runStuckDetector(`${record}\n${record}`);
-      expect(result).toMatchObject({ exitCode: 0, stdout: `${record}\n${record}\n` });
+      expect(result).toMatchObject({ exitCode: 0, stdout: '' });
       expect(history().map((entry) => entry.tool)).toEqual(['Edit\nEdit']);
-    });
-
-    it('cuts the preview at 200 bytes, before a character that does not fit and before newlines', async () => {
-      const cases: ReadonlyArray<readonly [string, string]> = [
-        ['x'.repeat(90_000), 'x'.repeat(200)],
-        [`${'x'.repeat(197)}가나`, `${'x'.repeat(197)}가`],
-        [`${'x'.repeat(198)}가나`, 'x'.repeat(198)],
-        ['가'.repeat(90_000), '가'.repeat(66)],
-        ['é'.repeat(300), 'é'.repeat(100)],
-        [`a${'👍'.repeat(300)}`, `a${'👍'.repeat(49)}`],
-        [`${'x'.repeat(199)}\n\n가`, 'x'.repeat(199)],
-        [`${'x'.repeat(199)}\n\n`, 'x'.repeat(199)],
-        [`${'\n'.repeat(250)}tail`, ''],
-        ['a\n\n', 'a'],
-      ];
-      for (const [stdout, preview] of cases) {
-        cleanHistory();
-        const record = {
-          tool_name: 'Bash',
-          tool_input: { command: 'c' },
-          tool_response: { stdout },
-        };
-        await runStuckDetector(JSON.stringify(record));
-        expect(history().map((entry) => entry.preview)).toEqual([preview]);
-        expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(200);
-        // The separate extraction calls (a NUL elsewhere in the record) give the same preview.
-        cleanHistory();
-        await runStuckDetector(JSON.stringify({ ...record, note: '\0' }));
-        expect(history().map((entry) => entry.preview)).toEqual([preview]);
-      }
     });
 
     it('keeps characters on the border of a 4,095-byte block in command and edit hash', async () => {

@@ -568,7 +568,7 @@ Origin: #1598 (형제 병렬 배치의 위양성 4종 중 3종이 각 에이전�
 | CC | Per-call `mode` |
 |---|---|
 | < 2.1.212 | **Required** — 생략 시 기본 `acceptEdits`가 frontmatter를 덮음 |
-| ≥ 2.1.212 | Ignored — 부모 세션 모드 상속, frontmatter `permissionMode`가 덮을 수 있음 |
+| ≥ 2.1.212 | 무시 — 부모 모드 상속; frontmatter는 default·dontAsk 부모에서만, bypass 불가 |
 
 `mode`는 계속 넘기되 무인 실행의 증거로 보지 않고, 프롬프트는 부모 유효 모드와 frontmatter `permissionMode`로 진단합니다(버전별 근거: `guides/claude-code/15-version-compatibility.md`). `bypassPermissions`에서 `.claude/**` 직접 Write/Edit/Bash가 허용되며 `/tmp/*.sh` 우회는 폐기합니다.
 <!-- DETAIL (applies to CC < 2.1.212 only, #1818): Agent tool default explanation
@@ -588,7 +588,7 @@ The Agent tool defaults to `mode: "acceptEdits"`, which overrides agent frontmat
 | CC version | Per-call `mode: "bypassPermissions"` |
 |------------|---------------------------------------|
 | < 2.1.212 (min supported 2.1.121) | **Required** — the Agent tool's default `acceptEdits` overrides frontmatter `permissionMode` and causes prompts during unattended runs |
-| ≥ 2.1.212 | Ignored — 2.1.212 CHANGELOG (#1497): "Deprecated the Task tool's `mode` parameter (now ignored); subagents inherit the parent session's permission mode by default". The frontmatter override comes from the Agent tool schema observed on CC 2.1.289 (`claude --version`), not from the 2.1.212 entry: "Deprecated; ignored. Subagents inherit the parent session's permission mode; agent-definition frontmatter may override it." |
+| ≥ 2.1.212 | Ignored — 2.1.212 CHANGELOG (#1497): "Deprecated the Task tool's `mode` parameter (now ignored); subagents inherit the parent session's permission mode by default". The frontmatter override comes from the Agent tool schema observed on CC 2.1.289 (`claude --version`), not from the 2.1.212 entry: "Deprecated; ignored. Subagents inherit the parent session's permission mode; agent-definition frontmatter may override it." The docs (sub-agents "Permission modes", 2026-12-31) limit this: frontmatter `permissionMode` is used only when the main conversation is in `default` or `dontAsk`; in `bypassPermissions`, `acceptEdits`, `auto` and `plan` the parent mode wins; and `bypassPermissions` in an agent never raises the mode (that exception requires v2.1.267+). |
 
 Keep passing `mode` on every Agent call for compatibility (harmless on 2.1.212+), but never treat its presence as evidence of unattended execution. On 2.1.212+ the inherited parent mode comes from the `permissions.defaultMode` settings (managed, local, project, user) or a launch flag such as `--permission-mode`. Since 2.1.257 the `bypassPermissions` value is narrower: project (`.claude/settings.json`) and local (`.claude/settings.local.json`) `defaultMode: "bypassPermissions"` is ignored, like `"auto"` (2.1.257 CHANGELOG), and an ignored project/local `bypassPermissions` is dropped, so that scope resolves to `default` and overrides a non-bypass user value (user `plan`/`auto`/`acceptEdits` → `default`), whereas with user `bypassPermissions` the result stays `bypassPermissions` (no ignore WARN observed); other values there (measured: `default`, `acceptEdits`; `auto` is ignored per the same CHANGELOG entry, unmeasured `[가설]`; `plan`/`dontAsk` unmeasured) still apply and override the user value, with precedence local > project > user (a project `"default"` overrides a user `auto`/`bypassPermissions`; an absent key leaves the user value in effect) — measured via `claude -p` init `permissionMode` (#1828 comments 5997497206 (E1–E8) / 5998595610 (C0–C9), CC 2.1.289, 2026-10-06). `[가설]` (unobserved): interactive TTY sessions (the 2026-09-02 DETAIL record below, user=auto + project·local=bypass → "auto mode is active", is not reconciled with the `-p` result; a launch flag such as an alias's `--enable-auto-mode` is only a hypothesis), whether `default` actually prompts, managed policy/`--settings` scopes, other CC versions, subagent inheritance. Bypass can still be granted elsewhere, e.g. user or managed settings, `--permission-mode`, or `--dangerously-skip-permissions` (`claude --help` on 2.1.289: "Bypass all permission checks.") (#1644).
 -->
@@ -616,7 +616,8 @@ Before unattended execution (item 1) and when authoring a skill that spawns agen
    (`plan`/`auto`/`acceptEdits`)을 덮는다; user가 `bypassPermissions`이면 결과는 `bypassPermissions`다.
    TTY 세션(2026-09-02 DETAIL 기록과 미조정)·`default`의 실제 프롬프트 여부·managed/`--settings`·다른 버전·
    서브에이전트 상속은 `[가설]` — 미관측.
-   대상 에이전트 frontmatter `permissionMode`가 위에서 실측한 유효 부모 모드를 덮어쓸 수 있다 — 근거는 CHANGELOG 항목이 아니라
+   대상 에이전트 frontmatter `permissionMode`는 부모 모드가 `default`·`dontAsk`일 때만 적용되고 `bypassPermissions`로 올리지는
+   못한다(공식 문서 2026-12-31). 이전 판은 "부모 모드를 덮어쓸 수 있다"고 적었다 — 근거는 CHANGELOG 항목이 아니라
    CC 2.1.289에서 관측한 Agent tool 스키마("agent-definition frontmatter may override it")다. 이 구간에서
    per-call `mode` 값은 무인 실행의 증거가 아니다(R020 "actual outcome ≠ attempt").
    CC < 2.1.212: per-call `mode`가 서브에이전트 모드를 정한다 — 생략하면 기본값 `acceptEdits`가

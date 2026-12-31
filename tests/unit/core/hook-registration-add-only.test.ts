@@ -8,7 +8,6 @@ import { readFileSync } from 'node:fs';
 import {
   addUnregisteredHooks,
   findUnregisteredHooks,
-  LEGACY_OMCUSTOM_DESCRIPTIONS,
   LEGACY_SUCCESSORS,
 } from '../../../src/core/hook-group-merge.js';
 import {
@@ -18,6 +17,15 @@ import {
   type SettingsHookEntry,
 } from '../../../src/core/hooks-settings.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
+
+/** Group descriptions of past releases. */
+const OLD_DESCRIPTIONS = [
+  ...Object.keys(LEGACY_SUCCESSORS),
+  // SubagentStop, v1.1.53..v1.1.55
+  'Record agent outcomes + auto-continue workflow + R007/R008 drift advisory on subagent completion (autonomous-loop re-entry, #1545)',
+  // FileChanged, until v2.0.8
+  'Validate externally modified files — advisory staleness warning (v2.1.83+)',
+];
 
 const generated = convertHooksJson(
   JSON.parse(readFileSync(resolveTemplatePath('.claude/hooks/hooks.json'), 'utf-8')) as RawHooksJson
@@ -109,8 +117,7 @@ function randomGroup(
   if (chance(0.1)) changed.matcher = 'UserChosen';
   if (chance(0.1)) delete changed.description;
   if (chance(0.1)) {
-    changed.description =
-      LEGACY_OMCUSTOM_DESCRIPTIONS[Math.floor(next() * LEGACY_OMCUSTOM_DESCRIPTIONS.length)];
+    changed.description = OLD_DESCRIPTIONS[Math.floor(next() * OLD_DESCRIPTIONS.length)];
   }
   return changed;
 }
@@ -416,7 +423,6 @@ describe('findUnregisteredHooks', () => {
       description: 'Validate externally modified files — advisory staleness warning (v2.1.83+)',
       hooks: [script('file-change-validator.sh')],
     };
-    expect(LEGACY_OMCUSTOM_DESCRIPTIONS).toContain(legacy.description);
     // As v2.0.8 to v2.0.50 shipped it; a protected hooks.json may still hold it.
     const now = {
       FileChanged: [{ ...legacy, matcher: 'CLAUDE.md|bun.lock', description: 'Warn on changes' }],

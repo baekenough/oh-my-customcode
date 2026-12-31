@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsp from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,6 +19,7 @@ import {
   loadConfig,
   mergeConfig,
   type OmccConfig,
+  readConfig,
   removeAgentConfig,
   saveConfig,
   setAgentConfig,
@@ -52,6 +54,87 @@ describe('config', () => {
       expect(config.preferences).toBeDefined();
       expect(config.sourceRepo).toBe('https://github.com/baekenough/oh-my-customcode');
       expect(config.autoUpdate).toBeDefined();
+    });
+  });
+
+  describe('an edit between reading and saving', () => {
+    const CHANGED = 'it changed during this run';
+    const fileOf = () => join(tempDir, '.omcustomrc.json');
+    const put = (mine: string) => writeFile(fileOf(), JSON.stringify({ version: '1', mine }));
+    const isEdited = async () =>
+      expect(JSON.parse(await readFile(fileOf(), 'utf-8'))).toEqual({ version: '1', mine: 'v2' });
+
+    it('stops updateConfig, whose config is a merged one', async () => {
+      await put('v1');
+      const original = fsp.readFile;
+      let isDone = false;
+      const spy = spyOn(fsp, 'readFile').mockImplementation((async (
+        path: string,
+        ...rest: never[]
+      ) => {
+        const content = await original(path, ...rest);
+        if (path.endsWith('.omcustomrc.json') && !isDone) {
+          isDone = true;
+          await put('v2');
+        }
+        return content;
+      }) as typeof fsp.readFile);
+      const run = updateConfig(tempDir, { language: 'ko' }).finally(() => spy.mockRestore());
+      await expect(run).rejects.toThrow(CHANGED);
+      await isEdited();
+    });
+
+    it.each([
+      ['the same object', (config: OmccConfig) => config],
+      ['a merged one', (config: OmccConfig) => mergeConfig(config, { language: 'ko' })],
+      ['a spread', (config: OmccConfig) => ({ ...config })],
+      ['a copy', (config: OmccConfig) => structuredClone(config)],
+    ])('stops saveConfig with %s after somebody else read the edit', async (_name, change) => {
+      await put('v1');
+      const config = change(await loadConfig(tempDir));
+      config.language = 'ko';
+      await put('v2');
+      await loadConfig(tempDir);
+      await expect(saveConfig(tempDir, config)).rejects.toThrow('.omcustomrc.json');
+      await isEdited();
+    });
+
+    it.each([
+      ['a spread', (config: OmccConfig) => ({ ...config })],
+      ['a copy', (config: OmccConfig) => structuredClone(config)],
+    ])('%s is refused when nobody knows its version, and goes with it', async (_name, change) => {
+      await put('v1');
+      const { config, version } = await readConfig(tempDir);
+      const copy = change(config);
+      copy.language = 'ko';
+      await expect(saveConfig(tempDir, copy)).rejects.toThrow('it is a copy, or it was not loaded');
+      await saveConfig(tempDir, copy, { version });
+      expect((await loadConfig(tempDir)).language).toBe('ko');
+    });
+
+    it.each([
+      ['the same object', (config: OmccConfig) => config],
+      ['a spread', (config: OmccConfig) => ({ ...config, language: 'ko' as const })],
+      ['a merged one', (config: OmccConfig) => mergeConfig(config, { language: 'ko' })],
+      ['a copy', (config: OmccConfig) => structuredClone(config)],
+    ])('stops saveConfig with %s, also by another name of the folder', async (_name, change) => {
+      const alias = `${tempDir}-alias`;
+      await symlink(tempDir, alias);
+      try {
+        for (const dir of [tempDir, alias]) {
+          await put('v1');
+          const config = change(await loadConfig(tempDir));
+          config.language = 'ko';
+          await put('v2');
+          await expect(saveConfig(dir, config)).rejects.toThrow('.omcustomrc.json');
+          await isEdited();
+          // Read again, it goes; a copy does not say what it was made from
+          const { config: now, version } = await readConfig(dir);
+          await saveConfig(dir, change(now), { version });
+        }
+      } finally {
+        await rm(alias);
+      }
     });
   });
 

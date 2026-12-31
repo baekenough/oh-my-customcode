@@ -11,7 +11,7 @@ meta:
   # total_sources counts the canonical source-hash helper's keys: agents, skills
   # (SKILL.md and the other *.md files), rules, guide topic directories,
   # pipeline workflow files and CLAUDE.md.
-  total_sources: 271
+  total_sources: 272
   counts:
     skills: 96
     guides: 62

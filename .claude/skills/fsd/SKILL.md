@@ -247,7 +247,7 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 | Skill / Rule | Role |
 |--------------|------|
 | `omcustom:goal` | Separate planning workflow skill (`/omcustom:goal`); not invoked by the `/goal` in the expression above (built-in command) |
-| the SubagentStop hooks (`guides/hook-data-flow/README.md`) | They record and advise (outcome record and R007/R008 drift advisory) — no orchestrator-workflow continuation; they do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
+| the SubagentStop hook (`guides/hook-data-flow/README.md`) | It only records the outcome (`task-outcome-recorder.sh`) — no orchestrator-workflow continuation; it does not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
 | `pipeline` | `/pipeline auto-dev` — the core release pipeline per iteration |
 | `homework` | Retrospective 찐빠 audit gate per iteration |
 | `mgr-gitnerd` | PR merge operations — all open PR merges delegated here (R010) |
@@ -262,18 +262,18 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 
 This skill is intentionally a **thin alias**. It does NOT duplicate:
 - Issue polling logic (owned by `pipeline`)
-- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; the SubagentStop hooks (`guides/hook-data-flow/README.md`) only record outcomes and emit advisories)
+- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records outcomes)
 - Release pipeline steps (owned by `pipeline auto-dev`)
 - Retrospective analysis (owned by `homework`)
 - PR merge execution (owned by `mgr-gitnerd`)
 - Completion verification (owned by R020 + this skill's loop contract)
-- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; the SubagentStop hooks (`guides/hook-data-flow/README.md`) are advisory only
+- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records
 
 If any of those underlying skills evolve, FSD automatically benefits — its only responsibility is declaring the intent and forwarding to the right components.
 
 ## Permission Mode Note
 
-호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`로 조정 가능). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
+호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며 `bypassPermissions`로 올리지 못합니다). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
 
 ⚠ project/local scope의 `permissions.defaultMode: "bypassPermissions"` 는 CC v2.1.257+ 에서 무시됩니다(#1644). 또한 project/local 에 다른 값이 있으면 user scope 값이 아니라 그 값이 적용되는 것이 CC 2.1.289 에서 실측되었습니다(#1828). 즉 `mode` 파라미터를 넘겼다는 사실은 **무인 실행의 증거가 아닙니다**.
 자율 루프 진입 전에 세 scope 를 각각 실측합니다:

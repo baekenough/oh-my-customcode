@@ -50,7 +50,7 @@ const STATUSLINE = join(REPO, '.claude/statusline.sh');
 const TEMPLATE_STATUSLINE = join(REPO, 'templates/.claude/statusline.sh');
 
 /** sha256 of the FROZEN block text, BEGIN through END lines, each ending in a newline. */
-const BLOCK_SHA256 = '2b2f764751065a1acbd9f46d386a307720f155d3dfdd25f4bd28c6df847669d7';
+const BLOCK_SHA256 = 'f40c379cdf22592fad5a977da7dfe5a757f2c9cec6cad185cced996828fb44a5';
 
 const A1B_HOOKS = [
   'agent-teams-advisor.sh',
@@ -495,7 +495,7 @@ const WRITERS: WriterPoint[] = [
       expect(text.endsWith('}\n')).toBe(true);
       expect(typeof JSON.parse(text).issue_count).toBe('number');
     },
-    output: (r) => expect(r.stdout).toBe('{}\n'),
+    output: (r) => expect(r.stdout).toBe(''),
   },
   {
     id: 'W11 task-state-precompact task state',
@@ -1094,7 +1094,7 @@ describe('#2021 R15 content-hash-validator store directory', () => {
         plantStore(kind, victimDir);
         const stored = runHook(hook('content-hash-validator.sh'), readInput(file));
         expectExit(stored, 0);
-        expect(stored.stdout).toBe(`${readInput(file)}\n`);
+        expect(stored.stdout).toBe('');
         expect(readdirSync(victimDir)).toEqual([]);
         expect(nodeKind(storeDir())).toBe(STORE_KIND[kind]);
         if (kind === 'mode000-dir') chmodSync(storeDir(), 0o700);

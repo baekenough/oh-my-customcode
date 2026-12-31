@@ -13,6 +13,7 @@
 
 import type { MemoryRecord, MemorySource } from './adapters/claude-mem.js';
 import type { SensitivityTier } from './adapters/sensitivity.js';
+import { timeOf } from './collect/ledger-record.js';
 
 // Re-export MemoryRecord and MemorySource so callers can import from one place.
 export type { MemoryRecord, MemorySource };
@@ -188,11 +189,15 @@ function resolveConflict(
   }
 
   if (policy === 'newest') {
-    return group.reduce((best, r) => (r.timestamp > best.timestamp ? r : best));
+    return group.reduce((best, r) =>
+      (timeOf(r.timestamp) ?? -Infinity) > (timeOf(best.timestamp) ?? -Infinity) ? r : best
+    );
   }
 
   if (policy === 'oldest') {
-    return group.reduce((best, r) => (r.timestamp < best.timestamp ? r : best));
+    return group.reduce((best, r) =>
+      (timeOf(r.timestamp) ?? Infinity) < (timeOf(best.timestamp) ?? Infinity) ? r : best
+    );
   }
 
   // policy === 'priority'

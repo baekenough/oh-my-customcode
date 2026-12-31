@@ -41,3 +41,4 @@ Reads the issues given as numbers (`/release-plan 12 15 [--release vX.Y.Z]`, any
 - Content-drift resync 2026-12-31 (v2.0.52): optional issue numbers, closing-keyword exclusion and patch-preferred bumps.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `--release`, one release for given numbers, open-PR exclusion by GitHub closing references.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

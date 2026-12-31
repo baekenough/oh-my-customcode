@@ -215,6 +215,20 @@ describe('analyze without --save is read-only (F8)', () => {
 });
 
 describe('list and show are read-only', () => {
+  it('keeps the offset and fraction even when the UTC day differs', () => {
+    seed();
+    const when = '2026-12-01T01:02:03.123+09:00';
+    const db = new Database(dbPath);
+    db.run("INSERT INTO projects (name, cwd, last_seen_at) VALUES ('demo', '/demo', ?)", [when]);
+    db.run("UPDATE sessions SET started_at = ? WHERE session_id = 's1'", [when]);
+    db.run('UPDATE agent_invocations SET timestamp = ?', [when]);
+    db.close();
+
+    expect(run('list', 'projects').stdout).toContain(when);
+    expect(run('list', 'sessions').stdout).toContain(when);
+    expect(run('show', 's1').stdout).toContain(`[${when}]`);
+  });
+
   /** Arguments, exit code without a database, and a text of the output for the seeded one. */
   const CASES: Array<[string[], number, string]> = [
     [['list', 'sessions'], 0, 's1'],
@@ -479,6 +493,7 @@ describe('arguments', () => {
     ['analyze', '--min-sessions', '5junk'],
     ['analyze', '--format', 'bad'],
     ['analyze', '--since', 'yesterday'],
+    ['analyze', '--since', '2026-12-01T24:00:00Z'],
     ['analyze', '--since', '2026-13-01'],
     ['analyze', '--since', '2026-02-31'],
     ['analyze', '--since', '2026-11-31T10:00:00Z'],

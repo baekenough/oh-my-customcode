@@ -60,3 +60,4 @@ Results written to `.claude/outputs/sessions/{date}/`. Auto-registered GitHub is
 - Sync check 2026-12-28: `SKILL.md` changed one line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.
 - Content-drift resync 2026-12-31 (v2.0.52): auto-registration starts at Medium severity; lower findings stay in the retrospective; TODO scan uses the release PR range.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): findings come from this run only; `P2` is set at creation.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

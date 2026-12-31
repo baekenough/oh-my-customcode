@@ -345,6 +345,14 @@ bun test:e2e          # Run end-to-end tests
 bun test --coverage --parallel   # Check coverage (target: 100%; same command as pre-commit/CI)
 ```
 
+In the main checkout the pre-commit hook stops when `bun` is older than `.bun-version`, and it ends a test run after 1200 seconds.
+
+`tests/unit/core/reinstall-kill.test.ts` stops `init` and its rollback in the middle. By default it takes a selection of the places to stop, and the test titles say how many. After a change of `init`, the rollback, the backup or the project lock, run all of them, with nothing else running:
+
+```bash
+OMCUSTOM_KILL_ALL=1 bun test tests/unit/core/reinstall-kill.test.ts   # Takes several minutes
+```
+
 ### Writing Tests
 
 When adding a feature, ask yourself:

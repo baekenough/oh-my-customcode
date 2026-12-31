@@ -43,7 +43,7 @@ Deep Insight가 제안하는 4계층 구조는 oh-my-customcode에 이미 구현
 메인 대화 → Write(".claude/agents/new.md", content)  ← R010 위반
 
 # 교정: Executor에게 위임
-# mode: CC < 2.1.212에서 필요; 2.1.212+에서는 무시되고 부모 세션 모드 또는 에이전트 frontmatter `permissionMode`(mgr-creator: bypassPermissions)가 적용됨
+# mode: CC < 2.1.212에서 필요; 2.1.212+에서는 무시되고 부모 세션 모드를 상속함(에이전트 frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며 `bypassPermissions`로 올리지 못함)
 메인 대화 → Agent(mgr-creator, mode: "bypassPermissions") → Write(".claude/agents/new.md", content)
 ```
 
@@ -268,7 +268,7 @@ result = subprocess_run(
 | 격리 수준 | 프리미티브 | 활성화 방법 |
 |----------|-----------|-----------|
 | **Git worktree** | R006 `isolation: worktree` | 별도 브랜치에서 에이전트 실행 → 메인 브랜치 오염 방지 |
-| **Sandbox** | R006 `isolation: sandbox` + `sandboxFailIfUnavailable: true` | restricted bash 환경에서 실행 |
+| **Sandbox** | settings의 `sandbox` 블록 (`sandbox.enabled: true` + `sandbox.failIfUnavailable: true`) | Bash 명령을 샌드박스에서 실행 (에이전트별 필드가 아니라 세션 전체에 적용) |
 | **Tool tier 제한** | R002 Permission Tiers (Tier 1-6) | `disallowedTools` 프리미티브로 티어별 도구 차단 |
 | **Sensitive path guard** | CC sensitive path 처리 | `.claude/` 하위 Bash 사용 시 Write/Edit 도구로 우회 (#960, #961) |
 
@@ -486,13 +486,13 @@ oh-my-customcode에서 이 주기를 적용하는 예시는 다음과 같습니�
 | # | 컴포넌트 | LangChain 정의 | oh-my-customcode 구현 | 상태 |
 |---|---------|--------------|----------------------|------|
 | 1 | **Filesystems** | 파일 읽기/쓰기/탐색 도구 | Read / Write / Edit / Glob / Grep | ✅ 완비 |
-| 2 | **Bash/Code Execution** | 코드 실행 + 에이전트 격리 | Bash 도구 + agent isolation (`isolation: worktree\|sandbox`) | ✅ 완비 |
-| 3 | **Sandboxes** | 실행 환경 격리 | R006 `isolation: worktree \| sandbox` + `sandboxFailIfUnavailable: true` | ✅ 완비 |
+| 2 | **Bash/Code Execution** | 코드 실행 + 에이전트 격리 | Bash 도구 + agent isolation (`isolation: worktree`) | ✅ 완비 |
+| 3 | **Sandboxes** | 실행 환경 격리 | settings의 `sandbox` 블록 (`sandbox.enabled`, `sandbox.failIfUnavailable`) — 배포되는 설정에는 없으므로 사용자가 직접 추가 | 선택 설정 |
 | 4 | **Memory & Search** | 세션 간 지식 유지 + 검색 | native auto-memory + `.claude/agent-memory/` (R011) | ✅ 완비 |
 | 5 | **Context Management** | 컨텍스트 예산 관리 + 압축 | R013 ecomode + auto-injection + Deep Insight Context Handoff Pattern | ✅ 완비 |
-| 6 | **Long-Horizon Execution** | 장기 실행 + 복수 에이전트 조율 | Agent Teams + `evaluator-optimizer`의 Code Preset + SubagentStop 권고 훅(오케스트레이터의 작업을 자동으로 이어 가지 않습니다) | ✅ 완비 |
+| 6 | **Long-Horizon Execution** | 장기 실행 + 복수 에이전트 조율 | Agent Teams + `evaluator-optimizer`의 Code Preset + SubagentStop 기록 훅(결과만 기록하며, 권고하거나 오케스트레이터의 작업을 자동으로 이어 가지 않습니다) | ✅ 완비 |
 
-5개 컴포넌트는 완전히 매핑되며, 1개의 갭이 식별됩니다.
+5개 컴포넌트는 완전히 매핑되며, Sandboxes는 플랫폼 설정을 켜야 동작합니다. 이와 별도로 1개의 갭(아래 "Progressive Disclosure of Skills")이 식별됩니다.
 
 ### 핵심 설계 원칙
 
@@ -535,7 +535,7 @@ oh-my-customcode에서 이 주기를 적용하는 예시는 다음과 같습니�
 ```
 단기 실행 (< 3분):      Agent Tool + R009 병렬 실행
 중기 실행 (3-10분):     Agent Teams + shared task list (R018)
-장기 실행 (> 10분):     SubagentStop 권고 훅 + tracker-checkpoint
+장기 실행 (> 10분):     SubagentStop 기록 훅 + tracker-checkpoint
 장기 + 재시작 필요:     <state-dir>/.claude-pipeline-{name}-{run}-{PPID}.json checkpoint → resume
 ```
 
@@ -551,4 +551,4 @@ oh-my-customcode에서 이 주기를 적용하는 예시는 다음과 같습니�
 - `.claude/skills/adversarial-review/SKILL.md`의 “Action-Space Legality”
 - `.claude/skills/adaptive-harness/SKILL.md`
 - `.claude/skills/agent-eval-framework/se-benchmark.md`
-- `guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do”
+- `guides/hook-data-flow/README.md`의 [“What the SubagentStop hook does not do”](../hook-data-flow/README.md#what-the-subagentstop-hook-does-not-do)

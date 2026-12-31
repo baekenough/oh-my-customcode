@@ -1,23 +1,25 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import DataNotices from '#lib/DataNotices.svelte';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
 	$: currentProjectLabel = data.root?.split('/').pop() ?? 'Default Project';
-
-	$: projectParam = data.selectedProject ? `?project=${data.selectedProject}` : '';
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<!-- Page header -->
 	<div class="mb-8">
 		<h1 class="text-2xl font-bold text-zinc-50">Dashboard</h1>
 		<p class="mt-1 text-sm text-zinc-500">
 			Viewing: <span class="text-zinc-300">{currentProjectLabel}</span>
 			<span class="ml-2 text-zinc-600">·</span>
-			<code class="ml-2 text-xs text-zinc-600">{data.root}</code>
+			<code class="ml-2 text-xs text-zinc-600 max-md:break-words">{data.root}</code>
 		</p>
 	</div>
+
+	<DataNotices gaps={data} />
 
 	<!-- Analytics section -->
 	{#if data.analytics}
@@ -64,7 +66,7 @@
 						Top Agents
 					</h3>
 					{#if data.analytics.agentInvocations.length > 0}
-						<div class="overflow-hidden rounded-lg border border-zinc-800">
+						<div class="overflow-x-auto rounded-lg border border-zinc-800">
 							<table class="w-full text-sm">
 								<thead>
 									<tr class="bg-zinc-900">
@@ -104,7 +106,7 @@
 						Top Skills
 					</h3>
 					{#if data.analytics.skillInvocations.length > 0}
-						<div class="overflow-hidden rounded-lg border border-zinc-800">
+						<div class="overflow-x-auto rounded-lg border border-zinc-800">
 							<table class="w-full text-sm">
 								<thead>
 									<tr class="bg-zinc-900">
@@ -146,19 +148,19 @@
 			Project Overview
 		</h2>
 		<div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-			<a href="/agents{projectParam}" class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
+			<a href={projectLink('/agents', data.selectedProject)} class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
 				<div class="text-2xl font-bold text-zinc-100">{data.projectDetail.agentCount}</div>
 				<div class="mt-1 text-xs text-zinc-500">Agents</div>
 			</a>
-			<a href="/skills{projectParam}" class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
+			<a href={projectLink('/skills', data.selectedProject)} class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
 				<div class="text-2xl font-bold text-zinc-100">{data.projectDetail.skillCount}</div>
 				<div class="mt-1 text-xs text-zinc-500">Skills</div>
 			</a>
-			<a href="/guides{projectParam}" class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
+			<a href={projectLink('/guides', data.selectedProject)} class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
 				<div class="text-2xl font-bold text-zinc-100">{data.projectDetail.guideCount}</div>
 				<div class="mt-1 text-xs text-zinc-500">Guides</div>
 			</a>
-			<a href="/rules{projectParam}" class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
+			<a href={projectLink('/rules', data.selectedProject)} class="rounded-lg border border-zinc-800 p-4 transition-colors hover:border-zinc-700">
 				<div class="text-2xl font-bold text-zinc-100">{data.projectDetail.ruleCount}</div>
 				<div class="mt-1 text-xs text-zinc-500">Rules</div>
 			</a>

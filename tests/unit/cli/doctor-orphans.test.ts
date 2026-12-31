@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { checkOrphans, doctorCommand } from '../../../src/cli/doctor.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
 import { RETIRED_RTK_PATHS } from '../../../src/core/lockfile.js';
-import { initI18n } from '../../../src/i18n/index.js';
+import { i18n, initI18n } from '../../../src/i18n/index.js';
 
 const SKILL = '.claude/skills/memory-save/SKILL.md';
 const SHIPPED_CONTENT = '# memory-save (shipped v0.148.0)\n';
@@ -18,6 +18,12 @@ const SHIPPED_CONTENT = '# memory-save (shipped v0.148.0)\n';
 function sha256(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
+
+const MOVES = "'omcustom update' moves it to a backup";
+const UNIT = '.claude/skills/memory-save';
+const UNPROVEN = `Kept ${UNIT}: the lockfile does not record it with this content`;
+const PRESERVED = '1 retired file(s) kept by your preserve settings';
+const OTHER_ENTRY = { 'guides/mine.md': { templateHash: sha256('x') } };
 
 describe('checkOrphans', () => {
   let tempDir: string;
@@ -72,11 +78,15 @@ describe('checkOrphans', () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it('returns null when no lockfile exists (not an omcustom project)', async () => {
+  it('without records the content decides; nothing to say, or a damaged lockfile: no check', async () => {
     await rm(join(tempDir, '.omcustom.lock.json'));
     await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-    await writeProjectFile(SKILL, SHIPPED_CONTENT);
+    expect(await checkOrphans(tempDir, listFile)).toBeNull();
 
+    await writeProjectFile(SKILL, SHIPPED_CONTENT);
+    expect((await checkOrphans(tempDir, listFile))?.details?.[0]).toContain(MOVES);
+
+    await writeFile(join(tempDir, '.omcustom.lock.json'), '{ damaged');
     expect(await checkOrphans(tempDir, listFile)).toBeNull();
   });
 
@@ -96,7 +106,7 @@ describe('checkOrphans', () => {
 
     expect(english).toContain('.omcustom-backup-<timestamp>/retired/');
     expect(english).not.toMatch(/removes it|deletes it/);
-    expect(korean).toContain(SKILL);
+    expect(korean).toContain(UNIT);
     expect(korean).toContain('백업(.omcustom-backup-<timestamp>/retired/)으로 옮깁니다');
     expect(korean).not.toMatch(/제거합니다|삭제합니다/);
   });
@@ -113,31 +123,18 @@ describe('checkOrphans', () => {
     expect(result?.fixable).toBe(false);
     expect(result?.message).toContain('1 leftover');
     expect(result?.details).toHaveLength(1);
-    expect(result?.details?.[0]).toContain(SKILL);
+    expect(result?.details?.[0]).toContain(UNIT);
     expect(result?.details?.[0]).toContain('unmodified leftover');
     expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
     expect(result?.details?.[0]).not.toContain('delete it manually');
   });
 
-  it('says delete manually, not "update moves it to a backup", when a template-owned lock omits the file', async () => {
-    // lock is empty: v2.0.20+ locks do not record leftovers
-    await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-    await writeProjectFile(SKILL, SHIPPED_CONTENT);
-
-    const result = await checkOrphans(tempDir, listFile);
-
-    expect(result?.name).toBe('Orphans');
-    expect(result?.status).toBe('warn');
-    expect(result?.fixable).toBe(false);
-    expect(result?.details).toHaveLength(1);
-    expect(result?.details?.[0]).toContain(SKILL);
-    expect(result?.details?.[0]).toContain("'omcustom update' keeps it");
-    expect(result?.details?.[0]).toContain('delete it manually');
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
-  });
-
-  it('says delete manually when the lock hash differs from the shipped-version disk hash', async () => {
-    await writeLockfileFor(tempDir, { [SKILL]: { templateHash: sha256('another version\n') } });
+  it.each([
+    ['omits the file', {}],
+    ['has another hash', { [SKILL]: { templateHash: sha256('another version\n') } }],
+    ['has a hash that is none', { [SKILL]: { templateHash: 'not-a-hash' } }],
+  ])('says that update keeps it when the lockfile %s', async (_state, files) => {
+    await writeLockfileFor(tempDir, { ...OTHER_ENTRY, ...files });
     await writeRetiredList([
       { path: SKILL, sha256: [sha256('another version\n'), sha256(SHIPPED_CONTENT)] },
     ]);
@@ -145,20 +142,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.status).toBe('warn');
-    expect(result?.details?.[0]).toContain("'omcustom update' keeps it");
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
-  });
-
-  it('says delete manually when the lock hash is not a valid sha256', async () => {
-    await writeLockfileFor(tempDir, { [SKILL]: { templateHash: 'not-a-hash' } });
-    await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-    await writeProjectFile(SKILL, SHIPPED_CONTENT);
-
-    const result = await checkOrphans(tempDir, listFile);
-
-    expect(result?.details?.[0]).toContain("'omcustom update' keeps it");
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
+    expect(result).toMatchObject({ status: 'warn', fixable: false, details: [UNPROVEN] });
   });
 
   it('reports a leftover preserved via config.preserveFiles as kept by preserve settings', async () => {
@@ -170,11 +154,10 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.status).toBe('warn');
-    expect(result?.fixable).toBe(false);
-    expect(result?.details?.[0]).toContain(SKILL);
-    expect(result?.details?.[0]).toContain('kept by your preserve settings');
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
+    // Counted, no warning: the user decided it
+    expect(result?.status).toBe('pass');
+    expect(result?.message).toContain(PRESERVED);
+    expect(result?.details).toBeUndefined();
   });
 
   it('treats a directory prefix in config.preserveFiles as preserving the leftover', async () => {
@@ -185,7 +168,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.details?.[0]).toContain('kept by your preserve settings');
+    expect(result?.message).toContain(PRESERVED);
   });
 
   it('reports a leftover preserved via the customization manifest as preserved', async () => {
@@ -204,7 +187,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.details?.[0]).toContain('kept by your preserve settings');
+    expect(result?.message).toContain(PRESERVED);
   });
 
   it('classifies normally, like update, when the manifest has no preserveFiles array (review P2)', async () => {
@@ -234,7 +217,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.details?.[0]).toContain('kept by your preserve settings');
+    expect(result?.message).toContain(PRESERVED);
   });
 
   it('treats config and manifest entries with a trailing slash or ./ prefix as preserving', async () => {
@@ -243,18 +226,14 @@ describe('checkOrphans', () => {
     await writeProjectFile(SKILL, SHIPPED_CONTENT);
 
     await writeConfig(['./.claude/skills/memory-save/']);
-    expect((await checkOrphans(tempDir, listFile))?.details?.[0]).toContain(
-      'kept by your preserve settings'
-    );
+    expect((await checkOrphans(tempDir, listFile))?.message).toContain(PRESERVED);
 
     await writeConfig([]);
     await writeFile(
       join(tempDir, '.omcustom-customizations.json'),
       JSON.stringify({ preserveFiles: ['.claude/skills/memory-save/'] })
     );
-    expect((await checkOrphans(tempDir, listFile))?.details?.[0]).toContain(
-      'kept by your preserve settings'
-    );
+    expect((await checkOrphans(tempDir, listFile))?.message).toContain(PRESERVED);
   });
 
   it('does not treat bare-slash or empty entries as preserving everything', async () => {
@@ -284,7 +263,7 @@ describe('checkOrphans', () => {
     expect(result?.details?.[0]).not.toContain('preserve settings');
   });
 
-  it('warns and asks for manual review of a modified leftover', async () => {
+  it('says that a modified leftover belongs to the user', async () => {
     const edited = `${SHIPPED_CONTENT}my own edit\n`;
     // Even when the lock matches the disk, content that is no shipped version is modified
     await writeLockfileFor(tempDir, { [SKILL]: { templateHash: sha256(edited) } });
@@ -297,13 +276,12 @@ describe('checkOrphans', () => {
     expect(result?.status).toBe('warn');
     expect(result?.fixable).toBe(false);
     expect(result?.details).toHaveLength(1);
-    expect(result?.details?.[0]).toContain(SKILL);
-    expect(result?.details?.[0]).toContain('modified leftover');
-    expect(result?.details?.[0]).toContain('review it and delete it manually');
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
+    expect(result?.details?.[0]).toBe(
+      `${i18n.t('cli.update.orphansOwn', { count: '1' })} ${SKILL}`
+    );
   });
 
-  it('classifies several leftovers independently and keeps the list order', async () => {
+  it('classifies several leftovers independently', async () => {
     const other = '.claude/skills/jinja2-prompts/SKILL.md';
     const emptyHashes = '.claude/skills/peer-messaging/SKILL.md';
     await writeLockfileFor(tempDir, { [SKILL]: { templateHash: sha256(SHIPPED_CONTENT) } });
@@ -320,9 +298,12 @@ describe('checkOrphans', () => {
 
     expect(result?.status).toBe('warn');
     expect(result?.message).toContain('3 leftover');
-    expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
-    expect(result?.details?.[1]).toContain("'omcustom update' keeps it");
-    expect(result?.details?.[2]).toContain('review it and delete it manually');
+    // Sorted by path
+    expect(result?.details?.[0]).toBe(
+      'Kept .claude/skills/jinja2-prompts: the lockfile does not record it with this content'
+    );
+    expect(result?.details?.[1]).toContain(MOVES);
+    expect(result?.details?.[2]).toContain(emptyHashes);
   });
 
   it('does not flag a retired-list path that the package still ships (stale list)', async () => {
@@ -432,8 +413,8 @@ describe('checkOrphans', () => {
 
       const result = await checkOrphans(tempDir, listFile);
 
-      expect(result?.status).toBe('pass');
-      expect(result?.details).toBeUndefined();
+      // The link is the user's; what it leads to is not read
+      expect(result?.details?.[0]).toContain(`yours and stay`);
     } finally {
       await rm(outsideDir, { recursive: true, force: true });
     }
@@ -449,7 +430,7 @@ describe('checkOrphans', () => {
 
       const result = await checkOrphans(tempDir, listFile);
 
-      expect(result?.status).toBe('pass');
+      expect(result?.details).toEqual([`Kept ${UNIT}: it is a link`]);
     } finally {
       await rm(outsideDir, { recursive: true, force: true });
     }
@@ -465,12 +446,10 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.status).toBe('warn');
-    expect(result?.details?.[0]).toContain("'omcustom update' keeps it");
-    expect(result?.details?.[0]).not.toContain('moves it to a backup');
+    expect(result?.details).toEqual([`Kept ${UNIT}: path goes through a symlinked directory`]);
   });
 
-  it('ignores a directory at a retired file path and a file where a parent directory is expected', async () => {
+  it('ignores an empty folder, and names a file where a retired folder was', async () => {
     await mkdir(join(tempDir, SKILL), { recursive: true });
     await writeProjectFile('.claude/skills/jinja2-prompts', 'a file, not a directory');
     await writeRetiredList([
@@ -480,26 +459,9 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.status).toBe('pass');
-  });
-
-  it('falls back to the resolved path when the project root cannot be realpath-ed', async () => {
-    // A root that does not exist has no lockfile, so stub readLockfile to reach the fallback.
-    const lockfileModule = await import('../../../src/core/lockfile.js');
-    const missingRoot = join(tempDir, 'gone');
-    const spy = spyOn(lockfileModule, 'readLockfile').mockResolvedValue({
-      lockfileVersion: 1,
-      files: {},
-    } as never);
-    try {
-      await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-
-      const result = await checkOrphans(missingRoot, listFile);
-
-      expect(result?.status).toBe('pass');
-    } finally {
-      spy.mockRestore();
-    }
+    // An empty folder is nothing; the file has the name of a retired folder
+    expect(result?.details).toHaveLength(1);
+    expect(result?.details?.[0]).toContain('.claude/skills/jinja2-prompts');
   });
 
   describe('retired RTK paths', () => {
@@ -512,25 +474,33 @@ describe('checkOrphans', () => {
       expect(retiredPaths.sort()).toEqual([RTK_SKILL, RTK_WRAPPER, RTK_HOOK].sort());
     });
 
-    it('does not call a lock-matching non-shipped RTK file "modified"', async () => {
-      const content = '# rtk-exec, an older unshipped revision\n';
-      await writeLockfileFor(tempDir, { [RTK_SKILL]: { templateHash: sha256(content) } });
-      await writeRetiredList([{ path: RTK_SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-      await writeProjectFile(RTK_SKILL, content);
-
-      const result = await checkOrphans(tempDir, listFile);
-
-      expect(result?.status).toBe('warn');
-      expect(result?.details).toHaveLength(1);
-      const detail = result?.details?.[0] ?? '';
-      expect(detail).toContain(RTK_SKILL);
-      expect(detail).toContain('retired RTK file');
-      expect(detail).toContain("'omcustom update' — it deletes RTK leftovers");
-      expect(detail).not.toContain('modified leftover');
-      expect(detail).not.toContain('delete it manually');
+    it.each([
+      'en',
+      'ko',
+    ] as const)('says that update moves RTK files, edited or not (%s)', async (locale) => {
+      await initI18n(locale);
+      try {
+        await writeRetiredList([{ path: RTK_SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
+        await writeProjectFile(RTK_SKILL, '# mine\n');
+        const text = i18n.t('cli.update.rtkWouldMove', { count: '1' });
+        expect((await checkOrphans(tempDir, listFile))?.details).toEqual([`${text} ${RTK_SKILL}`]);
+      } finally {
+        await initI18n('en');
+      }
     });
 
-    it('makes no removal promise when a settings conflict can keep the file', async () => {
+    it('says that the script stays while a longer command calls it', async () => {
+      await writeRetiredList([]);
+      await writeProjectFile(RTK_HOOK, '#!/bin/sh\n');
+      const command = `bash ${RTK_HOOK} --mine`;
+      const hooks = { PreToolUse: [{ hooks: [{ type: 'command', command }] }] };
+      await writeProjectFile('.claude/settings.json', JSON.stringify({ hooks }));
+      expect((await checkOrphans(tempDir, listFile))?.details).toEqual([
+        `Kept ${RTK_HOOK}: still named in .claude/settings.json, or that file cannot be read`,
+      ]);
+    });
+
+    it('says that the script moves when only a plain hook calls it', async () => {
       await writeLockfileFor(tempDir, { [RTK_HOOK]: { templateHash: sha256('#!/bin/sh\n') } });
       await writeRetiredList([{ path: RTK_HOOK, sha256: [sha256('#!/bin/sh\n')] }]);
       await writeProjectFile(RTK_HOOK, '#!/bin/sh\n');
@@ -543,32 +513,19 @@ describe('checkOrphans', () => {
 
       const result = await checkOrphans(tempDir, listFile);
 
-      const detail = result?.details?.[0] ?? '';
-      expect(detail).toContain(RTK_HOOK);
-      expect(detail).toContain('rtk-intercept.sh');
-      expect(detail).not.toContain("'omcustom update' moves it to a backup");
-      expect(detail).not.toContain('unmodified leftover');
+      expect(result?.details).toEqual([
+        `${i18n.t('cli.update.rtkWouldMove', { count: '1' })} ${RTK_HOOK}`,
+      ]);
     });
 
-    it('reports a lock-owned shipped-content RTK file and a preserved RTK file the same way', async () => {
-      const content = '// wrapper\n';
-      await writeLockfileFor(tempDir, { [RTK_WRAPPER]: { templateHash: sha256(content) } });
+    it('only counts an RTK folder that is preserved', async () => {
       await writeConfig([RTK_WRAPPER]);
-      await writeRetiredList([
-        { path: RTK_WRAPPER, sha256: [sha256(content)] },
-        { path: RTK_SKILL, sha256: [sha256(SHIPPED_CONTENT)] },
-      ]);
-      await writeProjectFile(RTK_WRAPPER, content);
+      await writeRetiredList([]);
+      await writeProjectFile(RTK_WRAPPER, '// wrapper\n');
       await writeProjectFile(RTK_SKILL, SHIPPED_CONTENT);
-
       const result = await checkOrphans(tempDir, listFile);
-
-      expect(result?.details).toHaveLength(2);
-      for (const detail of result?.details ?? []) {
-        expect(detail).toContain('retired RTK file');
-        expect(detail).not.toContain('kept by your preserve settings');
-        expect(detail).not.toContain('keeps it (');
-      }
+      expect(result?.status).toBe('pass');
+      expect(result?.message).toContain(PRESERVED);
     });
 
     it('does not flag an absent RTK file and leaves non-RTK classification unchanged', async () => {
@@ -582,26 +539,8 @@ describe('checkOrphans', () => {
       const result = await checkOrphans(tempDir, listFile);
 
       expect(result?.details).toHaveLength(1);
-      expect(result?.details?.[0]).toContain(SKILL);
+      expect(result?.details?.[0]).toContain(UNIT);
       expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
-    });
-
-    it('has Korean text for the RTK class that says update deletes it', async () => {
-      await initI18n('ko');
-      try {
-        await writeRetiredList([{ path: RTK_SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
-        await writeProjectFile(RTK_SKILL, '# anything\n');
-
-        const result = await checkOrphans(tempDir, listFile);
-
-        const detail = result?.details?.[0] ?? '';
-        expect(detail).toContain(RTK_SKILL);
-        expect(detail).toContain('RTK');
-        expect(detail).toContain('삭제');
-        expect(detail).not.toContain('{{');
-      } finally {
-        await initI18n('en');
-      }
     });
   });
 
@@ -662,10 +601,9 @@ describe('checkOrphans', () => {
       expect(orphans?.fixable).toBe(false);
     });
 
-    it('omits the Orphans check when no lockfile exists', async () => {
+    it('omits the Orphans check without a lockfile and without such files', async () => {
       process.cwd = () => tempDir;
       await rm(join(tempDir, '.omcustom.lock.json'));
-      await writeProjectFile('.claude/skills/memory-save/SKILL.md', '# locally rewritten\n');
 
       const result = await doctorCommand({ quiet: true });
 

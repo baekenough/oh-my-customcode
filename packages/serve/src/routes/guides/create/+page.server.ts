@@ -8,6 +8,7 @@ import {
 	checkTarget,
 	createFolder,
 	projectToWrite,
+	saveLocked,
 	saveTarget
 } from '#lib/server/save-definition.js';
 import { isClaudeAvailable, generateGuideWithClaude } from '#lib/server/claude-cli.js';
@@ -99,13 +100,17 @@ export const actions: Actions = {
 		if (project.refusal) {
 			return fail(project.refusal.status, { error: project.refusal.error });
 		}
-		const target = await saveTarget(project.root, 'guides');
-		const refusal = checkTarget(target, String(data.get('outside') ?? ''));
+		const refusal = await saveLocked(project.root, async () => {
+			const target = await saveTarget(project.root, 'guides');
+			const reason = checkTarget(target, String(data.get('outside') ?? ''));
+			if (reason) return reason;
+			const created = await createFolder(target.dir, name, 'README.md', body);
+			return created
+				? undefined
+				: { error: `Guide "${name}" already exists. Choose a different name.` };
+		});
 		if (refusal) {
 			return fail(409, refusal);
-		}
-		if (!(await createFolder(target.dir, name, 'README.md', body))) {
-			return fail(409, { error: `Guide "${name}" already exists. Choose a different name.` });
 		}
 
 		throw redirect(303, projectLink(`/guides/${name}`, project.slug));

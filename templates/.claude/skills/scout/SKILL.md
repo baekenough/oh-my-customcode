@@ -127,7 +127,7 @@ Before execution, show the plan:
 
 ### Phase 3: Fit Analysis
 
-> 호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`로 조정 가능). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
+> 호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며 `bypassPermissions`로 올리지 못합니다). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조.
 
 Spawn 1 sonnet agent with the following analysis prompt.
 

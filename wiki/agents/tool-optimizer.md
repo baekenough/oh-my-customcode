@@ -17,7 +17,7 @@ Bundle size and performance analysis specialist for detecting dead code, verifyi
 
 ## Overview
 
-`tool-optimizer` analyzes application bundles, dependency graphs, and performance characteristics across all major bundlers (Webpack, Rollup, Vite, esbuild). It operates in three modes: Analyze (bundle composition, size metrics, unused code), Optimize (identify opportunities, prioritize by impact, return the change list to the orchestrator; the specialist it names changes the source, and the agent rebuilds and verifies when sent back), and Report (`optimize-analyze --report`: collect metrics, compare baselines, generate recommendations). It is read-only — it never modifies source code, only reports.
+`tool-optimizer` analyzes application bundles, dependency graphs, and performance characteristics across all major bundlers (Webpack, Rollup, Vite, esbuild). It operates in three modes: Analyze (bundle composition, size metrics, unused code), Optimize (identify opportunities, prioritize by impact, return the change list to the orchestrator; the specialist it names changes the source, and the agent rebuilds and verifies when sent back), and Report (`optimize-analyze --report`: collect metrics, compare baselines, generate recommendations). It must not change source or project files and only reports; it writes build output, reports and its own memory. This is an instruction, not a technical limit, since `memory` gives it Write and Edit and Bash can write too.
 
 Uses two skills: `optimize-analyze` and `optimize-bundle`.
 
@@ -27,12 +27,12 @@ Uses two skills: `optimize-analyze` and `optimize-bundle`.
 
 - **Model**: claude-sonnet-5-6
 - **Domain**: universal
-- **Tools**: Read, Grep, Glob, Bash (read-only operations only)
+- **Tools**: Read, Grep, Glob, Bash
 - **Skills**: `optimize-analyze`, `optimize-bundle`
 - **Memory**: local (`.claude/agent-memory-local/tool-optimizer/`, git-untracked — since v1.1.13, #1468)
 - **Effort**: medium
 - **Permission Mode**: bypassPermissions
-- **Limitations**: cannot modify source code
+- **Limitations**: must not modify source code (instruction only)
 
 ## Relationships
 

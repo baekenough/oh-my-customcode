@@ -126,9 +126,73 @@ function gate(): { opened: Promise<void>; open: () => void } {
   return { opened, open };
 }
 
-/** Let pending fs operations and timers of a held call run up to its next gate. */
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 20));
+/** The most a call may take to its hold: far more than it needs, and less than a test may take. */
+const HOLD_LIMIT_MS = 10_000;
+
+/** A step at which a spied operation waits until the test lets it go on. */
+interface Hold {
+  /** For the spy: report that the step was reached, then wait. */
+  arrive: () => Promise<void>;
+  /** For the test: wait until the step was reached; `call` is the call that has to get there. */
+  reached: (call: Promise<unknown>) => Promise<void>;
+  open: () => void;
+}
+
+function holdAt(step: string): Hold {
+  const arrival = gate();
+  const release = gate();
+  return {
+    arrive: () => {
+      arrival.open();
+      return release.opened;
+    },
+    reached: async (call) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const missed = await Promise.race([
+        arrival.opened.then(() => null),
+        call.then(
+          (result) => `the call returned ${JSON.stringify(result)} first`,
+          (error: unknown) => `the call failed first: ${String(error)}`
+        ),
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve(`nothing for ${HOLD_LIMIT_MS} ms`), HOLD_LIMIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (missed !== null) {
+        throw new Error(`Not reached: ${step} (${missed})`);
+      }
+    },
+    open: release.open,
+  };
+}
+
+/**
+ * The calls and holds of a test that interleaves them. `end` belongs in `finally`, before the spies
+ * are restored: a call that a failed test leaves behind would go on without them, spawn a real
+ * server, or fail once the folder of the test is gone.
+ */
+function interleaving() {
+  const holds: Hold[] = [];
+  const calls: Array<Promise<unknown>> = [];
+  return {
+    hold: (step: string): Hold => {
+      const hold = holdAt(step);
+      holds.push(hold);
+      return hold;
+    },
+    run: <T>(call: Promise<T>): Promise<T> => {
+      call.catch(() => {}); // the test may end before it awaits this call
+      calls.push(call);
+      return call;
+    },
+    end: async (): Promise<void> => {
+      for (const hold of holds) {
+        hold.open();
+      }
+      await Promise.allSettled(calls);
+    },
+  };
 }
 
 /** root bypasses permission bits, so tests that rely on them cannot fail as intended. */
@@ -1087,22 +1151,23 @@ describe('serve.ts', () => {
       await mkdir(buildDir, { recursive: true });
       await writeFile(
         join(buildDir, 'index.js'),
-        `require('node:fs').writeFileSync(${JSON.stringify(dumpFile)}, JSON.stringify({
+        `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(`${dumpFile}.tmp`)}, JSON.stringify({
   current: process.env.OMCUSTOM_PROJECT_ROOT ?? null,
   former: process.env.OMX_PROJECT_ROOT ?? null,
-}));\n`,
+}));
+fs.renameSync(${JSON.stringify(`${dumpFile}.tmp`)}, ${JSON.stringify(dumpFile)});\n`,
         'utf-8'
       );
       const savedFormer = process.env.OMX_PROJECT_ROOT;
       delete process.env.OMX_PROJECT_ROOT;
       try {
         await startServeBackground(tempDir, undefined, { skipNpmFallback: true });
-        // The server is detached and stands in for a listening one: wait for the file it writes.
-        for (let i = 0; i < 100 && !existsSync(dumpFile); i++) {
+        // The server is detached and stands in for a listening one: wait for the file it writes,
+        // which appears complete.
+        for (let i = 0; i < 400 && !existsSync(dumpFile); i++) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        // The file is written in one call; give a just-created file a moment to be complete.
-        await new Promise((resolve) => setTimeout(resolve, 50));
         expect(JSON.parse(readFileSync(dumpFile, 'utf-8'))).toEqual({
           current: tempDir,
           former: null,
@@ -1370,22 +1435,31 @@ describe('serve.ts', () => {
         return startServeBackground(tempDir, undefined, { skipNpmFallback: true });
       }
 
+      /** Two starts at once. Both have ended afterwards, also when one of them fails. */
+      async function twoStarts(
+        steps: ReturnType<typeof interleaving>
+      ): Promise<ServeStartResult[]> {
+        try {
+          return await Promise.all([steps.run(start()), steps.run(start())]);
+        } finally {
+          await steps.end();
+        }
+      }
+
       it('should spawn exactly once when two starts both pass the running check', async () => {
         await createExitingBuild();
         // Hold every start at the writability check (step 4) until both have
         // arrived: both have then passed the running check (step 2) and found
         // nothing running — the interleaving that spawned two servers before.
         let arrived = 0;
-        let releaseBoth: () => void = () => {};
-        const bothArrived = new Promise<void>((resolve) => {
-          releaseBoth = resolve;
-        });
+        const steps = interleaving();
+        const both = steps.hold('both starts are at the writability check');
         const accessSpy = spyOn(fsp, 'access').mockImplementation(async (path, mode) => {
           arrived += 1;
           if (arrived === 2) {
-            releaseBoth();
+            both.open();
           }
-          await bothArrived;
+          await both.arrive();
           return realAccess(path, mode);
         });
         const writeSpy = spyOn(fsp, 'writeFile'); // call-through: records the staged claims
@@ -1394,7 +1468,7 @@ describe('serve.ts', () => {
         const livePid = process.pid;
         try {
           await withStubSpawn(livePid, async (spawnSpy) => {
-            const results = await Promise.all([start(), start()]);
+            const results = await twoStarts(steps);
             expect(arrived).toBe(2);
             expect(spawnSpy).toHaveBeenCalledTimes(1);
             // Exactly one start performed the start (#1825): the other must say it
@@ -1720,19 +1794,18 @@ describe('serve.ts', () => {
         }
 
         /**
-         * Spies that hold a reader (running check or stop) in the middle of
-         * removing the record it read: before taking the PID file (`take`) and
-         * before reading the taken file (`read`). Only removals that start
-         * while `readerPhase` is set are held.
+         * Spies that hold a stop in the middle of removing the record it read:
+         * before taking the PID file (`take`) and before reading the taken file
+         * (`read`). Only removals that start while `readerPhase` is set are held.
          */
-        function holdReaderRemoval() {
-          const take = gate();
-          const read = gate();
+        function holdReaderRemoval(steps: ReturnType<typeof interleaving>) {
+          const take = steps.hold('the stop is about to take the PID file');
+          const read = steps.hold('the stop has taken the PID file and is about to read it');
           const state = { readerPhase: true, readerTaken: '' };
           const renameSpy = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
             if (state.readerPhase && from === pidFile && String(to).endsWith('.taken')) {
               state.readerTaken = String(to);
-              await take.opened;
+              await take.arrive();
             }
             return realRename(from, to);
           });
@@ -1741,7 +1814,7 @@ describe('serve.ts', () => {
             options: Parameters<typeof realReadFile>[1]
           ) => {
             if (state.readerTaken !== '' && String(path) === state.readerTaken) {
-              await read.opened;
+              await read.arrive();
             }
             return realReadFile(path, options);
           }) as typeof realReadFile);
@@ -1750,8 +1823,6 @@ describe('serve.ts', () => {
             read,
             state,
             restore: () => {
-              take.open();
-              read.open();
               readSpy.mockRestore();
               renameSpy.mockRestore();
             },
@@ -1768,24 +1839,37 @@ describe('serve.ts', () => {
         it('should not let a running check that read a stale record drop a later server record (S1)', async () => {
           await createExitingBuild();
           writeFileSync(pidFile, serverRecord(DEAD_PID), 'utf-8');
-          const hold = holdReaderRemoval();
+          const steps = interleaving();
+          const judged = steps.hold('the running check has read the stale record');
+          let checking = true;
+          const readSpy = spyOn(fsp, 'readFile').mockImplementation((async (
+            path: Parameters<typeof realReadFile>[0],
+            options: Parameters<typeof realReadFile>[1]
+          ) => {
+            const content = await realReadFile(path, options);
+            if (checking && path === pidFile) await judged.arrive();
+            return content;
+          }) as typeof realReadFile);
+          const renameSpy = spyOn(fsp, 'rename');
           const spawnSpy = spawnSequence();
           const killSpy = killStub();
           try {
-            const reader = isServeRunning(); // reads the stale record
-            await settle();
-            hold.state.readerPhase = false;
+            const reader = steps.run(isServeRunning());
+            await judged.reached(reader);
+            checking = false;
             await start(); // A reclaims the stale record and records FIRST_PID
-            hold.take.open();
-            await settle();
-            await start(); // B must find FIRST_PID running
-            hold.read.open();
+            renameSpy.mockClear();
+            judged.open();
             expect(await reader).toBe(false);
+            expect(renameSpy).not.toHaveBeenCalled(); // the check only reads
+            expect((await start()).status).toBe('already-running'); // B finds FIRST_PID
             expect(spawnSpy).toHaveBeenCalledTimes(1);
           } finally {
+            await steps.end();
             killSpy.mockRestore();
             spawnSpy.mockRestore();
-            hold.restore();
+            renameSpy.mockRestore();
+            readSpy.mockRestore();
           }
           expect(recordedPid()).toBe(FIRST_PID);
         });
@@ -1793,7 +1877,8 @@ describe('serve.ts', () => {
         it('should not take a live claim for the stale record that a stop has read (S2)', async () => {
           await createExitingBuild();
           writeFileSync(pidFile, serverRecord(DEAD_PID), 'utf-8');
-          const judged = gate();
+          const steps = interleaving();
+          const judged = steps.hold('the stop has judged the stale record');
           const spawnSpy = spawnSequence();
           const killSpy = killStub();
           let stopping = true;
@@ -1802,13 +1887,13 @@ describe('serve.ts', () => {
             path: Parameters<typeof realReadFile>[0],
             options: Parameters<typeof realReadFile>[1]
           ) => {
-            if (stopping && path === pidFile && ++reads === 2) await judged.opened;
+            if (stopping && path === pidFile && ++reads === 2) await judged.arrive();
             return realReadFile(path, options);
           }) as typeof realReadFile);
           const renameSpy = spyOn(fsp, 'rename');
           try {
-            const stopper = stopServe(); // judges the stale record, held before it removes it
-            await settle();
+            const stopper = steps.run(stopServe()); // held before it removes the stale record
+            await judged.reached(stopper);
             stopping = false;
             await start(); // reclaims the stale record and records FIRST_PID
             renameSpy.mockClear();
@@ -1817,7 +1902,7 @@ describe('serve.ts', () => {
             expect(renameSpy).not.toHaveBeenCalled(); // not even for a moment
             expect(recordedPid()).toBe(FIRST_PID);
           } finally {
-            judged.open();
+            await steps.end();
             renameSpy.mockRestore();
             readSpy.mockRestore();
             killSpy.mockRestore();
@@ -1828,28 +1913,31 @@ describe('serve.ts', () => {
         it('should end one of two servers when a stop takes a claim in its last moment', async () => {
           await createExitingBuild();
           writeFileSync(pidFile, serverRecord(DEAD_PID), 'utf-8');
-          const hold = holdReaderRemoval();
-          const recordHold = gate();
+          const steps = interleaving();
+          const hold = holdReaderRemoval(steps);
+          const recordHold = steps.hold(
+            'the first start has spawned and is about to record its PID'
+          );
           const writeSpy = spyOn(fsp, 'writeFile').mockImplementation((async (
             path: Parameters<typeof realWriteFile>[0],
             data: Parameters<typeof realWriteFile>[1],
             options: Parameters<typeof realWriteFile>[2]
           ) => {
             if (String(data).includes(`"pid":${FIRST_PID},`)) {
-              await recordHold.opened; // hold A between spawn and recording its PID
+              await recordHold.arrive();
             }
             return realWriteFile(path, data, options);
           }) as typeof realWriteFile);
           const spawnSpy = spawnSequence();
           const killSpy = killStub();
           try {
-            const stopper = stopServe(); // reads the stale record
-            await settle();
+            const stopper = steps.run(stopServe()); // reads the stale record
+            await hold.take.reached(stopper);
             hold.state.readerPhase = false;
-            const first = start(); // A claims and spawns FIRST_PID, held before recording
-            await settle();
+            const first = steps.run(start()); // A claims and spawns FIRST_PID
+            await recordHold.reached(first);
             hold.take.open();
-            await settle();
+            await hold.read.reached(stopper);
             // B finds the path empty: A's claim is in the hands of the stop
             expect((await start()).status).toBe('started');
             hold.read.open();
@@ -1862,7 +1950,7 @@ describe('serve.ts', () => {
             expect(firstChild.kill).toHaveBeenCalledWith('SIGTERM');
             expect(secondChild.kill).not.toHaveBeenCalled();
           } finally {
-            recordHold.open();
+            await steps.end();
             killSpy.mockRestore();
             spawnSpy.mockRestore();
             writeSpy.mockRestore();
@@ -2106,13 +2194,14 @@ describe('serve.ts', () => {
         it('should still spawn exactly once for two concurrent starts', async () => {
           await createExitingBuild();
           let arrived = 0;
-          const both = gate();
+          const steps = interleaving();
+          const both = steps.hold('both starts are at the writability check');
           const accessSpy = spyOn(fsp, 'access').mockImplementation(async (path, mode) => {
             arrived += 1;
             if (arrived === 2) {
               both.open();
             }
-            await both.opened;
+            await both.arrive();
             return realAccess(path, mode);
           });
           const linkSpy = spyOn(fsp, 'link').mockImplementation(async () => {
@@ -2122,7 +2211,7 @@ describe('serve.ts', () => {
           const livePid = process.pid;
           try {
             await withStubSpawn(livePid, async (spawnSpy) => {
-              await Promise.all([start(), start()]);
+              await twoStarts(steps);
               expect(spawnSpy).toHaveBeenCalledTimes(1);
             });
           } finally {

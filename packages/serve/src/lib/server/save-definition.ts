@@ -15,6 +15,12 @@ import {
 import { join, sep } from 'path';
 import { cleanName, fileText } from '../definition.js';
 import { parseFrontmatter } from './frontmatter.js';
+import {
+	InterruptedInitError,
+	ProjectBusyError,
+	ProjectLockError,
+	withProjectLock
+} from './project-lock.js';
 import { selectProject } from './projects.js';
 
 const MAX_NAME_LENGTH = 64;
@@ -111,6 +117,53 @@ export async function saveTarget(root: string, ...parts: string[]): Promise<Save
 		}
 	}
 	return dir.startsWith(project + sep) ? { dir } : { dir, outside: dir };
+}
+
+/** Why nothing was saved. `outside` is set when the page has to show that place first. */
+export interface SaveRefusal {
+	error: string;
+	outside?: string;
+}
+
+/** Why nobody can tell whether a run holds the lock; as `lock.reason` in src/i18n/locales/en.json. */
+function stuckReason({ record, reason }: ProjectBusyError): string {
+	if (reason === 'other-host' && record) {
+		return `'${record.command}' on ${record.host}, process ${record.pid}, since ${record.startedAt}`;
+	}
+	return reason === 'takeover'
+		? 'another run is taking over the lock, or stopped while it did'
+		: 'its file cannot be read';
+}
+
+/** What holds the project, and what the author can do; as `lockErrorText` says it in the CLI. */
+function busyText(error: ProjectBusyError): string {
+	const { project, record, reason, files } = error;
+	if (reason === 'running' && record) {
+		return `'${record.command}' is running in ${project} (process ${record.pid}, since ${record.startedAt}). Nothing was written. Try again when it has ended.`;
+	}
+	return `The lock of ${project} cannot be released automatically (${stuckReason(error)}). Nothing was written. Make sure that no omcustom command runs in this project, also on another computer or in a container. Then delete: ${files.join(' ')}`;
+}
+
+/**
+ * Runs a save step, from its first look at the folder to the write, while no `omcustom` command can
+ * change the project. The author keeps the text when that is not possible: it is a refusal as well.
+ */
+export async function saveLocked(
+	root: string,
+	save: () => Promise<SaveRefusal | undefined>
+): Promise<SaveRefusal | undefined> {
+	try {
+		return await withProjectLock(root, 'web', save);
+	} catch (error) {
+		if (error instanceof ProjectBusyError) return { error: busyText(error) };
+		if (error instanceof InterruptedInitError) {
+			return {
+				error: `An init was interrupted in ${error.project}. Nothing was written. In this folder, run 'omcustom init' to install again, or 'omcustom init --rollback' to get the old state back.`
+			};
+		}
+		if (error instanceof ProjectLockError) return { error: `${error.message}.` };
+		throw error;
+	}
 }
 
 /**

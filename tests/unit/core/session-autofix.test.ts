@@ -1,6 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -190,6 +198,7 @@ describe('session-autofix CLAUDE_PROJECT_DIR root anchoring (#1770)', () => {
 
     // The broken ref exists only under `dir`; seeing it proves the script cd'd to the anchor.
     expect(brokenRefCount(result.stderr)).toBe(1);
+    expect(result.stdout).toBe('');
   });
 
   it('9. negative: with CLAUDE_PROJECT_DIR unset it uses cwd and does not see the fixture', async () => {
@@ -199,6 +208,25 @@ describe('session-autofix CLAUDE_PROJECT_DIR root anchoring (#1770)', () => {
     const result = await runSessionAutofix(otherDir);
 
     expect(brokenRefCount(result.stderr)).toBe(0);
+  });
+
+  it.each([
+    'a file',
+    'a link to nothing',
+  ])('11. an init that is not finished (%s): no daily log, the rest as always', async (kind) => {
+    agent('a1', 'name: a1\nskills: [ghost]');
+    const marker = join(dir, '.omcustom-init-unfinished.json');
+    if (kind === 'a file') writeFileSync(marker, '{}');
+    else symlinkSync(join(dir, 'gone'), marker);
+    const result = await runSessionAutofix(otherDir, dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(brokenRefCount(result.stderr)).toBe(1);
+    expect(existsSync(join(STATE_DIR, `.claude-session-fixes-${process.pid}`))).toBe(true);
+    expect(existsSync(join(dir, '.claude/outputs'))).toBe(false);
+    rmSync(marker);
+    await runSessionAutofix(otherDir, dir);
+    expect(readdirSync(join(dir, '.claude/outputs/session-fixes'))).toHaveLength(1);
   });
 
   it('10. scrub: an ambient CLAUDE_PROJECT_DIR in the parent process is not inherited', async () => {

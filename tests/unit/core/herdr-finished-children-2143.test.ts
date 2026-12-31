@@ -506,19 +506,17 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
     expect(hcCalls()).toBe('');
   });
 
-  it('HC_TERMINAL_ID unset: exits before reading stdin', async () => {
-    const p = Bun.spawn(['bash', HOOK], {
-      stdin: 'pipe', // never written, never closed
-      stdout: 'pipe',
-      stderr: 'pipe',
+  it('HC_TERMINAL_ID unset: reads stdin to its end, so that the writer gets no broken pipe', () => {
+    // pipefail also reports the writer: a hook that leaves early kills it (141).
+    const command = 'set -o pipefail; head -c 300000 /dev/zero | bash "$1"';
+    const p = Bun.spawnSync(['bash', '-c', command, '-', HOOK], {
       env: env({}, false),
       cwd: work,
       timeout: TIMEOUT_MS,
       killSignal: 'SIGKILL',
     });
-    expect(await p.exited).toBe(0);
-    expect(await new Response(p.stdout).text()).toBe('');
-    p.stdin.end();
+    expect([p.exitCode, p.stdout.toString()]).toEqual([0, '']);
+    expect(hcCalls()).toBe('');
   });
 
   it.each(['off', '0', 'False', 'NO'])('OMCUSTOM_HERDR_ORCHESTRATION=%s: silent', (value) => {

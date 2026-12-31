@@ -24,6 +24,21 @@ export function detectLanguage(): SupportedLanguage {
   return isSupported ? (langCode as SupportedLanguage) : DEFAULT_LANGUAGE;
 }
 
+/** Put `values` in the place of the `{{name}}` tokens of a template. */
+const fillIn = (template: string, values: Record<string, unknown>): string =>
+  template.replace(/\{\{([^{}]+)\}\}/g, (token, name: string) => {
+    const key = name.trim();
+    return Object.hasOwn(values, key) ? String(values[key] ?? '') : token;
+  });
+
+/** The English text of a key, for library callers, who load no translations; else the key. */
+function inEnglish(key: string, values: Record<string, unknown> = {}): string {
+  const found = key
+    .split('.')
+    .reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
+  return typeof found === 'string' ? fillIn(found, values) : key;
+}
+
 /**
  * Initialize i18next with resources and configuration
  *
@@ -42,10 +57,7 @@ export async function initI18n(language?: SupportedLanguage): Promise<void> {
       if (typeof template !== 'string' || options.skipInterpolation) return template;
       const values: Record<string, unknown> =
         options.replace && typeof options.replace === 'object' ? options.replace : options;
-      return template.replace(/\{\{([^{}]+)\}\}/g, (token, name: string) => {
-        const key = name.trim();
-        return Object.hasOwn(values, key) ? String(values[key] ?? '') : token;
-      });
+      return fillIn(template, values);
     },
   });
 
@@ -85,7 +97,7 @@ export const i18n = {
    * ```
    */
   t(key: TranslationKey | string, options?: Record<string, string | number>): string {
-    return i18next.t(key, options);
+    return i18next.isInitialized ? i18next.t(key, options) : inEnglish(key, options);
   },
 
   /**

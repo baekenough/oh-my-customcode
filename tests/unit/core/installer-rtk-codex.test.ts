@@ -150,7 +150,7 @@ describe('installer Codex paths and RTK retirement', () => {
         templateVersion: '0.0.0',
         files: {},
       }),
-      writeLockfile: async () => {},
+      replaceLockfile: async () => {},
       generateLockfile: async () => ({
         version: '1',
         generatorVersion: '0.0.0',

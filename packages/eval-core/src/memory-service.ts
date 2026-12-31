@@ -13,10 +13,11 @@
  * responsibility — sync() accepts already-fetched arrays, not adapter instances.
  */
 
-import { and, eq, getTableColumns, gte, inArray, lte, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gte, inArray, lte, type SQL } from 'drizzle-orm';
 import type { SensitivityTier } from './adapters/sensitivity.js';
 import type { EvalDb } from './db/client.js';
 import { memoryRecords } from './db/schema.js';
+import { timeOfBound, timeOfColumn } from './db/time.js';
 import { aggregateMemoryRecords, type MemoryRecord } from './memory-aggregator.js';
 
 // ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ export interface MemoryQueryFilter {
   fromTimestamp?: string;
   /** ISO 8601 — upper bound (inclusive) on the timestamp field. */
   toTimestamp?: string;
-  /** Maximum number of results to return. Default: 100. */
+  /** Maximum number of results to return, newest first. Default: 100. */
   limit?: number;
 }
 
@@ -100,6 +101,8 @@ function toDbRow(record: MemoryRecord): typeof memoryRecords.$inferInsert {
     embeddingRef: record.embedding_ref ?? null,
   };
 }
+
+const RECORD_TIME = timeOfColumn(memoryRecords.timestamp);
 
 type SyncTx = Parameters<Parameters<EvalDb['transaction']>[0]>[0];
 
@@ -274,7 +277,9 @@ export class MemoryService {
    * omitted from the WHERE clause (no restriction).
    *
    * @param filter - Optional filter options.
-   * @returns Array of MemoryRecord matching the filter, ordered by timestamp DESC.
+   * @returns Array of MemoryRecord matching the filter, newest first. A record whose timestamp
+   *   cannot be read comes last, and is in no period.
+   * @throws When a bound of the period is not an ISO 8601 time.
    */
   async query(filter: MemoryQueryFilter = {}): Promise<MemoryRecord[]> {
     const { source, sensitivity, agent, project, deviceId, fromTimestamp, toTimestamp } = filter;
@@ -298,10 +303,10 @@ export class MemoryService {
       conditions.push(eq(memoryRecords.deviceId, deviceId));
     }
     if (fromTimestamp !== undefined) {
-      conditions.push(gte(memoryRecords.timestamp, fromTimestamp));
+      conditions.push(gte(RECORD_TIME, timeOfBound('fromTimestamp', fromTimestamp)));
     }
     if (toTimestamp !== undefined) {
-      conditions.push(lte(memoryRecords.timestamp, toTimestamp));
+      conditions.push(lte(RECORD_TIME, timeOfBound('toTimestamp', toTimestamp)));
     }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -310,7 +315,7 @@ export class MemoryService {
       .select()
       .from(memoryRecords)
       .where(where)
-      .orderBy(memoryRecords.timestamp)
+      .orderBy(desc(RECORD_TIME))
       .limit(limit)
       .all();
 

@@ -22,7 +22,7 @@ Location: `.claude/agents/{name}.md` (single file, kebab-case)
 name: agent-name           # kebab-case, unique
 description: Brief desc    # one-line summary, max 150 chars
 model: sonnet              # Tier 1 alias or Tier 2 full ID
-tools: [Read, Write, ...]  # allowed tools
+tools: [Read, Write, ...]  # allowed tools; Claude Code requires only name and description
 ```
 
 <!-- DETAIL: BOM silent-skip (v2.1.239, historical)
@@ -41,9 +41,9 @@ Tier를 섞으면 스폰 실패를 일으킵니다.
 Model values resolve differently depending on WHERE they are written. Mixing tiers causes a value that is valid in one place to silently fail spawn in another (measured this session: `sonnet5`/`opus5`/`opus48` are invented names this project had documented as if they were CC-recognized — CC v2.1.220 does not resolve them, and spawn fails immediately).
 -->
 
-#### Tier 1 — CC-native aliases (valid in BOTH frontmatter `model:` AND the Agent tool `model` parameter)
+#### Tier 1 — CC-native aliases (frontmatter `model:`; the four names also in the Agent tool `model` parameter)
 
-`haiku`, `sonnet` (default), `opus`, `opusplan`, `inherit`. **CC resolves these, not this project** (no pinning); "resolves to X" is a snapshot.
+`sonnet`, `opus`, `haiku`, `fable`, `inherit`. Without `model`: `CLAUDE_CODE_SUBAGENT_MODEL` if set, else the model of the conversation that starts the agent. **CC resolves these, not this project** (no pinning); "resolves to X" is a snapshot.
 
 <!-- DETAIL: measured example — a frontmatter `model: sonnet` agent executed as `claude-sonnet-5` (the v2.1.197-era default), not a project-fixed `claude-sonnet-4-6`. -->
 
@@ -57,7 +57,7 @@ Full IDs are valid ONLY in agent frontmatter — the Agent tool's `model:` spawn
 
 #### Tier 3 — Agent tool `model` parameter (spawn-time override, enum of exactly 4 values)
 
-Accepts ONLY `sonnet` | `opus` | `haiku` | `fable` — not full IDs (Tier 2), not `sonnet5`/`opus5`/`opus48` (never valid). `fable` is valid HERE but NOT a Tier-1 frontmatter alias — Fable 5 in frontmatter requires the Tier-2 full ID `claude-fable-5`. "spawn with `model: opus`" means this tier — the bare alias.
+Accepts ONLY `sonnet` | `opus` | `haiku` | `fable` — not full IDs (Tier 2), not `sonnet5`/`opus5`/`opus48` (never valid). `fable` names the current Fable model; to pin Fable 5 use the Tier-2 full ID `claude-fable-5`. "spawn with `model: opus`" means this tier — the bare alias.
 
 Fable 5: `xhigh` only for capability-sensitive work (R005).
 
@@ -84,7 +84,7 @@ Fable 5: `xhigh` only for capability-sensitive work (R005).
 -->
 
 <!-- DETAIL: Fable 5 GA description (redundant with Tier-2 table row)
-> **Claude Fable 5 (access via CC v2.1.170+)**: Mythos-class model, GA on the Claude API and positioned as a tier above Opus — its capabilities exceed any previously GA model. CC v2.1.170 is the client version that adds access (the model's GA is an API/platform property, not a CC-release milestone). Available via frontmatter full ID `claude-fable-5` (Tier 2) or Agent tool `model: fable` (Tier 3) — NOT via a Tier-1 frontmatter alias. Reserve for the most complex reasoning where its capability premium is warranted; `sonnet` remains the default for general tasks and `opus` for architecture (cost/latency awareness, R005). CC v2.1.170 also fixes session transcripts not saving (and not appearing in `--resume`) when launched from a VS Code integrated terminal or any shell inheriting Claude Code env vars — relevant to transcript-dependent skills (`homework`, `episodic-memory`). Closes #1352.
+> **Claude Fable 5 (access via CC v2.1.170+)**: Mythos-class model, GA on the Claude API and positioned as a tier above Opus — its capabilities exceed any previously GA model. CC v2.1.170 is the client version that adds access (the model's GA is an API/platform property, not a CC-release milestone). Available via frontmatter full ID `claude-fable-5` (Tier 2) or Agent tool `model: fable` (Tier 3); the docs of 2026-12-31 (sub-agents, "Choose a model") also list `fable` as a frontmatter alias. Reserve for the most complex reasoning where its capability premium is warranted; `sonnet` remains the default for general tasks and `opus` for architecture (cost/latency awareness, R005). CC v2.1.170 also fixes session transcripts not saving (and not appearing in `--resume`) when launched from a VS Code integrated terminal or any shell inheriting Claude Code env vars — relevant to transcript-dependent skills (`homework`, `episodic-memory`). Closes #1352.
 -->
 
 <!-- DETAIL: Fable 5.1 default-model note (historical; redundant with Tier-2 table rows)
@@ -161,7 +161,7 @@ This is a settings-level resilience mechanism, distinct from the per-agent `mode
 
 ### Optional Frontmatter
 
-Key optional fields: `memory`, `effort`, `skills`, `soul`, `isolation`, `maxTurns`, `mcpServers`, `hooks`, `permissionMode`, `disallowedTools`.
+Key optional fields: `memory`, `effort`, `skills`, `isolation`, `background`, `maxTurns`, `mcpServers`, `hooks`, `permissionMode`, `disallowedTools`. Project fields, which Claude Code ignores: `domain`, `limitations`, `soul`, `source`.
 oh-my-customcode 기본 에이전트는 `maxTurns`를 설정하지 않습니다(v2.0.26, 턴 한도 절단 방지).
 
 `omitClaudeMd: true` — 서브에이전트가 CLAUDE.md/룰을 전혀 로드하지 않고 실행(managed policy 파일은 계속 로드); 그렇게 스폰된 에이전트는 R007/R008/R010을 보지 못하므로 오케스트레이터는 그 출력을 rule-unaware로 취급합니다.
@@ -193,41 +193,46 @@ Reference: research findings on issue #1055 (closed not-planned).
 <!-- DETAIL: Optional Frontmatter (full yaml block)
 ```yaml
 memory: project            # user | project | local
-effort: high               # low | medium | high | xhigh | default | max
+effort: high               # low | medium | high | xhigh | max (available levels depend on the model)
 skills: [skill-1, ...]     # Skill name references
-source:                    # For external agents
+source:                    # Project field (update-external, mgr-updater): external agents
   type: external
   origin: github | npm
   url: https://...
   version: 1.0.0
-soul: true                 # Enable SOUL.md identity injection
-isolation: worktree | sandbox  # worktree = git worktree, sandbox = restricted bash
-sandboxFailIfUnavailable: true  # Exit if sandbox unavailable (v2.1.83+)
-background: true           # Run in background
+soul: true                 # Project field: SOUL.md identity injection by the routing skills
+isolation: worktree        # temporary git worktree; the only documented value
+background: true           # Stay in the background even when asked to wait (custom agents already start there)
 maxTurns: 10               # Max conversation turns
-maxTokens: 100000          # Per-turn token ceiling
+autoCompactWindow: 100000  # Lower auto-compact window in tokens, 100000 or more (v2.1.296+)
 mcpServers: [server-1]     # MCP servers available
 hooks:                     # Agent-specific hooks
   PreToolUse:
     - matcher: "Edit"
-      if: "Edit(*.md)"      # Conditional filter (permission rule syntax, v2.1.85+)
-      command: "echo hook"
-permissionMode: bypassPermissions  # Permission mode
+      hooks:
+        - type: command
+          if: "Edit(*.md)"  # Conditional filter (permission rule syntax, v2.1.85+)
+          command: "echo hook"
+permissionMode: bypassPermissions  # default | acceptEdits | auto | dontAsk | bypassPermissions | plan (manual = default); used only under a default or dontAsk parent, never raises to bypass
 disallowedTools: [Bash]    # Tools to disallow
-limitations:               # Negative capability declarations
+omitClaudeMd: true         # Start without user, project and local CLAUDE.md (v2.1.271+)
+color: blue                # red | blue | green | yellow | purple | orange | pink | cyan
+initialPrompt: "..."       # First user turn when run as the main session agent (--agent)
+limitations:               # Project field: negative capability declarations
   - "cannot execute tests"
   - "cannot modify code"
-domain: backend              # backend | frontend | data-engineering | devops | universal
-disableSkillShellExecution: true  # Disable inline shell execution in skills (v2.1.91+)
+domain: backend            # Project field (installer, --domain): backend | frontend | data-engineering | devops | universal
 experimental:
   cacheTtl: "5m"           # "5m" | "1h" — subagent prompt cache TTL when not otherwise set (v2.1.248+)
 ```
 
-> **Note**: When `disableSkillShellExecution` is enabled (v2.1.91+), skills that rely on inline shell execution will have their shell blocks disabled. This is a security hardening option.
+The list follows the docs table (sub-agents "Supported frontmatter fields", 2026-12-31). Claude Code ignores a field it does not know without an error, so a misspelled name has no effect.
+
+> **Note**: `disableSkillShellExecution` (v2.1.91+) is a setting (`settings.json`), not an agent field. When it is on, the inline shell blocks of skills and custom commands do not run. This is a security hardening option.
 -->
 
 <!-- DETAIL: CC Version Compatibility History
-`isolation`, `background`, `maxTurns`, `maxTokens`, `mcpServers`, `hooks`, `permissionMode`, `disallowedTools`, `limitations` are supported in Claude Code v2.1.63+. Hook types `PostCompact`, `Elicitation`, `ElicitationResult` require v2.1.76+. `CwdChanged`, `FileChanged` hook events and `managed-settings.d/` drop-in directory require v2.1.83+. Conditional `if` field for hooks requires v2.1.85+. `PermissionDenied` hook event requires v2.1.88+. `refreshInterval` setting for status line auto-refresh interval added in v2.1.97+. Monitor tool and subprocess sandboxing (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, `CLAUDE_CODE_SCRIPT_CAPS`) added in v2.1.98+. Settings resilience (unrecognized hook event names no longer cause settings.json to be ignored) improved in v2.1.101+. PreCompact hook block support (exit 2 / `{"decision":"block"}`) added in v2.1.105+. Skill description listing cap raised from 250 to 1,536 characters in v2.1.105+. Plugin `monitors` manifest key for background monitors added in v2.1.105+. `ENABLE_PROMPT_CACHING_1H` and `FORCE_PROMPT_CACHING_5M` env vars for prompt cache TTL control added in v2.1.108+. Skill tool can now discover and invoke built-in slash commands (`/init`, `/review`, `/security-review`) in v2.1.108+. `/recap` session context feature and `/undo` alias for `/rewind` added in v2.1.108+. `/tui` command and `tui` setting for fullscreen rendering added in v2.1.110+. PushNotification tool for mobile push notifications (Remote Control + config required) added in v2.1.110+. `autoScrollEnabled` config for fullscreen mode added in v2.1.110+. SDK/headless `TRACEPARENT`/`TRACESTATE` distributed trace linking added in v2.1.110+. Bash tool maximum timeout enforcement added in v2.1.110+. Write tool IDE diff feedback (informs model when user edits proposed content) added in v2.1.110+. `--resume`/`--continue` now resurrects unexpired scheduled tasks in v2.1.110+. `/focus` command (separated from Ctrl+O) added in v2.1.110+. `xhigh` effort level for Opus 4.7 (between `high` and `max`; other models fall back to `high`) added in v2.1.111+. `/effort` interactive slider with arrow-key navigation (when called without arguments) added in v2.1.111+. Auto mode no longer requires `--enable-auto-mode` in v2.1.111+. PowerShell tool progressive rollout (`CLAUDE_CODE_USE_POWERSHELL_TOOL` env var) added in v2.1.111+. Read-only bash commands with glob patterns (`ls *.ts`) and `cd <project-dir> &&` prefix no longer trigger permission prompt in v2.1.111+. `/less-permission-prompts` built-in skill for permission allowlist scanning added in v2.1.111+. `/ultrareview` parallel multi-agent cloud code review added in v2.1.111+. `/skills` menu sorting by estimated token count (press `t`) added in v2.1.111+. `OTEL_LOG_RAW_API_BODIES` env var for full API request/response body logging added in v2.1.111+. Plan files named after prompt content (not random words) in v2.1.111+. Plugin error handling improvements (dependency conflict errors, stale version recovery, install recovery) in v2.1.111+.
+`isolation`, `background`, `maxTurns`, `mcpServers`, `hooks`, `permissionMode`, `disallowedTools` are supported in Claude Code v2.1.63+. Hook types `PostCompact`, `Elicitation`, `ElicitationResult` require v2.1.76+. `CwdChanged`, `FileChanged` hook events and `managed-settings.d/` drop-in directory require v2.1.83+. Conditional `if` field for hooks requires v2.1.85+. `PermissionDenied` hook event requires v2.1.88+. `refreshInterval` setting for status line auto-refresh interval added in v2.1.97+. Monitor tool and subprocess sandboxing (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, `CLAUDE_CODE_SCRIPT_CAPS`) added in v2.1.98+. Settings resilience (unrecognized hook event names no longer cause settings.json to be ignored) improved in v2.1.101+. PreCompact hook block support (exit 2 / `{"decision":"block"}`) added in v2.1.105+. Skill description listing cap raised from 250 to 1,536 characters in v2.1.105+. Plugin `monitors` manifest key for background monitors added in v2.1.105+. `ENABLE_PROMPT_CACHING_1H` and `FORCE_PROMPT_CACHING_5M` env vars for prompt cache TTL control added in v2.1.108+. Skill tool can now discover and invoke built-in slash commands (`/init`, `/review`, `/security-review`) in v2.1.108+. `/recap` session context feature and `/undo` alias for `/rewind` added in v2.1.108+. `/tui` command and `tui` setting for fullscreen rendering added in v2.1.110+. PushNotification tool for mobile push notifications (Remote Control + config required) added in v2.1.110+. `autoScrollEnabled` config for fullscreen mode added in v2.1.110+. SDK/headless `TRACEPARENT`/`TRACESTATE` distributed trace linking added in v2.1.110+. Bash tool maximum timeout enforcement added in v2.1.110+. Write tool IDE diff feedback (informs model when user edits proposed content) added in v2.1.110+. `--resume`/`--continue` now resurrects unexpired scheduled tasks in v2.1.110+. `/focus` command (separated from Ctrl+O) added in v2.1.110+. `xhigh` effort level for Opus 4.7 (between `high` and `max`; other models fall back to `high`) added in v2.1.111+. `/effort` interactive slider with arrow-key navigation (when called without arguments) added in v2.1.111+. Auto mode no longer requires `--enable-auto-mode` in v2.1.111+. PowerShell tool progressive rollout (`CLAUDE_CODE_USE_POWERSHELL_TOOL` env var) added in v2.1.111+. Read-only bash commands with glob patterns (`ls *.ts`) and `cd <project-dir> &&` prefix no longer trigger permission prompt in v2.1.111+. `/less-permission-prompts` built-in skill for permission allowlist scanning added in v2.1.111+. `/ultrareview` parallel multi-agent cloud code review added in v2.1.111+. `/skills` menu sorting by estimated token count (press `t`) added in v2.1.111+. `OTEL_LOG_RAW_API_BODIES` env var for full API request/response body logging added in v2.1.111+. Plan files named after prompt content (not random words) in v2.1.111+. Plugin error handling improvements (dependency conflict errors, stale version recovery, install recovery) in v2.1.111+.
 `sandbox.network.deniedDomains` setting for domain blocking within `allowedDomains` wildcards added in v2.1.113+. Subagent mid-stream stall detection with auto-fail after 10 minutes added in v2.1.113+. Bash `find -exec`/`-delete` no longer auto-approved under `Bash(find:*)` allow rules in v2.1.113+. Bash deny rules now match exec wrappers (`env`/`sudo`/`watch`/`ionice`/`setsid`) in v2.1.113+. Native binary spawning (per-platform optional dependency) replaces bundled JavaScript in v2.1.113+. `/loop` Esc now cancels pending wakeups in v2.1.113+.
 Agent frontmatter `hooks:` fire when agent runs as main-thread agent via `--agent` flag (previously subagent-only) in v2.1.116+. `/reload-plugins` auto-installs missing plugin dependencies from added marketplaces in v2.1.116+.
 Hook JSON output `terminalSequence` field for desktop notifications, window title changes, and terminal bells without controlling terminal added in v2.1.141+. `claude agents --cwd <path>` flag to scope session list to a directory added in v2.1.141+. Background agents launched via `/bg` now preserve current permission mode (no longer revert to default) in v2.1.141+. `CLAUDE_CODE_PLUGIN_PREFER_HTTPS` env var to clone GitHub plugin sources over HTTPS instead of SSH added in v2.1.141+. `ANTHROPIC_WORKSPACE_ID` env var for workload identity federation workspace scoping added in v2.1.141+.
@@ -235,12 +240,12 @@ Hook JSON output `terminalSequence` field for desktop notifications, window titl
 
 ## Hook Event Types
 
-`MessageDisplay`는 표시 전용(`additionalContext` 미지원, 모델 미도달) — advisory 훅은 SessionStart/Setup/SubagentStart/UserPromptSubmit/UserPromptExpansion/PreToolUse/PostToolUse류·Stop·SubagentStop에 배선하세요.
+`MessageDisplay`는 표시 전용(`additionalContext` 미지원, 모델 미도달) — advisory 훅은 SessionStart/SubagentStart/UserPromptSubmit/UserPromptExpansion/PreToolUse/PostToolUse류·Stop·PostModelSwitch에 배선하세요(`Setup`의 JSON 출력은 버려지고, SubagentStop의 문구는 종료하는 서브에이전트에게 갑니다).
 
 `PreSkillShellCommand`(v2.1.332+)는 v2.1.331 이하에서 이 이름을 적은 settings 파일이 시작 시 대화상자를 열게 하므로, 배선 전에 설치된 CC 버전(`claude --version`)을 확인하십시오.
 
-<!-- DETAIL: full 34-event-name enumeration (kept verbatim, see full reference table via Read tool)
-34 event types supported: SessionStart, Setup, UserPromptSubmit, UserPromptExpansion, PreToolUse, PermissionRequest, PermissionDenied, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, MessageDisplay, SubagentStart, SubagentStop, TaskCreated, TaskCompleted, Stop, StopFailure, TeammateIdle, InstructionsLoaded, ConfigChange, CwdChanged, DirectoryAdded, FileChanged, WorktreeCreate, WorktreeRemove, PreCompact, PostCompact, Elicitation, ElicitationResult, SessionEnd, PreModelSwitch, PostModelSwitch (v2.1.251+), PreSkillShellCommand (v2.1.332+). 4 handler types: command, prompt, http, agent. See full reference table via Read tool.
+<!-- DETAIL: full 34-event-name enumeration (35 names since v2.1.335; guide 15 cites this title; see full reference table via Read tool)
+35 event types supported: SessionStart, Setup, UserPromptSubmit, UserPromptExpansion, PreToolUse, PermissionRequest, PermissionDenied, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, MessageDisplay, SubagentStart, SubagentStop, TaskCreated, TaskCompleted, Stop, StopFailure, TeammateIdle, InstructionsLoaded, ConfigChange, CwdChanged, DirectoryAdded, FileChanged, WorktreeCreate, WorktreeRemove, PreCompact, PostCompact, Elicitation, ElicitationResult, SessionEnd, PreModelSwitch, PostModelSwitch (v2.1.251+), PreSkillShellCommand (v2.1.332+), Interrupt (v2.1.335+). 5 handler types: command, http, mcp_tool, prompt, agent. See full reference table via Read tool.
 -->
 
 <!-- DETAIL: PreModelSwitch/PostModelSwitch CC version note (historical)
@@ -248,62 +253,79 @@ Hook JSON output `terminalSequence` field for desktop notifications, window titl
 -->
 
 <!-- DETAIL: MessageDisplay full rationale + historical PostMessage note
-> **`MessageDisplay`는 표시 전용 — `additionalContext` 미지원**: `MessageDisplay`는 `hookSpecificOutput.displayContent`로 **화면 표시 텍스트만** 교체하며, 트랜스크립트와 Claude가 보는 내용은 원본이 유지된다. 따라서 advisory 훅을 `MessageDisplay`에 배선하면 **모델에 도달하지 않는다**. `additionalContext`(모델 컨텍스트 주입)를 지원하는 이벤트는 SessionStart, Setup, SubagentStart, UserPromptSubmit, UserPromptExpansion, PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, Stop, SubagentStop이다. (이전 판이 나열하던 `PostMessage`는 문서화된 이벤트가 아니다 — 실제 이벤트명은 `MessageDisplay`.)
+> **`MessageDisplay`는 표시 전용 — `additionalContext` 미지원**: `MessageDisplay`는 `hookSpecificOutput.displayContent`로 **화면 표시 텍스트만** 교체하며, 트랜스크립트와 Claude가 보는 내용은 원본이 유지된다. 따라서 advisory 훅을 `MessageDisplay`에 배선하면 **모델에 도달하지 않는다**. `additionalContext`(모델 컨텍스트 주입)를 지원하는 이벤트는 SessionStart, SubagentStart, UserPromptSubmit, UserPromptExpansion, PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, Stop, SubagentStop, PostModelSwitch이다. `Setup`은 아니다: Claude Code가 그 훅의 JSON 출력을 모두 버린다(공식 문서 2026-12-31). (이전 판이 나열하던 `PostMessage`는 문서화된 이벤트가 아니다 — 실제 이벤트명은 `MessageDisplay`.)
 -->
 
 <!-- DETAIL: hooks.md doc-lag diagnostic note
-> **문서 시차 노트 — `PreModelSwitch`/`PostModelSwitch` 및 `PostCompact`**: 33종 중 `PreModelSwitch`/`PostModelSwitch`(v2.1.251)는 CHANGELOG(2026-08-28)에는 명시되나 공식 hooks.md "Hook events" 카탈로그 페이지에는 실측일(2026-08-29) 기준 헤더가 없다 — changelog→hooks.md 반영 시차로 판단(오류 아님, hook-events-audit 2026-08-29 실측). 또한 `PostCompact`는 공식 문서상 `additionalContext`/decision-control이 정의돼 있지 않다 — 재주입(compact 후 규칙 재주입) 용도로는 `PostCompact`가 아니라 `SessionStart`(matcher `compact`)를 쓸 것(cross-ref R021 「Prompt-based」 각주). PostCompact dispatch 경로는 바이너리 실측으로 실재 확인(2026-08-29 probe) — 상세는 R021 각주.
+> **문서 시차 노트 — `PreModelSwitch`/`PostModelSwitch` 및 `PostCompact`** (2026-12-31 재확인: 두 모델 전환 이벤트 모두 이제 hooks.md에 절이 있으며, 아래 시차 서술은 당시 기록이다): 33종 중 `PreModelSwitch`/`PostModelSwitch`(v2.1.251)는 CHANGELOG(2026-08-28)에는 명시되나 공식 hooks.md "Hook events" 카탈로그 페이지에는 실측일(2026-08-29) 기준 헤더가 없다 — changelog→hooks.md 반영 시차로 판단(오류 아님, hook-events-audit 2026-08-29 실측). 또한 `PostCompact`는 공식 문서상 `additionalContext`/decision-control이 정의돼 있지 않다 — 재주입(compact 후 규칙 재주입) 용도로는 `PostCompact`가 아니라 `SessionStart`(matcher `compact`)를 쓸 것(cross-ref R021 「Prompt-based」 각주). PostCompact dispatch 경로는 바이너리 실측으로 실재 확인(2026-08-29 probe) — 상세는 R021 각주.
 -->
 
 <!-- DETAIL: hook event trigger-timing detail
-> **신규 이벤트 발동 시점**: `Setup` — `--init-only`, 또는 `-p` 모드에서 `--init`/`--maintenance`로 시작할 때. `UserPromptExpansion` — 사용자가 입력한 커맨드가 프롬프트로 확장될 때(모델 도달 전; 확장 차단 가능). `PostToolUseFailure` — 도구 호출이 실패한 뒤. `PostToolBatch` — 병렬 도구 호출 배치 전체가 끝난 뒤, 다음 모델 호출 전. `MessageDisplay` — assistant 메시지 텍스트가 표시되는 동안(실시간 스트리밍). `DirectoryAdded` (v2.1.219+) — `/add-dir` 또는 SDK `register_repo_root`로 작업 디렉토리가 세션 중 추가될 때. (그 밖의 신규 이벤트 — `PermissionRequest`, `StopFailure`, `InstructionsLoaded`, `ConfigChange`, `WorktreeCreate`, `WorktreeRemove` — 는 발동 시점을 미실측이므로 서술하지 않는다.)
+> **신규 이벤트 발동 시점**: `Setup` — `--init-only`, 또는 `-p` 모드에서 `--init`/`--maintenance`로 시작할 때. `UserPromptExpansion` — 사용자가 입력한 커맨드가 프롬프트로 확장될 때(모델 도달 전; 확장 차단 가능). `PostToolUseFailure` — 도구 호출이 실패한 뒤. `PostToolBatch` — 병렬 도구 호출 배치 전체가 끝난 뒤, 다음 모델 호출 전. `MessageDisplay` — assistant 메시지 텍스트가 표시되는 동안(실시간 스트리밍). `DirectoryAdded` (v2.1.219+) — `/add-dir` 또는 SDK `register_repo_root`로 작업 디렉토리가 세션 중 추가될 때. (그 밖의 이벤트의 발동 시점은 아래 표에 공식 문서 기준으로 적는다. 이 저장소에서 실측한 것은 아니다.)
 -->
 
 <!-- DETAIL: Hook Event Types Full Reference
 
+All 35 events, from the docs of 2026-12-31 (hooks "Hook events"). "Data Available" leaves out the common fields (`session_id`, `transcript_path`, `cwd`, `hook_event_name` and others). "all five" = command, http, mcp_tool, prompt, agent. In the last column, `—` means that this project has no version on record.
+
 | Event | Trigger | Data Available | Handler Types | CC Version |
 |-------|---------|---------------|---------------|------------|
-| `PreToolUse` | Before tool execution | tool_name, tool_input | command, prompt | v2.1.63+ |
-| `PostToolUse` | After tool execution | tool_name, tool_input, tool_response | command, prompt | v2.1.63+ |
-| `PreCompact` | Before context compaction | trigger | command, prompt | v2.1.76+ |
-| `PostCompact` | After context compaction | trigger, compact_summary | command (prompt hooks do not run) | v2.1.76+ |
-| `Stop` | Session ending | — | command, prompt | v2.1.63+ |
-| `SessionStart` | Session begins | — | command | v2.1.63+ |
-| `SessionEnd` | Session fully closes | — | command | v2.1.76+ |
-| `SubagentStart` | Subagent spawned | agent_type, model, description | command | v2.1.63+ |
-| `SubagentStop` | Subagent completed | agent_type, agent_id, last_assistant_message (optional); no model, description or error signal | command, prompt | v2.1.63+ |
-| `UserPromptSubmit` | User submits prompt | prompt (read first by the repo preprocessor), user_input (fallback), attachments (v2.1.348+: images and documents sent with the prompt, a file path for each image) | command, prompt | v2.1.76+ |
-| `Notification` | Long-running op completes | message | command | v2.1.76+ |
-| `CwdChanged` | Working directory changes | old_cwd, new_cwd | command | v2.1.83+ |
-| `FileChanged` | External file modification | file_path, change_type | command | v2.1.83+ |
-| `Elicitation` | Agent requests user input | question | command, prompt | v2.1.76+ |
-| `ElicitationResult` | User responds to elicitation | answer | command, prompt | v2.1.76+ |
-| `MessageDisplay` | While assistant message text is displayed (live streaming); `displayContent` only — does NOT support `additionalContext` | — (not stated) | — (not stated) | not stated |
-| `PermissionDenied` | Auto mode classifier denial | tool, tool_input, denial_reason | command, prompt | v2.1.88+ |
-| `TeammateIdle` | Agent Teams member idle | teammate_id | command | v2.1.83+ |
-| `TaskCreated` | Task created | task_id, description | command | v2.1.83+ |
-| `TaskCompleted` | Task completed | task_id, result | command | v2.1.83+ |
-| `DirectoryAdded` | New working directory registered mid-session (`/add-dir` or SDK `register_repo_root`) | old dirs, new_dir | command | v2.1.219+ |
+| `SessionStart` | Session begins or resumes (source: startup, resume, clear, compact, fork) | source; model, agent_type, session_title (optional); on resume/fork cache fields (v2.1.251+) | command, mcp_tool | v2.1.63+ |
+| `Setup` | `--init-only`, or `--init`/`--maintenance` with `-p`; its JSON output is discarded | trigger | command | — |
+| `InstructionsLoaded` | A CLAUDE.md or `.claude/rules/*.md` file is loaded, at the start or lazily | file_path, memory_type, load_reason; globs, trigger_file_path, parent_file_path | command, http, mcp_tool | — |
+| `UserPromptSubmit` | User submits prompt | prompt (read first by the repo preprocessor), user_input (fallback of the preprocessor; not in the docs), session_title (optional), attachments (v2.1.348+: images and documents sent with the prompt, a file path for each image) | all five | v2.1.76+ |
+| `UserPromptExpansion` | A typed command expands into a prompt; can block | expansion_type, command_name, command_args, command_source, prompt | all five | — |
+| `PreSkillShellCommand` | Before an injected shell command of a skill; can block | tool_name, tool_use_id, command_name, command_source, invoked_by | command, http, mcp_tool | v2.1.332+ |
+| `MessageDisplay` | While assistant message text is displayed (live streaming); `displayContent` only — does NOT support `additionalContext` | turn_id, message_id, index, final, delta | command, http, mcp_tool | not stated |
+| `PreToolUse` | Before tool execution | tool_name, tool_input, tool_use_id | all five | v2.1.63+ |
+| `PermissionRequest` | A tool call needs a permission decision | tool_name, tool_input, permission_suggestions (optional); no tool_use_id | all but agent | — |
+| `PermissionDenied` | Auto mode classifier denial | tool_name, tool_input, tool_use_id, reason | all five | v2.1.88+ |
+| `PostToolUse` | After a tool call succeeds | tool_name, tool_input, tool_response, tool_use_id, duration_ms (optional) | all five | v2.1.63+ |
+| `PostToolUseFailure` | After a tool call fails | tool_name, tool_input, error, is_interrupt, duration_ms | all five | — |
+| `PostToolBatch` | After a batch of parallel tool calls, before the next model call | tool_calls | all five | — |
+| `Notification` | Claude Code sends a notification | message, title (optional), notification_type | command, http, mcp_tool | v2.1.76+ |
+| `SubagentStart` | Subagent spawned or resumed | agent_id, agent_type; no model or description | command, http, mcp_tool | v2.1.63+ |
+| `SubagentStop` | Subagent completed | stop_hook_active, agent_id, agent_type, agent_transcript_path, last_assistant_message (optional); no model, description or error signal | all five | v2.1.63+ |
+| `TaskCreated` | Task created with `TaskCreate` | task_id, task_subject; task_description, teammate_name, team_name (optional) | all five | v2.1.83+ |
+| `TaskCompleted` | Task marked as completed | task_id, task_subject; task_description, teammate_name, team_name (optional) | all five | v2.1.83+ |
+| `Stop` | Claude finishes responding (end of a turn, not of the session) | stop_hook_active, last_assistant_message, background_tasks, session_crons | all five | v2.1.63+ |
+| `StopFailure` | The turn ends with an API error; output is ignored | error; error_details, last_assistant_message (optional) | command, http, mcp_tool | — |
+| `Interrupt` | An interrupt ends the turn of the main conversation (e.g. `Esc`); output and exit code are ignored | source, reason, via (optional) | command, http, mcp_tool | v2.1.335+ |
+| `TeammateIdle` | Agent Teams member about to go idle | teammate_name, team_name | all five | v2.1.83+ |
+| `ConfigChange` | A configuration file changes during the session | source, file_path (optional) | command, http, mcp_tool | — |
+| `CwdChanged` | Working directory changes | old_cwd, new_cwd | command, http, mcp_tool | v2.1.83+ |
+| `DirectoryAdded` | New working directory registered mid-session (`/add-dir` or SDK `register_repo_root`) | directory, source | command, http, mcp_tool | v2.1.219+ |
+| `FileChanged` | A watched file changes on disk (`matcher` names the files) | file_path, event | command, http, mcp_tool | v2.1.83+ |
+| `WorktreeCreate` | A worktree is created; replaces the git default | name | command, http, mcp_tool | — |
+| `WorktreeRemove` | A worktree made by a `WorktreeCreate` hook is removed | worktree_path | command, http, mcp_tool | — |
+| `PreCompact` | Before context compaction | trigger, custom_instructions | command, http, mcp_tool | v2.1.76+ |
+| `PostCompact` | After context compaction | trigger, compact_summary | command, http, mcp_tool (prompt hooks do not run) | v2.1.76+ |
+| `PreModelSwitch` | Before a requested model switch; can block | from_model, to_model, requested_model, source, cache and cost fields | command, http, mcp_tool | v2.1.251+ |
+| `PostModelSwitch` | After the model changed | as PreModelSwitch | command, http, mcp_tool | v2.1.251+ |
+| `Elicitation` | An MCP server asks the user during a tool call | mcp_server_name, message; mode, url, elicitation_id, requested_schema (optional) | command, http, mcp_tool | v2.1.76+ |
+| `ElicitationResult` | The user answered an MCP elicitation | mcp_server_name, action; mode, elicitation_id, content (optional) | command, http, mcp_tool | v2.1.76+ |
+| `SessionEnd` | Session terminates | reason | command, http, mcp_tool | v2.1.76+ |
 
 ### Hook Handler Types
 
 | Type | Behavior | Use Case |
 |------|----------|----------|
 | `command` | Execute shell command, stdin receives JSON context | Scripts, validation, logging |
-| `prompt` | Inject text into model context | Rule reinforcement, advisory guidance |
+| `prompt` | Send the prompt and the hook input to a Claude model for one evaluation; it returns a JSON decision. It adds no text to the context (that is `additionalContext`) | Checks that need judgement |
 | `http` | POST to HTTP endpoint | External integrations, webhooks |
-| `agent` | Spawn agent to handle event | Complex event-driven workflows |
+| `mcp_tool` | Call a tool of a configured MCP server | Checks an MCP server already offers |
+| `agent` | Spawn a subagent that checks conditions with tools such as Read and Grep and returns a decision (experimental) | Checks that need to look at files |
 
 ### PreToolUse Hook Return Values
 
 | Return | Behavior | CC Version |
 |--------|----------|------------|
-| `exit 0` | Allow tool execution | All |
-| `exit 1` | Block silently | All |
+| `exit 0` | No decision: the normal permission flow applies; it does not allow the call. Valid JSON on stdout can decide (`permissionDecision`) | All |
+| `exit 1` (any code but 0 and 2) | Does NOT block: a non-blocking error, the call goes ahead. Exceptions: valid JSON on stdout decides instead, and a hook with `onFailure: "block"` blocks. To enforce a policy, use `exit 2` | All |
 | `exit 2` + stderr | Block with message | All |
-| `{"decision": "defer"}` | Pause execution; resume with `-p --resume` | v2.1.89+ |
+| `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "defer"}}` | Pause execution; resume with `-p --resume` | v2.1.89+ |
 
-The `defer` decision allows headless sessions to pause at a tool call for human review.
+The `defer` decision allows headless (`-p`) sessions to pause at a tool call for human review. In the main conversation of an interactive terminal session the call goes through the normal permission flow instead.
 
 ### PreCompact Hook Return Values
 
@@ -320,12 +342,18 @@ PreCompact hooks can now prevent context compaction, useful for preserving criti
 ```yaml
 hooks:
   PreToolUse:
-    - matcher: "tool == \"Edit\""       # Match specific tool
-      if: "Edit(*.md)"                  # Conditional filter (v2.1.85+)
-      command: "echo hook"
+    - matcher: "Edit"                    # Match specific tool ("Edit|Write": either)
+      hooks:
+        - type: command
+          if: "Edit(*.md)"               # Conditional filter (v2.1.85+)
+          command: "echo hook"
     - matcher: "*"                       # Match all
-      command: "echo hook"
+      hooks:
+        - type: command
+          command: "echo hook"
 ```
+
+This is the form Claude Code reads (settings, agent and skill frontmatter). `tool == "Edit"` is only the source form of this project's `.claude/hooks/hooks.json`; `bun run sync:hooks` converts it. Claude Code would take it as a regular expression that matches no tool name.
 
 > **v2.1.85+**: `if` field supports permission rule syntax for conditional hook execution. **v2.1.88** extended `if` matching to support compound commands (`ls && git push`) and commands with env-var prefixes (`FOO=bar git push`).
 
@@ -356,9 +384,9 @@ RETIRED (은퇴 릴리즈 v1.1.50, 보존 기준 v2.1.230 미만): > **v2.1.204+
 
 ## Permission Mode Guidance
 
-Canonical source: R010 「Universal bypassPermissions」(per-call `mode`는 CC 2.1.212 미만 필수, 이후 무시 — 부모 모드 상속, frontmatter `permissionMode`가 덮을 수 있음).
+Canonical source: R010 「Universal bypassPermissions」(per-call `mode`는 CC 2.1.212 미만 필수, 이후 무시 — 부모 모드 상속). Frontmatter `permissionMode`는 부모가 `default`·`dontAsk`일 때만 적용되며, `bypassPermissions`로 올리지는 못합니다.
 
-<!-- DETAIL: pre-compression wording — Below CC 2.1.212, CC defaults per-call `mode` to `acceptEdits` — pass `mode: "bypassPermissions"` explicitly. From 2.1.212 the parameter is ignored: subagents inherit the parent session's mode, and frontmatter `permissionMode` (modes in the table below) may override it. Keep passing `mode` for compatibility; see R010 for the version table and self-check. -->
+<!-- DETAIL: pre-compression wording — Below CC 2.1.212, CC defaults per-call `mode` to `acceptEdits` — pass `mode: "bypassPermissions"` explicitly. From 2.1.212 the parameter is ignored: subagents inherit the parent session's mode, and frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`; `bypassPermissions` there never raises the mode (docs sub-agents "Permission modes", 2026-12-31: that exception requires v2.1.267+). Keep passing `mode` for compatibility; see R010 for the version table and self-check. -->
 
 <!-- ARCHIVED CC version note (historical):
 > **v2.1.200+**: `default` 모드가 CLI·`--help`·VS Code·JetBrains에서 "Manual"로 표기됩니다 — `--permission-mode manual` / `"defaultMode": "manual"`이 `default`와 병행 허용(동일 동작). 위 표의 `default` row는 그대로 유효하며 UI 라벨만 "Manual"로 노출됩니다. cross-ref R002.
@@ -371,9 +399,9 @@ Canonical source: R010 「Universal bypassPermissions」(per-call `mode`는 CC 2
 <!-- DETAIL (applies to CC < 2.1.212 only, #1818): Permission Mode Guidance (reasoning)
 When spawning agents via the Agent tool, CC applies a default `mode` of `acceptEdits` if not explicitly specified. To maintain consistent permission behavior:
 
-1. **Agent frontmatter `permissionMode`**: Declares the agent's intended permission level. CC respects this when the agent is spawned via Agent tool.
+1. **Agent frontmatter `permissionMode`**: Declares the agent's intended permission level. Below CC 2.1.212 the per-call `mode` overrides it; on 2.1.212+ it applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`.
 2. **Agent tool `mode` parameter**: Overrides frontmatter at spawn time. Routing skills should pass this explicitly.
-3. **Recommendation**: For agents that modify files, set `permissionMode: bypassPermissions` in frontmatter if the project uses `bypassPermissions` mode.
+3. **Recommendation**: For agents that modify files, set `permissionMode: bypassPermissions` in frontmatter if the project uses `bypassPermissions` mode. On 2.1.212+ this grants nothing: the agent runs in bypass only when the parent does.
 -->
 
 <!-- DETAIL: Isolation/Token/Limitations/Escalation details
@@ -382,17 +410,12 @@ When spawning agents via the Agent tool, CC applies a default `mode` of `acceptE
 | Mode | Behavior | Use Case |
 |------|----------|----------|
 | `worktree` | Isolated git worktree copy | Code changes that need rollback safety |
-| `sandbox` | Restricted Bash environment | Agents running untrusted or scan commands |
 
-When `isolation: sandbox` is set, the agent's Bash calls run with restricted permissions. This is advisory metadata — enforcement depends on the execution environment.
-
-### Token Ceiling
-
-When `maxTokens` is set, it serves as advisory metadata for the orchestrator to manage agent turn budgets. The orchestrator should track output and consider escalation or task splitting when an agent approaches its ceiling.
+A Bash sandbox is no agent field: it is the `sandbox` block of the settings (`sandbox.enabled`, `sandbox.failIfUnavailable`) and holds for the session.
 
 ### Negative Capabilities (Limitations)
 
-The `limitations` field declares what an agent explicitly CANNOT or SHOULD NOT do. This enables:
+The `limitations` field declares what an agent explicitly CANNOT or SHOULD NOT do. It is a project field: Claude Code enforces nothing from it (only `tools` and `disallowedTools` do). This enables:
 1. **Clearer routing**: Orchestrator knows agent boundaries
 2. **Safer delegation**: Prevents accidental capability overreach
 3. **Better documentation**: Makes agent scope explicit
@@ -524,7 +547,7 @@ Location: `.claude/skills/{name}/SKILL.md`
 
 ### Optional Fields
 
-Key optional fields: `scope`, `context`, `version`, `effort`, `model`, `agent`, `hooks`, `paths`, `shell`, `allowed-tools`, `keep-coding-instructions`. Skill `effort` takes precedence over agent `effort` when both specified.
+Key optional fields: `context`, `effort`, `model`, `agent`, `hooks`, `paths`, `shell`, `allowed-tools`, `disallowed-tools`. Project fields, which Claude Code ignores: `scope`, `version`, `source`. Skill `effort` takes precedence over agent `effort` when both specified.
 
 인자 값을 지시문에 그대로 끼워 넣는 스킬은 샘플 값으로 조립 결과를 실제 확인해 검증합니다(R023 Sample-Value Assembly).
 
@@ -568,30 +591,43 @@ Key optional fields: `scope`, `context`, `version`, `effort`, `model`, `agent`, 
 
 <!-- DETAIL: Skill Optional Fields (full yaml block)
 ```yaml
-scope: core                # core | harness | package (default: core)
+scope: core                # Project field (installer): core | harness | package (default: core)
 context: fork              # Forked context for isolated execution
-version: 1.0.0             # Semantic version
-user-invocable: false      # Whether user can invoke directly
+version: 1.0.0             # Project field: semantic version
+user-invocable: false      # Hidden from the / menu and not run by /name (default true)
 disable-model-invocation: true  # Prevent model from auto-invoking; also excluded from preloading via an agent's skills: field
-effort: medium              # low | medium | high | default | max — overrides model effort level when invoked
+effort: medium              # low | medium | high | xhigh | max — overrides model effort level when invoked
 argument-hint: "<arg> [--flag]"  # CLI-style usage hint displayed in /help and command listings
-model: sonnet                      # Override spawned model when skill is invoked via Agent
-agent: mgr-creator                 # Preferred agent to execute this skill
+model: sonnet                      # Model for the turn when the user runs /name; when Claude runs the skill, the session keeps its model. With context: fork: model of the fork
+agent: mgr-creator                 # Agent type of the fork; only with context: fork
+background: false                  # Only with context: fork: wait for the result in the same turn (default true)
+when_to_use: "..."                 # Added to description in the listing (together at most 1,536 characters)
+arguments: [issue, branch]         # Names for $issue, $branch in the body, by position
 hooks:                             # Skill-specific hooks (same syntax as agent hooks)
   PreToolUse:
     - matcher: "Bash"
-      command: "echo hook"
+      hooks:
+        - type: command
+          command: "echo hook"
 paths: ["src/**/*.ts"]             # Conditional loading — skill auto-injected when matching files are open
-shell: "bash"                      # Shell for embedded script execution
-allowed-tools: [Read, Grep]        # Tools Claude can use WITHOUT asking permission while the skill is active; does not restrict other tools (disallowed-tools removes tools)
-keep-coding-instructions: true     # Preserve coding instructions in plugin output styles (v2.1.94+)
+shell: "bash"                      # bash | powershell, for injected `!` commands
+allowed-tools: [Read, Grep]        # Tools Claude can use WITHOUT asking permission while the skill is active; does not restrict other tools
+disallowed-tools: [WebFetch]       # Tools denied while the skill is active
+metadata: {}                       # Own key-value data; also license, compatibility: accepted, no effect
+source:                            # Project field, external skill: update-external (Step 1) and mgr-updater read it
+  type: external
+  origin: github
+  url: https://...
+  version: 1.0.0
 ```
+
+The list follows the docs table (skills "Frontmatter reference", 2026-12-31). There all fields are optional and `description` is recommended; this project requires `name` and `description`. `keep-coding-instructions` is no skill field: it belongs to the frontmatter of an output style (`.claude/output-styles/*.md`, v2.1.94+; default `false`).
 
 When both an agent and its invoked skill specify `effort`, the skill's value takes precedence (more specific invocation-time setting).
 -->
 
 <!-- DETAIL: Skill Effectiveness Tracking
-Skills can optionally track effectiveness metrics via auto-populated fields:
+Skills can optionally track effectiveness metrics via auto-populated fields (project fields; no skill has them as of 2026-12-31):
   effectiveness.invocations, effectiveness.success_rate (0.0-1.0), effectiveness.last_invoked (ISO-8601)
 Read-only from skill perspective — sys-memory-keeper updates at session end via task-outcome-recorder data.
 -->

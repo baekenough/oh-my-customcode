@@ -5,10 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { chmod, lstat, readlink, rm, symlink, unlink } from 'node:fs/promises';
+import { chmod, lstat, readdir, readlink, rm, symlink, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type CheckResult, checkOrphans, printCheck } from '../../../src/cli/doctor.js';
 import { initCommand } from '../../../src/cli/init.js';
+import { unitOf } from '../../../src/core/called-files.js';
 import { loadConfig, saveConfig } from '../../../src/core/config.js';
 import { findCalledScripts, findOwnHooks } from '../../../src/core/hook-group-merge.js';
 import { syncHooksSettings } from '../../../src/core/hooks-settings-sync.js';
@@ -242,14 +243,19 @@ describe('settings.local.json is a link to settings.json', () => {
     });
   }
 
-  it('sync:hooks --local leaves the generated hooks in place', async () => {
+  it('sync:hooks writes nothing: the generated file has no hooks of the user', async () => {
     await lab.seed({ version: 'current', local: null, shared: toHooks(NEW_HOOKS) });
     await symlink('settings.json', inProject(LOCAL));
     await lab.put(`templates/${HOOKS_JSON}`, await lab.text(HOOKS_JSON));
     await lab.put(`templates/${SHARED}`, '{}\n');
 
-    await syncHooksSettings({ rootDir: lab.project, local: true });
+    for (const local of [true, false]) {
+      await expect(syncHooksSettings({ rootDir: lab.project, local })).rejects.toThrow(
+        `${LOCAL} and ${SHARED} are one file`
+      );
+    }
 
+    expect(await lab.text(`templates/${SHARED}`)).toBe('{}\n');
     expect(await localNames()).toEqual(allNew());
   });
 });
@@ -340,20 +346,22 @@ describe('a package without the list of retired files', () => {
 });
 
 describe('a settings.json that cannot be read', () => {
-  itAsUser('init replaces nothing next to it and puts every script back, like update', async () => {
+  itAsUser('init stops before the first change, every time', async () => {
     await lab.seed({ shared: toHooks([OLD.collector]) });
     await chmod(inProject(SHARED), 0o000);
 
-    const result = await lab.init();
+    const entries = await readdir(lab.project);
 
-    expect(await localNames()).toEqual(PINNED);
-    for (const path of Object.values(SCRIPT)) expect(await lab.has(path)).toBe(true);
-    expect(result.notWritten).toContain(SHARED);
-    // It stays where it is, as it is, also in the next run
-    expect(await modeOf(SHARED)).toBe(0o000);
-    expect(result.warnings.join('\n')).toContain(`The original is in ${inProject(SHARED)}`);
-    expect((await lab.init()).notWritten).toContain(SHARED);
-    expect(await modeOf(SHARED)).toBe(0o000);
+    for (const _run of [1, 2]) {
+      const { success, error } = await lab.init();
+      expect(success).toBe(false);
+      expect(error).toStartWith('init stopped. Nothing was changed. ');
+      expect(error).toContain(SHARED);
+      expect(await localNames()).toEqual(namesOf(toHooks(OLD_HOOKS)));
+      for (const path of Object.values(SCRIPT)) expect(await lab.has(path)).toBe(true);
+      expect(await modeOf(SHARED)).toBe(0o000);
+      expect(await readdir(lab.project)).toEqual(entries);
+    }
   });
 });
 
@@ -460,8 +468,7 @@ describe('doctor --fix does not hide what is left', () => {
 describe('what doctor says about a leftover script is what update does', () => {
   const longer = { ...SAME.audit, hook: command(`${call(SCRIPT.reminder)} || true`) };
   // What the line of a script has to say that does not go to the backup
-  const PRESERVED = 'kept by your preserve settings';
-  const STILL_RUN = 'Remove that hook';
+  const STILL_RUN = `still named in ${LOCAL}`;
   const STATES: [string, () => Promise<void>, Partial<Record<keyof typeof SCRIPT, string>>][] = [
     ['an older version', () => lab.seed(), {}],
     ['the current version', () => lab.seed({ version: 'current' }), {}],
@@ -474,7 +481,8 @@ describe('what doctor says about a leftover script is what update does', () => {
     [
       'a preserved script',
       () => lab.seed({ preserveFiles: [SCRIPT.collector] }),
-      { collector: PRESERVED },
+      // Only counted: the user decided it
+      { collector: '' },
     ],
     [
       'a longer command',
@@ -487,7 +495,7 @@ describe('what doctor says about a leftover script is what update does', () => {
         await lab.seed();
         await lab.put(SCRIPT.advisor, '# mine\n');
       },
-      { advisor: 'remove that hook first, then the file' },
+      { advisor: 'yours and stay' },
     ],
   ];
   for (const [state, seed, staying] of STATES) {
@@ -498,9 +506,10 @@ describe('what doctor says about a leftover script is what update does', () => {
       await lab.update();
 
       for (const [name, path] of Object.entries(SCRIPT)) {
-        const line = details.find((text) => text.startsWith(`${path} `));
+        const line = details.find((text) => text.includes(path));
         const reason = staying[name as keyof typeof SCRIPT];
-        expect(line).toContain(reason ?? "'omcustom update' moves it to a backup");
+        if (reason === '') expect(line).toBeUndefined();
+        else expect(line).toContain(reason ?? "'omcustom update' moves it to a backup");
         expect(await lab.has(path)).toBe(reason !== undefined);
       }
     });
@@ -705,17 +714,15 @@ describe('messages', () => {
     expect(warnings.join('\n')).toContain('could not be auto-converted');
   });
 
-  it('init says why it put scripts back when the list of the package cannot be read', async () => {
+  it('init stops when the list of the package cannot be read, and names it', async () => {
     await lab.seed();
     await lab.putTemplate('retired-hooks.json', '{ broken');
 
-    const { warnings } = await lab.init();
+    const { error } = await lab.init();
 
-    const text = warnings.join('\n');
-    expect(text).toContain(`${SCRIPT.collector} is not shipped`);
-    expect(text).toContain(
-      'the list of retired hooks of this package, or that file cannot be read'
-    );
+    expect(error).toContain('The oh-my-customcode package is damaged');
+    expect(error).toContain('retired-hooks.json');
+    for (const path of Object.values(SCRIPT)) expect(await lab.has(path)).toBe(true);
   });
 
   it('doctor sends to --fix or to the settings file, whichever helps', async () => {
@@ -800,9 +807,10 @@ describe('files of the user that the settings name, at init', () => {
 
       expect(await lab.text(path)).toBe('# mine\n');
       expect(await modeOf(path)).toBe(0o755);
-      expect(warnings.some((text) => text.startsWith(`${path} is not shipped`))).toBe(true);
-      // Init is a new installation: what nothing names stays in the backup
-      expect(await lab.has('.claude/skills/mine/SKILL.md')).toBe(false);
+      const unit = unitOf(path);
+      expect(warnings.some((text) => text.startsWith(`${unit} is not shipped`))).toBe(true);
+      // A skill comes back as a whole; what nothing names stays in the backup
+      expect(await lab.has('.claude/skills/mine/SKILL.md')).toBe(unit !== path);
     });
   }
 });

@@ -11,8 +11,8 @@
 # advisory naming them and the herdr-delegate skill roles.
 #
 # Cost: outside herdr (HC_TERMINAL_ID unset) or when disabled (OMCUSTOM_HERDR_ORCHESTRATION =
-# off/0/false/no, any case, the same values as hc-lib.sh hd_disabled) the hook exits before it
-# reads stdin or forks anything. A closed stdin exits at once (#2146). Inside herdr it runs the
+# off/0/false/no, any case, the same values as hc-lib.sh hd_disabled) the hook only reads stdin to
+# its end (one `cat`; else the writer gets a broken pipe) and starts nothing else. A closed stdin exits at once (#2146). Inside herdr it runs the
 # skill's own detector,
 # <project>/.claude/skills/herdr-delegate/scripts/hc-detect.sh --cwd <cwd>, in a new process group
 # that is killed after 2 seconds (OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS may lower it, 1..2000). The
@@ -67,15 +67,18 @@
 #
 # Output: {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"..."}}
 
+# Read stdin to its end also when there is nothing to do: else its writer gets a broken pipe.
+quit() { command cat >/dev/null 2>&1; exit 0; }
+
 case "${OMCUSTOM_HERDR_ORCHESTRATION:-}" in
-  [Oo][Ff][Ff] | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) exit 0 ;;
+  [Oo][Ff][Ff] | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) quit ;;
 esac
 if [ -z "${HC_TERMINAL_ID:-}" ]; then
-  exit 0
+  quit
 fi
 
-command -v jq >/dev/null 2>&1 || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
+command -v jq >/dev/null 2>&1 || quit
+command -v python3 >/dev/null 2>&1 || quit
 
 # Closed stdin: a command substitution would then read its own output pipe and never end (observed
 # with bash 3.2.57).
@@ -230,11 +233,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -247,13 +252,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else

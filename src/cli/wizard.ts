@@ -4,6 +4,7 @@
 
 import * as p from '@clack/prompts';
 import i18next from 'i18next';
+import { normalizeDomain } from '../core/scope-filter.js';
 
 export interface WizardResult {
   lang: 'en' | 'ko';
@@ -30,13 +31,17 @@ export function isInteractiveMode(yes?: boolean): boolean {
   return true;
 }
 
+/** The domain of the option; says so when it is no known one. */
+const chosenDomain = (value: string | undefined): string | undefined =>
+  normalizeDomain(value, (domain) => console.warn(i18next.t('domainUnknown', { domain })));
+
 /**
  * Build a non-interactive default result from CLI options.
  */
 export function getDefaultWizardResult(options: WizardOptions): WizardResult {
   return {
     lang: (options.lang as 'en' | 'ko') || 'en',
-    domain: options.domain,
+    domain: chosenDomain(options.domain),
     teamMode: false,
     cancelled: false,
   };
@@ -69,7 +74,7 @@ async function promptDomain(
   options: WizardOptions
 ): Promise<{ domain: string | undefined } | null> {
   if (options.domain) {
-    return { domain: options.domain === 'all' ? undefined : options.domain };
+    return { domain: chosenDomain(options.domain) };
   }
   const result = await p.select({
     message: i18next.t('cli.init.wizard.domainPrompt'),
@@ -82,7 +87,7 @@ async function promptDomain(
     ],
   });
   if (p.isCancel(result)) return null;
-  return { domain: result === 'all' ? undefined : (result as string) };
+  return { domain: chosenDomain(result as string) };
 }
 
 /** Step 3: Prompt for team mode */

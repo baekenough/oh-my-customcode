@@ -1,8 +1,69 @@
 {
   "config": {
+    "versionUnknown": "There is a config file, and nobody knows whether this config was made from it: it is a copy, or it was not loaded. Nothing was written. Load the config, change that object and save it.",
     "unwritable": "Cannot write {{path}}: {{reason}}. Nothing was changed. Make the file writable and run the command again.",
     "unreadable": "Cannot read {{path}}: {{reason}}. Nothing was changed. Fix the file and run the command again. Moving it away also works, but drops its preserveFiles list and your other settings."
   },
+  "lock": {
+    "running": "'{{command}}' is running in {{project}} (process {{pid}}, since {{time}}). Nothing was written. Wait until it ends.",
+    "stuck": "The lock of {{project}} cannot be released automatically ({{reason}}). Nothing was written. Make sure that no omcustom command runs in this project, also on another computer or in a container. Then delete:",
+    "failed": "{{project}} cannot be locked: {{reason}}. Nothing was written.",
+    "reason": {
+      "otherHost": "'{{command}}' on {{host}}, process {{pid}}, since {{time}}",
+      "unreadable": "its file cannot be read",
+      "takeover": "another run is taking over the lock, or stopped while it did"
+    }
+  },
+  "interruptedInit": "An init was interrupted in {{project}}. Nothing was written. Run 'omcustom init' to install again, or 'omcustom init --rollback' to get the old state back.",
+  "init": {
+    "stopped": "init stopped. Nothing was changed. {{reason}}",
+    "callUnreadable": "A hook calls {{path}}, which cannot be read or listed. Allow access (for example with chmod) or remove the hook, then run 'omcustom init' again.",
+    "packageDamaged": "The oh-my-customcode package is damaged ({{path}}). Install it again: npm install -g oh-my-customcode@latest",
+    "rolledBack": "init failed: {{reason}}. The project is as it was before.",
+    "rolledBackEarlier": "An earlier init was interrupted. The project was put back.",
+    "nothingToRollBack": "There is no interrupted init in this project.",
+    "setAside": "What was written after the interruption is in:",
+    "rollbackFailed": "The project could not be put back: {{reason}}. Not yet moved back: {{paths}}. The old files are in {{backup}}. Remove the cause, then run 'omcustom init --rollback'.",
+    "cannotRollBack": "The interrupted init cannot be undone automatically: {{reason}}. Nothing was changed. To repair it by hand:",
+    "markerUnreadable": "{{path}} cannot be read ({{reason}}). Nothing was changed. Check its permissions first. To repair it by hand:",
+    "markerStays": "The project is as it was before, but {{path}} could not be removed ({{reason}}). Remove the cause, then run 'omcustom init --rollback'.",
+    "finishIncomplete": "The new installation is in place, but these files were not written. Remove the cause, then run 'omcustom update':",
+    "finishByHand": "An update leaves these parts to you. Add the JSON to the file, or copy the file that is named:",
+    "preservedReplaced": "init installs again and does not follow your preserve settings. {{count}} file(s) they name were replaced or moved. To get one back, copy it from {{path}}:",
+    "manual": {
+      "move": "1. For each line: move what is at the place on the right to a new empty folder, if anything is there. Then move the file or folder on the left to that place:",
+      "nothing": "1. No backup of an init has old files of {{project}}: they did not move, or the backup is lost. Compare the project with your own backup or with git.",
+      "last": "2. When the project is complete, delete {{path}}."
+    },
+    "description": "Initialize oh-my-customcode in the current directory",
+    "starting": "Initializing oh-my-customcode...",
+    "success": "Successfully initialized oh-my-customcode",
+    "alreadyInitialized": "oh-my-customcode is already initialized in this directory",
+    "configCreated": "Configuration created at {{path}}",
+    "directoryCreated": "Directory created: {{path}}",
+    "skippingExisting": "Skipping existing: {{path}}",
+    "selectTemplate": "Select a template to use",
+    "templateNotFound": "Template '{{name}}' not found",
+    "initializingTemplate": "Initializing with template: {{name}}",
+    "promptOverwrite": "Configuration already exists. Overwrite?",
+    "aborted": "Initialization aborted"
+  },
+  "editedMeanwhile": "{{path}} was edited while it was being replaced. That edit is in {{kept}}.",
+  "originalUnread": "{{path}} was replaced, but its original cannot be read. An edit from that moment would only be in {{kept}}.",
+  "originalLeft": "{{path}} is the original of a file that a stopped run was replacing. The file has other content now. Compare the two, then delete the original.",
+  "entryDocUnclear": "CLAUDE.md was not updated: the omcustom markers are not one clear region (lines {{lines}}). Keep one start and one end marker, then run 'omcustom update'.",
+  "callMissing": "{{count}} file(s) that your hooks call are missing. Where a backup has a copy, it is named. Copy it back or remove the hook:",
+  "hooksStillCalling": "{{count}} hook(s) still call a retired script. The script stays as long as they do:",
+  "skillsMissing": "{{count}} skill reference(s) in agents lead to a skill that is not installed:",
+  "skillsHintUpdate": "Run 'omcustom update' without component options.",
+  "skillsHintRename": "Change or remove the name in the agent file.",
+  "domainUnknown": "The domain \"{{domain}}\" is not known, so agents are not filtered. Known: backend, frontend, data-engineering, devops.",
+  "settingsPairOutside": "{{names}} lead to one file outside the project ({{path}}). It was not changed. Move the file into the project, or make two files.",
+  "oneFile": "{{first}} and {{second}} are one file, and omcustom writes both. Make {{first}} a file of its own, then run the command again.",
+  "settingsSplit": "{{names}} are one file with two names, and init replaces the folder of only one of them. Make one of them a link to the other, then run the command again.",
+  "settingsNotTried": "it was not written, because {{path}} could not be",
+  "settingsIsOther": "{{name}} leads to {{path}}, which omcustom writes itself. It was not changed. Make {{name}} a file of its own.",
+  "settingsUnusable": "{{path}}: {{problem}}. Repair the file, then run the command again.",
   "common": {
     "success": "Success",
     "error": "Error",
@@ -63,8 +124,10 @@
     "init": {
       "description": "Initialize oh-my-customcode in the current directory",
       "langOption": "Language for templates (en or ko)",
+      "domainOption": "Install only the agents of one domain (backend, frontend, data-engineering, devops) and the universal ones; skills are not filtered. \"all\" installs all agents",
       "start": "Initializing oh-my-customcode v{{version}}...",
       "noAgentTeamsOption": "Do not enable Claude Code Agent Teams (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS) in .claude/settings.json",
+      "rollbackOption": "Put the project back that an interrupted init left, and install nothing",
       "forceOption": "Install even over a project that is newer than this CLI (a backup is still made)",
       "exists": "Existing {{rootDir}} directory found.",
       "backing_up": "Creating backup...",
@@ -165,8 +228,8 @@
       "orphansRestoreHint": "To restore a file, move it back from the backup to the same path in the project (a leading folder such as 'claude/' in the backup stands for '.claude/'; CLAUDE.md, CLAUDE.local.md and AGENTS.md are stored with a '.backup' suffix, so drop the suffix when you move them back). A restored file is no longer tracked as installed, so to keep using it, add its path to 'preserveFiles' in .omcustomrc.json; update then keeps it without a warning.",
       "orphansWouldMove": "Would move {{count}} file(s) that oh-my-customcode no longer ships to a backup ({{path}}):",
       "orphansKeptByPreserveSettings": "{{count}} retired file(s) kept by your preserve settings",
-      "orphansPreserved": "Kept {{count}} file(s) that oh-my-customcode no longer ships (reasons in the warnings). Delete them yourself if you no longer need them:",
-      "orphansPreservedWithReasons": "Kept {{count}} file(s) that oh-my-customcode no longer ships (the reason follows each path). Delete them yourself if you no longer need them:",
+      "orphansOwn": "{{count}} file(s) have the name of a retired file, or are in a retired folder, but have content that was never shipped. They are yours and stay. To stop this notice, add them to 'preserveFiles' in .omcustomrc.json:",
+      "unitKept": "Kept {{path}}: {{reason}}",
       "ontologyRagMcpRemoved": "Removed the ontology-rag server that oh-my-customcode added from .mcp.json (oh-my-customcode no longer uses it); the original file is backed up at {{path}}",
       "ontologyRagMcpWouldRemove": "Would remove the ontology-rag server that oh-my-customcode added from .mcp.json (oh-my-customcode no longer uses it) and back up the original file",
       "ontologyRagMcpKeptModified": "Kept the ontology-rag server in .mcp.json because it differs from what oh-my-customcode added. oh-my-customcode no longer uses it; remove it yourself if you do not need it",
@@ -174,6 +237,7 @@
       "ontologyRagMcpKeptManifestUnreadable": "Kept the ontology-rag server in .mcp.json because the customization manifest (.omcustom-customizations.json) cannot be read (update then keeps everything it would remove). oh-my-customcode no longer uses it; remove it yourself if you do not need it",
       "ontologyRagMcpKeptNotRegular": "Kept the ontology-rag server in .mcp.json because .mcp.json is a symlink or not a regular file. oh-my-customcode no longer uses it; remove it yourself if you do not need it",
       "ontologyRagMcpKeptChanged": "Kept the ontology-rag server in .mcp.json because the file changed during the update; the next update tries again",
+      "ontologyRagMcpOriginal": "What was in it before is in {{path}}",
       "ontologyRagMcpUnreadable": "Could not check .mcp.json for the ontology-rag server ({{reason}}); the file was left unchanged",
       "ontologyRagMcpFailed": "Could not remove the ontology-rag server from .mcp.json ({{reason}}); the file was left unchanged",
       "ontologyDirLeft": ".claude/ontology is still there; oh-my-customcode no longer uses it, so delete it yourself if you do not need it",
@@ -190,8 +254,8 @@
       "mergedWouldWrite": "Would change {{count}} file(s), keeping your content:",
       "deprecatedMoved": "Moved {{count}} file(s) that were renamed or removed in oh-my-customcode to a backup: {{path}}",
       "deprecatedWouldMove": "Would move {{count}} file(s) that were renamed or removed in oh-my-customcode to a backup ({{path}}):",
-      "rtkDeleted": "Deleted {{count}} file(s) of the retired RTK feature:",
-      "rtkWouldDelete": "Would delete {{count}} file(s) of the retired RTK feature:",
+      "rtkMoved": "Moved {{count}} file(s) of the retired RTK feature to {{path}}. This happens in every update, whatever components you select. To keep them, add the folder to 'preserveFiles':",
+      "rtkWouldMove": "Would move {{count}} file(s) of the retired RTK feature to the backup:",
       "summaryFailed": "Update failed: {{error}}",
       "hardOption": "Sync namespace (name: field) in unmodified files from upstream",
       "namespaceSynced": "↻ Namespace synced: {{count}} file(s)",
@@ -304,7 +368,7 @@
         },
         "config": {
           "componentsNotChecked": "Custom components were not checked: the config file cannot be read.",
-          "unreadable": "Cannot read {{path}}: {{reason}}. Fix the file and run doctor again; until then --fix does not register hooks or remove links."
+          "unreadable": "Cannot read {{path}}: {{reason}}. Fix the file and run doctor again; until then --fix does not register hooks."
         },
         "claudeMd": {
           "pass": "CLAUDE.md exists",
@@ -327,8 +391,10 @@
           "fail": "Skills directory is missing or incomplete"
         },
         "symlinks": {
-          "pass": "All symlinks are valid",
-          "fail": "Some symlinks are broken"
+          "pass": "All links in the refs/ folders of the skills are valid",
+          "warn": "{{count}} link(s) lead to nothing or cannot be checked. doctor does not remove them:",
+          "targetMissing": "the target is missing",
+          "targetUnchecked": "the target cannot be checked ({{reason}})"
         },
         "index": {
           "pass": "All index.yaml files are valid",
@@ -350,18 +416,15 @@
           "outdated": "outdated: {{hook}}",
           "broken": "the script is missing: {{path}}",
           "stale": "{{count}} finding(s): registered hooks that are outdated, or scripts that are not there. 'omcustom doctor --fix' or 'omcustom update' takes care of the outdated ones",
-          "missingScripts": "{{count}} script(s) that hooks call are not there. 'omcustom update' restores a shipped one; restore yours, or remove its hook from the settings file"
+          "missingScripts": "{{count}} script(s) that hooks call are not there. 'omcustom update' restores a shipped one; restore yours, or remove its hook from the settings file",
+          "folderEmpty": "{{path}} has no files, so the hook scripts in it cannot run. Run 'omcustom update'.",
+          "folderEmptyKept": "{{path}} has no files, so the hook scripts in it cannot run. 'omcustom update' does not fill it, because your settings keep it as it is. Take it out of the kept paths in .omcustomrc.json or .omcustom-customizations.json and run 'omcustom update', or restore the files yourself.",
+          "copy": "A backup has a copy: {{copy}}"
         },
         "orphans": {
           "pass": "No leftover files from retired templates ({{count}} retired paths checked)",
           "warn": "{{count}} leftover file(s) from retired templates found",
           "unmodified": "{{path}} — unmodified leftover; 'omcustom update' moves it to a backup (.omcustom-backup-<timestamp>/retired/)",
-          "unowned": "{{path}} — matches a shipped version, but 'omcustom update' keeps it (the lockfile does not record this file with this content, or it is not an owned regular file); delete it manually",
-          "preserved": "{{path}} — leftover kept by your preserve settings; delete it or remove it from the preserve settings deliberately",
-          "stillRun": "{{path}} — retired hook script that {{files}} still names, or that file cannot be read; 'omcustom update' keeps it. Remove that hook or fix the file, then run 'omcustom update'",
-          "rtk": "{{path}} — retired RTK file. Run 'omcustom update' — it deletes RTK leftovers (the skill directory and the hook script, with no backup, even when modified or preserved; the script stays while a settings file still names it) and removes the RTK hook wiring from '.claude/settings*.json'",
-          "modified": "{{path}} — modified leftover; review it and delete it manually",
-          "modifiedStillRun": "{{path}} — hook script that is not shipped any more, but was modified or is not recorded in the lockfile, and that {{files}} still names, or that file cannot be read. 'omcustom update' keeps it. If you do not need it, remove that hook first, then the file",
           "loadFailed": "Orphan check could not run: {{reason}}"
         }
       }
@@ -497,20 +560,6 @@
     "codex_success": "Codex CLI installed successfully",
     "codex_already": "Codex CLI already installed",
     "codex_install_failed": "Codex CLI installation failed"
-  },
-  "init": {
-    "description": "Initialize oh-my-customcode in the current directory",
-    "starting": "Initializing oh-my-customcode...",
-    "success": "Successfully initialized oh-my-customcode",
-    "alreadyInitialized": "oh-my-customcode is already initialized in this directory",
-    "configCreated": "Configuration created at {{path}}",
-    "directoryCreated": "Directory created: {{path}}",
-    "skippingExisting": "Skipping existing: {{path}}",
-    "selectTemplate": "Select a template to use",
-    "templateNotFound": "Template '{{name}}' not found",
-    "initializingTemplate": "Initializing with template: {{name}}",
-    "promptOverwrite": "Configuration already exists. Overwrite?",
-    "aborted": "Initialization aborted"
   },
   "update": {
     "description": "Update agents and configurations",

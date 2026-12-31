@@ -5,6 +5,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { existsSync, readlinkSync } from 'node:fs';
 import {
   appendFile,
   chmod,
@@ -14,12 +15,14 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { INIT_MARKER, LOCK_FILE } from '../../../src/core/project-lock.js';
 import { contentsBelow } from '../../helpers/loss-lab.js';
 
 const CLI = resolve(import.meta.dir, '../../../src/cli/index.ts');
@@ -109,6 +112,23 @@ async function lock(path: string, mode: number): Promise<void> {
 }
 const edit = (project: string, path: string): Promise<void> =>
   appendFile(join(project, path), '\nMY TEXT\n');
+
+/** The lock of a process that lives on this machine */
+const otherRun = (project: string): Promise<void> =>
+  writeFile(
+    join(project, LOCK_FILE),
+    JSON.stringify({
+      schemaVersion: 1,
+      runId: '11111111-1111-4111-8111-111111111111',
+      pid: 1,
+      host: hostname(),
+      space: existsSync('/proc/self/ns/pid') ? readlinkSync('/proc/self/ns/pid') : '',
+      startedAt: '2026-01-02T03:04:05.678Z',
+      command: 'sync --export',
+    })
+  );
+const interruptedInit = (project: string): Promise<void> =>
+  writeFile(join(project, INIT_MARKER), '{}');
 
 interface Row {
   state: string;
@@ -213,6 +233,22 @@ const ROWS: Row[] = [
     dryRun: 1,
     allDryRun: 0,
   },
+  {
+    state: 'another command that runs there; a preview only reads',
+    prepare: otherRun,
+    update: 1,
+    all: 1,
+    dryRun: 0,
+    allDryRun: 0,
+  },
+  {
+    state: 'an interrupted init',
+    prepare: interruptedInit,
+    update: 1,
+    all: 1,
+    dryRun: 1,
+    allDryRun: 1,
+  },
 ];
 
 describe('exit codes', () => {
@@ -267,6 +303,52 @@ describe('exit codes', () => {
   );
 
   it(
+    'a locked project and an interrupted init do not stop the other projects',
+    async () => {
+      const [a = '', b = '', c = ''] = await projects('a', 'b', 'c');
+      for (const project of [a, b, c]) await edit(project, GUIDE);
+      await otherRun(a);
+      await interruptedInit(b);
+
+      const { exitCode, output } = cli(home, 'update', '--all');
+
+      expect(exitCode).toBe(1);
+      expect(output).toContain('1 updated, 0 up to date, 2 failed.');
+      expect(output).toContain(`'sync --export' is running in ${a} (process 1, since `);
+      expect(output).toContain(`'cd ${b} && omcustom init --rollback'`);
+      for (const project of [a, b]) {
+        expect(await readFile(join(project, GUIDE), 'utf-8')).toContain('MY TEXT');
+      }
+      expect(await readFile(join(c, GUIDE), 'utf-8')).not.toContain('MY TEXT');
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'init, sync and doctor in a locked project, and after an interrupted init',
+    async () => {
+      const [busy = '', marked = ''] = await projects('busy', 'marked');
+      await otherRun(busy);
+      await interruptedInit(marked);
+      const exits = (project: string): Record<string, number> =>
+        Object.fromEntries(
+          [['doctor'], ['doctor', '--fix'], ['sync'], ['sync', '--export', join(home, 'snap')]].map(
+            (args) => [args[1] ?? args[0], cli(project, ...args).exitCode]
+          )
+        );
+      const before = [await contentsBelow(busy), await contentsBelow(marked)];
+
+      expect(exits(busy)).toEqual({ doctor: 0, '--fix': 1, sync: 0, '--export': 1 });
+      expect(exits(marked)).toEqual({ doctor: 1, '--fix': 1, sync: 1, '--export': 1 });
+      const init = cli(busy, 'init', '--yes');
+      expect([init.exitCode, init.output]).toEqual([1, init.output]);
+      expect(init.output).toContain('Nothing was written');
+      expect([await contentsBelow(busy), await contentsBelow(marked)]).toEqual(before);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
     'update --all: nothing registered, or nothing installed there, is no failure',
     async () => {
       const [gone = ''] = await projects('gone');
@@ -294,11 +376,15 @@ describe('exit codes', () => {
         () => cli(plain, 'init', '--yes'),
         () => cli(snapshot, 'init', '--yes', '--from-snapshot', snap),
       ];
-      for (const project of [plain, snapshot]) await lock(join(project, LOCKFILE), 0o444);
+      // init moves the file of a project away, but it writes through a link
+      await rename(join(plain, LOCKFILE), join(plain, 'real.json'));
+      await symlink('real.json', join(plain, LOCKFILE));
+      await lock(join(plain, 'real.json'), 0o444);
+      await lock(join(snapshot, LOCKFILE), 0o444);
       for (const run of runs) {
         const { exitCode, output } = run();
         expect([exitCode, output]).toEqual([1, output]);
-        expect(output).toMatch(/Warning: .*lock.*(EACCES|EPERM)/i);
+        expect(output).toMatch(/lock.*(EACCES|EPERM)/i);
         expect(output).toContain('Initialization finished with errors');
         expect(output).not.toContain('Successfully initialized');
       }
@@ -374,19 +460,20 @@ describe('exit codes', () => {
     SLOW_TEST_MS
   );
 
-  it.skipIf(asRoot)(
-    'doctor --fix that removes only some of the broken links still fails, and names the rest',
+  it(
+    'doctor --fix removes no broken link and names every one, which is no failure',
     async () => {
       const [project = ''] = await projects('project');
-      await brokenLink(project, 'dev-review');
-      await lock(await brokenLink(project, 'dev-refactor'), 0o555);
+      for (const skill of ['dev-review', 'dev-refactor']) await brokenLink(project, skill);
 
       const { exitCode, output } = cli(project, 'doctor', '--fix');
 
-      expect(exitCode).toBe(1);
-      expect(output).toContain('[FAIL] Symlinks');
-      expect(output).toContain('dev-refactor/refs/gone');
-      expect(output).not.toContain('dev-review/refs/gone');
+      expect(exitCode).toBe(0);
+      expect(output).toContain('[WARN] Symlinks');
+      for (const skill of ['dev-review', 'dev-refactor']) {
+        expect(output).toContain(`${skill}/refs/gone: the target is missing`);
+        expect(await readdir(join(project, '.claude/skills', skill, 'refs'))).toContain('gone');
+      }
     },
     SLOW_TEST_MS
   );

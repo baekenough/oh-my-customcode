@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   formatPreflightWarnings,
   isCI,
@@ -83,6 +86,38 @@ describe('preflight', () => {
     // mockable in Bun's test environment. These paths are defensive error handling
     // and can be validated through integration tests or manual testing.
     // The core logic (CI detection, skip flags, formatting) is tested above.
+  });
+
+  describe('the process afterwards', () => {
+    const MODULE = join(import.meta.dir, '../../../src/core/preflight.ts');
+    let bin: string;
+
+    beforeAll(async () => {
+      bin = await mkdtemp(join(tmpdir(), 'omcustom-preflight-'));
+      await writeFile(join(bin, 'brew'), '#!/bin/sh\necho "{}"\n');
+      await chmod(join(bin, 'brew'), 0o755);
+    });
+    afterAll(() => rm(bin, { recursive: true, force: true }));
+
+    // With a limit of ten minutes, a run that waits for the timer is killed here
+    it.each([
+      ['a result', '{ timeout: 600_000 }', undefined],
+      [
+        'an error',
+        '{ timeout: 600_000, _collectFn: () => { throw new Error("no") } }',
+        'Error during check',
+      ],
+      ['the timeout', '{ timeout: 1, _collectFn: () => new Promise(() => {}) }', 'Timeout'],
+    ])('ends after %s', (_name, options, reason) => {
+      const script = `import { runPreflightCheck } from ${JSON.stringify(MODULE)};
+        console.log(JSON.stringify(await runPreflightCheck(${options})));`;
+      const run = Bun.spawnSync([process.execPath, '-e', script], {
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: bin },
+        timeout: 20_000,
+      });
+      expect(JSON.parse(run.stdout.toString()).skipReason).toBe(reason);
+      expect([run.signalCode, run.exitCode]).toEqual([undefined, 0]);
+    });
   });
 
   describe('formatPreflightWarnings', () => {

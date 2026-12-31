@@ -155,7 +155,7 @@ describe('moveWithoutOverwrite failure handling', () => {
     expect(await readFile(join(dir, 'sub/AGENTS.md'), 'utf-8')).toBe('CURRENT');
   });
 
-  it('falls back to an exclusive copy when links are unsupported', async () => {
+  it('leaves the file as it is when links are unsupported: a program can have it open', async () => {
     await writeTree(dir, { 'sub/CLAUDE.local.md': 'CURRENT' });
     spies.push(
       spyOn(fsPromises, 'link').mockRejectedValue(
@@ -165,8 +165,8 @@ describe('moveWithoutOverwrite failure handling', () => {
 
     const result = await renameNestedInstructionFilesDetailed(dir);
 
-    expect(result.renamed).toBe(1);
-    expect(await readFile(join(dir, 'sub/CLAUDE.local.md.backup'), 'utf-8')).toBe('CURRENT');
-    expect(existsSync(join(dir, 'sub/CLAUDE.local.md'))).toBe(false);
+    expect(result.renamed).toBe(0);
+    expect(await readFile(join(dir, 'sub/CLAUDE.local.md'), 'utf-8')).toBe('CURRENT');
+    expect(existsSync(join(dir, 'sub/CLAUDE.local.md.backup'))).toBe(false);
   });
 });

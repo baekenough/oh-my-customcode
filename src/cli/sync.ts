@@ -166,7 +166,7 @@ export function syncCommand(program: Command): void {
     .option('--export <path>', i18n.t('cli.sync.exportOption'))
     .option('--force', i18n.t('cli.sync.forceOption'))
     .action(async (options: SyncOptions) => {
-      const targetDir = resolve('.');
+      const targetDir = process.cwd();
 
       if (options.export) {
         await runExport(targetDir, options.export, options.force === true);

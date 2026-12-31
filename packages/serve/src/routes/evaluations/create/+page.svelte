@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { PageData, ActionData } from './$types';
+	import DataNotices from '#lib/DataNotices.svelte';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 	export let form: ActionData;
@@ -48,13 +50,15 @@
 	}
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<div class="mb-6">
-		<a href="/evaluations" class="text-sm text-zinc-500 hover:text-zinc-300 transition-colors">
+		<a href={projectLink('/evaluations', data.selectedProject)} class="text-sm text-zinc-500 hover:text-zinc-300 transition-colors">
 			← Evaluations
 		</a>
 		<h1 class="mt-3 text-2xl font-bold text-zinc-50">New Evaluation</h1>
 	</div>
+
+	<DataNotices gaps={data} />
 
 	{#if form?.error}
 		<div class="mb-4 rounded border border-red-800 bg-red-900/30 px-4 py-3 text-sm text-red-300">
@@ -103,11 +107,16 @@
 					{#each data.sessions as session}
 						<option value={session.sessionId}>
 							{truncateSession(session.sessionId)}
-							({session.agentCount} invocations,
+							({session.agentCount}{session.partial ? '+' : ''} invocations,
 							{session.evaluationCount} eval{session.evaluationCount !== 1 ? 's' : ''})
 						</option>
 					{/each}
 				</select>
+				{#if data.totalSessions > data.sessions.length}
+					<p class="mt-1 text-xs text-zinc-500">
+						Newest {data.sessions.length} of {data.totalSessions} sessions. Enter the ID of an older one manually.
+					</p>
+				{/if}
 			{:else}
 				<input
 					id="sessionId"
@@ -212,7 +221,7 @@
 				Save Evaluation
 			</button>
 			<a
-				href="/evaluations"
+				href={projectLink('/evaluations', data.selectedProject)}
 				class="rounded border border-zinc-700 px-5 py-2 text-sm font-medium text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-200"
 			>
 				Cancel

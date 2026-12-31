@@ -7,7 +7,7 @@
 # step 5 of the herdr-delegate SKILL.md (close an accepted child; before a commit none is left over).
 #
 # Fires only when all of these hold: OMCUSTOM_HERDR_ORCHESTRATION is not off/0/false/no (any case),
-# HC_TERMINAL_ID is set (both tested before stdin is read), the payload has no agent_id (the hook is
+# HC_TERMINAL_ID is set (without these two stdin is only read to its end), the payload has no agent_id (the hook is
 # then not inside a subagent), tool_input.subagent_type is "mgr-gitnerd", and tool_input.prompt or
 # .description holds commit or push (also -s, -ed, -ing forms; or their Korean spellings). A closed
 # stdin exits at once.
@@ -27,15 +27,18 @@
 #
 # Output: {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"..."}}
 
+# Read stdin to its end also when there is nothing to do: else its writer gets a broken pipe.
+quit() { command cat >/dev/null 2>&1; exit 0; }
+
 case "${OMCUSTOM_HERDR_ORCHESTRATION:-}" in
-  [Oo][Ff][Ff] | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) exit 0 ;;
+  [Oo][Ff][Ff] | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) quit ;;
 esac
 if [ -z "${HC_TERMINAL_ID:-}" ]; then
-  exit 0
+  quit
 fi
 
-command -v jq >/dev/null 2>&1 || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
+command -v jq >/dev/null 2>&1 || quit
+command -v python3 >/dev/null 2>&1 || quit
 
 # Closed stdin: a command substitution would then read its own output pipe and never end (observed
 # with bash 3.2.57).
@@ -54,7 +57,7 @@ fire=$(jq -rs '
     and .tool_input.subagent_type == "mgr-gitnerd"
     and ([.tool_input.prompt, .tool_input.description] | map(strings) | join("\n")
          | test("\\b(commit(s|ted|ting)?|push(es|ed|ing)?)\\b|커밋|푸시|푸쉬"; "i"))
-    then "y" + ((.cwd | strings) // "") else empty end' 2>/dev/null) || exit 0
+    then "y" + ((.cwd | strings) // "") else empty end' 2>/dev/null) || quit
 case "$fire" in
   y*) herdr_cwd=${fire#y} ;;
   *) exit 0 ;;

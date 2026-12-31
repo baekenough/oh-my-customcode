@@ -6,15 +6,22 @@
 import { join } from 'node:path';
 import packageJson from '../../package.json';
 import { loadConfig } from '../core/config.js';
+import { RollbackError, rollbackInit } from '../core/init-rollback.js';
 import { initRefusal } from '../core/installation.js';
 import { type InstallResult as InstallerResult, install } from '../core/installer.js';
 import { getProviderLayout } from '../core/layout.js';
+import { isLockError, lockProject, withFolder } from '../core/project-lock-message.js';
+import { lstatOrNull } from '../core/project-path.js';
 import { registerProject } from '../core/registry.js';
-import { type InitOptions, type InitResult, installFromSnapshot } from '../core/snapshot.js';
+import {
+  type InitOptions,
+  type InitResult,
+  installFromSnapshot,
+  sayRolledBack,
+} from '../core/snapshot.js';
 import { i18n } from '../i18n/index.js';
-import { fileExists } from '../utils/fs.js';
-import { printHookChanges } from './hook-report.js';
-import { printReplacedFiles } from './replaced-files.js';
+import { printHookCalls, printHookChanges } from './hook-report.js';
+import { printReplacedFiles, printSome } from './replaced-files.js';
 import { getDefaultWizardResult, isInteractiveMode, runInitWizard } from './wizard.js';
 
 export type { InitOptions, InitResult };
@@ -40,8 +47,8 @@ export interface InitCommandOptions extends InitOptions {
  */
 export async function checkExistingInstallation(targetDir: string): Promise<boolean> {
   const layout = getProviderLayout();
-  const rootDir = join(targetDir, layout.rootDir);
-  return fileExists(rootDir);
+  // A broken link is one too: it moves away like a folder
+  return (await lstatOrNull(join(targetDir, layout.rootDir))) !== null;
 }
 
 /** Components that live under provider root directory */
@@ -90,9 +97,11 @@ function logDetails({ installedPaths = [] }: InitResult, skippedComponents: stri
   console.log('');
   console.log('Required plugins (install manually):');
   console.log('  /plugin marketplace add obra/superpowers-marketplace');
+  console.log('  /plugin marketplace add obsidianmd/obsidian-skills');
   console.log('  /plugin install superpowers');
   console.log('  /plugin install superpowers-developing-for-claude-code');
   console.log('  /plugin install elements-of-style');
+  console.log('  /plugin install obsidian@obsidian-skills');
   console.log('  /plugin install context7');
   console.log('');
   console.log('See CLAUDE.md "외부 의존성" section for details.');
@@ -123,20 +132,24 @@ async function recordInstall(targetDir: string): Promise<void> {
 /** A component or file that failed to install is a failure of init, though the rest is in place. */
 function createSuccessResult(
   installedPaths: string[],
-  { failedComponents, notWritten }: InstallerResult
+  { failedComponents, notWritten, unfinished }: InstallerResult
 ): InitResult {
   return {
     success: true,
-    ...(failedComponents || notWritten
+    ...(failedComponents || notWritten || unfinished
       ? { failed: true as const, message: i18n.t('cli.init.finishedWithErrors') }
       : { message: i18n.t('cli.init.success') }),
     installedPaths,
   };
 }
 
-/** The installer stopped: nothing was written when the config was the reason. */
-function installFailure({ error = 'Unknown error', configError }: InstallerResult): InitResult {
-  if (configError) return stopBeforeWriting(error);
+/** The installer stopped; some errors say all there is to say. */
+function installFailure({
+  error = 'Unknown error',
+  configError,
+  isExplained,
+}: InstallerResult): InitResult {
+  if (configError || isExplained) return stopWith(error);
   console.error(i18n.t('cli.init.failed'), error);
   return createFailureResult(error);
 }
@@ -148,8 +161,25 @@ function sayOutcome(result: InitResult): InitResult {
   return result;
 }
 
-/** Say why init may not write; nothing was changed. */
-function stopBeforeWriting(message: string): InitResult {
+/** What of the new installation is still to be written: by an update, and the rest by the user. */
+function sayUnfinished({ unfinished = [] }: InstallerResult, targetDir: string): void {
+  if (unfinished.length === 0) return;
+  console.error(withFolder(i18n.t('init.finishIncomplete'), targetDir));
+  logItems(
+    unfinished.map(({ path, reason }) => `  - ${path}: ${reason}`),
+    console.error
+  );
+  const byHand = unfinished.filter((file) => file.byHand !== undefined);
+  if (byHand.length === 0) return;
+  console.error(i18n.t('init.finishByHand'));
+  logItems(
+    byHand.map((file) => `  - ${file.path}: ${file.byHand}`),
+    console.error
+  );
+}
+
+/** Say why init stopped. */
+function stopWith(message: string): InitResult {
   console.error(message);
   return createFailureResult(message);
 }
@@ -160,7 +190,13 @@ function stopBeforeWriting(message: string): InitResult {
 function logInstallResultInfo(result: InstallerResult): void {
   logItems(result.backedUpPaths, (path) => console.log(i18n.t('cli.init.backedUp', { path })));
   printReplacedFiles(result.replacedFiles);
+  const { folder: path = '', files = [] } = result.preservedReplaced ?? {};
+  printSome(
+    i18n.t('init.preservedReplaced', { count: String(files.length), path }),
+    files.map((file) => `${file.path} -> ${file.backup}`)
+  );
   if (result.hookRetirement) printHookChanges(result.hookRetirement);
+  if (result.hookCalls) printHookCalls(result.hookCalls, result.hookRetirement);
   logItems(result.warnings, (warning) => console.warn(`Warning: ${warning}`));
 }
 
@@ -210,7 +246,7 @@ async function refuseNewerProject(
 ): Promise<InitResult | null> {
   const refusal = await initRefusal(targetDir, packageJson.version);
   if (refusal === null || options.allowNewer || options.force) return null;
-  return stopBeforeWriting(refusal);
+  return stopWith(refusal);
 }
 
 /**
@@ -220,12 +256,40 @@ async function refuseNewerProject(
  */
 export async function initCommand(options: InitCommandOptions): Promise<InitResult> {
   const targetDir = process.cwd();
+  try {
+    // Also while a question is open: what the answers are for must not change meanwhile
+    return await lockProject(targetDir, 'init', () => runInit(targetDir, options), {
+      marker: 'allow',
+    });
+  } catch (error) {
+    if (!isLockError(error)) throw error;
+    return stopWith(error.message);
+  }
+}
+
+/** Undo an interrupted init. Null when there was none, or when it is undone and init may go on. */
+async function undoEarlier(targetDir: string, isAll = false): Promise<InitResult | null> {
+  try {
+    const earlier = await rollbackInit(targetDir);
+    if (earlier !== null) await sayRolledBack(earlier);
+    else if (isAll) console.log(i18n.t('init.nothingToRollBack'));
+  } catch (error) {
+    if (!(error instanceof RollbackError)) throw error;
+    return stopWith(error.message);
+  }
+  return isAll ? { success: true, message: '' } : null;
+}
+
+/** The command itself, with the project locked. */
+async function runInit(targetDir: string, options: InitCommandOptions): Promise<InitResult> {
+  const undone = await undoEarlier(targetDir, options.rollback);
+  if (undone !== null) return undone;
 
   // Before the two install paths part, and before the wizard: an unreadable config stops both
   try {
     await loadConfig(targetDir);
   } catch (error) {
-    return stopBeforeWriting(error instanceof Error ? error.message : String(error));
+    return stopWith(error instanceof Error ? error.message : String(error));
   }
 
   // Snapshot mode: skip wizard and install from pre-configured snapshot.
@@ -272,6 +336,7 @@ export async function initCommand(options: InitCommandOptions): Promise<InitResu
     const installedPaths = buildInstalledPaths(targetDir, installResult.installedComponents);
     const initResult = createSuccessResult(installedPaths, installResult);
     logDetails(initResult, installResult.skippedComponents);
+    sayUnfinished(installResult, targetDir);
     await recordInstall(targetDir);
 
     return sayOutcome(initResult);

@@ -12,6 +12,12 @@
 #   (1) recovery 성공률 산출, (2) 반복 실패 도구/명령 식별,
 #   (3) fail-axis-cause-advisor.sh(UserPromptSubmit)의 발동 조건으로 쓰인다.
 #
+# 한계: 모든 실패가 기록되지는 않는다. 실행 전에 거부된 호출(입력 검증 실패 `tool_use_error`, 없는
+#   도구 이름, 권한 거부)에는 PostToolUseFailure가 발생하지 않는다(hooks.md, 2026-12-31). 이 저장소
+#   실측(2026-11-26~12-31 transcript): 입력이 거부된 호출은 Edit 46건·Write 1건인데 원장에는 Edit 3줄,
+#   Write 0줄이다(메시지가 먼저 와서 실행되지 않은 Edit 35건·Write 10건은 뺀 수다). Edit·Write의
+#   실패 수를 이 원장으로 세지 않는다.
+#
 # 설계 원칙:
 #   - 순수 append-only. 기존 파일을 읽거나 수정하지 않는다.
 #   - 네트워크 호출 없음. 외부 명령은 jq/date만 사용.

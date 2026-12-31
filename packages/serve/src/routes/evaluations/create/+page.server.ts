@@ -2,14 +2,14 @@ import { redirect, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { saveEvaluation } from '#lib/server/eval-reader.js';
 import { getSessionSummaries } from '#lib/server/eval-reader.js';
+import { projectLink } from '#lib/project-link.js';
 
 export const load: PageServerLoad = async () => {
-	const sessions = await getSessionSummaries();
-	return { sessions };
+	return getSessionSummaries();
 };
 
 export const actions: Actions = {
-	default: async ({ request }) => {
+	default: async ({ request, url }) => {
 		const data = await request.formData();
 
 		const sessionId = String(data.get('sessionId') ?? '').trim();
@@ -44,6 +44,6 @@ export const actions: Actions = {
 			evaluatedAt: new Date().toISOString()
 		});
 
-		throw redirect(303, '/evaluations');
+		throw redirect(303, projectLink('/evaluations', url.searchParams.get('project')));
 	}
 };

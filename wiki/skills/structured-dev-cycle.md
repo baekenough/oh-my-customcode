@@ -47,3 +47,4 @@ Stage 1 compares the request and target paths with patterns: skill logic in an a
 
 - `.claude/skills/structured-dev-cycle/SKILL.md`
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): took over model allocation and the architecture check.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

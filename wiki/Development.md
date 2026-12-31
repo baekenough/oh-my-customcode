@@ -11,7 +11,7 @@ bun run build        # Build for production
 
 ## Requirements
 
-- Node.js >= 18.0.0
+- Node.js >= 22.13.0
 - Claude Code CLI
 
 ---

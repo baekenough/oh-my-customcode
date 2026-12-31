@@ -1,6 +1,8 @@
 import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { IS_AGENT_CALL } from '../db/calls.js';
 import type { EvalDb } from '../db/client.js';
 import { agentInvocations, projects, sessions } from '../db/schema.js';
+import { timeOfColumn } from '../db/time.js';
 import type { AgentStat, DashboardStats, ProjectStats, SessionStats } from './types.js';
 
 export function getProjectStats(db: EvalDb): ProjectStats[] {
@@ -16,7 +18,7 @@ export function getProjectStats(db: EvalDb): ProjectStats[] {
     .from(projects)
     .leftJoin(sessions, eq(sessions.projectId, projects.id))
     .groupBy(projects.id)
-    .orderBy(desc(projects.lastSeenAt))
+    .orderBy(desc(timeOfColumn(projects.lastSeenAt)))
     .all();
 
   return rows.map((row) => {
@@ -24,7 +26,7 @@ export function getProjectStats(db: EvalDb): ProjectStats[] {
       .select({ total: count(agentInvocations.id) })
       .from(agentInvocations)
       .innerJoin(sessions, eq(agentInvocations.sessionId, sessions.sessionId))
-      .where(eq(sessions.projectId, row.id))
+      .where(and(eq(sessions.projectId, row.id), IS_AGENT_CALL))
       .get();
 
     return {
@@ -54,7 +56,7 @@ export function getRecentSessions(db: EvalDb, limit = 20): SessionStats[] {
     })
     .from(sessions)
     .leftJoin(projects, eq(sessions.projectId, projects.id))
-    .orderBy(desc(sessions.startedAt))
+    .orderBy(desc(timeOfColumn(sessions.startedAt)))
     .limit(limit)
     .all();
 
@@ -62,7 +64,7 @@ export function getRecentSessions(db: EvalDb, limit = 20): SessionStats[] {
     const invCountRow = db
       .select({ total: count(agentInvocations.id) })
       .from(agentInvocations)
-      .where(eq(agentInvocations.sessionId, row.sessionId))
+      .where(and(eq(agentInvocations.sessionId, row.sessionId), IS_AGENT_CALL))
       .get();
 
     return {
@@ -85,9 +87,12 @@ export function getAgentStats(db: EvalDb): AgentStat[] {
     .select({
       agentType: agentInvocations.agentType,
       total: count(agentInvocations.id),
-      lastUsed: sql<string>`MAX(${agentInvocations.timestamp})`,
+      // SQLite takes a bare column from the row that has the only MAX of the query.
+      lastUsed: agentInvocations.timestamp,
+      lastTime: sql<number | null>`MAX(${timeOfColumn(agentInvocations.timestamp)})`,
     })
     .from(agentInvocations)
+    .where(IS_AGENT_CALL)
     .groupBy(agentInvocations.agentType)
     .orderBy(desc(count(agentInvocations.id)))
     .all();
@@ -110,7 +115,7 @@ export function getAgentStats(db: EvalDb): AgentStat[] {
       successCount,
       failureCount,
       successRate: row.total > 0 ? successCount / row.total : 0,
-      lastUsed: row.lastUsed,
+      lastUsed: row.lastTime === null ? '' : row.lastUsed,
     };
   });
 }
@@ -123,6 +128,7 @@ export function getDashboardStats(db: EvalDb): DashboardStats {
   const totalInvocationsRow = db
     .select({ total: count(agentInvocations.id) })
     .from(agentInvocations)
+    .where(IS_AGENT_CALL)
     .get();
   const totalProjectsRow = db
     .select({ total: count(projects.id) })

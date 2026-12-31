@@ -4,240 +4,90 @@ import {
   parseEntryDoc,
   wrapInManagedMarkers,
 } from '../../../src/core/entry-merger.js';
+import { getEntryTemplateName } from '../../../src/core/layout.js';
+import { resolveTemplatePath } from '../../../src/utils/fs.js';
 
 describe('entry-merger', () => {
   describe('parseEntryDoc', () => {
-    it('should parse document with no markers as single custom section', () => {
-      const content = 'This is custom content\nNo markers here';
-      const result = parseEntryDoc(content);
+    const START = '<!-- omcustom:start -->';
+    const END = '<!-- omcustom:end -->';
+    const doc = (...lines: string[]): string => lines.join('\n');
 
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe('This is custom content\nNo markers here');
+    it.each([
+      ['nothing', ''],
+      ['text only', doc('My text', 'No markers here')],
+      ['a marker inside of a line', doc(`Use \`${START}\` in your docs`, `x ${END}`)],
+      ['markers in a block of backticks', doc('a', '```markdown', START, 'x', END, '```', 'b')],
+      ['markers in a block of tildes', doc('a', '~~~', START, 'x', END, '~~~', 'b')],
+      ['one marker in each of two blocks', doc('```', START, '```', 'b', '```', END, '```')],
+      ['three backticks in a block of four', doc('````', '```', START, '```', END, '````')],
+      ['backticks in a block of tildes', doc('~~~', '```', START, '~~~', 'text')],
+      ['a fence with text behind it, which closes nothing', doc('```', '```js', START, END, '```')],
+      ['a fence with three spaces', doc('   ```', START, END, '   ```')],
+      ['markers with four spaces', doc('text', '', `    ${START}`, 'x', `    ${END}`)],
+      ['markers with a tab', doc('text', '', `\t${START}`, 'x', ` \t${END}`)],
+      ['an open block without a marker behind it', doc('text', '```', 'x')],
+    ])('no marker: %s', (_name, content) => {
+      expect(parseEntryDoc(content)).toEqual({ kind: 'unmarked' });
     });
 
-    it('should parse document with one managed section', () => {
-      const content = `<!-- omcustom:start -->
-Managed content here
-<!-- omcustom:end -->`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('managed');
-      expect(result.sections[0].content).toBe('Managed content here');
+    it.each([
+      ['alone', '', 'ours\n', ''],
+      ['between text of the user', 'mine\n', 'ours\n', '\nmine too\n'],
+      ['empty', 'mine\n', '', '\n'],
+      ['with a block in it', 'mine\n', `a\n\`\`\`\n${START}\n\`\`\`\nb\n`, '\n'],
+      ['behind a block with markers', `\`\`\`\n${START}\n${END}\n\`\`\`\n`, 'ours\n', '\n'],
+      ['behind an indented fence, which opens nothing', 'text\n\n    ```\n', 'ours\n', '\n'],
+      ['before an open block', '', 'ours\n', '\n```\nmine\n'],
+      ['with Windows line endings', 'mine\r\n', 'ours\r\n', '\r\nmine too\r\n'],
+    ])('one region: %s', (_name, before, managed, after) => {
+      const eol = before.includes('\r') ? '\r\n' : '\n';
+      const content = `${before}${START}${eol}${managed}${END}${after}`;
+      expect(parseEntryDoc(content)).toEqual({
+        kind: 'region',
+        before: `${before}${START}${eol}`,
+        managed,
+        after: `${END}${after}`,
+      });
     });
 
-    it('should parse document with custom + managed + custom sections', () => {
-      const content = `Custom intro
-<!-- omcustom:start -->
-Managed content
-<!-- omcustom:end -->
-Custom outro`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(3);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe('Custom intro');
-      expect(result.sections[1].type).toBe('managed');
-      expect(result.sections[1].content).toBe('Managed content');
-      expect(result.sections[2].type).toBe('custom');
-      expect(result.sections[2].content).toBe('Custom outro');
+    it('takes markers with a BOM, up to three spaces and spaces behind them', () => {
+      const content = `\uFEFF${START}\nours\n   ${END}   `;
+      expect(parseEntryDoc(content)).toMatchObject({ kind: 'region', managed: 'ours\n' });
     });
 
-    it('should handle empty content', () => {
-      const content = '';
-      const result = parseEntryDoc(content);
-
-      // Empty content results in empty custom section
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe('');
+    it.each([
+      ['two regions', doc(START, 'a', END, 'mine', START, 'b', END), [1, 3, 5, 7]],
+      ['a lone start', doc('mine', START, 'text'), [2]],
+      ['a lone end', doc('mine', END, 'text'), [2]],
+      ['the end first', doc(END, 'text', START), [1, 3]],
+      ['two starts', doc(START, START, END), [1, 2, 3]],
+      ['an end in a block that never ends', doc(START, 'a', '```', 'b', END, 'mine'), [1, 5]],
+      ['both in a block that never ends', doc('```js', START, 'a', END), [2, 4]],
+      ['a second start behind an open block', doc(START, 'a', END, '~~~', START), [1, 3, 5]],
+      [
+        'an end behind a fence that is too short to close',
+        doc('mine', START, '````', '```', END),
+        [2, 5],
+      ],
+    ])('nothing that is clear: %s', (_name, content, lines) => {
+      expect(parseEntryDoc(content)).toEqual({ kind: 'unclear', lines });
+      for (const text of [content, content.replaceAll('\n', '\r\n')]) {
+        expect(mergeEntryDoc(text, 'NEW')).toEqual({
+          content: text,
+          warnings: [],
+          unclearLines: lines,
+        });
+      }
     });
 
-    it('should handle multiple managed sections', () => {
-      const content = `<!-- omcustom:start -->
-First managed section
-<!-- omcustom:end -->
-Middle custom content
-<!-- omcustom:start -->
-Second managed section
-<!-- omcustom:end -->`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(3);
-      expect(result.sections[0].type).toBe('managed');
-      expect(result.sections[0].content).toBe('First managed section');
-      expect(result.sections[1].type).toBe('custom');
-      expect(result.sections[1].content).toBe('Middle custom content');
-      expect(result.sections[2].type).toBe('managed');
-      expect(result.sections[2].content).toBe('Second managed section');
-    });
-
-    it('should handle markers with whitespace', () => {
-      const content = `   <!-- omcustom:start -->
-Managed with whitespace
-   <!-- omcustom:end -->   `;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('managed');
-      expect(result.sections[0].content).toBe('Managed with whitespace');
-    });
-
-    it('should handle stray end marker without matching start marker', () => {
-      const content = `Custom content
-<!-- omcustom:end -->
-More custom content`;
-
-      const result = parseEntryDoc(content);
-
-      // Stray end marker is ignored, all content treated as custom
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toContain('Custom content');
-      expect(result.sections[0].content).toContain('More custom content');
-    });
-
-    it('should handle unclosed managed section', () => {
-      const content = `<!-- omcustom:start -->
-Unclosed managed section`;
-
-      const result = parseEntryDoc(content);
-
-      // Unclosed section is treated as custom content
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe('Unclosed managed section');
-    });
-
-    it('should ignore markers inside fenced code blocks with backticks', () => {
-      const content = `Custom intro
-\`\`\`markdown
-<!-- omcustom:start -->
-This is example code, not a real marker
-<!-- omcustom:end -->
-\`\`\`
-Custom outro`;
-
-      const result = parseEntryDoc(content);
-
-      // Entire content should be treated as one custom section
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe(content);
-    });
-
-    it('should ignore markers inside fenced code blocks with tildes', () => {
-      const content = `Custom intro
-~~~
-<!-- omcustom:start -->
-Example marker inside tilde code block
-<!-- omcustom:end -->
-~~~
-Custom outro`;
-
-      const result = parseEntryDoc(content);
-
-      // Entire content should be treated as one custom section
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe(content);
-    });
-
-    it('should handle markers in code blocks with language specifier', () => {
-      const content = `Documentation text
-\`\`\`typescript
-// Showing how markers work:
-<!-- omcustom:start -->
-<!-- omcustom:end -->
-\`\`\`
-More documentation`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe(content);
-    });
-
-    it('should detect real markers after closing code block', () => {
-      const content = `\`\`\`
-<!-- omcustom:start -->
-Fake marker in code
-<!-- omcustom:end -->
-\`\`\`
-<!-- omcustom:start -->
-Real managed section
-<!-- omcustom:end -->`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(2);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toContain('Fake marker in code');
-      expect(result.sections[1].type).toBe('managed');
-      expect(result.sections[1].content).toBe('Real managed section');
-    });
-
-    it('should handle multiple code blocks', () => {
-      const content = `Text
-\`\`\`
-<!-- omcustom:start -->
-\`\`\`
-Middle text
-\`\`\`
-<!-- omcustom:end -->
-\`\`\`
-End text`;
-
-      const result = parseEntryDoc(content);
-
-      // All markers are in code blocks, so all custom
-      expect(result.sections.length).toBe(1);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe(content);
-    });
-
-    it('should handle nested code block scenarios', () => {
-      const content = `Custom intro
-<!-- omcustom:start -->
-Managed content with code example:
-\`\`\`
-<!-- This marker in code should be ignored -->
-\`\`\`
-More managed content
-<!-- omcustom:end -->
-Custom outro`;
-
-      const result = parseEntryDoc(content);
-
-      expect(result.sections.length).toBe(3);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toBe('Custom intro');
-      expect(result.sections[1].type).toBe('managed');
-      expect(result.sections[1].content).toContain('Managed content with code example');
-      expect(result.sections[2].type).toBe('custom');
-      expect(result.sections[2].content).toBe('Custom outro');
-    });
-
-    it('should handle inline code with marker-like text', () => {
-      const content = `Use \`<!-- omcustom:start -->\` in your docs
-<!-- omcustom:start -->
-Real managed section
-<!-- omcustom:end -->`;
-
-      const result = parseEntryDoc(content);
-
-      // Inline code is NOT fenced blocks, so real markers still work
-      expect(result.sections.length).toBe(2);
-      expect(result.sections[0].type).toBe('custom');
-      expect(result.sections[0].content).toContain('Use `<!-- omcustom:start -->`');
-      expect(result.sections[1].type).toBe('managed');
-      expect(result.sections[1].content).toBe('Real managed section');
+    it('finds the region of the shipped documents, whatever code is in them', async () => {
+      for (const language of ['en', 'ko'] as const) {
+        const shipped = await Bun.file(resolveTemplatePath(getEntryTemplateName(language))).text();
+        const mine = `# Mine\n${wrapInManagedMarkers(shipped)}\n\n## Notes\n`;
+        expect(parseEntryDoc(mine)).toMatchObject({ kind: 'region', managed: `${shipped}\n` });
+        expect(mergeEntryDoc(mine, shipped).content).toBe(mine);
+      }
     });
   });
 
@@ -253,8 +103,6 @@ Template content
 <!-- omcustom:end -->
 
 Custom user content`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(1);
       expect(result.warnings.length).toBe(1);
       expect(result.warnings[0]).toContain('No managed sections found');
       expect(result.warnings[0]).toContain('preserved below');
@@ -269,10 +117,28 @@ Custom user content`);
       expect(result.content).toBe(`<!-- omcustom:start -->
 Template content
 <!-- omcustom:end -->`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(0);
       expect(result.warnings.length).toBe(1);
       expect(result.warnings[0]).toContain('wrapping template entirely');
+    });
+
+    const CODE = '    <!-- omcustom:start -->\n    MINE\n    <!-- omcustom:end -->\n';
+    it.each([
+      ['code with markers at the start', CODE],
+      ['the same with CRLF', CODE.replaceAll('\n', '\r\n')],
+      ['a tab at the start', '\tcode\n\n\n'],
+      ['blank lines around it', '\n \n# Mine\n\n  \n'],
+      ['a BOM', '\uFEFF# Mine\r\n'],
+      ['no line end', '# Mine  '],
+      ['a BOM and white space alone', '\uFEFF  \t\r\n\r\n'],
+      ['white space alone', '\n'],
+    ])('takes over every byte of the existing text: %s', (_name, existing) => {
+      const first = mergeEntryDoc(existing, '# Template');
+      expect(first.content).toEndWith(existing);
+      expect(first.content).toBe(`${wrapInManagedMarkers('# Template')}\n\n${existing}`);
+      expect(mergeEntryDoc(first.content, '# Template')).toEqual({
+        content: first.content,
+        warnings: [],
+      });
     });
 
     it('should preserve multiline project content when no markers exist', () => {
@@ -298,8 +164,6 @@ It has multiple lines of important content.
 
 ## Setup
 Run \`npm install\` to get started.`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(1);
       expect(result.warnings.length).toBe(1);
       expect(result.warnings[0]).toContain('preserved below');
     });
@@ -317,8 +181,6 @@ Run \`npm install\` to get started.`);
         expect(result.content).toBe(
           `${wrapInManagedMarkers(templateContent)}\n\n${existingContent.trim()}`
         );
-        expect(result.managedSections).toBe(1);
-        expect(result.customSections).toBe(1);
         expect(result.warnings.length).toBe(1);
         const [warning] = result.warnings;
         expect(warning).toContain('No managed sections found');
@@ -445,8 +307,6 @@ Old template content
       expect(result.content).toBe(`<!-- omcustom:start -->
 New template content
 <!-- omcustom:end -->`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(0);
       expect(result.warnings.length).toBe(0);
     });
 
@@ -465,8 +325,6 @@ Custom outro`;
 New template
 <!-- omcustom:end -->
 Custom outro`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(2);
       expect(result.warnings.length).toBe(0);
     });
 
@@ -487,31 +345,15 @@ New template
 <!-- omcustom:end -->
 Second custom
 Third custom`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(2);
     });
 
-    it('should warn about multiple managed sections', () => {
-      const existingContent = `<!-- omcustom:start -->
-First managed
-<!-- omcustom:end -->
-Custom content
-<!-- omcustom:start -->
-Second managed
-<!-- omcustom:end -->`;
-      const templateContent = 'New template';
+    it('changes only the text between the markers, byte for byte', () => {
+      const before = '\uFEFF# Mine\r\n  \r\n  <!-- omcustom:start -->  \r\n';
+      const after = '\t \n   <!-- omcustom:end -->\r\nmine  \r\n\r\n';
+      const result = mergeEntryDoc(`${before}old\r\n${after.slice(3)}`, 'new\nlines');
 
-      const result = mergeEntryDoc(existingContent, templateContent);
-
-      // Only first managed section should be replaced
-      expect(result.content).toBe(`<!-- omcustom:start -->
-New template
-<!-- omcustom:end -->
-Custom content`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(1);
-      expect(result.warnings.length).toBe(1);
-      expect(result.warnings[0]).toContain('Multiple managed sections found');
+      expect(result).toEqual({ content: `${before}new\nlines\n${after.slice(3)}`, warnings: [] });
+      expect(mergeEntryDoc(result.content, 'new\nlines').content).toBe(result.content);
     });
 
     it('should handle empty template content', () => {
@@ -525,7 +367,6 @@ Old content
       expect(result.content).toBe(`<!-- omcustom:start -->
 
 <!-- omcustom:end -->`);
-      expect(result.managedSections).toBe(1);
       expect(result.warnings.length).toBe(0);
     });
 
@@ -546,8 +387,6 @@ Line 1
 Line 2
 Line 3
 <!-- omcustom:end -->`);
-      expect(result.managedSections).toBe(1);
-      expect(result.customSections).toBe(1);
     });
   });
 

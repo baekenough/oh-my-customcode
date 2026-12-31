@@ -1,7 +1,7 @@
 ---
 title: Design Shotgun
 type: skill
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - .claude/skills/design-shotgun/SKILL.md
 related:
@@ -45,3 +45,4 @@ Generates 4 independent design variations simultaneously (Minimal, Data-dense, V
 ## Sources
 
 - `.claude/skills/design-shotgun/SKILL.md` — skill definition
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

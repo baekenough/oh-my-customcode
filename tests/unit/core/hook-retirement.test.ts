@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, readFile, rm, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { checkRetiredCalls } from '../../../src/cli/doctor.js';
 import { LEGACY_SUCCESSORS } from '../../../src/core/hook-group-merge.js';
 import { update } from '../../../src/core/updater.js';
 import {
@@ -165,6 +166,9 @@ describe('the forms an old hook can have', () => {
       `bash "$CLAUDE_PROJECT_DIR"/${SCRIPT.collector}`,
       `bash "${lab.project}/${SCRIPT.collector}"`,
       `bash ${SCRIPT.reminder}`,
+      `'${SCRIPT.collector}'`,
+      `bash './${SCRIPT.collector}'`,
+      `bash '${lab.project}/${SCRIPT.collector}'`,
     ].map((text) => ({ ...SAME.audit, event: 'PreToolUse', matcher: 'Read', hook: command(text) }));
     await lab.seed({ local: toHooks([...OLD_HOOKS, ...spellings]) });
 
@@ -172,6 +176,23 @@ describe('the forms an old hook can have', () => {
 
     expect(await localNames()).toEqual(allNew());
     expect(await lab.has(SCRIPT.collector)).toBe(false);
+  });
+
+  it('single quotes with a variable, more behind them or another folder are of the user', async () => {
+    const own = [
+      `bash '$CLAUDE_PROJECT_DIR/${SCRIPT.collector}'`,
+      `bash '${SCRIPT.collector}' --all`,
+      `bash '${SCRIPT.collector}' | cat`,
+      `bash '/${SCRIPT.collector}'`,
+      `bash '${SCRIPT.collector}`,
+    ];
+    const hooks = own.map((text) => ({ ...SAME.audit, matcher: 'mine', hook: command(text) }));
+    await lab.seed({ local: toHooks([...OLD_HOOKS, ...hooks]) });
+
+    await lab.update();
+
+    expect(await localNames()).toEqual(allNew(...own.map((text) => `user ${text}`)));
+    expect(await lab.has(SCRIPT.collector)).toBe(true);
   });
 
   it('a plain call of a replaced script elsewhere is the wiring of the user: both stay', async () => {
@@ -355,6 +376,75 @@ describe('what is said and recorded', () => {
 
     expect(await localNames()).toEqual(allNew());
     expect(await lab.has(SCRIPT.collector)).toBe(false);
+  });
+});
+
+describe('calls that the user has to look at', () => {
+  const longer = `TOKEN=secret bash ${SCRIPT.collector} | tee log`;
+  const own: LabHook = { ...OLD.collector, description: 'mine', hook: command(longer) };
+  const STILL = 'hook(s) still call a retired script. The script stays as long as they do:';
+  const LINE = `Stop: ${SCRIPT.collector} (${LOCAL})`;
+
+  it('every run names a hook that still calls a retired script, never its command', async () => {
+    await lab.seed({ local: toHooks([...NEW_HOOKS, own]) });
+
+    for (const options of [{ dryRun: true }, {}, {}, { components: ['rules'] as const }]) {
+      const result = await lab.update({
+        ...options,
+        components: options.components && [...options.components],
+      });
+      for (const all of [false, true]) {
+        const text = lab.printed(result, all);
+        expect(text).toContain(`1 ${STILL}\n  - ${LINE}`);
+        expect(text).not.toContain('secret');
+      }
+    }
+    const check = await checkRetiredCalls(lab.project);
+    expect(check).toMatchObject({ status: 'warn', fixable: false, details: [LINE] });
+    expect((await lab.init()).hookCalls?.retired).toHaveLength(1);
+    expect(await lab.has(SCRIPT.collector)).toBe(true);
+  });
+
+  it('says how often the same one is there, and nothing without one', async () => {
+    const twice = { ...own, description: 'mine too' };
+    await lab.seed({ version: 'current', local: toHooks([...NEW_HOOKS, own, twice]) });
+    expect(lab.printed(await lab.update())).toContain(`2 ${STILL}\n  - ${LINE} x2`);
+
+    await lab.put(LOCAL, JSON.stringify({ hooks: toHooks(NEW_HOOKS) }));
+    expect(lab.printed(await lab.update())).not.toContain(STILL);
+    expect(await checkRetiredCalls(lab.project)).toBeNull();
+  });
+
+  it('one that the run named as kept is not named twice, and named by every later run', async () => {
+    await lab.seed();
+    await lab.put(SCRIPT.collector, '#!/bin/bash\n# mine\n');
+
+    const first = lab.printed(await lab.update());
+    expect(first).toContain('Kept 1 retired hook(s)');
+    expect(first).not.toContain(STILL);
+    expect(lab.printed(await lab.update())).toContain(`1 ${STILL}\n  - ${LINE}`);
+  });
+
+  it('names called files that are missing, and the newest copy of each', async () => {
+    const mine = [`${HOOKS_DIR}/scripts/mine.sh`, `${HOOKS_DIR}/scripts/lost.sh`];
+    const calls = mine.map((path) => ({ ...SAME.audit, description: 'mine', hook: command(path) }));
+    await lab.seed({ version: 'current', local: toHooks([...NEW_HOOKS, ...calls]) });
+    const inBackup = 'claude/hooks/scripts/mine.sh';
+    await lab.put(`.claude-backup-20261201000000/${inBackup}`, 'old');
+    await lab.put(`.omcustom-backup-20261202000000/retired/${inBackup}`, 'new');
+
+    const result = await lab.update();
+
+    expect(lab.printed(result, true)).toContain(
+      [
+        '2 file(s) that your hooks call are missing. Where a backup has a copy, it is named. Copy it back or remove the hook:',
+        `  - ${mine[0]} -> .omcustom-backup-20261202000000/retired/${inBackup}`,
+        `  - ${mine[1]}`,
+      ].join('\n')
+    );
+    expect(result.success).toBe(true);
+    // A new installation cannot bring them back either
+    expect((await lab.init()).hookCalls?.missing.map(({ path }) => path)).toEqual(mine);
   });
 });
 

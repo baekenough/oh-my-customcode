@@ -37,3 +37,4 @@ Performs comprehensive multi-perspective verification of a release: code quality
 - `.claude/skills/deep-verify/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, after review): target and base are named first; fixes are serial and undone with `fix-files.cjs`.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

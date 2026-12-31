@@ -1,6 +1,6 @@
 /**
  * Unit tests for ensureAgentTeamsEnv (#1934): create / merge / keep existing value /
- * leave unusable files byte-identical.
+ * leave unusable files byte-identical. Through a settings session, as `init` uses it.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -10,8 +10,11 @@ import { join } from 'node:path';
 import {
   AGENT_TEAMS_ENV_KEY,
   AGENT_TEAMS_ENV_VALUE,
+  type AgentTeamsEnvResult,
   ensureAgentTeamsEnv,
 } from '../../../src/core/agent-teams-env.js';
+import { ReplaceGuard, RunBackup } from '../../../src/core/replace-guard.js';
+import { openSettings } from '../../../src/core/settings-file.js';
 
 describe('ensureAgentTeamsEnv', () => {
   let tempDir: string;
@@ -31,15 +34,24 @@ describe('ensureAgentTeamsEnv', () => {
     await writeFile(settingsPath, text, 'utf-8');
   }
 
+  /** One run; `problem` is what the session says about the file. */
+  async function enable(): Promise<AgentTeamsEnvResult & { problem?: string }> {
+    const session = await openSettings(tempDir);
+    const result = ensureAgentTeamsEnv(session.file('shared'));
+    await session.commit(new ReplaceGuard(tempDir, new RunBackup(tempDir, '.omcustom-backup-')));
+    const problem = session.problems[0]?.problem;
+    return problem === undefined ? result : { ...result, problem };
+  }
+
   it('exposes the documented key and value', () => {
     expect(AGENT_TEAMS_ENV_KEY).toBe('CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS');
     expect(AGENT_TEAMS_ENV_VALUE).toBe('1');
   });
 
   it('creates the file (and its directory) as pretty JSON with a trailing newline', async () => {
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
-    expect(result).toEqual({ status: 'created' });
+    expect(result).toEqual({ status: 'added' });
     expect(await readFile(settingsPath, 'utf-8')).toBe(
       '{\n  "env": {\n    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"\n  }\n}\n'
     );
@@ -50,9 +62,9 @@ describe('ensureAgentTeamsEnv', () => {
       `${JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, model: 'opus', hooks: {} }, null, 2)}\n`
     );
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
-    expect(result.status).toBe('merged');
+    expect(result.status).toBe('added');
     expect(JSON.parse(await readFile(settingsPath, 'utf-8'))).toEqual({
       permissions: { allow: ['Bash(ls:*)'] },
       model: 'opus',
@@ -64,9 +76,9 @@ describe('ensureAgentTeamsEnv', () => {
   it('adds the key to an existing env object and preserves other env entries', async () => {
     await seed(`${JSON.stringify({ env: { FOO: 'bar', BAZ: '2' }, keep: true }, null, 2)}\n`);
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
-    expect(result.status).toBe('merged');
+    expect(result.status).toBe('added');
     expect(JSON.parse(await readFile(settingsPath, 'utf-8'))).toEqual({
       env: { FOO: 'bar', BAZ: '2', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' },
       keep: true,
@@ -76,7 +88,7 @@ describe('ensureAgentTeamsEnv', () => {
   it('keeps the file BOM and missing trailing newline of an existing file', async () => {
     await seed(`﻿${JSON.stringify({ a: 1 }, null, 2)}`);
 
-    await ensureAgentTeamsEnv(settingsPath);
+    await enable();
 
     const raw = await readFile(settingsPath, 'utf-8');
     expect(raw.startsWith('﻿')).toBe(true);
@@ -95,9 +107,9 @@ describe('ensureAgentTeamsEnv', () => {
       );
       await seed(crlf);
 
-      const result = await ensureAgentTeamsEnv(settingsPath);
+      const result = await enable();
 
-      expect(result.status).toBe('merged');
+      expect(result.status).toBe('added');
       const raw = await readFile(settingsPath, 'utf-8');
       expect(raw.replace(/\r\n/g, '')).not.toContain('\n');
       expect(raw.replace(/\r\n/g, '')).not.toContain('\r');
@@ -112,7 +124,7 @@ describe('ensureAgentTeamsEnv', () => {
     it('keeps CRLF together with the BOM and a missing trailing newline', async () => {
       await seed(`﻿${JSON.stringify({ a: 1 }, null, 2).replace(/\n/g, '\r\n')}`);
 
-      await ensureAgentTeamsEnv(settingsPath);
+      await enable();
 
       const raw = await readFile(settingsPath, 'utf-8');
       expect(raw.startsWith('﻿')).toBe(true);
@@ -127,7 +139,7 @@ describe('ensureAgentTeamsEnv', () => {
     it('does not touch escaped newlines inside string values', async () => {
       await seed(`${JSON.stringify({ note: 'a\nb' }, null, 2).replace(/\n/g, '\r\n')}\r\n`);
 
-      await ensureAgentTeamsEnv(settingsPath);
+      await enable();
 
       const raw = await readFile(settingsPath, 'utf-8');
       expect(raw).toContain('"note": "a\\nb"');
@@ -137,7 +149,7 @@ describe('ensureAgentTeamsEnv', () => {
     it('keeps LF as LF (no carriage return introduced)', async () => {
       await seed(`${JSON.stringify({ a: 1 }, null, 2)}\n`);
 
-      await ensureAgentTeamsEnv(settingsPath);
+      await enable();
 
       const raw = await readFile(settingsPath, 'utf-8');
       expect(raw).not.toContain('\r');
@@ -148,7 +160,7 @@ describe('ensureAgentTeamsEnv', () => {
     it('writes LF for a single-line file without any line ending', async () => {
       await seed('{"a":1}');
 
-      await ensureAgentTeamsEnv(settingsPath);
+      await enable();
 
       const raw = await readFile(settingsPath, 'utf-8');
       expect(raw).not.toContain('\r');
@@ -158,7 +170,7 @@ describe('ensureAgentTeamsEnv', () => {
     it('treats a file whose first line break is a bare LF as LF', async () => {
       await seed('\n{\n  "a": 1\n}\n');
 
-      await ensureAgentTeamsEnv(settingsPath);
+      await enable();
 
       expect(await readFile(settingsPath, 'utf-8')).not.toContain('\r');
     });
@@ -176,7 +188,7 @@ describe('ensureAgentTeamsEnv', () => {
     const original = `{"env":{"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":${literal},"FOO":"bar"}}`;
     await seed(original);
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
     expect(result).toEqual({ status: 'unchanged' });
     expect(await readFile(settingsPath, 'utf-8')).toBe(original);
@@ -187,11 +199,10 @@ describe('ensureAgentTeamsEnv', () => {
     const original = '{ "env": { broken';
     await seed(original);
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
     expect(result.status).toBe('skipped');
-    expect(result.warning).toContain(settingsPath);
-    expect(result.warning).toContain('left unchanged');
+    expect(result.problem).toContain('.claude/settings.json is not valid JSON');
     expect(await readFile(settingsPath, 'utf-8')).toBe(original);
   });
 
@@ -200,13 +211,13 @@ describe('ensureAgentTeamsEnv', () => {
     ['null', 'null'],
     ['a string', '"text"'],
     ['a number', '42'],
-  ])('leaves non-object JSON (%s) byte-identical and returns a warning', async (_label, text) => {
+  ])('leaves non-object JSON (%s) byte-identical and says so', async (_label, text) => {
     await seed(text);
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
     expect(result.status).toBe('skipped');
-    expect(result.warning).toContain('the JSON root is not an object');
+    expect(result.problem).toBe('.claude/settings.json is not a JSON object');
     expect(await readFile(settingsPath, 'utf-8')).toBe(text);
   });
 
@@ -219,31 +230,32 @@ describe('ensureAgentTeamsEnv', () => {
     const original = `{"env":${envText},"keep":true}`;
     await seed(original);
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
     expect(result.status).toBe('skipped');
     expect(result.warning).toContain('"env" is not an object');
     expect(await readFile(settingsPath, 'utf-8')).toBe(original);
   });
 
-  it('returns a warning instead of throwing when the path is not a readable file', async () => {
+  it('says so instead of throwing when the path is not a readable file', async () => {
     // A directory at the settings path: existence check passes, reading fails (EISDIR)
     await mkdir(settingsPath, { recursive: true });
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
-    expect(result.status).toBe('skipped');
-    expect(result.warning).toContain(settingsPath);
+    expect(result).toEqual({
+      status: 'skipped',
+      problem: '.claude/settings.json cannot be read',
+    });
   });
 
-  it('returns a warning instead of throwing when the file cannot be created', async () => {
+  it('says so instead of throwing when the file cannot be created', async () => {
     // `.claude` is a regular file, so neither the directory nor settings.json can be created
     await writeFile(join(tempDir, '.claude'), 'not a directory', 'utf-8');
 
-    const result = await ensureAgentTeamsEnv(settingsPath);
+    const result = await enable();
 
-    expect(result.status).toBe('skipped');
-    expect(result.warning).toContain('left unchanged');
+    expect(result.problem).toBe('.claude/settings.json cannot be read');
     expect(await readFile(join(tempDir, '.claude'), 'utf-8')).toBe('not a directory');
   });
 });

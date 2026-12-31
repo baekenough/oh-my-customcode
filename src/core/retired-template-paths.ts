@@ -11,7 +11,7 @@
  * anything else stays where it is.
  */
 
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { resolveTemplatePath } from '../utils/fs.js';
 import { parseJson } from '../utils/parse.js';
@@ -51,6 +51,16 @@ export interface RetiredTemplatePathsFile {
 }
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+
+/** Whether `path` (relative to the package templates/) exists, including as a symlink. */
+export async function templatePathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(resolveTemplatePath(path));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Whether `path` is a canonical relative file path inside one of the lockfile components. */
 export function isRetirablePath(path: unknown): path is string {
@@ -127,4 +137,45 @@ export async function readRetiredTemplatePaths(
 ): Promise<RetiredTemplatePathEntry[]> {
   const raw = await readFile(filePath, 'utf-8');
   return parseRetiredTemplatePaths(parseJson(raw, basename(filePath))).paths;
+}
+
+/** File name under `templates/`. */
+export const DEPRECATED_FILES_FILE = 'deprecated-files.json';
+
+/** A file that was renamed or removed, stated by hand; the generator fills in the hashes. */
+export interface DeprecatedFileEntry extends RetiredTemplatePathEntry {
+  /** Reason for deprecation */
+  reason: string;
+  /** Version since which the file was deprecated */
+  since: string;
+}
+
+export interface DeprecatedFilesFile {
+  description: string;
+  files: DeprecatedFileEntry[];
+}
+
+/**
+ * The entries of `templates/deprecated-files.json`; an empty array when the file does not exist. One
+ * without hashes is no proof of anything: its file never moves. `onInvalid` is told about an entry
+ * whose path is no plain path in the project, which is left out.
+ * @throws when the file cannot be read or parsed
+ */
+export async function loadDeprecatedFiles(
+  onInvalid: (path: string) => void,
+  filePath: string = resolveTemplatePath(DEPRECATED_FILES_FILE)
+): Promise<DeprecatedFileEntry[]> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  const { files = [] } = parseJson(raw, basename(filePath)) as Partial<DeprecatedFilesFile>;
+  return files.flatMap((entry) => {
+    if (isCanonicalRelativeFilePath(entry.path)) return { ...entry, sha256: entry.sha256 ?? [] };
+    onInvalid(String(entry.path));
+    return [];
+  });
 }

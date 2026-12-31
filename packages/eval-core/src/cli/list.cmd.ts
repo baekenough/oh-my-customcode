@@ -61,16 +61,15 @@ const listProjectsCommand = new Command('projects')
         'Invocations'.padEnd(13) +
         'Last Seen'
     );
-    console.log('-'.repeat(72));
+    console.log('-'.repeat(84));
 
     for (const p of stats) {
-      const lastSeen = p.lastSeenAt.split('T')[0];
       console.log(
         String(p.id).padEnd(4) +
           column(p.name, 25) +
           String(p.sessionCount).padEnd(10) +
           String(p.totalInvocations).padEnd(13) +
-          lastSeen
+          p.lastSeenAt
       );
     }
     console.log('');
@@ -107,19 +106,19 @@ const listSessionsCommand = new Command('sessions')
     console.log(
       'Session ID'.padEnd(22) +
         'Project'.padEnd(20) +
-        'Started'.padEnd(20) +
+        'Started'.padEnd(31) +
         'Duration'.padEnd(10) +
         'Invocations'.padEnd(13) +
         'Cost'
     );
-    console.log('-'.repeat(91));
+    console.log('-'.repeat(102));
 
     for (const s of sessions) {
-      const started = s.startedAt.replace('T', ' ').slice(0, 19);
       console.log(
         column(s.sessionId, 22) +
           column(s.projectName ?? s.cwd ?? '-', 20) +
-          started.padEnd(20) +
+          s.startedAt.padEnd(30) +
+          ' ' +
           formatDuration(s.durationMs).padEnd(10) +
           String(s.invocationCount).padEnd(13) +
           formatCost(s.estimatedCostUsd)

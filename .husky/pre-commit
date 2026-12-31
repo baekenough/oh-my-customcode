@@ -13,6 +13,50 @@ fi
 
 echo "Running pre-commit checks..."
 
+# The suite hangs on an outdated bun, so compare with .bun-version before the first long step.
+# Exit 0: $1 is lower than $2. Exit 1: it is not. Exit 2: a version could not be parsed.
+version_lower() {
+    LC_ALL=C awk -v a="$1" -v b="$2" 'BEGIN {
+        sub(/\+.*/, "", a); sub(/\+.*/, "", b)
+        re = "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+        if (a !~ re || b !~ re) exit 2
+        ap = ""; if ((i = index(a, "-"))) { ap = substr(a, i + 1); a = substr(a, 1, i - 1) }
+        bp = ""; if ((i = index(b, "-"))) { bp = substr(b, i + 1); b = substr(b, 1, i - 1) }
+        split(a, x, "."); split(b, y, ".")
+        for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
+        # A prerelease is lower than its release; identifiers follow semver precedence.
+        if (ap == "" || bp == "") exit !(ap != "" && bp == "")
+        n = split(ap, x, "."); m = split(bp, y, ".")
+        for (i = 1; i <= n && i <= m; i++) {
+            if (x[i] == y[i]) continue
+            xn = (x[i] ~ /^[0-9]+$/); yn = (y[i] ~ /^[0-9]+$/)
+            if (xn && yn) exit !(x[i] + 0 < y[i] + 0)
+            if (xn != yn) exit !xn
+            exit !((x[i] "") < (y[i] ""))
+        }
+        exit !(n < m)
+    }'
+}
+
+if [ ! -r .bun-version ]; then
+    echo "No readable .bun-version; the bun version was not checked."
+else
+    BUN_REQUIRED=$(tr -d '[:space:]' < .bun-version)
+    BUN_REQUIRED=${BUN_REQUIRED#v}
+    BUN_CURRENT=$(bun --version 2>/dev/null)
+    version_lower "$BUN_CURRENT" "$BUN_REQUIRED"
+    case $? in
+        0)
+            echo "bun $BUN_CURRENT is older than .bun-version ($BUN_REQUIRED)."
+            echo "An older bun can hang the test run (spawnSync bug oven-sh/bun#34069, fixed in 1.4.3)."
+            echo "Install: curl -fsSL https://bun.com/install | bash -s \"bun-v$BUN_REQUIRED\""
+            exit 1
+            ;;
+        1) ;;
+        *) echo "Cannot compare bun '$BUN_CURRENT' with .bun-version '$BUN_REQUIRED'; not checked." ;;
+    esac
+fi
+
 # Run TypeScript type checking
 echo "Checking types..."
 bun run typecheck
@@ -114,14 +158,75 @@ elif [ "$LOCK_STATUS" -ne 0 ]; then
     exit 1
 fi
 
+# Time limit of the test run: TERM when it is reached, KILL after the grace period (seconds).
+TEST_TIME_LIMIT=1200
+TEST_KILL_GRACE=10
+
+# The given processes and all their descendants. bun puts every test worker into its own
+# process group, so signalling one group (as `timeout` does) would not reach them.
+process_tree() {
+    ps -A -o pid= -o ppid= | awk -v roots="$*" '
+        { parent[$1] = $2 }
+        END {
+            n = split(roots, r, " "); for (i = 1; i <= n; i++) seen[r[i]] = 1
+            do {
+                more = 0
+                for (c in parent) if (!(c in seen) && (parent[c] in seen)) { seen[c] = 1; more = 1 }
+            } while (more)
+            for (c in seen) print c
+        }'
+}
+
+# $1: working directory of this run, $2: its start time. Ends with the run, or enforces the
+# limit on it.
+watch_test_run() {
+    while [ -d "$1" ] && [ ! -e "$1/done" ] && kill -0 $$; do
+        if [ $(($(date +%s) - $2)) -ge "$TEST_TIME_LIMIT" ]; then
+            pid=$(cat "$1/pid") && kill -0 "$pid" || return 0
+            : > "$1/expired"
+            # Listed before the TERM: orphans can no longer be found from their ancestor.
+            tree=$(process_tree "$pid" | tr '\n' ' ')
+            # bun first, so that it can report the files that are still running.
+            kill -TERM "$pid"
+            sleep 1
+            kill -TERM $tree
+            sleep $((TEST_KILL_GRACE - 1))
+            kill -KILL $(process_tree $tree)
+            return 0
+        fi
+        sleep 1
+    done
+}
+
 # Run tests with coverage
 echo "Running tests with coverage..."
+TEST_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-precommit-test.XXXXXX") || {
+    echo "Cannot create a temporary directory for the test output."
+    exit 1
+}
+trap 'rm -rf "$TEST_RUN_DIR"' EXIT
+trap 'exit 130' HUP INT TERM
+# Assigned first: in an argument of a background command it would be expanded in the child.
+TEST_STARTED=$(date +%s)
+watch_test_run "$TEST_RUN_DIR" "$TEST_STARTED" </dev/null >/dev/null 2>&1 &
+WATCHDOG_PID=$!
+# The suite stays in the foreground (a background job would start with SIGINT ignored).
 # FORCE_COLOR 환경에서 ANSI 이스케이프가 coverage 숫자 파싱을 오염시키는 것 방지 (#1437)
-COVERAGE_OUTPUT=$(env -u FORCE_COLOR NO_COLOR=1 bun test --coverage --parallel 2>&1)
+sh -c 'echo "$$" > "$1"; shift; exec "$@"' sh "$TEST_RUN_DIR/pid" \
+    env -u FORCE_COLOR NO_COLOR=1 bun test --coverage --parallel > "$TEST_RUN_DIR/output" 2>&1
 TEST_EXIT_CODE=$?
+: > "$TEST_RUN_DIR/done"
+wait "$WATCHDOG_PID"
+COVERAGE_OUTPUT=$(cat "$TEST_RUN_DIR/output")
 echo "$COVERAGE_OUTPUT"
 # Printed on every run, so this log shows how the tests ended (#2146)
 echo "Test exit code: $TEST_EXIT_CODE"
+
+if [ -e "$TEST_RUN_DIR/expired" ]; then
+    echo "Tests stopped: the time limit of ${TEST_TIME_LIMIT}s was reached."
+    echo "$COVERAGE_OUTPUT" | sed -n '/Interrupted while still running/,$p'
+    exit 1
+fi
 
 # Any non-zero exit fails the commit, as in the CI Test job: a leaked process.exitCode or an
 # unhandled error can exit non-zero with " 0 fail"

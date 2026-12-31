@@ -55,6 +55,12 @@ describe('self-update module', () => {
       expect(normalizeVersion(' v1.2.3 ')).toBe('1.2.3');
     });
 
+    it('should strip build metadata', () => {
+      expect(normalizeVersion('1.2.3+build.4')).toBe('1.2.3');
+      expect(normalizeVersion('v1.2.3-rc.1+build-4.5')).toBe('1.2.3');
+      expect(normalizeVersion('1.2.3+a-b')).toBe('1.2.3');
+    });
+
     it('should handle version without prerelease', () => {
       expect(normalizeVersion('1.2.3')).toBe('1.2.3');
       expect(normalizeVersion('0.0.1')).toBe('0.0.1');
@@ -86,9 +92,34 @@ describe('self-update module', () => {
       expect(compareSemver('1.2', '1.2.1')).toBe(-1);
     });
 
-    it('should ignore prerelease when comparing', () => {
-      expect(compareSemver('1.2.3-beta', '1.2.3-alpha')).toBe(0);
-      expect(compareSemver('1.2.3-rc.1', '1.2.3')).toBe(0);
+    it('orders pre-releases as SemVer does (section 11)', () => {
+      const ordered = [
+        '1.0.0-alpha',
+        '1.0.0-alpha.1',
+        '1.0.0-alpha.beta',
+        '1.0.0-beta',
+        '1.0.0-beta.2',
+        '1.0.0-beta.11',
+        '1.0.0-rc.1',
+        '1.0.0',
+        '1.0.1-rc.1',
+        '1.0.1',
+      ];
+      for (const [i, a] of ordered.entries()) {
+        for (const [j, b] of ordered.entries()) {
+          expect([a, b, compareSemver(a, b)]).toEqual([a, b, Math.sign(i - j)]);
+        }
+      }
+    });
+
+    it('does not compare build metadata', () => {
+      expect(compareSemver('1.2.3+a', '1.2.3+b-c')).toBe(0);
+      expect(compareSemver('1.2.3-rc.1+a', '1.2.3-rc.1')).toBe(0);
+      expect(compareSemver('v1.2.3-rc.1', '1.2.3+x')).toBe(-1);
+      // Numbers in it are no further part of the version (IT-11)
+      expect(compareSemver('2.0.52+build.1', '2.0.52+build.2')).toBe(0);
+      expect(compareSemver('2.0.52', '2.0.52+20261231.7')).toBe(0);
+      expect(compareSemver('2.0.52+9', '2.0.53+1')).toBe(-1);
     });
 
     it('should handle v prefix correctly', () => {
@@ -338,7 +369,7 @@ describe('self-update module', () => {
         cachePath,
         JSON.stringify({
           checkedAt: new Date(now - 1000).toISOString(),
-          latestVersion: 'v1.9.0-beta',
+          latestVersion: 'v1.9.0-beta+build.1',
         })
       );
 
@@ -354,7 +385,48 @@ describe('self-update module', () => {
 
       const result = checkSelfUpdate(options);
 
-      expect(result.latestVersion).toBe('1.9.0');
+      // Its number alone would name a version that was never published
+      expect(result.latestVersion).toBe('1.9.0-beta');
+    });
+
+    describe('pre-releases and build metadata, from npm and from the cache (IT-11, IT-12)', () => {
+      const CASES: Array<[current: string, latest: string, available: boolean]> = [
+        ['2.0.52-rc.1', '2.0.52', true],
+        ['v2.0.52-rc.1', 'v2.0.52', true],
+        ['2.0.52-rc.2', '2.0.52-rc.11', true],
+        ['2.0.52-rc.11', '2.0.52-rc.2', false],
+        ['2.0.52-rc.1', '2.0.51', false],
+        ['2.0.52', '2.0.52-rc.1', false],
+        ['2.0.52+build.1', '2.0.52+build.2', false],
+        ['2.0.52-rc.1+build.1', '2.0.52-rc.1+build.2', false],
+        ['2.0.52-rc.1+build.1', '2.0.52+build.1', true],
+      ];
+      const now = Date.now();
+
+      for (const [index, [currentVersion, latest, available]] of CASES.entries()) {
+        it(`${currentVersion} with ${latest} published: ${available ? 'an update' : 'no update'}`, () => {
+          const cachePath = createCachePath(`order-${index}.json`);
+          const options = { currentVersion, cachePath, now, cacheTtlMs: 60_000 };
+          const live = checkSelfUpdate({ ...options, fetchLatestVersion: () => latest });
+          const cached = checkSelfUpdate({
+            ...options,
+            fetchLatestVersion: () => {
+              throw new Error('the cache is fresh');
+            },
+          });
+          expect([live.usedCache, cached.usedCache]).toEqual([false, true]);
+          expect([live.updateAvailable, cached.updateAvailable]).toEqual([available, available]);
+          expect(cached.latestVersion).toBe(live.latestVersion);
+        });
+      }
+
+      it('a version without a number is still none', () => {
+        for (const currentVersion of ['v', '-rc.1', '+build.1']) {
+          const options = { currentVersion, cachePath: createCachePath('none.json') };
+          const result = checkSelfUpdate({ ...options, fetchLatestVersion: () => '1.0.0', now });
+          expect(result.reason).toBe('invalid-current-version');
+        }
+      });
     });
 
     it('should handle corrupted cache', () => {

@@ -175,7 +175,7 @@ Use a `"*"` deny rule in `settings.json` to enforce a deny-by-default posture, t
 <!-- DETAIL: Agent Tool Permission Mode original wording
 ## Agent Tool Permission Mode
 
-> Canonical source: R010 (MUST-orchestrator-coordination.md) "Universal bypassPermissions" owns the guidance, self-check, and version history. Core: below CC 2.1.212, per-call `mode: "bypassPermissions"` is required (the Agent tool's default `acceptEdits` overrides frontmatter `permissionMode`); from 2.1.212 it is ignored and subagents inherit the parent session's mode, which frontmatter `permissionMode` may override. Keep passing `mode` for compatibility, but measure the effective mode before unattended runs (R010 Self-Check 1).
+> Canonical source: R010 (MUST-orchestrator-coordination.md) "Universal bypassPermissions" owns the guidance, self-check, and version history. Core: below CC 2.1.212, per-call `mode: "bypassPermissions"` is required (the Agent tool's default `acceptEdits` overrides frontmatter `permissionMode`); from 2.1.212 it is ignored and subagents inherit the parent session's mode, while agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`. Keep passing `mode` for compatibility, but measure the effective mode before unattended runs (R010 Self-Check 1).
 -->
 
 <!-- DETAIL: Sensitive paths note (full rationale)

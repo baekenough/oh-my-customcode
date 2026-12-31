@@ -146,7 +146,7 @@
 						id="skill-name"
 						type="text"
 						bind:value={skillName}
-						placeholder="react-best-practices"
+						placeholder="go-best-practices"
 						class="w-full bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-zinc-500 font-mono"
 					/>
 					{#if skillName.trim() && savedName !== skillName}

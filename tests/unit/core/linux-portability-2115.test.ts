@@ -89,10 +89,10 @@ describe('stuck-detector.sh with a command substitution (bash 4.4-5.2)', () => {
       expect(results[0]?.stderr).not.toContain('unexpected EOF');
     });
 
-    test(`a repeated read-only command passes through (${root})`, () => {
+    test(`a repeated read-only command is not blocked (${root})`, () => {
       const results = run(root, 'ls "$(git rev-parse --show-toplevel)"');
       expect(results.map((r) => r.status)).toEqual([0, 0, 0]);
-      expect(results[2]?.stdout).toContain('"tool_name":"Bash"');
+      expect(results[2]?.stdout).toBe('');
       expect(results[2]?.stderr).not.toContain('unexpected EOF');
     });
   }

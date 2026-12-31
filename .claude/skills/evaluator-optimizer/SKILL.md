@@ -354,47 +354,7 @@ evaluator-optimizer:
 
 ### Domain: Test Coverage Optimization
 
-```yaml
-evaluator-optimizer:
-  generator:
-    agent: qa-writer
-    model: sonnet
-  evaluator:
-    agent: qa-engineer
-    model: sonnet
-  rubric:
-    - criterion: line_coverage
-      weight: 0.4
-      description: "Percentage of code lines exercised by tests"
-    - criterion: branch_coverage
-      weight: 0.3
-      description: "Percentage of conditional branches tested"
-    - criterion: edge_cases
-      weight: 0.2
-      description: "Critical edge cases explicitly tested"
-    - criterion: test_quality
-      weight: 0.1
-      description: "Tests are meaningful, not just hitting lines"
-  quality_gate:
-    type: score_threshold
-    threshold: 0.8
-  max_iterations: 5
-  parameters:
-    target_coverage: 80        # Minimum coverage percentage
-    max_iterations: 5          # Hard cap (matches skill-level cap)
-```
-
-**Workflow**:
-1. qa-writer generates test cases targeting uncovered code
-2. qa-engineer runs tests and measures coverage
-3. If coverage < target: qa-writer generates additional tests for uncovered paths
-4. Repeat until target reached or max_iterations exhausted
-
-**Parameters**:
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `target_coverage` | 80% | Minimum acceptable coverage |
-| `max_iterations` | 5 | Hard cap on refinement loops |
+Configuration, workflow and parameters (`target_coverage`, `max_iterations`): Read [test-coverage.md](test-coverage.md) before you start a loop for test coverage.
 
 ## Integration
 
@@ -483,7 +443,7 @@ Integration: Works with [impeccable-design](../impeccable-design/SKILL.md) skill
 
 The file `.claude/skills/agent-eval-framework/se-benchmark.md` provides a structured 15-task SE benchmark rubric that can be used as a preset for the evaluator-optimizer pipeline. When you use it, Read that file; its rubric dimensions (Test Coverage 30%, Architecture 25%, Error Handling 25%, Extensibility 20%) are loaded as the sprint contract criteria.
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
 
 ## Efficiency Gate (added v0.113.0, #1025)
 

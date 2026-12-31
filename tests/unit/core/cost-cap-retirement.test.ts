@@ -261,7 +261,9 @@ describe('update retires the session cost cap hook', () => {
       if (run === 1) {
         expect(result.orphanRetirement?.preserved).toContainEqual({
           path: COST_CAP_SCRIPT,
-          reason: 'user-modified file',
+          reason: 'its content was never shipped',
+          keptBy: 'own',
+          files: [COST_CAP_SCRIPT],
         });
         expect(unregisteredFrom(result)).toEqual([LOCAL]);
       }
@@ -485,7 +487,10 @@ describe('what is said while the script is kept or a file cannot be read', () =>
   const orphanDetails = async (): Promise<string> =>
     ((await checkOrphans(project))?.details ?? []).join('\n');
   const stillRun = (files: string): string =>
-    i18n.t('cli.doctor.checks.orphans.stillRun', { path: COST_CAP_SCRIPT, files });
+    i18n.t('cli.update.unitKept', {
+      path: COST_CAP_SCRIPT,
+      reason: `still named in ${files}, or that file cannot be read`,
+    });
   const moved = (): string =>
     i18n.t('cli.doctor.checks.orphans.unmodified', { path: COST_CAP_SCRIPT });
 

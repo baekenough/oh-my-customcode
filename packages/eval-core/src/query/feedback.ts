@@ -1,7 +1,11 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { IS_AGENT_CALL } from '../db/calls.js';
 import type { EvalDb } from '../db/client.js';
 import { agentInvocations, improvementActions } from '../db/schema.js';
+import { timeOfBound, timeOfColumn } from '../db/time.js';
 import { fetchUserFeedbackIssues, type UserFeedbackEntry } from './user-feedback.js';
+
+const CALL_TIME = timeOfColumn(agentInvocations.timestamp);
 
 /**
  * Opposing action pairs that conflict when targeting the same entity.
@@ -72,10 +76,9 @@ export async function getAgentFailurePatterns(
 ): Promise<AgentFailurePattern[]> {
   const { since, minSessions = 5, failureRateThreshold = 0.3 } = options;
 
-  const conditions = [];
-  if (since) {
-    conditions.push(gte(agentInvocations.timestamp, since));
-  }
+  const from = since ? timeOfBound('since', since) : null;
+  const conditions = from === null ? [IS_AGENT_CALL] : [IS_AGENT_CALL, gte(CALL_TIME, from)];
+  const errorTime = timeOfColumn(sql`ai2.timestamp`);
 
   const rows = await db
     .select({
@@ -85,38 +88,28 @@ export async function getAgentFailurePatterns(
         sql<number>`sum(case when ${agentInvocations.outcome} = 'failure' then 1 else 0 end)`.as(
           'failures'
         ),
-      errorSummaries: since
-        ? sql<string>`(
-            SELECT json_group_array(sub_es) FROM (
-              SELECT ai2.error_summary as sub_es
-              FROM ${agentInvocations} AS ai2
-              WHERE ai2.agent_type = ${agentInvocations}.agent_type
-                AND ai2.outcome = 'failure'
-                AND ai2.error_summary IS NOT NULL
-                AND ai2.timestamp >= ${since}
-              ORDER BY ai2.timestamp DESC
-              LIMIT 5
-            )
-          )`.as('error_summaries')
-        : sql<string>`(
-            SELECT json_group_array(sub_es) FROM (
-              SELECT ai2.error_summary as sub_es
-              FROM ${agentInvocations} AS ai2
-              WHERE ai2.agent_type = ${agentInvocations}.agent_type
-                AND ai2.outcome = 'failure'
-                AND ai2.error_summary IS NOT NULL
-              ORDER BY ai2.timestamp DESC
-              LIMIT 5
-            )
-          )`.as('error_summaries'),
-      lastFailureAt: sql<
-        string | null
-      >`max(case when ${agentInvocations.outcome} = 'failure' then ${agentInvocations.timestamp} end)`.as(
-        'last_failure_at'
+      errorSummaries: sql<string>`(
+        SELECT json_group_array(sub_es) FROM (
+          SELECT ai2.error_summary as sub_es
+          FROM ${agentInvocations} AS ai2
+          WHERE ai2.agent_type = ${agentInvocations}.agent_type
+            AND ai2.outcome = 'failure'
+            AND ai2.error_summary IS NOT NULL
+            ${from === null ? sql`` : sql`AND ${errorTime} >= ${from}`}
+          ORDER BY ${errorTime} DESC
+          LIMIT 5
+        )
+      )`.as('error_summaries'),
+      // SQLite takes a bare column from the row that has the only max of the query.
+      lastFailureAt: agentInvocations.timestamp,
+      lastFailureTime: sql<
+        number | null
+      >`max(case when ${agentInvocations.outcome} = 'failure' then ${CALL_TIME} end)`.as(
+        'last_failure_time'
       ),
     })
     .from(agentInvocations)
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .groupBy(agentInvocations.agentType);
 
   const results: AgentFailurePattern[] = [];
@@ -142,7 +135,7 @@ export async function getAgentFailurePatterns(
       failureCount: failures,
       failureRate,
       commonErrors,
-      lastFailureAt: row.lastFailureAt ?? null,
+      lastFailureAt: row.lastFailureTime === null ? null : row.lastFailureAt,
     });
   }
 
@@ -159,10 +152,9 @@ export async function getSkillEffectiveness(
 ): Promise<SkillEffectivenessRecord[]> {
   const { since, skillMinInvocations = 10, skillSuccessRateThreshold = 0.5 } = options;
 
-  const conditions = [sql`${agentInvocations.skillName} is not null`];
-  if (since) {
-    conditions.push(gte(agentInvocations.timestamp, since));
-  }
+  const from = since ? timeOfBound('since', since) : null;
+  const conditions = [IS_AGENT_CALL, sql`${agentInvocations.skillName} is not null`];
+  if (from !== null) conditions.push(gte(CALL_TIME, from));
 
   const rows = await db
     .select({
@@ -177,9 +169,12 @@ export async function getSkillEffectiveness(
           SELECT DISTINCT ai3.agent_type as sub_at
           FROM ${agentInvocations} AS ai3
           WHERE ai3.skill_name = ${agentInvocations}.skill_name
+            ${from === null ? sql`` : sql`AND ${timeOfColumn(sql`ai3.timestamp`)} >= ${from}`}
         )
       )`.as('agent_types'),
-      lastUsedAt: sql<string | null>`max(${agentInvocations.timestamp})`.as('last_used_at'),
+      // The bare column again belongs to the row of the max.
+      lastUsedAt: agentInvocations.timestamp,
+      lastUsedTime: sql<number | null>`max(${CALL_TIME})`.as('last_used_time'),
     })
     .from(agentInvocations)
     .where(and(...conditions))
@@ -207,7 +202,7 @@ export async function getSkillEffectiveness(
           return [];
         }
       })(),
-      lastUsedAt: row.lastUsedAt ?? null,
+      lastUsedAt: row.lastUsedTime === null ? null : row.lastUsedAt,
     });
   }
 
@@ -224,20 +219,22 @@ export async function getRoutingMissPatterns(
 ): Promise<RoutingMissPattern> {
   const { since } = options;
 
-  const baseConditions = since ? [gte(agentInvocations.timestamp, since)] : [];
+  const baseConditions = [
+    IS_AGENT_CALL,
+    ...(since ? [gte(CALL_TIME, timeOfBound('since', since))] : []),
+  ];
   const agentTypeFilter = sql`${agentInvocations.agentType} IN ('general-purpose', 'Explore')`;
 
   // Total invocations across all agents
   const totalResult = await db
     .select({ count: sql<number>`count(*)`.as('count') })
     .from(agentInvocations)
-    .where(baseConditions.length > 0 ? and(...baseConditions) : undefined);
+    .where(and(...baseConditions));
 
   const totalInvocations = Number(totalResult[0]?.count ?? 0);
 
   // Miss invocations grouped by agent type
-  const missWhere =
-    baseConditions.length > 0 ? and(...baseConditions, agentTypeFilter) : agentTypeFilter;
+  const missWhere = and(...baseConditions, agentTypeFilter);
 
   const missCountResult = await db
     .select({
@@ -267,7 +264,7 @@ export async function getRoutingMissPatterns(
     })
     .from(agentInvocations)
     .where(missWhere)
-    .orderBy(desc(agentInvocations.timestamp))
+    .orderBy(desc(CALL_TIME))
     .limit(5);
 
   const recentMisses = recentMissesResult.map((row) => ({
@@ -499,9 +496,7 @@ export async function filterCooldowns(
   if (suggestions.length === 0) return [];
 
   const targetNames = [...new Set(suggestions.map((s) => s.target))];
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - defaultCooldownDays);
-  const cutoffStr = cutoff.toISOString();
+  const cutoff = Date.now() - defaultCooldownDays * 86_400_000;
 
   // Find recently actioned targets
   const recentActions = await db
@@ -514,7 +509,7 @@ export async function filterCooldowns(
           sql`, `
         )})`,
         sql`${improvementActions.status} IN ('applied', 'rejected')`,
-        gte(improvementActions.createdAt, cutoffStr)
+        gte(timeOfColumn(improvementActions.createdAt), cutoff)
       )
     );
 

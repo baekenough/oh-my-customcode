@@ -19,9 +19,9 @@ import {
   symlink,
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { mergeJsonFile } from '../../../src/core/file-preservation.js';
-import { stricterMode, writeSettingsFile } from '../../../src/core/project-path.js';
+import { stricterMode } from '../../../src/core/project-path.js';
 import { exportSnapshot } from '../../../src/core/sync.js';
+import { writeSettingsFile } from '../../../src/core/user-file.js';
 import { readSortedDirectory } from '../../../src/utils/fs.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 import {
@@ -256,25 +256,12 @@ describe.skipIf(process.platform === 'win32')('private files and folders', () =>
     SLOW_TEST_MS
   );
 
-  it(
-    'settings that cannot be merged: the new file is as private as the old one',
-    async () => {
-      const project = await lab.project('installed');
-      await put(project, LOCAL, '{ FAKE_TEXT, not JSON');
-      await chmod(join(project, LOCAL), 0o600);
-      expect((await lab.init(project)).failure).toContain('settings.local.json');
-      expect(await readFile(join(project, LOCAL), 'utf-8')).toContain('statusLine');
-      expect(await modeOf(project, LOCAL)).toBe(0o600);
-    },
-    SLOW_TEST_MS
-  );
-
   const lost: [string, string, number][] = [LOCAL, SHARED].flatMap((path) => [
     [path, 'broken', 0o600] as [string, string, number],
     [path, 'unreadable', 0o000] as [string, string, number],
   ]);
   it.skipIf(process.getuid?.() === 0).each(lost)(
-    '%s that is %s: init says so, and what is there afterwards is only for the owner',
+    '%s that is %s: init says so, and the file stays as it was',
     async (path, _how, mode) => {
       for (const umask of [0o022, 0o002]) {
         const project = await lab.project('installed');
@@ -282,23 +269,14 @@ describe.skipIf(process.platform === 'win32')('private files and folders', () =>
         await chmod(join(project, path), mode);
         const { failure } = await withUmask(umask, () => lab.init(project));
         expect(failure).toContain(basename(path));
-        // settings.json stays as it was, no new one takes its place (#2143)
-        expect(await modeOf(project, path)).toBe(path === SHARED ? mode : 0o600);
+        // No new one takes its place (#2143)
+        expect(await modeOf(project, path)).toBe(mode);
+        await chmod(join(project, path), 0o600);
+        expect(await readFile(join(project, path), 'utf-8')).toBe('{ FAKE_TEXT, not JSON');
       }
     },
     SLOW_TEST_MS
   );
-
-  it('settings merged over a file that more people can read are for the owner only', async () => {
-    const project = await lab.project('empty');
-    await put(project, SHARED, '{"a": 1}');
-    await put(project, 'old.json', '{"b": 2}');
-    await chmod(join(project, SHARED), 0o644);
-    await chmod(join(project, 'old.json'), 0o600);
-    await mergeJsonFile(join(project, 'old.json'), join(project, SHARED));
-    expect(JSON.parse(await readFile(join(project, SHARED), 'utf-8'))).toEqual({ a: 1, b: 2 });
-    expect(await modeOf(project, SHARED)).toBe(0o600);
-  });
 
   it('settings with the same content as before still get the stricter mode', async () => {
     const project = await lab.project('empty');
@@ -499,7 +477,7 @@ describe('init and what the settings and the agent memory lead to as links', () 
   );
 
   it.each(['notes', '../guides/mine', '../hop'])(
-    'agent memory -> %s, which moves into the backup: the content is restored',
+    'agent memory -> %s, which moves into the backup: the link and the content come back',
     async (to) => {
       const project = await lab.project('installed');
       const memory = join(project, '.claude/agent-memory');
@@ -510,7 +488,7 @@ describe('init and what the settings and the agent memory lead to as links', () 
 
       expect((await lab.init(project)).failure).toBeNull();
 
-      expect((await lstat(memory)).isDirectory()).toBe(true);
+      expect(await readlink(memory)).toBe(to);
       expect(await readFile(join(memory, 'n.md'), 'utf-8')).toBe('MY NOTES');
     },
     SLOW_TEST_MS

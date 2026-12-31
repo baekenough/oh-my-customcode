@@ -2,7 +2,7 @@
  * The rules index across `update()` (#1992): plan before the rules copy, commit (one rename)
  * before the lockfile is regenerated. Covers the keep/replace decisions, the backup trigger, the
  * failure points before the commit (F1-F5a), the post-commit ones (F3, F5b) and the commit steps
- * with injected filesystem failures.
+ * with filesystem failures. How the index is replaced is the subject of `user-file.test.ts`.
  *
  * Every test runs in its own mkdtemp project; network, execSync and the Codex install are stubbed,
  * and no test may reach the Codex installer.
@@ -30,7 +30,7 @@ import { join, relative } from 'node:path';
 import { Document, parse as parseYaml } from 'yaml';
 import { checkLockfileDrift } from '../../../src/cli/doctor.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { getDefaultConfig, saveConfig } from '../../../src/core/config.js';
+import { getDefaultConfig } from '../../../src/core/config.js';
 import * as hookRegistration from '../../../src/core/hook-registration.js';
 import { LOCKFILE_VERSION } from '../../../src/core/lockfile.js';
 import * as ontologyRetirement from '../../../src/core/ontology-rag-retirement.js';
@@ -41,13 +41,13 @@ import { loadRetiredTemplatePaths } from '../../../src/core/retired-template-pat
 import {
   commitRulesIndexPlan,
   planRulesIndexUpdate,
-  type RulesIndexCommitFs,
   type RulesIndexPlan,
 } from '../../../src/core/rules-index-merge.js';
 import { type UpdateOptions, update } from '../../../src/core/updater.js';
 import * as fsUtils from '../../../src/utils/fs.js';
 import { resolveTemplatePath } from '../../../src/utils/fs.js';
 import * as logger from '../../../src/utils/logger.js';
+import { overwriteConfig } from '../../helpers/config-file.js';
 
 const LABEL = '.claude/rules/index.yaml';
 const IS_ROOT = process.getuid?.() === 0;
@@ -127,12 +127,16 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
+/** The previous indexes in all backup folders */
+const keptIndexes = async (): Promise<string[]> =>
+  Promise.all((await backups()).map((path) => readFile(join(tempDir, path), 'utf-8')));
+
 async function createConfig(overrides?: Record<string, unknown>): Promise<void> {
   const config = getDefaultConfig();
   config.version = '0.1.0';
   config.installedAt = '2025-01-01T00:00:00Z';
   Object.assign(config, overrides ?? {});
-  await saveConfig(tempDir, config);
+  await overwriteConfig(tempDir, config);
 }
 
 /** A lockfile whose only entry records `content` as the index bytes of the last update */
@@ -369,7 +373,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     expect(written.startsWith(templateIndex)).toBe(true);
     expect(entriesOf(written).map((e) => e.id)).toContain('R024');
     expect(indexWarnings(result.warnings)).toEqual([]);
-    expect(await backups()).toEqual([]);
+    expect(await keptIndexes()).toEqual([existing]);
   });
 
   it('keeps an index whose rules is not a list (D-10)', async () => {
@@ -716,7 +720,7 @@ describe('rules index.yaml across update() (#1992)', () => {
   });
 
   it('replaces an empty or comment-only index with the template (no entries to keep)', async () => {
-    for (const existing of ['', '# only a comment\n']) {
+    for (const existing of ['# only a comment\n', '']) {
       await createConfig();
       await writeFile(indexPath, existing);
       await writeLock(existing);
@@ -726,7 +730,7 @@ describe('rules index.yaml across update() (#1992)', () => {
       expect(result.success).toBe(true);
       expect(await readFile(indexPath, 'utf-8')).toBe(templateIndex);
       expect(indexWarnings(result.warnings)).toEqual([]);
-      expect(await backups()).toEqual([]);
+      expect(await keptIndexes()).toContain(existing);
     }
   });
 
@@ -854,7 +858,7 @@ describe('rules index.yaml across update() (#1992)', () => {
       expect((await readNamedBackup(result.warnings, EDITED_REASON)).toString()).toBe(before);
     });
 
-    it('does not back up a non-lossy merge whose index matches the lockfile', async () => {
+    it('keeps the index of a non-lossy merge that matches the lockfile without a warning', async () => {
       const before = `${templateIndex}${VALID}\n  - id: R040\n    path: ./MUST-orphan.md\n`;
       await seed(before);
       await writeLock(before);
@@ -862,7 +866,7 @@ describe('rules index.yaml across update() (#1992)', () => {
       const result = await rulesUpdate();
 
       expect(result.success).toBe(true);
-      expect(await backups()).toEqual([]);
+      expect(await keptIndexes()).toEqual([before]);
       // An orphan is reported but is not a lossy drop
       expect(indexWarnings(result.warnings)).toEqual([
         `Dropped the ${LABEL} entries for MUST-orphan.md: no file with exactly this name (case included) is in .claude/rules/.`,
@@ -870,7 +874,7 @@ describe('rules index.yaml across update() (#1992)', () => {
       expect(entriesOf(await readFile(indexPath, 'utf-8')).map((e) => e.id)).toContain('R024');
     });
 
-    it('clean case: no backup and no warning, and a second run writes the same index', async () => {
+    it('clean case: no warning, and a second run writes nothing', async () => {
       const before = staleIndexWithProjectEntry();
       await seed(before);
       await writeLock(before);
@@ -884,7 +888,7 @@ describe('rules index.yaml across update() (#1992)', () => {
         expect(result.success).toBe(true);
         expect(indexWarnings(result.warnings)).toEqual([]);
       }
-      expect(await backups()).toEqual([]);
+      expect(await keptIndexes()).toEqual([before]);
       expect(afterFirst).not.toBe(before);
       expect(entriesOf(afterFirst).map((e) => e.id)).toContain('R024');
       expect(await readFile(indexPath, 'utf-8')).toBe(afterFirst);
@@ -949,7 +953,7 @@ describe('rules index.yaml across update() (#1992)', () => {
     it('F4: a throw in the full-update post-processing leaves the index byte-identical', async () => {
       await createConfig();
       const before = await writeExistingIndex();
-      const registerSpy = spyOn(hookRegistration, 'registerMissingHooks').mockRejectedValue(
+      const registerSpy = spyOn(hookRegistration, 'hookOutcome').mockRejectedValue(
         new Error('register boom')
       );
 
@@ -1114,22 +1118,12 @@ describe('planRulesIndexUpdate', () => {
   });
 });
 
-describe('commitRulesIndexPlan (injected filesystem failures)', () => {
+describe('commitRulesIndexPlan (filesystem failures)', () => {
   const ORIGINAL = Buffer.from('rules:\n  - id: R000\n    path: ./MUST-a.md\n');
   const NEW = Buffer.from('rules:\n  - id: R000\n    path: ./MUST-a.md\n  - id: R024\n');
   /** Where the run's backup folder keeps the index */
   let copyPath: string;
   let guard: ReplaceGuard;
-
-  const realFs: RulesIndexCommitFs = {
-    lstat: (path) => nodeFs.lstat(path),
-    readFile: (path) => nodeFs.readFile(path),
-    access: (path, mode) => nodeFs.access(path, mode),
-    writeFile: (path, data, options) => nodeFs.writeFile(path, data, options),
-    chmod: (path, mode) => nodeFs.chmod(path, mode),
-    rename: (from, to) => nodeFs.rename(from, to),
-    unlink: (path) => nodeFs.unlink(path),
-  };
 
   const errno = (code: string): NodeJS.ErrnoException =>
     Object.assign(new Error(`${code} fake`), { code });
@@ -1151,18 +1145,28 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     };
   }
 
-  function commit(
-    plan: RulesIndexPlan,
-    overrides: Partial<RulesIndexCommitFs> = {}
-  ): Promise<{ outcome: string; warnings: string[] }> {
+  function commit(plan: RulesIndexPlan): Promise<{ outcome: string; warnings: string[] }> {
     const warnings: string[] = [];
-    return commitRulesIndexPlan(
-      plan,
-      warnings,
-      (path, original, mode) => guard.saveFor(path, original, mode),
-      { fs: { ...realFs, ...overrides } }
+    return commitRulesIndexPlan(plan, warnings, (path, change) =>
+      guard.replaceText(path, change)
     ).then((outcome) => ({ outcome, warnings }));
   }
+
+  /** Commit while one operation of `node:fs/promises` fails for paths that match */
+  async function commitWithout(
+    operation: 'lstat' | 'access' | 'writeFile' | 'chmod' | 'rename' | 'link',
+    code: string,
+    concerns: (path: string) => boolean,
+    plan = replacePlan()
+  ): Promise<{ outcome: string; warnings: string[] }> {
+    const original = Reflect.get(nodeFs, operation) as (...args: unknown[]) => Promise<unknown>;
+    const spy = spyOn(nodeFs, operation as 'rename').mockImplementation(((...args: string[]) =>
+      concerns(args[0] ?? '')
+        ? Promise.reject(errno(code))
+        : original(...args)) as typeof nodeFs.rename);
+    return commit(plan).finally(() => spy.mockRestore());
+  }
+  const isTemporary = (path: string): boolean => path.endsWith('.tmp');
 
   beforeEach(async () => {
     const backup = new RunBackup(tempDir, '.omcustom-backup-', 'retired');
@@ -1240,9 +1244,7 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
   });
 
   it('keeps the index when it cannot be read again at commit time', async () => {
-    const { outcome, warnings } = await commit(replacePlan(), {
-      lstat: () => Promise.reject(errno('EACCES')),
-    });
+    const { outcome, warnings } = await commitWithout('lstat', 'EACCES', (p) => p === indexPath);
 
     expect(outcome).toBe('kept');
     expect(warnings).toEqual([
@@ -1252,57 +1254,34 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
   });
 
   it('keeps a read-only index (access W_OK fails, D-7) and writes nothing', async () => {
-    const writes: string[] = [];
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' }), {
-      access: () => Promise.reject(errno('EACCES')),
-      writeFile: (path, data, options) => {
-        writes.push(path);
-        return realFs.writeFile(path, data, options);
-      },
-    });
+    const { outcome, warnings } = await commitWithout('access', 'EACCES', (p) => p === indexPath);
 
     expect(outcome).toBe('kept');
     expect(warnings).toEqual([
       `Kept ${LABEL} unchanged: it is read-only (EACCES fake). To get the new index, make it writable (chmod u+w) and run the update again.`,
     ]);
-    expect(writes).toEqual([]);
-    await expectUntouched(ORIGINAL);
-  });
-
-  it('keeps the index and leaves no copy when the copy cannot be written (G6)', async () => {
-    const write = nodeFs.writeFile;
-    const disk = spyOn(nodeFs, 'writeFile').mockImplementation(async (path, data, options) => {
-      await write(path, (data as Buffer).subarray(0, 3), options);
-      throw errno('ENOSPC');
-    });
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' })).finally(() =>
-      disk.mockRestore()
-    );
-
-    expect(outcome).toBe('kept');
-    expect(warnings).toEqual([
-      `Kept ${LABEL} unchanged: it may hold your edits and could not be backed up (ENOSPC fake). It is not replaced without a backup. Free disk space or fix the permissions and run the update again.`,
-    ]);
-    expect(await backups()).toEqual([]);
     expect(await namesIn(tempDir, '.omcustom-backup-')).toEqual([]);
     await expectUntouched(ORIGINAL);
   });
 
-  it('keeps the index when the copy does not read back as the original (O-02)', async () => {
-    const read = nodeFs.readFile;
-    const disk = spyOn(nodeFs, 'readFile').mockImplementation((async (path: string) => {
-      const bytes = await read(path);
-      return path === copyPath ? bytes.subarray(1) : bytes;
-    }) as never);
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' })).finally(() =>
-      disk.mockRestore()
-    );
+  it('keeps the index when the previous one cannot go into the backup (G6)', async () => {
+    const { outcome, warnings } = await commitWithout('link', 'ENOSPC', (p) => p === indexPath);
 
     expect(outcome).toBe('kept');
-    expect(warnings[0]).toContain('(the backup copy does not match the original)');
-    expect(await backups()).toEqual([]);
+    expect(warnings).toEqual([
+      `Kept ${LABEL} unchanged: the new index could not be written (it may hold your edits and could not be backed up (ENOSPC fake)).`,
+    ]);
     expect(guard.replaced).toBeUndefined();
+    expect(await namesIn(tempDir, '.omcustom-backup-')).toEqual([]);
     await expectUntouched(ORIGINAL);
+  });
+
+  it('keeps the previous index also when it holds no edits, without a warning', async () => {
+    const { outcome, warnings } = await commit(replacePlan({ warnings: [] }));
+
+    expect({ outcome, warnings }).toEqual({ outcome: 'replaced', warnings: [] });
+    expect((await readFile(copyPath)).equals(ORIGINAL)).toBe(true);
+    expect(guard.replaced?.files).toEqual([{ path: LABEL, backup: 'claude/rules/index.yaml' }]);
   });
 
   it('leaves a file alone that is already at the place of the copy', async () => {
@@ -1327,7 +1306,7 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
     const outcome = await commitRulesIndexPlan(
       replacePlan({ backupReason: 'x' }),
       warnings,
-      (path, original, mode) => preview.saveFor(path, original, mode),
+      (path, change) => preview.replaceText(path, change),
       { preview: true }
     );
 
@@ -1339,73 +1318,17 @@ describe('commitRulesIndexPlan (injected filesystem failures)', () => {
 
   for (const step of ['writeFile', 'chmod', 'rename'] as const) {
     it(`keeps the index and removes the temporary file when the ${step} of it fails (G1, G2)`, async () => {
-      const overrides: Partial<RulesIndexCommitFs> =
-        step === 'writeFile'
-          ? {
-              writeFile: async (path, data, options) => {
-                await realFs.writeFile(path, data.subarray(0, 4), options);
-                throw errno('ENOSPC');
-              },
-            }
-          : { [step]: () => Promise.reject(errno('EIO')) };
-
-      const { outcome, warnings } = await commit(replacePlan(), overrides);
+      const { outcome, warnings } = await commitWithout(step, 'EIO', isTemporary);
 
       expect(outcome).toBe('kept');
-      const code = step === 'writeFile' ? 'ENOSPC' : 'EIO';
       expect(warnings).toEqual([
-        `Kept ${LABEL} unchanged: the new index could not be written (${code} fake).`,
+        `Kept ${LABEL} unchanged: the new index could not be written (EIO fake).`,
       ]);
+      expect(await backups()).toEqual([]);
+      expect(guard.replaced).toBeUndefined();
       await expectUntouched(ORIGINAL);
     });
   }
-
-  it('does not remove a temporary path that already belonged to someone else (EEXIST)', async () => {
-    const unlinked: string[] = [];
-    const { outcome } = await commit(replacePlan(), {
-      writeFile: () => Promise.reject(errno('EEXIST')),
-      unlink: (path) => {
-        unlinked.push(path);
-        return realFs.unlink(path);
-      },
-    });
-
-    expect(outcome).toBe('kept');
-    expect(unlinked).toEqual([]);
-  });
-
-  it('names the temporary file when it cannot be removed, after the keep warning (G2)', async () => {
-    const { outcome, warnings } = await commit(replacePlan(), {
-      rename: () => Promise.reject(errno('EIO')),
-      unlink: () => Promise.reject(errno('EPERM')),
-    });
-
-    expect(outcome).toBe('kept');
-    expect(warnings).toHaveLength(2);
-    expect(warnings[0]).toBe(
-      `Kept ${LABEL} unchanged: the new index could not be written (EIO fake).`
-    );
-    const [temporary] = await temporaries();
-    expect(temporary).toMatch(/^index\.yaml\.omcustom-\d+-[0-9a-f]{12}\.tmp$/);
-    expect(warnings[1]).toBe(
-      `Could not remove the temporary file ${join(rulesDir, temporary ?? '')} (EPERM fake); delete it from your own terminal.`
-    );
-    expect((await readFile(indexPath)).equals(ORIGINAL)).toBe(true);
-  });
-
-  it('removes the copy again when the rename fails after the backup', async () => {
-    const { outcome, warnings } = await commit(replacePlan({ backupReason: 'x' }), {
-      rename: () => Promise.reject(errno('EIO')),
-    });
-
-    expect(outcome).toBe('kept');
-    expect(warnings).toEqual([
-      `Kept ${LABEL} unchanged: the new index could not be written (EIO fake).`,
-    ]);
-    expect(await backups()).toEqual([]);
-    expect(guard.replaced).toBeUndefined();
-    await expectUntouched(ORIGINAL);
-  });
 
   it('creates a missing index through the temporary file with the planned mode and the umask', async () => {
     await rm(indexPath);

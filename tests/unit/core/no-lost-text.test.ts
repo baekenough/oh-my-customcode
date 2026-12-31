@@ -28,7 +28,7 @@ import {
 
 /**
  * `kept`: untouched. `merged`: rewritten, the text is still in the file. `saved`: replaced, the text
- * is in a backup. `lost`: documented (README and docs/guide/commands.md).
+ * is in a backup. `lost`: never.
  */
 type Fate = 'kept' | 'merged' | 'saved' | 'lost';
 
@@ -113,25 +113,15 @@ const CLASSES: Record<string, PathClass> = {
   'output style': { ...own('.claude/output-styles/korean-engineer.md'), snapshot: 'saved' },
   config: { ...own('.claude/config/required-plugins.json'), snapshot: 'saved' },
   profile: { ...own('.claude/profiles/minimal.json'), snapshot: 'saved' },
-  'deprecated file': {
-    path: '.claude/rules/SHOULD-agent-teams.md',
-    init: 'saved',
-    snapshot: 'kept',
-    update: ['saved', 'saved'],
-  },
-  'install-hooks.sh': {
-    path: '.claude/install-hooks.sh',
-    init: 'saved',
-    snapshot: 'kept',
-    update: ['saved', 'saved'],
-  },
+  // Only what the package shipped at these paths moves to the backup
+  'deprecated file': own('.claude/rules/SHOULD-agent-teams.md'),
+  'install-hooks.sh': own('.claude/install-hooks.sh'),
   'retired file': own('guides/java21/index.yaml'),
-  // Deleted without a backup on purpose (README, "Legacy RTK retirement")
   'RTK leftover': {
     path: '.claude/skills/rtk-exec/SKILL.md',
     init: 'saved',
     snapshot: 'kept',
-    update: ['lost', 'lost'],
+    update: ['saved', 'saved'],
   },
 };
 
@@ -291,9 +281,8 @@ describe('where a text ends up', () => {
       const covers = (path: string): boolean =>
         COMPONENTS[component].some((prefix) => path.startsWith(prefix));
       await runTable(state, lab.update({ components: [component] }), (row) => {
-        if (row.update[0] === 'lost') return 'lost';
-        // Deprecated files are only looked at by a full update
-        if (row === CLASSES['deprecated file'] || !covers(row.path)) return 'kept';
+        if (row === CLASSES['RTK leftover']) return 'saved';
+        if (!covers(row.path)) return 'kept';
         return row.update[at(state)];
       });
     },
@@ -316,7 +305,7 @@ describe('where a text ends up', () => {
   );
 
   it(
-    'CLAUDE.md: update replaces the text between the markers, which --force and init save',
+    'CLAUDE.md: every command that replaces the text between the markers saves it',
     async () => {
       const inside = async (command: Command): Promise<string[]> => {
         const project = await lab.project('installed');
@@ -327,7 +316,7 @@ describe('where a text ends up', () => {
           .filter(([, content]) => content.includes('INSIDE THE MARKERS'))
           .map(([path]) => path);
       };
-      expect(await inside(lab.update())).toEqual([]);
+      expect(await inside(lab.update())).toHaveLength(1);
       expect(await inside(lab.update({ force: true }))).toHaveLength(1);
       expect(await inside(lab.init)).toHaveLength(1);
       expect(await inside(lab.snapshot)).toHaveLength(1);

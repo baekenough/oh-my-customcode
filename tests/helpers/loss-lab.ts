@@ -47,6 +47,10 @@ export interface LossLab {
   root: string;
   /** A copy in its own directory, available until the current test finishes. */
   project(state: FolderState): Promise<string>;
+  /** What `project('installed')` copies. Not to be changed, but to be copied and prepared further */
+  installed: string;
+  /** The same as `project` of a folder that the test file has prepared */
+  copyOf(prepared: string): Promise<string>;
   init: Command;
   snapshot: Command;
   update(options?: Partial<UpdateOptions>): Command;
@@ -291,16 +295,19 @@ async function prepareLab(root: string, captured: Captured): Promise<LossLab> {
   await writeFile(join(snapshotDir, 'CLAUDE.md'), '# Team instructions\n');
 
   let count = 0;
+  const copyOf = async (prepared: string): Promise<string> => {
+    const folder = join(root, `case-${++count}`);
+    onTestFinished(() => removeFolder(folder), HOOK_MS);
+    const project = join(folder, 'project');
+    await mkdir(folder);
+    await cp(prepared, project, { recursive: true });
+    return project;
+  };
   const instance: LossLab = {
     root,
-    async project(state) {
-      const folder = join(root, `case-${++count}`);
-      onTestFinished(() => removeFolder(folder), HOOK_MS);
-      const project = join(folder, 'project');
-      await mkdir(folder);
-      await cp(states[state], project, { recursive: true });
-      return project;
-    },
+    project: (state) => copyOf(states[state]),
+    installed: states.installed,
+    copyOf,
     init,
     snapshot,
     update: updateWith,

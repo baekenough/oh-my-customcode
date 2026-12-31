@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
@@ -47,6 +47,7 @@ import {
   measureDescriptionBudget,
   measureInstructionBudget,
   measureRepositoryInstructions,
+  printStaleCommands,
   programmaticValidation,
   type SlashCommandValidation,
   stripHtmlComments,
@@ -1943,18 +1944,24 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     const template = join(root, 'templates', 'CLAUDE.md.en');
 
     try {
-      writeFileSync(template, '| `/codex-exec` | x |\n');
-      const known = run();
-      expect(known.stdout).toContain(
-        'templates/CLAUDE.md.en:1: /codex-exec is no command of a skill that users can call (known'
-      );
-      expect(known.exitCode).toBe(0);
-
-      writeFileSync(template, '| `/codex-exec` | x |\n| `/gone` | x |\n');
+      writeFileSync(template, '| Command | Description |\n| `/gone` | x |\n');
       const unlisted = run();
       expect(unlisted.stdout).toContain('❌ templates/CLAUDE.md.en:2: /gone is no command');
       expect(unlisted.stdout).toContain('VALIDATION_STATUS: FAIL');
       expect(unlisted.exitCode).toBe(1);
+
+      const log = spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const passed = printStaleCommands(validateCommandTables(root), findMissingDocuments(root), [
+          { file: 'templates/CLAUDE.md.en', command: 'gone', defect: 'D8', fixedBy: 'A14' },
+        ]);
+        expect(log).toHaveBeenCalledWith(
+          '⚠️ templates/CLAUDE.md.en:2: /gone is no command of a skill that users can call (known, see KNOWN_STALE_COMMANDS)'
+        );
+        expect(passed).toBe(true);
+      } finally {
+        log.mockRestore();
+      }
     } finally {
       writeFileSync(template, '# Template\n');
     }

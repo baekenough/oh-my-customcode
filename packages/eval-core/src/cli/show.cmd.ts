@@ -52,7 +52,8 @@ export const showCommand = new Command('show')
       .select()
       .from(agentInvocations)
       .where(eq(agentInvocations.sessionId, session.sessionId))
-      .all();
+      .all()
+      .filter((row) => row.agentType !== ''); // IS_AGENT_CALL in db/calls.ts
 
     const detail = {
       session,
@@ -87,9 +88,8 @@ export const showCommand = new Command('show')
     } else {
       console.log('-'.repeat(60));
       for (const inv of sessionInvocations) {
-        const ts = inv.timestamp.replace('T', ' ').slice(0, 19);
         const status = inv.outcome === 'success' ? '✓' : '✗';
-        console.log(`  ${status} [${ts}] ${inv.agentType} (${inv.model})`);
+        console.log(`  ${status} [${inv.timestamp}] ${inv.agentType} (${inv.model})`);
         if (inv.skillName) console.log(`    Skill: ${inv.skillName}`);
         if (inv.errorSummary) console.log(`    Error: ${inv.errorSummary}`);
       }

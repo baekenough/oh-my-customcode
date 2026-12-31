@@ -1,6 +1,6 @@
 /**
  * #2021 lane A2: the serve package reads hook state files (/tmp/.claude-task-outcomes-<PPID>)
- * only through readOwnedStateFile(). Every case runs in a mkdtemp sandbox through the
+ * only through the guarded readers. Every case runs in a mkdtemp sandbox through the
  * OMCUSTOM_STATE_DIR / OMCUSTOM_TASK_OUTCOMES_FILE overrides; nothing is written to /tmp or $HOME.
  * FIFO cases run in a child process with a timeout so a regression fails instead of hanging.
  *
@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   linkSync,
@@ -19,13 +20,18 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import * as evalState from '../../../packages/eval-core/src/collect/state-file.js';
+import { getAnalytics } from '../../../packages/serve/src/lib/server/analytics.js';
+import * as serveState from '../../../packages/serve/src/lib/server/state-file.js';
 import {
   DEFAULT_MAX_STATE_BYTES,
   findTaskOutcomeFiles,
@@ -40,6 +46,8 @@ import {
 
 const SERVE_SERVER_DIR = resolve(import.meta.dir, '../../../packages/serve/src/lib/server');
 const ENV_NAMES = ['OMCUSTOM_STATE_DIR', 'OMCUSTOM_TASK_OUTCOMES_FILE'] as const;
+// The dashboard also reads ~/.omcustom/eval.db.
+const HOME_NAMES = ['HOME', 'USERPROFILE'] as const;
 const CHILD_TIMEOUT_MS = 8000;
 
 let sandbox: string;
@@ -51,10 +59,14 @@ beforeEach(() => {
     savedEnv.set(name, process.env[name]);
     delete process.env[name];
   }
+  for (const name of HOME_NAMES) {
+    savedEnv.set(name, process.env[name]);
+    process.env[name] = sandbox;
+  }
 });
 
 afterEach(() => {
-  for (const name of ENV_NAMES) {
+  for (const name of [...ENV_NAMES, ...HOME_NAMES]) {
     const value = savedEnv.get(name);
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -87,6 +99,124 @@ function record(sessionId: string, agentType: string): string {
     outcome: 'success',
     skill: 'sk',
     session_id: sessionId,
+  });
+}
+
+// The same input bytes and hand-written answers exercise both independent implementations.
+const tailCases = [
+  ['limit minus one', 'abc', 4, 'abc', false],
+  ['exact limit', 'abc\n', 4, 'abc\n', false],
+  ['limit plus one', 'ab\nc\n', 4, 'c\n', true],
+  ['inside a UTF-8 character', 'a€\nø\n', 5, 'ø\n', true],
+  ['exact line start', 'old\nabc\n', 4, 'abc\n', true],
+  ['no LF in the tail', 'old\nabcdef', 4, '', true],
+  ['one overlong line', 'abcdef\n', 4, '', true],
+  ['last line without LF', 'old\nx\ny', 4, 'x\ny', true],
+] as const;
+
+for (const [name, state] of [
+  ['eval-core', evalState],
+  ['serve', serveState],
+] as const) {
+  describe(`readOwnedStateTail (${name})`, () => {
+    for (const [label, input, limit, text, partial] of tailCases) {
+      it(label, () => {
+        const file = join(sandbox, 'ledger');
+        const bytes = Buffer.from(input);
+        writeFileSync(file, bytes);
+        const result = state.readOwnedStateTail(file, limit);
+        expect(readFileSync(file)).toEqual(bytes);
+        expect(result).toEqual({ text, partial });
+      });
+    }
+
+    it('retries a short read once and refuses a second shrink', () => {
+      const file = join(sandbox, 'ledger');
+      writeFileSync(file, 'old\nabc\n');
+      const calls: number[] = [];
+      const result = state.readOwnedStateTailWithSeam(file, 4, {
+        afterFstat: (tries) => {
+          calls.push(tries);
+          truncateSync(file, 7 - tries);
+        },
+      });
+      expect(readFileSync(file, 'utf8')).toBe('old\nab');
+      expect(calls).toEqual([0, 1]);
+      expect(result).toBeNull();
+    });
+
+    it('retries from a fresh size after a single shrink', () => {
+      const file = join(sandbox, 'ledger');
+      writeFileSync(file, 'abc\nxyz\n');
+      const calls: number[] = [];
+      const result = state.readOwnedStateTailWithSeam(file, 4, {
+        afterFstat: (tries) => {
+          calls.push(tries);
+          if (tries === 0) truncateSync(file, 4);
+        },
+      });
+      expect(readFileSync(file, 'utf8')).toBe('abc\n');
+      expect(calls).toEqual([0, 1]);
+      expect(result).toEqual({ text: 'abc\n', partial: false });
+    });
+
+    it('uses the fstat size and leaves later appends for the next read', () => {
+      const file = join(sandbox, 'ledger');
+      writeFileSync(file, 'old\n');
+      const result = state.readOwnedStateTailWithSeam(file, 4, {
+        afterLstat: () => appendFileSync(file, 'now\n'),
+        afterFstat: () => appendFileSync(file, 'new\n'),
+      });
+      expect(readFileSync(file, 'utf8')).toBe('old\nnow\nnew\n');
+      expect(result).toEqual({ text: 'now\n', partial: true });
+      expect(state.readOwnedStateTail(file, 4)).toEqual({ text: 'new\n', partial: true });
+      expect(readFileSync(file, 'utf8')).toBe('old\nnow\nnew\n');
+    });
+
+    it('refuses unsafe parents, foreign owners and links to a large file', () => {
+      const file = join(sandbox, 'large');
+      const bytes = Buffer.from(`${'x'.repeat(1_048_576)}\nok\n`);
+      writeFileSync(file, bytes);
+      const uid = lstatSync(file).uid;
+      const foreign = () => ({ isDirectory: () => true, mode: 0o40700, uid: uid + 1 });
+      const limit = DEFAULT_MAX_STATE_BYTES;
+      expect(state.readOwnedStateTailWithSeam(file, limit, { statParent: foreign })).toBeNull();
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+      const original = process.getuid;
+      try {
+        // The parent now passes, but the file still belongs to the real uid.
+        process.getuid = () => uid + 1;
+        expect(state.readOwnedStateTailWithSeam(file, limit, { statParent: foreign })).toBeNull();
+      } finally {
+        process.getuid = original;
+      }
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+      const link = join(sandbox, 'link');
+      symlinkSync(file, link);
+      expect(state.readOwnedStateTail(link)).toBeNull();
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+      const hard = join(sandbox, 'hard');
+      linkSync(file, hard);
+      expect(state.readOwnedStateTail(hard)).toBeNull();
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+    });
+
+    it('refuses a large file replaced after both lstats', () => {
+      const file = join(sandbox, 'ledger');
+      const other = join(sandbox, 'replacement');
+      writeFileSync(file, 'old\nabc\n');
+      const calls: number[] = [];
+      const result = state.readOwnedStateTailWithSeam(file, 4, {
+        afterLstat: (tries) => {
+          calls.push(tries);
+          writeFileSync(other, `new\nv${tries}\n`);
+          renameSync(other, file);
+        },
+      });
+      expect(readFileSync(file, 'utf8')).toBe('new\nv1\n');
+      expect(calls).toEqual([0, 1]);
+      expect(result).toBeNull();
+    });
   });
 }
 
@@ -239,14 +369,20 @@ describe('readOwnedStateFile (serve)', () => {
         const mod = await import(process.argv[1]);
         const started = Date.now();
         const result = mod.readOwnedStateFile(process.argv[2]);
-        console.log(JSON.stringify({ result, ms: Date.now() - started }));
+        const tail = mod.readOwnedStateTail(process.argv[2]);
+        console.log(JSON.stringify({ result, tail, ms: Date.now() - started }));
       })();
     `;
     const child = runChild(script, [join(SERVE_SERVER_DIR, 'state-file.ts'), fifo], {});
     expect(child.signal).toBeNull();
     expect(child.status).toBe(0);
-    const out = JSON.parse(child.stdout.trim()) as { result: string | null; ms: number };
+    const out = JSON.parse(child.stdout.trim()) as {
+      result: string | null;
+      tail: unknown;
+      ms: number;
+    };
     expect(out.result).toBeNull();
+    expect(out.tail).toBeNull();
     expect(out.ms).toBeLessThan(1000);
   });
 });
@@ -611,12 +747,13 @@ describe('resolveStateDir (#2048)', () => {
     });
 
     it('unset or empty override never yields the literal /tmp', () => {
+      const dir = join(sandbox, `omcustom-state-${uid}`);
+      mkdirSync(dir, { mode: 0o700 });
       for (const value of [undefined, '']) {
         if (value === undefined) delete process.env.OMCUSTOM_STATE_DIR;
         else process.env.OMCUSTOM_STATE_DIR = value;
-        const dir = stateDir();
-        expect(dir === null || dir.endsWith(`/omcustom-state-${uid}`)).toBe(true);
-        expect(dir).not.toBe('/tmp');
+        // env is left out, so the real process.env decides; the base stays in the sandbox.
+        expect(resolveStateDir({ platform: 'darwin', getconf: () => `${sandbox}/\n` })).toBe(dir);
       }
     });
   });
@@ -665,6 +802,105 @@ describe('outcome file discovery (serve)', () => {
 });
 
 describe('analytics.ts and eval-reader.ts read outcomes only through the guarded reader', () => {
+  it('counts the newest record over 1 MiB alongside a whole file', async () => {
+    process.env.OMCUSTOM_STATE_DIR = sandbox;
+    const cut = join(sandbox, '.claude-task-outcomes-1');
+    const full = join(sandbox, '.claude-task-outcomes-2');
+    const last = record('a', 'recent');
+    const first = record('a', 'old').padEnd(1_048_576 - last.length);
+    const bytes = Buffer.from(`${first}\n${last}`);
+    expect(bytes.length).toBe(1_048_577);
+    writeFileSync(cut, bytes);
+    const whole = Buffer.from(record('b', 'whole'));
+    writeFileSync(full, whole);
+    const data = await getAnalytics(sandbox);
+    expect(readFileSync(cut).equals(bytes)).toBe(true);
+    expect(readFileSync(full)).toEqual(whole);
+    expect(data.totalInvocations).toBe(2);
+    expect(data.agentInvocations.map((row) => row.agentType).sort()).toEqual(['recent', 'whole']);
+    expect(data.partial).toBe(true);
+  });
+
+  it('keeps partial for empty analytics, MEMORY.md fallback and a fallback error', async () => {
+    const file = join(sandbox, 'ledger');
+    process.env.OMCUSTOM_TASK_OUTCOMES_FILE = file;
+    const bytes = Buffer.from('x'.repeat(1_048_577));
+    writeFileSync(file, bytes);
+    const empty = await getAnalytics(sandbox);
+    expect(readFileSync(file).equals(bytes)).toBe(true);
+    const dir = join(sandbox, '.claude', 'agent-memory', 'qa');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'MEMORY.md'), '## Metrics\n| qa | 4 | 75% | sonnet | 2026-01-02 |\n');
+    const fallback = await getAnalytics(sandbox);
+    expect(readFileSync(file).equals(bytes)).toBe(true);
+    // An invalid project root makes path.join throw after the ledger has been read.
+    const failed = await getAnalytics(null as unknown as string);
+    expect(readFileSync(file).equals(bytes)).toBe(true);
+    expect(empty).toMatchObject({ totalInvocations: 0, partial: true });
+    expect(fallback).toMatchObject({ totalInvocations: 4, successRate: 0.75, partial: true });
+    expect(failed).toMatchObject({ totalInvocations: 0, partial: true });
+  });
+
+  describe('MEMORY.md fallback without ledger rows', () => {
+    // Copied from the "Metrics Section Format" of SHOULD-memory-integration.md (R011), the format
+    // that sys-memory-keeper is told to write.
+    const documented = [
+      '## Metrics [auto-updated by sys-memory-keeper]',
+      '',
+      '| Agent Type | Tasks | Success Rate | Avg Model | Last Used |',
+      '|------------|-------|-------------|-----------|-----------|',
+      '| lang-golang-expert | 12 | 92% | sonnet | 2026-03-15 |',
+      '| mgr-gitnerd | 8 | 100% | sonnet | 2026-03-15 |',
+    ].join('\n');
+    const documentedRows = [
+      { agentType: 'lang-golang-expert', count: 12, successRate: 0.92, lastUsed: '2026-03-15' },
+      { agentType: 'mgr-gitnerd', count: 8, successRate: 1, lastUsed: '2026-03-15' },
+    ];
+
+    function memory(scope: string, content: string): void {
+      const dir = join(sandbox, '.claude', scope, 'sys-memory-keeper');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'MEMORY.md'), content);
+    }
+
+    beforeEach(() => {
+      process.env.OMCUSTOM_STATE_DIR = sandbox;
+    });
+
+    const other = '| other | 5 | 50% | opus | 2026-01-01 |';
+    for (const [label, content] of [
+      ['at the end of the file', `# Memory\n\n${documented}`],
+      ['between other sections', `## A\n${other}\n\n${documented}\n\n## B\n${other}\n`],
+      ['with CRLF', `# Memory\n\n${documented}\n\n## B\n${other}\n`.replaceAll('\n', '\r\n')],
+    ] as const) {
+      it(`reads the documented table ${label}`, async () => {
+        memory('agent-memory-local', content);
+        const data = await getAnalytics(sandbox);
+        expect(data.agentInvocations).toEqual(documentedRows);
+        expect(data).toMatchObject({ totalInvocations: 20, successRate: 0.95, partial: false });
+      });
+    }
+
+    it('reads the project scope of older installations, and only the local file when both exist', async () => {
+      memory('agent-memory', documented);
+      expect((await getAnalytics(sandbox)).totalInvocations).toBe(20);
+      memory('agent-memory-local', `## Metrics\n${other}\n`);
+      expect((await getAnalytics(sandbox)).agentInvocations.map((r) => r.agentType)).toEqual([
+        'other',
+      ]);
+      memory('agent-memory-local', '# Memory without the table\n');
+      expect((await getAnalytics(sandbox)).totalInvocations).toBe(20);
+    });
+
+    it('reads 1% as one percent and ignores the step lines of the agent-eval guide', async () => {
+      const step = '- [eval-step] task=t step=1 tool=Read target=a elapsed_ms=142 status=ok';
+      memory('agent-memory-local', `## Metrics\n${step}\n| qa | 100 | 1% | opus | 2026-01-01 |\n`);
+      const data = await getAnalytics(sandbox);
+      expect(data).toMatchObject({ totalInvocations: 100, successRate: 0.01 });
+      expect(data.agentInvocations).toHaveLength(1);
+    });
+  });
+
   const analyticsScript = `
     (async () => {
       const mod = await import(process.argv[1]);
@@ -678,7 +914,7 @@ describe('analytics.ts and eval-reader.ts read outcomes only through the guarded
   const readerScript = `
     (async () => {
       const mod = await import(process.argv[1]);
-      const rows = await mod.getSessionSummaries();
+      const { sessions: rows } = await mod.getSessionSummaries();
       console.log(JSON.stringify(rows.map((r) => [r.sessionId, r.agentCount]).sort()));
     })();
   `;

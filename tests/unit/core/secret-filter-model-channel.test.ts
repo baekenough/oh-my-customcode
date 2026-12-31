@@ -73,8 +73,8 @@ function told(stdout: string): string {
 }
 
 const silent = (payload: unknown) => {
-  const { input, stdout, stderr } = run(payload);
-  expect(stdout).toBe(`${input}\n`);
+  const { stdout, stderr } = run(payload);
+  expect(stdout).toBe('');
   expect(stderr).toBe('');
 };
 
@@ -228,7 +228,7 @@ describe('secret-filter.sh: 530 KB of output', () => {
     }
   });
 
-  it('passes clean output through unchanged', () => {
+  it('prints nothing for clean output', () => {
     silent(bash(filler));
   });
 });

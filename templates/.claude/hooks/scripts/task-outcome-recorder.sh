@@ -1,14 +1,21 @@
 #!/bin/bash
 set -euo pipefail
 
-# Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Dependency check: without jq read stdin to its end (else its writer gets a broken pipe) and stop
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 # Task/Agent Outcome Recorder Hook
 # Trigger: SubagentStop
-# Record a compact JSONL outcome and pass the event through on stdout.
+# Record a compact JSONL outcome. Prints nothing.
 # SubagentStop provides last_assistant_message but no error signal (#1656 B, #1656 G).
 # Its outcome defaults to success. The tool fields below also support PostToolUse payloads.
+# With SubagentHandback, last_assistant_message is not always the delivered report. hooks.md (2026-12-31)
+#   says it holds only the closing text; the changelog of 2.1.353 says that it holds the report. Measured
+#   (498 rows with an agent type, 2026-12-22 to 12-31, mainly 2.1.355 and 2.1.358): 359 begin with a
+#   delivered report, 14 with a text written after one. `tool_input.message` of that call is the report.
+# Internal agents of Claude Code (prompt suggestions, /btw) also end with this event, with an empty
+#   agent_type when the session has no --agent. They get no row. Up to v2.0.51 they had one, always a
+#   success: 312 of 810 rows. With --agent they have the name of that agent and still get a row.
 
 input=$(cat)
 
@@ -22,7 +29,8 @@ fields=$(printf '%s\n' "$input" | jq -c '
   def preview($limit):
     (map(strings | select(length > 0)) | first // "")
     | .[:$limit] | until(utf8bytelength <= $limit; .[:-1]);
-  ((.tool_response?.is_error? // .tool_output?.is_error? // false | tostring) == "true") as $failed
+  select(.agent_type? != "")
+  | ((.tool_response?.is_error? // .tool_output?.is_error? // false | tostring) == "true") as $failed
   | {
       agent_type: ((.agent_type? // .tool_input?.subagent_type? // "unknown") | tostring),
       model: ((.model? // .tool_input?.model? // "inherit") | tostring),
@@ -35,6 +43,7 @@ fields=$(printf '%s\n' "$input" | jq -c '
       outcome: (if $failed then "failure" else "success" end),
       error_summary: (if $failed then [.tool_response?.output?, .tool_output?.output?] | preview(200) else "" end)
     }')
+[ -n "$fields" ] || exit 0 # an internal agent
 
 description=$(printf '%s\n' "$fields" | jq -r '.description')
 skill_name=""
@@ -202,11 +211,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -219,13 +230,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -303,5 +314,4 @@ if [ ! -s "$OUTCOME_FILE" ]; then
 fi
 state_append "$OUTCOME_FILE" "$entry"
 
-printf '%s\n' "$input"
 exit 0

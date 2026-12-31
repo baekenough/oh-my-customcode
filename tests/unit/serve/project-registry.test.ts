@@ -8,13 +8,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import * as os from 'node:os';
 import { join } from 'node:path';
 import { selectProject } from '../../../packages/serve/src/lib/server/projects.js';
+import { serverEnv } from '../../../src/cli/serve.js';
+import { registryDir } from '../../../src/core/registry.js';
 
 const ONE = '/work/one';
 const TWO = '/work/two';
 const DEFAULT = '/work/default';
 
 let home: string;
-let savedRoot: string | undefined;
+const NAMES = ['HOME', 'OMCUSTOM_REGISTRY_DIR', 'OMCUSTOM_PROJECT_ROOT'] as const;
+let saved: Array<string | undefined>;
 let homedir: Mock<typeof os.homedir>;
 let clock: Mock<typeof Date.now>;
 /** Goes on from test to test: a list from the future would stay valid. */
@@ -23,7 +26,9 @@ let time = Date.now();
 beforeEach(() => {
   home = mkdtempSync(join(os.tmpdir(), 'project-registry-'));
   mkdirSync(join(home, '.oh-my-customcode'));
-  savedRoot = process.env.OMCUSTOM_PROJECT_ROOT;
+  saved = NAMES.map((name) => process.env[name]);
+  process.env.HOME = home;
+  delete process.env.OMCUSTOM_REGISTRY_DIR;
   process.env.OMCUSTOM_PROJECT_ROOT = DEFAULT;
   homedir = spyOn(os, 'homedir').mockReturnValue(home);
   time += 31_000;
@@ -33,8 +38,11 @@ beforeEach(() => {
 afterEach(() => {
   clock.mockRestore();
   homedir.mockRestore();
-  if (savedRoot === undefined) delete process.env.OMCUSTOM_PROJECT_ROOT;
-  else process.env.OMCUSTOM_PROJECT_ROOT = savedRoot;
+  for (const [index, name] of NAMES.entries()) {
+    const value = saved[index];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -54,6 +62,34 @@ it('a project that is registered later can be selected after 30 seconds', async 
   const { projects, root, projectNotFound } = await selectProject('one');
   expect(projects.map(({ path }) => path)).toEqual([ONE, TWO]);
   expect([root, projectNotFound]).toEqual([ONE, false]);
+});
+
+/** The registry is where the CLI has it: `registryDir` of the CLI says where it goes here. */
+for (const [what, place] of [
+  ['OMCUSTOM_REGISTRY_DIR names a folder', { OMCUSTOM_REGISTRY_DIR: 'elsewhere' }],
+  ['OMCUSTOM_REGISTRY_DIR is empty', { OMCUSTOM_REGISTRY_DIR: '' }],
+  ['HOME is another folder', { HOME: 'other-home' }],
+  ['HOME is empty', { HOME: '' }],
+] as const) {
+  it(`the registry is found where the CLI has it when ${what}`, async () => {
+    register(TWO); // in the home folder, where nobody may look when the variable is set
+    for (const [name, value] of Object.entries(place)) {
+      process.env[name] = value === '' ? '' : join(home, value);
+    }
+    const dir = registryDir();
+    if (what === 'HOME is empty') {
+      // The home folder of the system, here the one of the test
+      expect(dir).toBe(join(home, '.oh-my-customcode'));
+    }
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify({ projects: { [ONE]: {} } }));
+    expect((await selectProject(null)).projects.map(({ path }) => path)).toEqual([ONE]);
+  });
+}
+
+it('the CLI passes the folder of the registry on to the server', () => {
+  process.env.OMCUSTOM_REGISTRY_DIR = '/work/registry';
+  expect(serverEnv(DEFAULT, 4321).OMCUSTOM_REGISTRY_DIR).toBe('/work/registry');
 });
 
 it('the projects are sorted by name, then by path, whatever their versions', async () => {

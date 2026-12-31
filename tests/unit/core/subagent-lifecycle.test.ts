@@ -101,37 +101,29 @@ async function run(script: string, input: object, epoch = now, stateDir = dir) {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  return { code, stdout, stderr, passed: stdout === `${payload}\n` };
+  return { code, stdout, stderr, quiet: stdout === '' };
 }
 
 describe('SubagentStart → SubagentStop', () => {
-  it('appends the two keys and limits a long description without cutting a UTF-8 character', async () => {
-    const result = await run(START, { ...agent('a'), description: '가'.repeat(100_000) });
+  it('appends the time, the type and the two keys, and nothing that the event does not have', async () => {
+    const result = await run(START, { ...agent('a'), model: 'm', description: 'd' });
     expect(result.code).toBe(0);
-    expect(result.passed).toBe(true);
+    expect(result.quiet).toBe(true);
     expect(result.stderr).toBe('');
     const [row] = read(starts);
-    expect(Object.keys(row ?? {})).toEqual([
-      'start_epoch',
-      'agent_type',
-      'model',
-      'description',
-      'session_id',
-      'agent_id',
-    ]);
-    expect(row).toMatchObject({ ...agent('a'), description: '가'.repeat(26) });
+    expect(Object.keys(row ?? {})).toEqual(['start_epoch', 'agent_type', 'session_id', 'agent_id']);
+    expect(row).toEqual({ start_epoch: String(now), ...agent('a') });
   });
 
   it('keeps the first start readable after the 51st append', async () => {
     seed(starts, ...Array.from({ length: 50 }, (_, i) => start(String(i), 60 + i)));
-    await run(START, { ...agent('50'), description: 'a'.repeat(81) });
+    await run(START, agent('50'));
     await run(OUTCOME, agent('0'));
     expect(read(outcomes)[0]?.duration_seconds).toBe(60);
     const rows = read(starts);
     expect(rows.map((row) => row.agent_id)).toEqual(
       Array.from({ length: 51 }, (_, i) => String(i))
     );
-    expect(rows.at(-1)?.description).toBe('a'.repeat(80));
   });
 
   it('matches 80s and 10s siblings without altering their starts', async () => {
@@ -139,7 +131,7 @@ describe('SubagentStart → SubagentStop', () => {
     const before = readFileSync(starts, 'utf8');
     for (const id of ['a', 'b']) {
       const r = await run(OUTCOME, agent(id));
-      expect([r.code, r.passed, r.stderr]).toEqual([0, true, '']);
+      expect([r.code, r.quiet, r.stderr]).toEqual([0, true, '']);
     }
     expect(read(outcomes).map((r) => r.duration_seconds)).toEqual([80, 10]);
     expect(readFileSync(starts, 'utf8')).toBe(before);
@@ -156,7 +148,7 @@ describe('SubagentStart → SubagentStop', () => {
     it(`${label} preserves the ordered 11-key outcome and matches the duration by both IDs`, async () => {
       if (rows.length) seed(starts, ...rows);
       const result = await run(OUTCOME, agent('a'));
-      expect([result.code, result.passed]).toEqual([0, true]);
+      expect([result.code, result.quiet]).toEqual([0, true]);
       const [row] = read(outcomes);
       expect(Object.keys(row ?? {})).toEqual(fields);
       expect(row).toMatchObject({
@@ -166,6 +158,19 @@ describe('SubagentStart → SubagentStop', () => {
       });
     });
   }
+
+  it('writes no row for an internal agent of Claude Code, whose type is empty', async () => {
+    const internal = { ...agent('a'), agent_type: '', last_assistant_message: 'suggestion' };
+    const result = await run(OUTCOME, internal);
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '', quiet: true });
+    expect(existsSync(outcomes)).toBe(false);
+
+    // An event without the field is another case: it keeps its row
+    await run(OUTCOME, { session_id: session, agent_id: 'b' });
+    await run(OUTCOME, internal);
+    await run(OUTCOME, agent('c'));
+    expect(read(outcomes).map((row) => row.agent_type)).toEqual(['unknown', 'worker']);
+  });
 
   it('does not match empty IDs even if both rows contain the same empty string', async () => {
     for (const input of [agent('a', ''), agent('')]) {
@@ -199,7 +204,7 @@ describe('SubagentStart → SubagentStop', () => {
     const description = 'd'.repeat(200);
     const message = `${description} Skill: systematic-debugging `.padEnd(300_000, 'z');
     const r = await run(OUTCOME, { ...agent('a'), last_assistant_message: message });
-    expect([r.code, r.passed, r.stderr]).toEqual([0, true, '']);
+    expect([r.code, r.quiet, r.stderr]).toEqual([0, true, '']);
     expect(read(outcomes)[0]).toMatchObject({ description, skill: 'systematic-debugging' });
   });
 
@@ -209,7 +214,7 @@ describe('SubagentStart → SubagentStop', () => {
       tool_input: { description: `parallel ${'x'.repeat(300_000)}` },
       tool_response: { is_error: true, output: '가'.repeat(100_000) },
     });
-    expect([r.code, r.passed]).toEqual([0, true]);
+    expect([r.code, r.quiet]).toEqual([0, true]);
     expect(read(outcomes)[0]).toMatchObject({
       description: `parallel ${'x'.repeat(191)}`,
       pattern_used: 'parallel',
@@ -218,12 +223,12 @@ describe('SubagentStart → SubagentStop', () => {
     });
   });
 
-  it('records a failure silently and passes stdin through', async () => {
+  it('records a failure silently and prints nothing', async () => {
     const r = await run(OUTCOME, {
       ...agent('a'),
       tool_response: { is_error: true, output: 'example' },
     });
-    expect([r.code, r.passed, r.stderr]).toEqual([0, true, '']);
+    expect([r.code, r.quiet, r.stderr]).toEqual([0, true, '']);
     expect(read(outcomes)[0]).toMatchObject({ outcome: 'failure', error_summary: 'example' });
   });
 
@@ -247,17 +252,17 @@ describe('SubagentStart → SubagentStop', () => {
   [ -f finished ] || : > timed-out
 fi`
       );
-      const first = run(script, { ...agent('a'), description: 'a' });
+      const first = run(script, { ...agent('a'), agent_type: 'a' });
       for (let i = 0; i < 500 && !existsSync(join(dir, 'held')); i++) await Bun.sleep(10);
       expect(statSync(file).nlink).toBe(2);
-      const second = await run(script, { ...agent('b'), description: 'b' });
-      const during = read(file).map((r) => r.description);
+      const second = await run(script, { ...agent('b'), agent_type: 'b' });
+      const during = read(file).map((r) => r.agent_type);
       writeFileSync(join(dir, 'finished'), '');
       for (const r of [await first, second])
-        expect([r.code, r.passed, r.stderr]).toEqual([0, true, '']);
+        expect([r.code, r.quiet, r.stderr]).toEqual([0, true, '']);
       expect(existsSync(join(dir, 'timed-out'))).toBe(false);
       expect(during).toEqual(['b']);
-      expect(read(file).map((r) => r.description)).toEqual(['b', 'a']);
+      expect(read(file).map((r) => r.agent_type)).toEqual(['b', 'a']);
     }, 20_000);
 
     it(`${script} recovers an empty file whose creator died before its rm`, async () => {
@@ -418,7 +423,7 @@ async function checkParallelPairs(initial: number) {
   const stopped = await Promise.all(
     ids.map((id) => run(OUTCOME, { ...agent(id), last_assistant_message: id }))
   );
-  expect([...spawned, ...stopped].every((r) => r.code === 0 && r.passed && !r.stderr)).toBe(true);
+  expect([...spawned, ...stopped].every((r) => r.code === 0 && r.quiet && !r.stderr)).toBe(true);
   const startRows = read(starts);
   const outcomeRows = read(outcomes);
   expect([startRows.length, outcomeRows.length]).toEqual([initial + 20, initial + 20]);

@@ -206,7 +206,7 @@ describe('doctor command', () => {
       expect(result.name).toBe('Symlinks');
     });
 
-    it('should fail when broken symlinks exist', async () => {
+    it('warns about a link without a target, and does not offer to remove it', async () => {
       // Setup: create skill with broken symlink in refs/
       const skillDir = join(tempDir, '.claude', 'skills', 'development', 'test-skill');
       const refsDir = join(skillDir, 'refs');
@@ -217,12 +217,11 @@ describe('doctor command', () => {
 
       const result = await checkSymlinks(tempDir);
 
-      expect(result.status).toBe('fail');
-      expect(result.name).toBe('Symlinks');
-      expect(result.message).toContain('1 broken');
-      expect(result.fixable).toBe(true);
-      expect(result.details).toBeDefined();
-      expect(result.details?.length).toBe(1);
+      expect(result).toMatchObject({ name: 'Symlinks', status: 'warn', fixable: false });
+      expect(result.message).toContain('1 link(s)');
+      expect(result.details).toEqual([
+        '.claude/skills/development/test-skill/refs/broken-link: the target is missing',
+      ]);
     });
 
     it('should detect multiple broken symlinks', async () => {
@@ -237,8 +236,8 @@ describe('doctor command', () => {
 
       const result = await checkSymlinks(tempDir);
 
-      expect(result.status).toBe('fail');
-      expect(result.message).toContain('2 broken');
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('2 link(s)');
       expect(result.details?.length).toBe(2);
     });
   });
@@ -370,41 +369,6 @@ describe('doctor command', () => {
       const skillsDir = join(tempDir, '.claude', 'skills');
       const dirStat = await stat(skillsDir);
       expect(dirStat.isDirectory()).toBe(true);
-    });
-
-    it('should remove broken symlinks', async () => {
-      // Setup: create broken symlink in skills
-      const skillDir = join(tempDir, '.claude', 'skills', 'development', 'test-skill');
-      const refsDir = join(skillDir, 'refs');
-      await mkdir(refsDir, { recursive: true });
-      const brokenSymlink = join(refsDir, 'broken-link');
-      await symlink('/non/existent/path', brokenSymlink);
-
-      const checks: CheckResult[] = [
-        {
-          name: 'Symlinks',
-          status: 'fail',
-          message: 'Some symlinks are broken',
-          fixable: true,
-          details: ['.claude/skills/development/test-skill/refs/broken-link'],
-        },
-      ];
-
-      const consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-      const fixedChecks = await fixIssues(checks, tempDir);
-      consoleSpy.mockRestore();
-
-      expect(fixedChecks[0].fixed).toBe(true);
-
-      // Verify symlink was removed
-      const { access } = await import('node:fs/promises');
-      let symlinkExists = true;
-      try {
-        await access(brokenSymlink);
-      } catch {
-        symlinkExists = false;
-      }
-      expect(symlinkExists).toBe(false);
     });
 
     it('should not modify passing checks', async () => {
@@ -929,8 +893,8 @@ describe('doctor command', () => {
       const result = await checkSymlinks(tempDir);
 
       // Should detect only the broken symlink, not the regular file
-      expect(result.status).toBe('fail');
-      expect(result.message).toContain('1 broken');
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('1 link(s)');
     });
   });
 
@@ -946,8 +910,8 @@ describe('doctor command', () => {
 
       const result = await checkSymlinks(tempDir);
 
-      expect(result.status).toBe('fail');
-      expect(result.message).toContain('1 broken');
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('1 link(s)');
       expect(result.details).toBeDefined();
     });
 
@@ -959,31 +923,12 @@ describe('doctor command', () => {
 
       const result = await checkSymlinks(tempDir);
 
-      expect(result.status).toBe('fail');
-      expect(result.message).toContain('1 broken');
+      expect(result.status).toBe('warn');
+      expect(result.message).toContain('1 link(s)');
     });
   });
 
   describe('fixIssues edge cases', () => {
-    it('should handle symlinks fix with empty details', async () => {
-      const checks: CheckResult[] = [
-        {
-          name: 'Symlinks',
-          status: 'fail',
-          message: 'Broken symlinks',
-          fixable: true,
-          details: [],
-        },
-      ];
-
-      const consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-      const fixedChecks = await fixIssues(checks, tempDir);
-      consoleSpy.mockRestore();
-
-      // Should not crash and should not be marked as fixed (no details to fix)
-      expect(fixedChecks[0].fixed).toBeUndefined();
-    });
-
     it('should handle unknown check name gracefully', async () => {
       const checks: CheckResult[] = [
         {

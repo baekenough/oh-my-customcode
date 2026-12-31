@@ -19,11 +19,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -205,7 +209,7 @@ describe('hooks wiring: settings.json hooks block matches converter output', () 
 // -------------------------------------------------------------------
 
 describe('hooks wiring: what compaction does not start (v2.0.51)', () => {
-  it.each(PAIRS)('$label: three checks leave out compact, nothing else changes', ({
+  it.each(PAIRS)('$label: three checks leave out compact, one of them runs for a fork', ({
     settingsJson,
   }) => {
     const { hooks } = readJson(settingsJson) as {
@@ -218,7 +222,7 @@ describe('hooks wiring: what compaction does not start (v2.0.51)', () => {
     );
     expect(matchers).toEqual({
       'omcustom-auto-update': 'startup|resume|clear',
-      'session-env-check': 'startup|resume|clear',
+      'session-env-check': 'startup|resume|clear|fork',
       'session-autofix': 'startup|resume|clear',
       'plugin-cache-check': '*', // decides by the source itself
       'claude-md-reinject': 'compact',
@@ -658,4 +662,163 @@ describe('hooks wiring: session-autofix / session-env-check / omcustom-auto-upda
       }
     });
   });
+});
+
+describe('hooks wiring: no registered hook repeats its input (v2.0.52)', () => {
+  // All commands run in a sandbox: own project, HOME, state, ledger and transcripts, and stubs for
+  // everything that would reach the network or start another program.
+  const TEXT = 'REPEATED-INPUT-0123456789 ';
+  const STUBS =
+    'claude npm npx hc curl wget codex gh omcustom bun node osascript terminal-notifier';
+  let lab: string;
+  let withJq: string;
+  let withoutJq: string;
+
+  interface Registered {
+    event: string;
+    matcher: string;
+    command: string;
+    label: string;
+  }
+  const settings = readJson(join(REPO_ROOT, 'templates/.claude/settings.json')) as {
+    hooks: Record<string, Array<{ matcher?: string; hooks: Array<Record<string, string>> }>>;
+  };
+  const registered: Registered[] = Object.entries(settings.hooks).flatMap(([event, groups]) =>
+    groups.flatMap((group) =>
+      group.hooks
+        .filter((hook) => hook.command)
+        .map((hook) => ({
+          event,
+          matcher: group.matcher ?? '',
+          command: hook.command ?? '',
+          label: hook.command?.match(/scripts\/([\w-]+\.sh)/)?.[1] ?? 'inline command',
+        }))
+    )
+  );
+
+  beforeAll(() => {
+    lab = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-no-echo-')));
+    for (const dir of ['home', 'state', 'transcripts', 'project', 'tmp']) {
+      mkdirSync(join(lab, dir), { mode: 0o700 });
+    }
+    cpSync(join(REPO_ROOT, 'templates/.claude/hooks'), join(lab, 'project/.claude/hooks'), {
+      recursive: true,
+    });
+    const stubs = join(lab, 'stubs');
+    mkdirSync(stubs);
+    for (const name of STUBS.split(' ')) {
+      writeFileSync(join(stubs, name), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+    }
+    const bare = join(lab, 'bare');
+    mkdirSync(bare);
+    const tools =
+      'bash sh env cat date head tail cut tr wc sort uniq sleep rm mktemp readlink grep cksum md5 md5sum shasum sha256sum mkdir mv cp find id getconf basename dirname sed awk ls ln stat touch perl python3 git uname';
+    for (const name of tools.split(' ')) {
+      const real = Bun.which(name);
+      if (real) symlinkSync(real, join(bare, name));
+    }
+    withJq = `${stubs}:${process.env.PATH}`;
+    withoutJq = `${stubs}:${bare}`;
+  });
+  afterAll(() => {
+    rmSync(lab, { recursive: true, force: true });
+  });
+
+  /** A payload larger than the buffer of a pipe, with the text in every field a hook reads. */
+  function payload({ event, matcher }: Registered): string {
+    const tool = /^[A-Za-z]+/.exec(matcher)?.[0] ?? 'Bash';
+    const long = TEXT.repeat(10_000);
+    return JSON.stringify({
+      hook_event_name: event,
+      session_id: 'no-echo',
+      source: 'startup',
+      cwd: join(lab, 'project'),
+      agent_type: 'general-purpose',
+      tool_name: matcher.startsWith('mcp__') ? 'mcp__playwright__browser_snapshot' : tool,
+      tool_input: { command: `true ${TEXT}`, file_path: join(lab, 'project/absent.md') },
+      tool_response: { stdout: long, stderr: '', interrupted: false },
+      extra: long,
+    });
+  }
+
+  it('the list of registered commands is complete', () => {
+    expect(registered.length).toBeGreaterThan(30);
+  });
+
+  /** A PATH with bash, cat, jq and `more`, nothing else. */
+  function onlyTools(more: string[]): string {
+    const path = mkdtempSync(join(lab, 'tools-'));
+    for (const name of ['bash', 'cat', 'jq', ...more]) {
+      symlinkSync(Bun.which(name) ?? name, join(path, name));
+    }
+    return path;
+  }
+
+  // The ways out before the input is used. Exit codes of the writer and of the hook.
+  const OFF = { OMCUSTOM_HERDR_ORCHESTRATION: 'off', HC_TERMINAL_ID: 't1' };
+  it.each([
+    ['bash-cd-advisor.sh', 'switched off', { OMCUSTOM_CD_ADVISOR: 'off' }],
+    ['context-pack-injector.sh delegation', 'switched off', { OMCUSTOM_CONTEXT_PACKS: 'off' }],
+    ['herdr-idle-advisor.sh', 'switched off', OFF],
+    ['herdr-finished-children-advisor.sh', 'switched off', OFF],
+    ['herdr-idle-advisor.sh', 'without python3', { HC_TERMINAL_ID: 't1' }],
+    ['herdr-finished-children-advisor.sh', 'without python3', { HC_TERMINAL_ID: 't1' }],
+    ['herdr-finished-children-advisor.sh', 'broken input', { HC_TERMINAL_ID: 't1' }],
+  ])('%s reads its input to the end: %s', (hook, reason, env) => {
+    const path = onlyTools(reason === 'without python3' ? [] : ['python3']);
+    const input = join(lab, 'early.json');
+    writeFileSync(input, `${reason === 'broken input' ? '}' : ''}{"a":"${'x'.repeat(500_000)}"}`);
+    const command = 'cat "$1" | /bin/bash $2; echo "${PIPESTATUS[*]}"';
+    const child = Bun.spawnSync(
+      ['/bin/bash', '-c', command, '-', input, `./.claude/hooks/scripts/${hook}`],
+      {
+        cwd: join(lab, 'project'),
+        env: {
+          PATH: path,
+          HOME: join(lab, 'home'),
+          OMCUSTOM_STATE_DIR: join(lab, 'state'),
+          ...env,
+        },
+      }
+    );
+    expect(child.stdout.toString()).toBe('0 0\n');
+  });
+
+  for (const jq of ['with jq', 'without jq'] as const) {
+    it.each(
+      registered.map((hook, i) => [`${hook.event} #${i} ${hook.label}`, hook] as const)
+    )(`${jq}: %s`, (_label, hook) => {
+      const input = join(lab, 'input.json');
+      writeFileSync(input, payload(hook));
+      const child = Bun.spawnSync(
+        // The first exit code is that of the writer: not 0 when the hook left before the end.
+        [
+          '/bin/bash',
+          '-c',
+          'cat "$1" | /bin/sh -c "$2"; echo "${PIPESTATUS[0]}" >&3',
+          '-',
+          input,
+          hook.command,
+        ],
+        {
+          cwd: join(lab, 'project'),
+          env: {
+            PATH: jq === 'with jq' ? withJq : withoutJq,
+            HOME: join(lab, 'home'),
+            TMPDIR: join(lab, 'tmp'),
+            LANG: 'en_US.UTF-8',
+            CLAUDE_PROJECT_DIR: join(lab, 'project'),
+            OMCUSTOM_STATE_DIR: join(lab, 'state'),
+            OMCUSTOM_ERROR_LEDGER: join(lab, 'ledger.jsonl'),
+            OMCUSTOM_TRANSCRIPT_BASE: join(lab, 'transcripts'),
+            OMCUSTOM_AUDIT_LOG: '1',
+          },
+          stdio: ['ignore', 'pipe', 'pipe', openSync(join(lab, 'writer'), 'w')],
+        }
+      );
+      expect(child.stdout.toString()).not.toContain(TEXT);
+      const wrote = readFileSync(join(lab, 'writer'), 'utf-8') === '0\n';
+      expect(wrote).toBe(true);
+    });
+  }
 });

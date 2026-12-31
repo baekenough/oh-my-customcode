@@ -48,6 +48,10 @@ CLAUDE.md
 .omcustomrc.json
 .mcp.json
 test-validator.ts
+.omcustom-backup-*/
+.claude-backup-*/
+.omcustom-lock
+.omcustom-lock.*
 
 # Stray agent-memory directories from subproject execution
 **/agent-memory/

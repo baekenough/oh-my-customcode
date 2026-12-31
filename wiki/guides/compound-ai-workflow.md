@@ -70,3 +70,4 @@ CLAUDE.md → 본 가이드 → .claude/rules/ → .claude/skills/ → .claude/a
 - 관련 이슈: #1172 (scout:internalize compound-ai-workflow)
 - Content-drift resync 2026-11-24 (#1987): source no longer states a fixed rule range ("R000-R023") in the Taste as Configuration row or the learning path; it now refers to the rule files in `.claude/rules/`.
 - Sync 2026-12-28 (#2139): the R010 summary line now covers herdr children; the guide source is unchanged.
+- Sync check 2026-12-31: the guide changed one link to the renamed SubagentStop section of the hook-data-flow guide; no body change.

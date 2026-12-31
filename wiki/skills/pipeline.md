@@ -115,3 +115,4 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - `.claude/skills/pipeline/SKILL.md` — skill definition
 - `.claude/skills/pipeline/workflows/auto-dev.yaml` — auto-dev index (steps and the files each one reads)
 - History: earlier change notes are in the git log of this page. Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): step descriptions rewritten from the parts.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

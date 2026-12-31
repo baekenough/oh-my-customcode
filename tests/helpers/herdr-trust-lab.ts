@@ -395,6 +395,19 @@ export async function judge(lab: Lab, pid: number, script?: string): Promise<str
   return p.stdout.toString();
 }
 
+/** Waits until ps shows a text that starts with `text` for `field` of the process `pid`. */
+async function psShows(pid: number, field: 'args' | 'stat', text: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  let shown = '';
+  do {
+    const p = Bun.spawnSync(['/bin/ps', '-o', `${field}=`, '-p', String(pid)]);
+    shown = p.stdout.toString().trim();
+    if (shown.startsWith(text)) return;
+    await Bun.sleep(20);
+  } while (Date.now() < deadline);
+  throw new Error(`The ${field} of process ${pid} never became "${text}": "${shown}"`);
+}
+
 /** Runs `use` with the pid of `exe`, which has an agy (`member`) in its process group. */
 export async function wrapped<T>(
   exe: string,
@@ -409,8 +422,11 @@ export async function wrapped<T>(
   ].join(';');
   const wrapper = Bun.spawn([PYTHON3, '-I', '-c', start, member, exe]);
   try {
-    await Bun.sleep(700);
-    if (signal) process.kill(wrapper.pid, signal);
+    await psShows(wrapper.pid, 'args', 'x -c'); // `exe` took over, so its agy was started
+    if (signal) {
+      process.kill(wrapper.pid, signal);
+      await psShows(wrapper.pid, 'stat', 'T');
+    }
     return await use(wrapper.pid);
   } finally {
     process.kill(-wrapper.pid, 'SIGKILL');

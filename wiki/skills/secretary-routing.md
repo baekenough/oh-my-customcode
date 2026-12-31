@@ -45,3 +45,4 @@ Added 2026-12-14 (#2065): at session start and before every spawn or dispatch, n
 - Content-drift resync 2026-12-31 (v2.0.52): Agent Teams availability condition.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed, automatic triggering claim dropped, herdr exit 2 handling.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): package skills are invoked only when installed.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

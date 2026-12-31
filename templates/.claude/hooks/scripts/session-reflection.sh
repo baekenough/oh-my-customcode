@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # session-reflection.sh — Stop hook: transcript-based self-reflection for R007/R008 violations
 # Phase 1 MVP: detects header absence (R007) and tool prefix absence (R008)
-# Advisory-only: always exits 0, never blocks session end
+# Advisory-only: always exits 0, prints nothing, never blocks session end
 #
 # 환경변수 override (테스트/디버깅용):
 #   OMCUSTOM_SESSION_REFLECTION=off  — 분석 완전 비활성화
@@ -19,15 +19,11 @@ printf '%s' "$input" | jq -e 'type=="object"' >/dev/null 2>&1 || exit 0
 
 # ── Opt-out 체크 ──
 if [ "${OMCUSTOM_SESSION_REFLECTION:-}" = "off" ]; then
-  printf '%s\n' "$input"
   exit 0
 fi
 
 # ── jq 의존성 체크 ──
-if ! command -v jq >/dev/null 2>&1; then
-  printf '%s\n' "$input"
-  exit 0
-fi
+command -v jq >/dev/null 2>&1 || exit 0
 
 # ── State-file helpers (#2021); the worker temp file below is checked with state_ok (#2040) ──
 # BEGIN omcustom-state-io (#2021)
@@ -82,11 +78,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -99,13 +97,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -178,7 +176,6 @@ for parent_index in 0 1 2 3 4 5; do
 done
 session_id="${parent_fields[0]}"
 if [ -z "$session_id" ]; then
-  printf '%s\n' "$input"
   exit 0
 fi
 
@@ -198,7 +195,6 @@ TRANSCRIPT_BASE="${OMCUSTOM_TRANSCRIPT_BASE:-${HOME}/.claude/projects/$(jq -rn -
 TRANSCRIPT_PATH="${TRANSCRIPT_BASE}/${session_id}.jsonl"
 
 if [ ! -f "$TRANSCRIPT_PATH" ]; then
-  printf '%s\n' "$input"
   exit 0
 fi
 
@@ -299,8 +295,8 @@ PROJECT_ROOT="${OMCUSTOM_PROJECT_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 # The worker file is written and then executed, so it is created under the state dir and used only
 # when state_ok accepts it (an own regular file with link count 1 under an acceptable parent, #2040);
 # otherwise reflection is skipped for this stop.
-WORKER_SCRIPT=$(mktemp "${OMC_STATE_DIR}/.claude-reflection-worker-${PPID}-$$.XXXXXX" 2>/dev/null) || { printf '%s\n' "$input"; exit 0; }
-if ! state_ok "$WORKER_SCRIPT"; then rm -f "$WORKER_SCRIPT" 2>/dev/null || true; printf '%s\n' "$input"; exit 0; fi
+WORKER_SCRIPT=$(mktemp "${OMC_STATE_DIR}/.claude-reflection-worker-${PPID}-$$.XXXXXX" 2>/dev/null) || exit 0
+if ! state_ok "$WORKER_SCRIPT"; then rm -f "$WORKER_SCRIPT" 2>/dev/null || true; exit 0; fi
 
 cat > "$WORKER_SCRIPT" <<'WORKER_EOF'
 #!/usr/bin/env bash
@@ -320,10 +316,7 @@ IFS= read -r -d '' SESSION_CRONS_JSON || true
 BG_TASKS_JSON="${BG_TASKS_JSON:-[]}"
 SESSION_CRONS_JSON="${SESSION_CRONS_JSON:-[]}"
 
-# 출력 디렉토리 준비
 OUTPUT_DIR="${PROJECT_ROOT}/.claude/outputs/reflections"
-mkdir -p "${OUTPUT_DIR}"
-
 LOG_FILE="${OUTPUT_DIR}/$(date +%Y-%m-%d).md"
 ISO8601="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
@@ -490,6 +483,11 @@ if [ "$cron_total" -gt 0 ]; then
 fi
 
 # ── 로그 작성 ──
+# Looked at here, after the analysis and right before the first write: while an `omcustom init` is
+# unfinished nothing is written into the project.
+marker="${PROJECT_ROOT}/.omcustom-init-unfinished.json"
+if [ -e "$marker" ] || [ -L "$marker" ]; then exit 0; fi
+mkdir -p "${OUTPUT_DIR}"
 {
   echo ""
   echo "## Session ${SESSION_ID} — ${ISO8601}"
@@ -556,6 +554,5 @@ fi
 ) </dev/null >/dev/null 2>>"$_err_log" &
 disown $! 2>/dev/null || true
 
-# ── 즉시 stdin pass-through 후 exit 0 (Stop hook 체인 유지) ──
-printf '%s\n' "$input"
+# ── 출력 없이 즉시 종료 ──
 exit 0

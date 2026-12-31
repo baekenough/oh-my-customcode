@@ -27,7 +27,7 @@ LangChain이 정의한 6개의 lifecycle hook은 다음과 같습니다. 각 단
 | `wrap_model_call` | 모델 호출 자체를 래핑 (실제 호출 제어) | Tier 4 permission approval (Bash/WebFetch) | permission hooks, bypassPermissions 게이트 |
 | `wrap_tool_call` | 도구 호출을 래핑 (전후 모두 제어) | `PreToolUse(*) + PostToolUse(*)` | 하네스 가이드의 도구 호출 검사 설계(미구현) |
 | `after_model` | 모델 응답 수신 직후 | `PostToolUse(Agent)`, result-aggregation | result-aggregation 스킬, evaluator-optimizer |
-| `after_agent` | 에이전트 전체 실행 완료 후 | `Stop`, `SubagentStop`, post-release-followup | SubagentStop 권고 훅(`guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do” 참조), task-outcome-recorder.sh |
+| `after_agent` | 에이전트 전체 실행 완료 후 | `Stop`, `SubagentStop`, post-release-followup | `task-outcome-recorder.sh`(SubagentStop에서 결과만 기록하며 권고는 하지 않음, `guides/hook-data-flow/README.md`의 [“What the SubagentStop hook does not do”](../hook-data-flow/README.md#what-the-subagentstop-hook-does-not-do) 참조) |
 
 ### 매핑 해설
 
@@ -53,7 +53,7 @@ LangChain이 정의한 6개의 lifecycle hook은 다음과 같습니다. 각 단
 
 **`after_agent` → Stop / SubagentStop**
 
-에이전트 실행 전체가 완료된 후 클린업, 메모리 저장, 후속 작업 트리거를 수행합니다. oh-my-customcode의 `Stop` 훅(세션 종료 시 메모리 저장 권고)과 `SubagentStop` 훅(서브에이전트 완료 후 결과 기록·어드바이저리 출력, 계속 여부는 오케스트레이터가 판단)이 여기에 해당합니다.
+에이전트 실행 전체가 완료된 후 클린업, 메모리 저장, 후속 작업 트리거를 수행합니다. oh-my-customcode의 `Stop` 훅(세션 종료 시 메모리 저장 권고)과 `SubagentStop` 훅(서브에이전트 완료 후 결과만 기록하고 권고는 출력하지 않으며, 계속 여부는 오케스트레이터가 판단)이 여기에 해당합니다.
 
 ---
 
@@ -148,7 +148,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 |---|---|---|
 | Tier 4 permission approval | 권한 메커니즘 | Bash/WebFetch 호출 사용자 승인 |
 | `bypassPermissions` 모드 | 설정 | 자동화 파이프라인에서 게이트 우회 |
-| `sandboxFailIfUnavailable` | 에이전트 설정 | 샌드박스 미가용 시 실행 차단 |
+| `sandbox.failIfUnavailable` | settings의 `sandbox` 블록 | `sandbox.enabled: true`인데 샌드박스를 시작할 수 없으면 Claude Code가 시작 시 오류로 종료 |
 | `disallowedTools` 선언 | 프론트매터 | 특정 도구를 에이전트 레벨에서 금지 |
 
 ### wrap_tool_call 단계
@@ -176,9 +176,9 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 | 자산 | 유형 | 역할 |
 |---|---|---|
 | `Stop` hook | 훅 이벤트 | 세션 종료 시 메모리 저장 권고 |
-| `SubagentStop` hook | 훅 이벤트 | 서브에이전트 완료 후 결과 기록·어드바이저리 출력 (오케스트레이터 워크플로 계속 프롬프트 주입 없음) |
+| `SubagentStop` hook | 훅 이벤트 | 서브에이전트 완료 후 결과만 기록 (권고 출력 없음, 오케스트레이터 워크플로 계속 프롬프트 주입 없음) |
 | `task-outcome-recorder.sh` | 훅 스크립트 (SubagentStop) | 서브에이전트 완료 기록(항상 outcome=success) |
-| `guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do” | 가이드 | SubagentStop 훅의 권고 대상과 오케스트레이터가 후속 작업을 결정하는 절차 |
+| `guides/hook-data-flow/README.md`의 [“What the SubagentStop hook does not do”](../hook-data-flow/README.md#what-the-subagentstop-hook-does-not-do) | 가이드 | SubagentStop 훅이 하지 않는 일(작업 이어 가기, 권고, 실패 알림)과 후속 작업을 오케스트레이터가 결정한다는 설명 |
 | sys-memory-keeper | 에이전트 | 세션 종료 시 MEMORY.md 업데이트 |
 | `SubagentStart` hook | 훅 이벤트 | 서브에이전트 시작 기록(`agent-start-recorder.sh`) |
 
@@ -320,7 +320,7 @@ Q4. 모델 호출 자체를 제어/차단/교체해야 하는가?
 | `SubagentStart` | before_model | 서브에이전트 시작 기록 |
 | `PreToolUse` | wrap_tool_call (before) | 도구 호출 직전 검증, 하드 블록 |
 | `PostToolUse` | wrap_tool_call (after) | 도구 호출 결과 기록, 감사 |
-| `SubagentStop` | after_model | 서브에이전트 결과 수집, 루프 계속 여부 |
+| `SubagentStop` | after_agent | 서브에이전트 완료 결과만 기록(계속 여부는 오케스트레이터가 판단) |
 | `Stop` | after_agent | 세션 종료 처리, 메모리 저장 |
 | `PreCompact` | wrap_model_call | 컨텍스트 압축 직전 중요 상태 checkpoint |
 | `PostCompact` | before_model | 압축 후 처리 (prompt 훅은 이 이벤트에서 실행되지 않음 — 재주입은 SessionStart matcher `compact`, R021) |

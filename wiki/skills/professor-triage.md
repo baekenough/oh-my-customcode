@@ -66,7 +66,7 @@ Independent of the `auto-dev` compression tier selected, Phase 1-4 may be replac
 
 ## Artifact Output (R006/R010)
 
-Under the `bypassPermissions` permission mode, Phase 4 agents write directly to `.claude/outputs/` with the Write/Edit tools — no `/tmp/*.sh` temp-script wrapping is needed (CC v2.1.121+, #1101). Agent tool calls pass `mode: "bypassPermissions"` for compatibility: it is required on CC < 2.1.212 (the per-call default `acceptEdits` overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where the parent session mode applies unless agent frontmatter `permissionMode` overrides it (the Delegation Contract Mode column now reads "pass `bypassPermissions` (required on CC < 2.1.212; ignored on 2.1.212+ ...)"); include the write-permission directive inline in agent prompts when spawning Phase 4 agents — NOT in SKILL.md body alone.
+Under the `bypassPermissions` permission mode, Phase 4 agents write directly to `.claude/outputs/` with the Write/Edit tools — no `/tmp/*.sh` temp-script wrapping is needed (CC v2.1.121+, #1101). Agent tool calls pass `mode: "bypassPermissions"` for compatibility: it is required on CC < 2.1.212 (the per-call default `acceptEdits` overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where the parent session mode applies (agent frontmatter `permissionMode` counts only under a `default` or `dontAsk` parent and never raises to bypass) (the Delegation Contract Mode column now reads "pass `bypassPermissions` (required on CC < 2.1.212; ignored on 2.1.212+ ...)"); include the write-permission directive inline in agent prompts when spawning Phase 4 agents — NOT in SKILL.md body alone.
 
 ## Relationships
 
@@ -81,3 +81,4 @@ Under the `bypassPermissions` permission mode, Phase 4 agents write directly to 
 - Content-drift resync 2026-09-25 (v1.1.83, #1734): renamed the Phase 5 completed-triage label to `triage-complete` (meaning: triaged but not selected this cycle); added "Auto-dev manifest detection" — when `pipeline auto-dev`'s triage step invokes this skill with a scope-selection-supplied manifest, manifest issues get `verify-ready` instead.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): path of the lightweight-mode conditions.
+- Sync check 2026-12-31 (v2.0.52, commit gate): the skill table now points to its "Permission Mode" text instead of saying frontmatter overrides; this page already states the limit.

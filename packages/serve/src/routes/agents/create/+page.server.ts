@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { projectLink } from '#lib/project-link.js';
 import type { Actions, PageServerLoad } from './$types';
-import { getSkills } from '#lib/server/data.js';
+import { getAgents, getSkills } from '#lib/server/data.js';
 import { parseNaturalLanguage, buildAgentMarkdown } from '#lib/server/agent-generator.js';
 import {
 	checkContent,
@@ -9,6 +9,7 @@ import {
 	checkTarget,
 	createFile,
 	projectToWrite,
+	saveLocked,
 	saveTarget
 } from '#lib/server/save-definition.js';
 import { isClaudeAvailable, generateAgentWithClaude } from '#lib/server/claude-cli.js';
@@ -18,10 +19,11 @@ export const load: PageServerLoad = async ({ url }) => {
 	if (project.refusal) error(project.refusal.status, project.refusal.error);
 
 	const { root } = project;
-	const skills = await getSkills(root);
+	const [agents, skills] = await Promise.all([getAgents(root), getSkills(root)]);
 	const claudeAvailable = await isClaudeAvailable();
 	const { outside = '' } = await saveTarget(root, '.claude', 'agents');
 	return {
+		agentNames: agents.map((a) => a.name),
 		skillNames: skills.map((s) => s.name),
 		claudeAvailable,
 		root,
@@ -120,13 +122,17 @@ export const actions: Actions = {
 		if (project.refusal) {
 			return fail(project.refusal.status, { error: project.refusal.error });
 		}
-		const target = await saveTarget(project.root, '.claude', 'agents');
-		const refusal = checkTarget(target, String(data.get('outside') ?? ''));
+		const refusal = await saveLocked(project.root, async () => {
+			const target = await saveTarget(project.root, '.claude', 'agents');
+			const reason = checkTarget(target, String(data.get('outside') ?? ''));
+			if (reason) return reason;
+			const created = await createFile(target.dir, `${name}.md`, content);
+			return created
+				? undefined
+				: { error: `Agent "${name}" already exists. Choose a different name.` };
+		});
 		if (refusal) {
 			return fail(409, refusal);
-		}
-		if (!(await createFile(target.dir, `${name}.md`, content))) {
-			return fail(409, { error: `Agent "${name}" already exists. Choose a different name.` });
 		}
 
 		throw redirect(303, projectLink(`/agents/${name}`, project.slug));

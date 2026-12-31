@@ -143,13 +143,13 @@ help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
 
 훅 시스템은 모든 에이전트 작업에 횡단 관심사(cross-cutting concerns)를 제공합니다. 훅은 설계상 어드바이저리 우선(R021)입니다: 대부분의 PostToolUse/PreToolUse 훅은 경고하거나 상태를 기록할 뿐 차단하지 않으며, 소수(stage-blocker, rule-deletion-guard)만 `exit 2`로 하드 블록합니다. dev 서버 tmux 훅은 어드바이저리 전용입니다(항상 exit 0). 한 이벤트에 일치하는 훅들은 병렬로 실행되므로 훅 사이의 순서는 보장되지 않으며, exit 0으로 끝나는 훅의 stderr 문구는 사용자에게도 모델에게도 보이지 않습니다.
 
-**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 실측(verify-template-sync 출력): 훅 스크립트 35개, 훅 matcher 37개.
+**소스 → 빌드 산출물**: `.claude/hooks/hooks.json`은 **소스 파일**입니다 — Claude Code가 이 파일을 직접 로드하지 않습니다. 실제 로드 경로는 `.claude/settings.json`(+ `.claude/settings.local.json`, + `templates/` 미러) 내부의 `hooks` 블록이며, `src/core/hooks-settings.ts`가 `hooks.json`으로부터 컴파일하고 `omcustom init` 시 `installer.ts`가 병합합니다. `hooks.json`만 편집하면 settings 파일이 재생성되기 전까지 런타임 동작이 바뀌지 않습니다 — 이 소스/빌드 분리는 v1.1.53에서 발견·수정되었으며, 그 이전 릴리즈들에서는 `hooks.json`이 조용히 미로드 상태였습니다. 훅 스크립트 36개 중 35개가 등록되어 있고, `omcustom-state-dir.sh`는 보조 스크립트입니다. 인라인 명령 2개와 여러 번 쓰이는 스크립트의 등록을 합하면 9개 이벤트의 matcher 그룹 38개에 총 41건입니다.
 
 **앵커된 명령 형식과 동기화**: 훅 명령은 `bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/<path>"` 형식을 사용합니다. 훅이 세션 cwd에서 실행되므로(CC 2.1.288에서 `claude -p` 프로브로 실측), cwd 상대 경로는 cwd가 프로젝트 루트가 아닐 때 깨지기 때문입니다. Claude Code가 훅 프로세스에 `CLAUDE_PROJECT_DIR`을 주입하며, 미설정 시 `:-.`가 기존 동작을 유지합니다. 흐름: `.claude/hooks/hooks.json`(단일 소스) → `bun run sync:hooks`(`scripts/sync-hooks-settings.ts`, 로직은 `src/core/hooks-settings-sync.ts`)로 생성되는 `.claude/settings.json`(+ `templates/`)이며, `bun run build`는 이 단계로 끝나고 `tests/unit/core/hooks-wiring.test.ts`가 드리프트를 감시합니다. 설치된 프로젝트에서는 `omcustom update`(전체 업데이트 또는 hooks 컴포넌트)가 `.claude/settings.local.json`의 기존 상대 경로 훅 명령을 재작성합니다(`src/core/hook-command-migration.ts`). 이 마이그레이션은 재작성 전용이며 사용자 정의 훅은 건드리지 않습니다. 이어서 `update`는 `hooks.json`의 훅 중 프로젝트 settings 파일 어디에도 등록되지 않은 훅을 `.claude/settings.local.json`에 등록하고, `omcustom doctor`는 이를 보고하며 `--fix`로 복구합니다(`src/core/hook-registration.ts`). `update`, `init`, `doctor --fix`는 omcustom이 은퇴시킨 훅을 제거하고 이전 버전이 등록한 훅을 교체하되 수정하지 않은 것만 대상으로 합니다(세션 비용 상한 훅은 항상 제거). 직접 수정한 훅과 사용자의 훅은 남고, 출력에 모든 변경의 이름이 나옵니다. 스크립트가 없는 훅은 등록하지 않으며, 명령이 그 스크립트 이름을 알려 줍니다. `.omcustomrc.json`의 `preferences.autoRegisterHooks: false`이면 등록과 교체를 하지 않으며, 후속이 없는 은퇴 훅은 그래도 제거합니다. 수용된 동작 변경: `isolation: worktree`로 스폰된 서브에이전트는 메인 체크아웃의 훅 스크립트를 실행합니다(`CLAUDE_PROJECT_DIR` = 메인 체크아웃, cwd = 워크트리).
 
 | 이벤트 | 스크립트 / 핸들러 | 목적 |
 |--------|------------------|------|
-| SessionStart | omcustom-auto-update.sh, session-env-check.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인(물어볼 터미널이 없으면 새 버전을 `systemMessage`로 사용자 화면에 버전당 한 번 표시); Agent Teams 상태 기록, Claude Code가 최소 버전보다 낮으면 화면에 메시지 하나 표시, 거부된 상태 디렉터리는 모델에 알림; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); 의존성이 빠진 플러그인을 `systemMessage`로 사용자 화면에 세션당 한 번 표시; 압축 재진입 시 작업 상태 복원 안내와 herdr 위임 안내 출력(CLAUDE.md 재주입은 `OMCUSTOM_CLAUDEMD_REINJECT=1` 또는 `on`일 때만). session-env-check.sh와 session-autofix.sh는 압축 재진입에서는 실행하지 않음(matcher `startup\|resume\|clear`) |
+| SessionStart | omcustom-auto-update.sh, session-env-check.sh, session-autofix.sh, plugin-cache-check.sh, claude-md-reinject.sh (matcher `compact`) | oh-my-customcode 업데이트 확인(물어볼 터미널이 없으면 새 버전을 `systemMessage`로 사용자 화면에 버전당 한 번 표시); Agent Teams 상태 기록, Claude Code가 최소 버전보다 낮으면 화면에 메시지 하나 표시, 거부된 상태 디렉터리는 모델에 알림; 이전 세션 문제 감지(미커밋 변경, 템플릿 동기화, 카운트, 위키 스탈); 의존성이 빠진 플러그인을 `systemMessage`로 사용자 화면에 세션당 한 번 표시; 압축 재진입 시 작업 상태 복원 안내와 herdr 위임 안내 출력(CLAUDE.md 재주입은 `OMCUSTOM_CLAUDEMD_REINJECT=1` 또는 `on`일 때만). session-env-check.sh와 session-autofix.sh는 압축 재진입에서는 실행하지 않음(각각 matcher `startup\|resume\|clear\|fork`, `startup\|resume\|clear`) |
 | PreToolUse (Write/Edit) | stage-blocker.sh | implement 단계 외 쓰기 차단 |
 | PreToolUse (Edit/Write) | strategic-compact-advisor.sh | StrategicCompact 카운터: 어드바이저리(exit 0), 논리적 간격마다 수동 compaction 알림을 stdout JSON 한 줄(`hookSpecificOutput.additionalContext`)로 모델에 전달하며 stdin 패스스루와 stderr 알림은 없음(#2053) |
 | PreToolUse (Bash dev server) | 인라인 스크립트 | 어드바이저리(항상 exit 0): tmux/백그라운드 밖에서 포그라운드 dev 서버 시작 시 additionalContext 전달 |
@@ -159,12 +159,13 @@ help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
 | PreToolUse (Agent/Task) | git-delegation-guard.sh, agent-teams-advisor.sh, herdr-idle-advisor.sh, herdr-finished-children-advisor.sh | R010 git 위임 어드바이저리, R018 어드바이저리, 유휴 herdr 에이전트 어드바이저리 (어드바이저리는 additionalContext로 전달하며, herdr-idle-advisor.sh는 herdr 안에서만 동작하고 호출이 제한되며 `OMCUSTOM_HERDR_ORCHESTRATION=off`로 끕니다. herdr-finished-children-advisor.sh는 herdr 안에서 mgr-gitnerd에 commit/push를 위임하기 전에만 동작해, 이 세션이 띄운 herdr 자식 중 끝났는데 열려 있는 것을 알리며 같은 방법으로 끕니다) |
 | PostToolUse (Edit) | post-edit-checks.sh | 포맷(prettier, gofmt, ruff. 도구가 PATH에 있고 그 파일의 프로젝트가 쓸 때만. 포매터는 표준 입출력으로 동작하며, 실행이 성공하고 파일 내용이 그대로일 때만 원자적으로 교체) → 콘텐츠 해시 저장 → 타입 검사(편집한 파일의 tsc 오류만 최대 10줄, ty) 순서로 실행. 자체 시간 제한 45초, 등록 60초이며 결과는 additionalContext로 모델에 전달(항상 exit 0) |
 | PostToolUse (Read/Write) | content-hash-validator.sh | 스탈 감지를 위한 콘텐츠 해시 저장·갱신 (Edit 뒤에는 post-edit-checks.sh가 호출) |
-| PostToolUse (Bash/Read) | secret-filter.sh | 출력에서 잠재적 시크릿 탐지 (어드바이저리: 종류, 필드, 줄 번호를 모델에 알리고 값은 알리지 않으며 가리거나 차단하지 않음) |
+| PostToolUse (Bash/Read/Grep) | secret-filter.sh | 출력에서 잠재적 시크릿 탐지 (어드바이저리: 종류, 필드, 줄 번호를 모델에 알리고 값은 알리지 않으며 가리거나 차단하지 않음) |
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | 상태 변경 작업의 추가 전용 감사 로그 (선택 사용: `OMCUSTOM_AUDIT_LOG=1` 또는 `on`) |
 | PostToolUse (모든 도구) | context-budget-advisor.sh, stuck-detector.sh | Ecomode 어드바이저리, 반복 루프 감지 |
 | SubagentStart | agent-start-recorder.sh | 결과의 소요 시간 계산용 시작 기록 |
 | PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task), repeated-failure-advisor.sh (Edit/Write/Bash) | 무출력 실패 계측; additionalContext로 서브에이전트 실패 어드바이저리; 최근 실패 10건 안에서 같은 호출이 같은 오류로 3번 실패하면 한 번 알림 |
-| SubagentStop | task-outcome-recorder.sh, r007-r008-drift-advisor.sh | 완료 기록(항상 outcome=success, 이 이벤트에는 실패 신호 없음); R007/R008 드리프트 어드바이저리(워크플로를 이어가거나 차단하지 않음) |
+| SubagentStop | task-outcome-recorder.sh | 완료 기록(항상 outcome=success, 이 이벤트에는 실패 신호 없음) |
+| UserPromptSubmit 및 PostToolUse | r007-r008-drift-advisor.sh | 메인 대화에 R007/R008 드리프트 알림 |
 | Stop | eval-core-batch-save.sh, session-reflection.sh | 배치 평가 저장, 세션 회고 |
 
 #### 관측성 훅 (Harness Engineering)
@@ -174,7 +175,7 @@ help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
 | 훅 | 타입 | 설명 |
 |----|------|------|
 | audit-log.sh | PostToolUse | 모든 상태 변경 도구 호출(Edit, Write, Bash, Agent)의 추가 전용 감사 추적. `${HOME}/.claude/audit.jsonl`에 기록. 기본으로 꺼짐, `OMCUSTOM_AUDIT_LOG=1`(또는 `on`)로 켬. |
-| secret-filter.sh | PostToolUse | Bash/Read 출력에서 시크릿(API 키, 토큰, 패스워드) 패턴 기반 탐지. 어드바이저리 경고만 출력. |
+| secret-filter.sh | PostToolUse | Bash/Read/Grep 출력에서 시크릿(API 키, 토큰, 패스워드) 패턴 기반 탐지. 어드바이저리 경고만 출력. |
 | schema-validator.sh | PreToolUse | 도구 입력 구조를 예상 스키마와 대조 검증. Phase 1 어드바이저리 모드. 결과는 `additionalContext`(stdout JSON)로 전달되며 문제가 없으면 출력하지 않음. |
 | content-hash-validator.sh | Pre+PostToolUse | PostToolUse Read와 Write에서 파일의 MD5 해시를 저장·갱신하며, Edit은 `post-edit-checks.sh`가 포맷 뒤에 저장(Edit/Write 도구로 한 편집은 오경고를 유발하지 않음; 해시는 사용자 전용 상태 디렉터리의 `.claude-content-hashes-${PPID}.d/`에 경로별 원자적 항목으로 저장). PreToolUse Edit에서는 그 사이 PostToolUse 없이 파일이 바뀐 경우(외부 변경)에만 `additionalContext`로 경고. 이후 파일이 다시 쓰이면(예: Bash 편집) 경고가 여전히 발생할 수 있음. |
 
@@ -254,7 +255,7 @@ Agent(task-4):haiku    ┘
 | 공유 상태 / 에이전트 간 조율 필요 | | 예 |
 | 비용 민감 배치 작업 | 예 | |
 
-Agent Teams 멤버는 도구 구성에 Agent 도구가 있을 때만 서브에이전트를 스폰할 수 있습니다 (R010 예외). Agent 도구가 없는 멤버는 파일 채널과 오케스트레이터 중계를 사용합니다. 전용 Glob/Grep 도구가 없으면 읽기 전용 Bash(`find`/`git grep`)로 검색합니다. Teams 호환 스킬(`/research`, `/deep-plan`)은 Agent 도구가 있는 Teams 멤버 내부에서 실행 가능합니다.
+Agent Teams 멤버는 도구 구성에 Agent 도구가 있을 때만 서브에이전트를 스폰할 수 있습니다 (R010 예외). Agent 도구가 없는 멤버는 파일 채널과 오케스트레이터 중계를 사용합니다. 전용 Glob/Grep 도구가 없으면 읽기 전용 Bash(`find`/`git grep`)로 검색합니다. `/research`, `/deep-plan` 같은 스킬은 Agent 도구가 있는 Teams 멤버 내부에서 실행 가능합니다.
 
 라이프사이클: `TeamCreate -> TaskCreate -> Agent(모든 멤버를 한 메시지에 스폰) -> SendMessage -> TaskUpdate -> TeamDelete`
 
@@ -409,7 +410,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 
 ### 7.3 감사 로그
 
-`audit-log.sh` 훅은 `OMCUSTOM_AUDIT_LOG=1`(또는 `on`)일 때만(기본은 꺼짐) 상태 변경 도구 호출(Edit, Write, Bash, Agent)을 추가 전용 감사 로그(`${HOME}/.claude/audit.jsonl`)에 기록합니다. `secret-filter.sh`는 Bash/Read 출력에서 시크릿 패턴을 탐지하며 어드바이저리 경고만 출력합니다(차단하지 않습니다).
+`audit-log.sh` 훅은 `OMCUSTOM_AUDIT_LOG=1`(또는 `on`)일 때만(기본은 꺼짐) 상태 변경 도구 호출(Edit, Write, Bash, Agent)을 추가 전용 감사 로그(`${HOME}/.claude/audit.jsonl`)에 기록합니다. `secret-filter.sh`는 Bash/Read/Grep 출력에서 시크릿 패턴을 탐지하며 어드바이저리 경고만 출력합니다(차단하지 않습니다).
 
 ---
 
@@ -466,7 +467,7 @@ CLI:    omcustom
   templates/    -- 대상 프로젝트용 .claude/ 디렉토리 구조
 ```
 
-런타임 의존성: commander, i18next, yaml. 빌드/런타임: bun. Node >= 18 필요.
+런타임 의존성: @clack/prompts, @inquirer/prompts, commander, i18next, yaml. 빌드/런타임: bun. Node >= 22.13.0 필요.
 
 npm 배포는 CI/CD 파이프라인의 `release/*` 브랜치에서만 트리거되며, 로컬에서 직접 실행하지 않습니다.
 
@@ -551,14 +552,14 @@ packages/memory-mcp-server/
 |------|-----------|-----------|------------------|
 | 서브에이전트 도구명 | Task | Agent | 듀얼 지원 (Agent/Task) |
 | subagent_type 필드 | 예 | 예 (변경 없음) | 예 |
-| 훅 매처 | `tool == "Task"` | `tool == "Agent"` | `tool == "Task" \|\| tool == "Agent"` |
+| 훅 매처 | `Task` | `Agent` | settings에서는 `Task\|Agent`. `tool == "Task" \|\| tool == "Agent"`는 `hooks.json`의 원본 형식일 뿐이며 `bun run sync:hooks`가 변환 |
 | SubagentStart 이벤트 | 아니오 | 예 | 예 (v0.23.0+) |
 | SubagentStop 이벤트 | 아니오 | 예 | 예 (v0.23.0+) |
 | Agent Teams | 아니오 | 예 (실험적) | 예, R018 활성화 시 강제 |
-| Agent isolation/background | 아니오 | 예 | 예 (프론트매터: isolation, background) |
+| Agent isolation/background | 아니오 | 예 | 예 (프론트매터: 문서화된 유일한 값인 `isolation: worktree`, 그리고 `background`) |
 | Agent maxTurns | 아니오 | 예 | 예 (프론트매터: maxTurns) |
 | Agent hooks | 아니오 | 예 | 예 (프론트매터: hooks) |
-| Agent permissionMode | 아니오 | 예 | 예 (프론트매터: permissionMode) |
+| Agent permissionMode | 아니오 | 예 | 예 (프론트매터: permissionMode) -- 부모가 `default` 또는 `dontAsk`일 때만 적용, `bypassPermissions`로 올리기 불가 |
 | PostCompact 훅 이벤트 | 아니오 | 예 (v2.1.72+) | v2.0.51부터 배선하지 않음 (이 이벤트에서 prompt 훅은 실행되지 않았음; CLAUDE.md와 상시 규칙은 Claude Code가 스스로 다시 로드) |
 | 스킬 effort 프론트매터 | 아니오 | 예 (v2.1.80+) | 예 (R006 문서화) |
 | 상태줄 rate_limits | 아니오 | 예 (v2.1.80+) | 예 (statusline.sh, R012) |
@@ -575,7 +576,7 @@ packages/memory-mcp-server/
 | MCP 결과 크기 오버라이드 500K | 아니오 | 예 (v2.1.91+) | 호환 -- MCP 도구 대용량 페이로드 지원 |
 | `forceRemoteSettingsRefresh` | 아니오 | 예 (v2.1.92+) | 호환 -- 엔터프라이즈 정책 설정 |
 | Effort 기본값 medium→high | 아니오 | 예 (v2.1.94+) | 예 (R006 문서화) -- 에이전트에 명시적 effort 필드 사용 |
-| `keep-coding-instructions` | 아니오 | 예 (v2.1.94+) | 예 (R006 문서화) -- 플러그인 출력 스타일 필드 |
+| `keep-coding-instructions` | 아니오 | 예 (v2.1.94+) | 예 -- 스킬이 아닌 출력 스타일의 프론트매터 필드 (R006), `.claude/output-styles/korean-engineer.md`에서 사용 |
 | 프론트매터 기반 플러그인 스킬 이름 | 아니오 | 예 (v2.1.94+) | 이미 호환 -- omcustom은 `name:` 프론트매터 사용 |
 | `refreshInterval` 상태줄 설정 | 아니오 | 예 (v2.1.97+) | 예 (R012 문서화) — 상태줄 커맨드 자동 새로고침 간격 |
 | Bash 도구 권한 강화 | 아니오 | 예 (v2.1.97+) | 호환 — 보안 개선, 조치 불필요 |
@@ -599,7 +600,7 @@ packages/memory-mcp-server/
 | Write 도구 IDE diff 피드백 | 아니오 | 예 (v2.1.110+) | 호환 — 사용자가 제안된 콘텐츠를 편집할 때 모델에 알림 |
 | `--resume`/`--continue` 스케줄 작업 부활 | 아니오 | 예 (v2.1.110+) | 호환 — 만료되지 않은 스케줄 작업 재개 |
 | `/focus` 커맨드 | 아니오 | 예 (v2.1.110+) | 호환 — 포커스 뷰가 Ctrl+O에서 분리 |
-| `xhigh` effort 레벨 | 아니오 | 예 (v2.1.111+) | 예 (R006 문서화) — Opus 4.7 전용, 다른 모델은 `high`로 폴백 |
+| `xhigh` effort 레벨 | 아니오 | 예 (v2.1.111+) | 예 (R006 문서화) — 도입 당시 Opus 4.7 전용. 현재는 모델마다 사용 가능한 레벨이 다르며, 지원하지 않는 레벨은 그 이하에서 지원되는 가장 높은 레벨로 폴백 |
 | `/effort` 인터랙티브 슬라이더 | 아니오 | 예 (v2.1.111+) | 호환 — 인자 없이 호출 시 화살표 키 탐색 |
 | Auto mode `--enable-auto-mode` 불필요 | 아니오 | 예 (v2.1.111+) | 호환 — Max 구독자에게 기본 제공 |
 | PowerShell 도구 | 아니오 | 예 (v2.1.111+) | 예 (R002 문서화) — 점진적 롤아웃, `CLAUDE_CODE_USE_POWERSHELL_TOOL` 환경 변수 |

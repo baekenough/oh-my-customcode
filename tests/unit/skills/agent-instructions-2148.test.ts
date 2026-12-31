@@ -103,6 +103,18 @@ describe('rules', () => {
     expect(noFork).toMatch(/^Routing skills, skills that delegate/);
   });
 
+  // Official docs of 2026-12-31: hooks "Exit code output", sub-agents "Supported frontmatter fields".
+  test('R006 agrees with the Claude Code docs on blocking hooks and on isolation', () => {
+    const text = read('rules/MUST-agent-design.md');
+    expect(text).toMatch(/^\| `exit 1` .* \| Does NOT block: .* use `exit 2` \| All \|$/m);
+    expect(text).toContain('"permissionDecision": "defer"');
+    expect(text).not.toContain('{"decision": "defer"}');
+    expect(text).not.toMatch(/isolation: .*sandbox/);
+    const agents = readdirSync(join(CLAUDE, 'agents')).filter((name) => name.endsWith('.md'));
+    const values = agents.flatMap((name) => read(`agents/${name}`).match(/^isolation: .*$/m) ?? []);
+    expect(values.filter((value) => value !== 'isolation: worktree')).toEqual([]);
+  });
+
   test('R007: only a skill that was called is named', () => {
     const text = visible(read('rules/MUST-agent-identification.md'));
     expect(text).toContain('Name only a skill really called, not one that fits.');

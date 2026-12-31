@@ -30,12 +30,14 @@ import packageJson from '../../package.json';
 import { type CheckResult, checkHooks, fixIssues } from '../../src/cli/doctor.js';
 import { printUpdateResults, reportProjectUpdateResult } from '../../src/cli/update.js';
 import * as codexInstaller from '../../src/core/codex-installer.js';
-import { getDefaultConfig, getDefaultPreferences, saveConfig } from '../../src/core/config.js';
+import { getDefaultConfig, getDefaultPreferences } from '../../src/core/config.js';
 import { type InstallOptions, type InstallResult, install } from '../../src/core/installer.js';
-import { generateLockfileForDir, writeLockfile } from '../../src/core/lockfile.js';
+import { generateLockfileForDir } from '../../src/core/lockfile.js';
 import { type UpdateOptions, type UpdateResult, update } from '../../src/core/updater.js';
 import { initI18n } from '../../src/i18n/index.js';
 import * as fsUtils from '../../src/utils/fs.js';
+import { overwriteConfig } from './config-file.js';
+import { putLockfile } from './lockfile-file.js';
 
 export const SHARED = '.claude/settings.json';
 export const LOCAL = '.claude/settings.local.json';
@@ -522,7 +524,8 @@ export async function openHookLab(): Promise<HookLab> {
       config.preserveFiles = options.preserveFiles ?? [];
       const { autoRegisterHooks = true } = options;
       config.preferences = { ...getDefaultPreferences(), autoRegisterHooks };
-      await saveConfig(project, config);
+      // The state is made anew, whatever an earlier one left
+      await overwriteConfig(project, config);
 
       await cp(join(release, 'templates/.claude'), join(project, '.claude'), { recursive: true });
       await cp(join(release, 'templates/guides'), join(project, 'guides'), { recursive: true });
@@ -535,7 +538,7 @@ export async function openHookLab(): Promise<HookLab> {
           component: 'hooks',
         };
       }
-      await writeLockfile(project, lockfile);
+      await putLockfile(project, lockfile);
       if (version === 'older' || options.oldHooksJson) {
         await lab.put(HOOKS_JSON, pretty(toHooksJson(OLD_HOOKS)));
       }

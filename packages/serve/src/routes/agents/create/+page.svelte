@@ -187,6 +187,9 @@
 							{savedName ? `Name changed: it is saved as "${savedName}".` : 'Use letters a-z and digits, separated by hyphens.'}
 						</p>
 					{/if}
+					{#if data.agentNames.includes(savedName)}
+						<p class="text-amber-400 text-xs mt-1">An agent with this name already exists.</p>
+					{/if}
 				</div>
 
 				<!-- Description -->

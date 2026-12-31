@@ -58,7 +58,7 @@ Three new sections added in v0.115.0:
 
 ## Infrastructure Isolation
 
-R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시티브 경로 처리 (#960/#961).
+R006 `isolation: worktree` (유일한 문서화 값) + settings의 `sandbox` 블록 (`sandbox.enabled`, `sandbox.failIfUnavailable`; 세션 전체에 적용되며 배포 설정에는 없음) + R002 Permission Tiers + `.claude/` 센시티브 경로 처리 (#960/#961).
 
 ## Relationships
 
@@ -73,3 +73,5 @@ R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시
 - Content-drift resync 2026-12-25 (v2.0.47, #2133): `CLAUDE.md` re-injection after compaction is opt-in; Claude Code reloads `CLAUDE.md` and the always-loaded rules itself.
 - Sync check 2026-12-28: the guide README changed one table row (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.
 - Content-drift resync 2026-12-31 (v2.0.51): PostCompact prompt 훅 등록 제거를 반영했습니다.
+- Sync check 2026-12-31 (v2.0.52, after review): the guide moved sandboxing to the settings `sandbox` block and states that the SubagentStop hook only records; this page already says the former and makes no SubagentStop claim.
+- Sync check 2026-12-31 (v2.0.52, commit gate): the guide limited frontmatter `permissionMode` in one code comment; this page does not quote it.

@@ -39,7 +39,10 @@ async function forget(project: string, path: string): Promise<void> {
 /** What a run says it replaced or would replace, without the folder names. */
 const replaced = ({ protectedFiles, replacedFiles }: UpdateResult) => ({
   rules: protectedFiles?.backedUp ?? [],
-  files: [...(replacedFiles?.files ?? [])].sort((a, b) => (a.path < b.path ? -1 : 1)),
+  // Not the lockfile: a dry run cannot know the hashes of files that it does not write
+  files: (replacedFiles?.files ?? [])
+    .filter(({ path }) => path !== '.omcustom.lock.json')
+    .sort((a, b) => (a.path < b.path ? -1 : 1)),
   links: replacedFiles?.links ?? [],
 });
 

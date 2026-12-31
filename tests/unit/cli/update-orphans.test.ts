@@ -30,7 +30,7 @@ function makeResult(overrides: Partial<UpdateResult> = {}): UpdateResult {
 
 /** One leftover of each kind of keep: actionable, preserve settings, declined. */
 const MIXED_KEEPS: NonNullable<UpdateResult['orphanRetirement']>['preserved'] = [
-  { path: '.claude/skills/sdd-development/SKILL.md', reason: 'user-modified file' },
+  { path: '.claude/skills/sdd-development', reason: 'it is a link' },
   {
     path: '.claude/skills/kept-on-purpose/SKILL.md',
     reason: 'explicitly preserved',
@@ -43,6 +43,15 @@ const MIXED_KEEPS: NonNullable<UpdateResult['orphanRetirement']>['preserved'] = 
   },
   { path: 'guides/declined/intro.md', reason: 'declined by user', keptBy: 'declined' },
 ];
+
+/** What the core says about a unit that stays */
+const KEPT_TEXT = 'Kept .claude/skills/sdd-development: it is a link';
+const OWN = {
+  path: '.claude/skills/own',
+  reason: 'its content was never shipped',
+  keptBy: 'own' as const,
+  files: ['.claude/skills/own/SKILL.md', '.claude/skills/own/more.md'],
+};
 
 describe('printUpdateResults orphan retirement output', () => {
   let logSpy: ReturnType<typeof spyOn>;
@@ -68,14 +77,10 @@ describe('printUpdateResults orphan retirement output', () => {
         orphanRetirement: {
           removed: ['.claude/skills/memory-save/SKILL.md', 'guides/profiles/manifest-install.md'],
           wouldRemove: [],
-          preserved: [
-            { path: '.claude/skills/sdd-development/SKILL.md', reason: 'user-modified file' },
-          ],
+          preserved: [{ path: '.claude/skills/sdd-development', reason: 'it is a link' }, OWN],
           backupDir: BACKUP,
         },
-        warnings: [
-          'Orphan retirement preserved .claude/skills/sdd-development/SKILL.md: user-modified file',
-        ],
+        warnings: [KEPT_TEXT],
       })
     );
 
@@ -84,16 +89,16 @@ describe('printUpdateResults orphan retirement output', () => {
     expect(output).toContain('  - .claude/skills/memory-save/SKILL.md');
     expect(output).toContain('  - guides/profiles/manifest-install.md');
     expect(output).toContain(i18n.t('cli.update.orphansRestoreHint'));
-    expect(output).toContain(i18n.t('cli.update.orphansPreserved', { count: '1' }));
-    expect(output).toContain('  - .claude/skills/sdd-development/SKILL.md');
+    expect(output).toContain(i18n.t('cli.update.orphansOwn', { count: '2' }));
+    for (const path of OWN.files) expect(output).toContain(`  - ${path}`);
+    // With the warnings, not twice
+    expect(output).not.toContain(KEPT_TEXT);
     expect(output.some((line) => line.startsWith('Would '))).toBe(false);
     expect(output.join('\n')).toContain(
       `Moved 2 file(s) that oh-my-customcode no longer ships to a backup: ${BACKUP}`
     );
     expect(output.join('\n')).not.toMatch(/Removed \d+ file/);
-    expect(warnSpy).toHaveBeenCalledWith(
-      'Orphan retirement preserved .claude/skills/sdd-development/SKILL.md: user-modified file'
-    );
+    expect(warnSpy).toHaveBeenCalledWith(KEPT_TEXT);
   });
 
   it('prints the backup pattern when a result has moved files but no backupDir', () => {
@@ -137,22 +142,17 @@ describe('printUpdateResults orphan retirement output', () => {
     expect(lines().some((line) => line.includes('preserve settings'))).toBe(false);
   });
 
-  it('reports preserve-settings keeps in one line and leaves declined keeps out of the delete list (#1938-1)', () => {
+  it('reports preserve-settings keeps in one line, and declined ones not at all (#1938-1)', () => {
     printUpdateResults(
       makeResult({
         orphanRetirement: { removed: [], wouldRemove: [], preserved: MIXED_KEEPS },
-        warnings: [
-          'Orphan retirement preserved .claude/skills/sdd-development/SKILL.md: user-modified file',
-        ],
+        warnings: [KEPT_TEXT],
       })
     );
 
     const output = lines();
     expect(output).toContain(i18n.t('cli.update.orphansKeptByPreserveSettings', { count: '2' }));
     expect(output).toContain('2 retired file(s) kept by your preserve settings');
-    // Only the actionable keep is in the "delete them yourself" list.
-    expect(output).toContain(i18n.t('cli.update.orphansPreserved', { count: '1' }));
-    expect(output).toContain('  - .claude/skills/sdd-development/SKILL.md');
     for (const deliberate of [
       '.claude/skills/kept-on-purpose/SKILL.md',
       '.claude/skills/kept-too/SKILL.md',
@@ -176,28 +176,13 @@ describe('printUpdateResults orphan retirement output', () => {
     expect(lines()).toEqual([i18n.t('cli.update.summary', { updated: '0', skipped: '0' })]);
   });
 
-  it('words the kept-files message so it holds for every keep reason (review P3)', async () => {
-    const keys = ['cli.update.orphansPreserved', 'cli.update.orphansPreservedWithReasons'];
-    for (const key of keys) {
-      const english = i18n.t(key, { count: '2' });
-      expect(english).not.toContain('not verified');
-      expect(english).not.toContain('unmodified');
-      expect(english).toContain('Delete them yourself if you no longer need them');
-    }
-    await initI18n('ko');
-    for (const key of keys) {
-      const korean = i18n.t(key, { count: '2' });
-      expect(korean).not.toContain('수정되지 않은 사본');
-      expect(korean).toContain('직접 삭제하세요');
-    }
-  });
-
   it('has Korean translations for every orphan message', async () => {
     const keys = [
       'cli.update.orphansMoved',
       'cli.update.orphansWouldMove',
-      'cli.update.orphansPreserved',
-      'cli.update.orphansPreservedWithReasons',
+      'cli.update.orphansOwn',
+      'cli.update.rtkMoved',
+      'cli.update.rtkWouldMove',
       'cli.update.orphansKeptByPreserveSettings',
     ];
     const english = keys.map((key) => i18n.t(key, { count: '3', path: PATTERN }));
@@ -264,7 +249,7 @@ describe('reportProjectUpdateResult (--all) orphan retirement output', () => {
         orphanRetirement: {
           removed: ['.claude/skills/memory-save/SKILL.md'],
           wouldRemove: [],
-          preserved: [{ path: '.claude/skills/old/SKILL.md', reason: 'user-modified file' }],
+          preserved: [{ path: '.claude/skills/old', reason: 'it is a link' }],
           backupDir: BACKUP,
         },
       }),
@@ -277,8 +262,7 @@ describe('reportProjectUpdateResult (--all) orphan retirement output', () => {
       i18n.t('cli.update.orphansMoved', { count: '1', path: BACKUP }),
       '  - .claude/skills/memory-save/SKILL.md',
       i18n.t('cli.update.orphansRestoreHint'),
-      i18n.t('cli.update.orphansPreservedWithReasons', { count: '1' }),
-      '  - .claude/skills/old/SKILL.md (user-modified file)',
+      'Kept .claude/skills/old: it is a link',
     ]);
   });
 
@@ -292,8 +276,7 @@ describe('reportProjectUpdateResult (--all) orphan retirement output', () => {
     expect(lines()).toEqual([
       i18n.t('cli.update.allProjectUpdated', { from: '0.148.0', to: '2.0.20' }),
       i18n.t('cli.update.orphansKeptByPreserveSettings', { count: '2' }),
-      i18n.t('cli.update.orphansPreservedWithReasons', { count: '1' }),
-      '  - .claude/skills/sdd-development/SKILL.md (user-modified file)',
+      KEPT_TEXT,
     ]);
   });
 

@@ -1,0 +1,417 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stage-blocker.sh\""
+          }
+        ],
+        "matcher": "Write|Edit",
+        "description": "Block Write/Edit tools during plan/verify/compound stages — only allow in implement stage"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=$(cat)\nif printf '%s' \"$input\" | jq -e '((.tool_input.command // \"\") | test(\"(npm run dev|pnpm( run)? dev|yarn dev|bun run dev)\"))' >/dev/null 2>&1; then\n  printf '%s' \"$input\" | (\n#!/bin/sh\ninput=$(cat)\ncmd=$(printf '%s' \"$input\" | jq -r '.tool_input.command // \"\"' 2>/dev/null)\nbg=$(printf '%s' \"$input\" | jq -r '.tool_input.run_in_background // false' 2>/dev/null)\n\n# Advisory only: never blocks (always exit 0). Stay silent for background runs, tmux-wrapped commands,\n# mentions of the dev command in other commands, and variants like dev:test / develop / devtools.\n[ \"$bg\" = \"true\" ] && exit 0\nif printf '%s' \"$cmd\" | grep -Eq '^[[:space:]]*tmux([[:space:]]|$)'; then exit 0; fi\n\n# Drop quoted strings, then split into segments at && || ; | ( ) and newlines\nsegs=$(printf '%s' \"$cmd\" | sed -e 's/\"[^\"]*\"//g' -e \"s/'[^']*'//g\" -e 's/&&/;/g' -e 's/||/;/g' | tr ';|()\\n' '\\n\\n\\n\\n\\n')\n\n# Command position (optionally after VAR=value), word boundary after the dev command, segment not backgrounded with &\nhit=$(printf '%s\\n' \"$segs\" | grep -E '^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(npm run dev|pnpm( run)? dev|yarn dev|bun run dev)([[:space:])]|$)' | grep -Ev '(^|[^>&])&([^&>]|$)' | head -n 1)\n\nif [ -n \"$hit\" ]; then\n  printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"[Hook] 포그라운드 dev 서버 시작이 감지되었습니다. 로그 접근을 위해 run_in_background: true 로 실행하거나 tmux 세션(예: tmux new-session -d -s dev) 안에서 실행하는 것을 권장합니다. 이 알림은 차단하지 않습니다.\"}}'\nfi\nexit 0\n  )\nelse\n  printf '%s' \"$input\"\nfi"
+          }
+        ],
+        "matcher": "Bash",
+        "description": "Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "#!/bin/sh\ninput=$(cat)\nfile_path=$(printf '%s\\n' \"$input\" | jq -r '.tool_input.file_path // \"\"')\nif [ -e \"$file_path\" ] || [ -L \"$file_path\" ]; then exit 0; fi\n\ncase \"$file_path\" in\n  *README.md|*CLAUDE.md|*AGENT.md|*SKILL.md) ;;\n  *.md|*.txt)\n    jq -cn --arg f \"$file_path\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",additionalContext:(\"[Hook] NOTICE (non-blocking): new documentation file - the write is not blocked. File: \" + $f + \". Prefer README.md or AGENT.md for documentation if this is not a deliberate new doc.\")}}'\n    ;;\nesac\nexit 0"
+          }
+        ],
+        "matcher": "Write",
+        "description": "Non-blocking notice on new .md/.txt files (exit 0, additionalContext) - keeps docs consolidated"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/strategic-compact-advisor.sh\""
+          }
+        ],
+        "matcher": "Edit|Write",
+        "description": "Suggest manual compaction at logical intervals"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/content-hash-validator.sh\""
+          }
+        ],
+        "matcher": "Edit",
+        "description": "Validate file content hash before Edit — advisory staleness warning"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/schema-validator.sh\""
+          }
+        ],
+        "matcher": "Write|Edit|Bash",
+        "description": "Schema-based tool input validation — Phase 1 advisory only"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/destructive-git-guard.sh\""
+          }
+        ],
+        "matcher": "Bash",
+        "description": "Warn before destructive git commands — advisory recovery guidance (R001/R021)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/rule-deletion-guard.sh\""
+          }
+        ],
+        "matcher": "Bash",
+        "description": "Block rule file deletion — requires individual user confirmation per rule (R001 safety)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/bash-cd-advisor.sh\""
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/context-pack-injector.sh\" commit-release",
+            "timeout": 5
+          }
+        ],
+        "matcher": "Bash",
+        "description": "Advise against top-level (non-subshell) cd in Bash commands; cd persists as session cwd (R005, #1834/#1816 H2) + event-driven one-shot commit-release context pack (L2) on first git commit/push, gh pr create/merge, gh release, npm publish per session+agent — advisory additionalContext, never blocks (#1970; same entry because hooks-validation forbids duplicate PreToolUse matchers)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/git-delegation-guard.sh\""
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/agent-teams-advisor.sh\""
+          }
+        ],
+        "matcher": "Task|Agent",
+        "description": "R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/context-pack-injector.sh\" delegation",
+            "timeout": 5
+          }
+        ],
+        "matcher": "Agent|Task|SendMessage",
+        "description": "Event-driven one-shot context pack injection (L2): delegation conventions on first Agent/Task/SendMessage per session+agent — advisory additionalContext, never blocks (#1970)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/herdr-idle-advisor.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/herdr-finished-children-advisor.sh\"",
+            "timeout": 5
+          }
+        ],
+        "matcher": "Agent|Task",
+        "description": "herdr idle-agent advisory (#2065): inside herdr, name idle/done Codex, agy and claude-code terminals in this cwd before an Agent spawn and suggest the herdr-delegate skill; before a commit/push delegation to mgr-gitnerd, name this session's finished herdr children that are still open (#2143) — advisory additionalContext, never blocks"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/omcustom-auto-update.sh\""
+          }
+        ],
+        "matcher": "startup|resume|clear",
+        "description": "Interactive oh-my-customcode update check at session start (#752)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-env-check.sh\""
+          }
+        ],
+        "matcher": "startup|resume|clear",
+        "description": "Record the Agent Teams state for agent-teams-advisor.sh; tell about a refused state directory (model) or an outdated Claude Code (person)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-autofix.sh\""
+          }
+        ],
+        "matcher": "startup|resume|clear",
+        "description": "Auto-detect and fix previous session issues at start (#838)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/plugin-cache-check.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Advisory check for plugin cache directories missing node_modules (#1207)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/claude-md-reinject.sh\""
+          }
+        ],
+        "matcher": "compact",
+        "description": "After compaction only: point the model to the task state saved by PreCompact, and list the herdr terminals of this folder inside a herdr terminal (#2048, #2065). The CLAUDE.md text is left out unless OMCUSTOM_CLAUDEMD_REINJECT is 1 or on, because Claude Code reloads CLAUDE.md itself (#1617, #1626, #2133)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/context-pack-injector.sh\" --reset",
+            "timeout": 5
+          }
+        ],
+        "matcher": "compact",
+        "description": "Reset one-shot context pack markers for this session on compact re-entry so packs are re-injected after compaction (#1970)"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/user-prompt-preprocessor.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Advisory pre-processing of user input — skill matching hints and intent analysis"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/r007-r008-drift-advisor.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Proactive R007/R008 drift advisory — checks last assistant turn for identification omission (#1229)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-autofix-prompt.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Inject session auto-fix findings into first user prompt (#838)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/fail-axis-cause-advisor.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Advisory on cause-free progress nudges when this session has logged tool failures — delivers via hookSpecificOutput.additionalContext (#1561)"
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/agent-start-recorder.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Record agent start times — task-outcome-recorder.sh takes the durations of the outcome ledger from them (R009)"
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/task-outcome-recorder.sh\""
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/r007-r008-drift-advisor.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Record agent outcomes + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/task-state-precompact.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Serialize active task state before compaction — claude-md-reinject.sh points the model to it afterwards (#922)"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/post-edit-checks.sh\"",
+            "timeout": 60
+          }
+        ],
+        "matcher": "Edit",
+        "description": "Format and check the edited file"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/context-budget-advisor.sh\"",
+            "continueOnBlock": true
+          }
+        ],
+        "matcher": "Edit|Write|Bash|Task|Agent|Read|Glob|Grep",
+        "description": "Context budget advisor — track tool usage patterns and advise ecomode activation"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/r007-r008-drift-advisor.sh\"",
+            "continueOnBlock": true
+          }
+        ],
+        "matcher": "Edit|Write|Bash|Task|Agent|Read|Glob|Grep",
+        "description": "Proactive R007/R008 drift advisory on tool use — covers the orchestrator-only stretch before the first subagent spawn, where neither UserPromptSubmit nor SubagentStop fires (#1553). Turn-deduplicated; exit 0 advisory only."
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stuck-detector.sh\"",
+            "continueOnBlock": true
+          }
+        ],
+        "matcher": "Edit|Write|Bash|Task|Agent",
+        "description": "Detect repetitive failure loops and advise recovery strategies"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/content-hash-validator.sh\""
+          }
+        ],
+        "matcher": "Read|Write",
+        "description": "Store content hashes after Read and Write — enables Edit staleness detection (after Edit, post-edit-checks.sh stores them once the file is formatted)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/secret-filter.sh\""
+          }
+        ],
+        "matcher": "Bash|Read|Grep",
+        "description": "Detect potential secrets in Bash/Read/Grep output — advisory warning only"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/audit-log.sh\""
+          }
+        ],
+        "matcher": "Edit|Write|Bash|Agent",
+        "description": "Append-only audit log for state-changing tool operations — off by default, on with OMCUSTOM_AUDIT_LOG=1 or on"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/playwright-compress.sh\""
+          }
+        ],
+        "matcher": "mcp__playwright__.*|mcp__claude-in-chrome__.*",
+        "description": "Layer 4: Compress Playwright/Chrome MCP output via Haiku summarization"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/eval-core-batch-save.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Batch-save agent outcomes to eval-core DB on session end (advisory, exit 0)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/session-reflection.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "Transcript-based self-reflection: detect R007/R008 violations and log to .claude/outputs/reflections/ (Phase 1 MVP, advisory, exit 0)"
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/failure-ledger.sh\""
+          }
+        ],
+        "matcher": "*",
+        "description": "FAIL-axis instrumentation — append tool failures to the error ledger (JSONL). Never blocks; feeds fail-axis-cause-advisor.sh (#1561)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/subagent-failure-advisor.sh\""
+          }
+        ],
+        "matcher": "Task|Agent",
+        "description": "Advise on failed Agent/Task spawns via additionalContext (e.g. unknown subagent_type). Advisory only (additionalContext); the script's only explicit exit is exit 0 (#1775)"
+      }
+    ]
+  }
+}

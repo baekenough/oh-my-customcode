@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkCustomComponents } from '../../../src/cli/doctor.js';
+import { checkCustomComponents, checkLockfileDrift } from '../../../src/cli/doctor.js';
 import {
   type CustomComponentConfig,
   getDefaultConfig,
@@ -48,6 +48,28 @@ describe('doctor custom components', () => {
       await writeFile(fullPath, content);
     }
   }
+
+  it('their files are no drift of the lockfile, edited or gone (D12)', async () => {
+    const entry = { templateHash: 'a'.repeat(64), size: 1, component: 'skills' };
+    const paths = ['.claude/skills/mine/SKILL.md', '.claude/skills/mine/gone.md', 'guides/a.md'];
+    await createDirStructure({
+      '.claude/skills/mine/SKILL.md': 'edited',
+      'guides/a.md': 'edited',
+      '.omcustom.lock.json': JSON.stringify({
+        lockfileVersion: 1,
+        generatorVersion: '1.0.0',
+        generatedAt: '',
+        templateVersion: '1.0.0',
+        files: Object.fromEntries(paths.map((path) => [path, entry])),
+      }),
+    });
+    expect((await checkLockfileDrift(tempDir))?.details).toHaveLength(3);
+
+    await createConfigWithCustomComponents([
+      { type: 'skill', name: 'mine', path: '.claude/skills/mine', managed: false },
+    ] as CustomComponentConfig[]);
+    expect((await checkLockfileDrift(tempDir))?.details).toEqual(['modified: guides/a.md']);
+  });
 
   it('should pass when no custom components configured', async () => {
     await createConfigWithCustomComponents([]);

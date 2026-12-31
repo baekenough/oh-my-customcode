@@ -135,32 +135,62 @@ export interface SelfUpdateOptions {
 }
 
 /**
- * Normalize version text into semver-ish `x.y.z` (without `v` prefix/prerelease).
+ * Normalize version text into semver-ish `x.y.z` (without `v` prefix, prerelease and build
+ * metadata). For the numbers alone; {@link versionOf} says which version it is.
  */
 export function normalizeVersion(version: string): string {
-  return version.trim().replace(/^v/i, '').split('-')[0] || '';
+  return version.trim().replace(/^v/i, '').split(/[-+]/)[0] || '';
 }
 
 /**
- * Compare two semver-like versions.
- * Returns -1 if a < b, 0 if a == b, 1 if a > b.
+ * The version as it is published: with its pre-release, without `v` prefix and build metadata
+ * (npm ignores that). Empty when there are no numbers.
+ */
+function versionOf(version: string | null): string {
+  if (version === null || normalizeVersion(version) === '') return '';
+  return version.trim().replace(/^v/i, '').split('+')[0] ?? '';
+}
+
+/** The parts of a pre-release (`rc.1` in `2.0.0-rc.1+build`); none for a release. */
+function prereleaseOf(version: string): string[] {
+  const [, suffix] = /^[^-+]*-([^+]*)/.exec(version.trim()) ?? [];
+  return suffix ? suffix.split('.') : [];
+}
+
+const isNumber = (part: string): boolean => /^\d+$/.test(part);
+
+/** The order of two parts of a pre-release: numbers by value and before words, words as text. */
+function comparePart(a: string, b: string): number {
+  if (isNumber(a) && isNumber(b)) return Math.sign(Number(a) - Number(b));
+  if (isNumber(a) !== isNumber(b)) return isNumber(a) ? -1 : 1;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+/**
+ * Compare two versions in the order of SemVer; missing numbers are 0.
+ * Returns -1 if a < b, 0 if a == b, 1 if a > b. A pre-release comes before its release.
+ * Not for the records of a project, which are read without pre-release: installation.ts has its own.
  */
 export function compareSemver(a: string, b: string): number {
-  const left = normalizeVersion(a)
-    .split('.')
-    .map((n) => Number.parseInt(n, 10) || 0);
-  const right = normalizeVersion(b)
-    .split('.')
-    .map((n) => Number.parseInt(n, 10) || 0);
-  const maxLen = Math.max(left.length, right.length, 3);
-
-  for (let i = 0; i < maxLen; i += 1) {
-    const l = left[i] ?? 0;
-    const r = right[i] ?? 0;
-    if (l < r) return -1;
-    if (l > r) return 1;
+  const numbersOf = (version: string): number[] =>
+    normalizeVersion(version)
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const [left, right] = [numbersOf(a), numbersOf(b)];
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const order = Math.sign((left[i] ?? 0) - (right[i] ?? 0));
+    if (order !== 0) return order;
   }
-  return 0;
+  const [before, after] = [prereleaseOf(a), prereleaseOf(b)];
+  if (before.length === 0 || after.length === 0) {
+    return Math.sign(after.length - before.length);
+  }
+  for (const [i, part] of before.entries()) {
+    const other = after[i];
+    const order = other === undefined ? 1 : comparePart(part, other);
+    if (order !== 0) return order;
+  }
+  return before.length < after.length ? -1 : 0;
 }
 
 export interface VersionPlausibleOptions {
@@ -445,8 +475,7 @@ export function fetchLatestVersionFromNpm(
       version = output;
     }
 
-    const normalized = normalizeVersion(version);
-    return normalized || null;
+    return versionOf(version) || null;
   } catch (error) {
     if (error instanceof SelfUpdateInterruptedError) {
       throw error;
@@ -544,7 +573,7 @@ export function checkSelfUpdate(options: SelfUpdateOptions): SelfUpdateCheckResu
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   const fetchLatestVersion = options.fetchLatestVersion || fetchLatestVersionFromNpm;
   const now = options.now ?? Date.now();
-  const currentVersion = normalizeVersion(options.currentVersion);
+  const currentVersion = versionOf(options.currentVersion);
 
   if (!currentVersion) {
     return {
@@ -561,7 +590,7 @@ export function checkSelfUpdate(options: SelfUpdateOptions): SelfUpdateCheckResu
   const cache = readCacheAt(cachePath);
 
   if (cache && isCacheFresh(cache, now, cacheTtlMs)) {
-    const cachedVersion = normalizeVersion(cache.latestVersion);
+    const cachedVersion = versionOf(cache.latestVersion);
     if (isVersionPlausible(currentVersion, cachedVersion)) {
       latestVersion = cachedVersion;
       usedCache = true;
@@ -570,7 +599,7 @@ export function checkSelfUpdate(options: SelfUpdateOptions): SelfUpdateCheckResu
   }
 
   if (!latestVersion) {
-    const fetched = fetchLatestVersion(packageName);
+    const fetched = versionOf(fetchLatestVersion(packageName));
     // Live npm fetch is authoritative — bypass cache-corruption guards.
     if (fetched && isVersionPlausible(currentVersion, fetched, { live: true })) {
       latestVersion = fetched;
@@ -705,8 +734,8 @@ function firstLine(error: unknown): string {
 
 /** True when `--version` output names exactly `expected`. */
 function reportsVersion(output: string | null, expected: string): boolean {
-  const wanted = normalizeVersion(expected);
-  return output?.split(/\s+/).some((token) => normalizeVersion(token) === wanted) ?? false;
+  const wanted = versionOf(expected);
+  return output?.split(/\s+/).some((token) => versionOf(token) === wanted) ?? false;
 }
 
 /** Prints the one-line failure notice: the reason, the manual command and `--skip-self`. */
@@ -856,7 +885,7 @@ function relaunchViaNpx(context: RelaunchContext): boolean {
  */
 function relaunchAfterGlobalInstall(context: RelaunchContext, command: AutoSelfUpdateCommand) {
   const { packageName, currentVersion, argv, deps } = context;
-  const installed = normalizeVersion(context.version);
+  const installed = versionOf(context.version);
   const entry = argv[1];
   const binaryVersion = entry ? findInstalledPackageVersion(entry, packageName, deps) : null;
   const warnParams = { installed, current: currentVersion, package: packageName };
@@ -865,11 +894,11 @@ function relaunchAfterGlobalInstall(context: RelaunchContext, command: AutoSelfU
     console.warn(i18n.t('cli.selfUpdate.reexecVersionUnknown', warnParams));
     return false;
   }
-  if (normalizeVersion(binaryVersion) !== installed) {
+  if (versionOf(binaryVersion) !== installed) {
     console.warn(
       i18n.t('cli.selfUpdate.reexecVersionMismatch', {
         ...warnParams,
-        binary: normalizeVersion(binaryVersion),
+        binary: versionOf(binaryVersion),
       })
     );
     return false;
@@ -961,7 +990,7 @@ function runAutoSelfUpdate(options: AutoSelfUpdateOptions): AutoSelfUpdateOutcom
   const argv = options.argv || process.argv;
   const env = options.env || process.env;
   const deps = options.deps ?? {};
-  const currentVersion = normalizeVersion(options.currentVersion);
+  const currentVersion = versionOf(options.currentVersion);
 
   const result = checkSelfUpdate({
     ...options,

@@ -141,6 +141,14 @@
     },
     {
       "event": "PreToolUse",
+      "description": "Advise (additionalContext, never blocks) when a foreground dev server starts outside tmux/run_in_background - keeps logs accessible",
+      "replacedBy": "fdb115b1b3d7e9508689d01a0033df07296a7edf9174a53e0d0e3b1f69a80082",
+      "hashes": [
+        "915e46a33489d9da48f640d14e5265fb8e82cc74095f460131b02aa5751d676a"
+      ]
+    },
+    {
+      "event": "PreToolUse",
       "description": "Block creation of random .md files - keeps docs consolidated",
       "replacedBy": "9368534b1aae355e610ba83bdae8194f6593fe7817105a1751428f299f736149",
       "hashes": [
@@ -151,7 +159,7 @@
     {
       "event": "PreToolUse",
       "description": "Block dev servers outside tmux - ensures you can access logs",
-      "replacedBy": "915e46a33489d9da48f640d14e5265fb8e82cc74095f460131b02aa5751d676a",
+      "replacedBy": "fdb115b1b3d7e9508689d01a0033df07296a7edf9174a53e0d0e3b1f69a80082",
       "hashes": [
         "0deb9c08ea2cc8732cf5b9471b224ea70e7ba2129f56c8a96fb89a81c610d05c",
         "81b0a7ba92d0ce09222f62f756dd54b0e5fd97f10ceb68651d00798d44edf875"
@@ -234,7 +242,7 @@
       "event": "SessionStart",
       "description": "Check codex CLI and Agent Teams availability at session start",
       "script": ".claude/hooks/scripts/session-env-check.sh",
-      "replacedBy": "970e87690eeb7bb5ea24918d8bc3d65ff3c49302e912832163f63706cb9cca5b",
+      "replacedBy": "76415af5bb2c410635c75391da086268ded5d8034a44dccf3ef17befcab773c9",
       "hashes": [
         "a1f28043b7b434d606c3aa7451d767c450120f3e281bac183368f56aea760ae5"
       ]
@@ -262,6 +270,15 @@
       "replacedBy": "1ae3db99a9b27b940d7b103cbbded4b403b8fbfcac2b5ff56b2e22de0dde9d72",
       "hashes": [
         "112480779eaad53efdfb1198c1f945ff917ef1ef18e67b38cccc93f6fc7cb315"
+      ]
+    },
+    {
+      "event": "SessionStart",
+      "description": "Record the Agent Teams state for agent-teams-advisor.sh; tell about a refused state directory (model) or an outdated Claude Code (person)",
+      "script": ".claude/hooks/scripts/session-env-check.sh",
+      "replacedBy": "76415af5bb2c410635c75391da086268ded5d8034a44dccf3ef17befcab773c9",
+      "hashes": [
+        "970e87690eeb7bb5ea24918d8bc3d65ff3c49302e912832163f63706cb9cca5b"
       ]
     },
     {
@@ -310,6 +327,14 @@
       "hashes": [
         "02a5c10a50e8562bad1192b83939736ac6f9a1243177041a4445bc74014cee87",
         "bec7881b15f43ef8c8879eb05fe6572df84098dd2d572327f52c5ee5a72f5d6b"
+      ]
+    },
+    {
+      "event": "SubagentStop",
+      "description": "Record agent outcomes + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)",
+      "script": ".claude/hooks/scripts/r007-r008-drift-advisor.sh",
+      "hashes": [
+        "304151c9d697e86a7725d313a51038b3523e3ad2bafd6a64cf02a998bdd95436"
       ]
     },
     {

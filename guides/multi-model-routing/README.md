@@ -10,9 +10,9 @@ This project uses a **3-tier model specification system** — the same-looking s
 
 ### Tier 1 — CC Native Alias
 
-Values: `sonnet` | `opus` | `haiku` | `opusplan` | `inherit`
+Values: `sonnet` | `opus` | `haiku` | `fable` | `inherit`
 
-Valid in BOTH agent frontmatter `model:` AND the Agent tool `model` parameter. **CC resolves these, not this project** — documentation claiming a pin (e.g. "the `sonnet` alias is pinned to 4-6") does not change what CC actually runs underneath. In practice, an agent with `model: sonnet` in frontmatter has been observed running as `claude-sonnet-5`.
+All five are valid in agent frontmatter `model:`; the Agent tool `model` parameter takes the four names but not `inherit`. `opusplan` is a model setting for the main conversation (Opus in plan mode, Sonnet for execution), not an agent value. **CC resolves these, not this project** — documentation claiming a pin (e.g. "the `sonnet` alias is pinned to 4-6") does not change what CC actually runs underneath. In practice, an agent with `model: sonnet` in frontmatter has been observed running as `claude-sonnet-5`.
 
 ### Tier 2 — Full Model ID (frontmatter only)
 
@@ -26,7 +26,7 @@ Values: `sonnet` | `opus` | `haiku` | `fable` — **only these four**. Does NOT 
 
 ### Deprecated / Invalid Names
 
-`sonnet5`, `opus5`, and `opus48` are **not recognized by CC in any context** (neither frontmatter nor the Agent tool parameter) — they were project-invented names previously documented in this repo as aliases, but the platform does not interpret them; using them causes an immediate spawn/resolution failure. Bare `fable` (without the `claude-` prefix) is valid ONLY as a Tier 3 Agent tool parameter value — it is NOT a valid frontmatter alias; use a full ID in frontmatter instead (`claude-fable-5-2` pins Fable 5.2, the default Fable model since v2.1.321 per the #1953 release notes; bare `fable` resolved to the default Fable model in the v2.1.257 note, so it presumably resolves to Fable 5.2 now [inference — not stated in #1953]; `claude-fable-5-1` pins the previous-generation Fable 5.1, which bare `fable` resolved to from v2.1.257 until v2.1.321, except Claude apps gateway sessions, which stayed on Fable 5 then; `claude-fable-5` pins Fable 5).
+`sonnet5`, `opus5`, and `opus48` are **not recognized by CC in any context** (neither frontmatter nor the Agent tool parameter) — they were project-invented names previously documented in this repo as aliases, but the platform does not interpret them; using them causes an immediate spawn/resolution failure. Bare `fable` (without the `claude-` prefix) is a valid alias both in frontmatter and in the Agent tool parameter; to pin one version, use a full ID in frontmatter instead (`claude-fable-5-2` pins Fable 5.2, the default Fable model since v2.1.321 per the #1953 release notes; bare `fable` resolved to the default Fable model in the v2.1.257 note, so it presumably resolves to Fable 5.2 now [inference — not stated in #1953]; `claude-fable-5-1` pins the previous-generation Fable 5.1, which bare `fable` resolved to from v2.1.257 until v2.1.321, except Claude apps gateway sessions, which stayed on Fable 5 then; `claude-fable-5` pins Fable 5).
 
 ## Model Catalog (Tier 2 full IDs)
 
@@ -43,7 +43,7 @@ Values: `sonnet` | `opus` | `haiku` | `fable` — **only these four**. Does NOT 
 | `claude-opus-5-5` | $$$ | — | Previous-generation Opus (GA; the v2.1.280 release notes made it the default Opus model, and it stays the default on Enterprise plans for now); native 1M context, $4/$20 per Mtok, $0.20/Mtok cache reads |
 | `claude-opus-5` | $$$ | Fast mode available | Previous-generation Opus (GA); native 1M context, fast mode at $10/$50 per Mtok |
 | `claude-opus-4-8` | $$$ | Slower | Previous-generation Opus; supports xhigh effort |
-| `claude-fable-5` | $$$$ | Slower | Mythos-class; use the full ID in frontmatter (bare `fable` is Tier 3 Agent-tool-only) |
+| `claude-fable-5` | $$$$ | Slower | Mythos-class; use the full ID in frontmatter to pin it (bare `fable` names the current Fable model) |
 | `claude-fable-5-1` | $$$$ | — | Mythos-class; Fable 5.1 — previous generation (was the default Fable model from v2.1.257 until v2.1.321); 1M context |
 | `claude-fable-5-2` | $$$$ | — | Mythos-class; Fable 5.2 — the default Fable model since v2.1.321; 1M context, $8/$40 per Mtok with $0.20/Mtok cache reads |
 
@@ -76,7 +76,7 @@ This table recommends **frontmatter (Tier 2) full model IDs** for pinning an age
 | Code generation | `claude-sonnet-5-6` | `sonnet` | Good balance of quality and speed |
 | Bug fix (simple) | `claude-sonnet-5-6` | `sonnet` | Pattern recognition sufficient |
 | Bug fix (complex) | `claude-opus-5-6` | `opus` | Needs deep reasoning across modules |
-| Architecture design | `claude-opus-5-6` (or the Tier 1 alias `opusplan`, which does not pin a model) | `opus` | Requires holistic thinking |
+| Architecture design | `claude-opus-5-6` | `opus` | Requires holistic thinking |
 | Test generation | `claude-sonnet-5-6` | `sonnet` | Template-driven, moderate complexity |
 | Documentation | `claude-sonnet-5-6` | `sonnet` | Straightforward generation |
 | Release verification | `claude-opus-5-6` | `opus` | Cross-cutting validation |
@@ -124,7 +124,7 @@ name: example-agent
 model: claude-sonnet-5-6  # Tier 2 full model ID (recommended) — see Model Specification — 3 Tiers above
 ```
 
-The `model` field in agent frontmatter accepts EITHER a Tier 1 alias (`sonnet`/`opus`/`haiku`/`opusplan`/`inherit`) OR a Tier 2 full model ID, and sets the agent's default. The Agent tool's `model` parameter at spawn time accepts ONLY the Tier 3 enum (`sonnet`/`opus`/`haiku`/`fable`) and overrides the frontmatter default when supplied.
+The `model` field in agent frontmatter accepts EITHER a Tier 1 alias (`sonnet`/`opus`/`haiku`/`fable`/`inherit`) OR a Tier 2 full model ID, and sets the agent's default. The Agent tool's `model` parameter at spawn time accepts ONLY the Tier 3 enum (`sonnet`/`opus`/`haiku`/`fable`) and overrides the frontmatter default when supplied.
 
 ## Escalation Pattern
 

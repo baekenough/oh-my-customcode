@@ -9,17 +9,16 @@
  *    project's index and the template index, appends the project rule entries to the template
  *    index ({@link carryProjectRuleEntries}) and decides to replace, keep or leave the file.
  * 2. {@link commitRulesIndexPlan} runs after the other update steps and before the lockfile is
- *    regenerated. It re-checks the file, writes a backup when one is needed and replaces the index
- *    with one rename of a temporary file. Every failure keeps the previous index and becomes a
- *    warning; it never throws. Because it is a rename, a hard-linked index is detached: the other
+ *    regenerated. It replaces the index with one rename, when it is still the one that was planned
+ *    for, and the previous one goes into the backup. Every failure keeps the previous index and
+ *    becomes a warning; it never throws. Because it is a rename, a hard-linked index is detached: the other
  *    link keeps the old bytes (measured on macOS with Bun: `HARDLINK success=true nlink=1
  *    same=false otherStale=true`).
  */
 
-import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import {
   type Document,
   isAlias,
@@ -34,12 +33,12 @@ import {
 import { info } from '../utils/logger.js';
 import { parseYamlDocument } from '../utils/parse-yaml.js';
 import { isTrustedLockfile, type Lockfile, provesShipped } from './lockfile.js';
-import { assertFolderWritable } from './project-path.js';
-import type { SavedCopy } from './replace-guard.js';
+import { type FilePlace, placeOfFile } from './project-path.js';
 import {
   loadRetiredTemplatePaths,
   type RetiredTemplatePathEntry,
 } from './retired-template-paths.js';
+import { ChangedMeanwhileError, type UserFileChange, type UserFileResult } from './user-file.js';
 
 /** The rules index file name, inside the rules component directory */
 export const RULES_INDEX_FILE = 'index.yaml';
@@ -517,11 +516,13 @@ export type RulesIndexPlan =
       label: string;
       /** The index as read when planning; null when there was none */
       original: Buffer | null;
+      /** The way to it when it was read */
+      place?: FilePlace;
       /** The bytes to write: the template bytes verbatim, or the merged index */
       content: Buffer;
       /** Permission bits of the new file: the original's, else the template file's */
       mode: number;
-      /** Why a byte-identical backup is written first; null for no backup */
+      /** What makes the previous index worth a warning with its place in the backup, or null */
       backupReason: string | null;
       carried: string[];
       /** Warnings pushed only after the index was replaced */
@@ -550,9 +551,9 @@ function errorCode(err: unknown): string | undefined {
 /** What a path is: missing, not a regular file (named), or a regular file with its mode */
 type Entry = { kind: 'absent' } | { kind: 'other'; what: string } | { kind: 'file'; mode: number };
 
-async function entryAt(path: string, lstat: RulesIndexCommitFs['lstat']): Promise<Entry> {
+async function entryAt(path: string): Promise<Entry> {
   try {
-    const stats = await lstat(path);
+    const stats = await nodeFs.lstat(path);
     if (stats.isFile()) return { kind: 'file', mode: stats.mode };
     const what = stats.isSymbolicLink()
       ? 'a symbolic link'
@@ -610,7 +611,7 @@ async function listShippedRuleFiles(
 }
 
 /**
- * Why the original must be backed up before it is replaced, or null: the merge dropped content,
+ * Why the user should know where the original is, or null: the merge dropped content,
  * or the index differs from what the lockfile recorded (hand-edited since the last lockfile
  * regeneration, or not recorded at all)
  */
@@ -729,7 +730,10 @@ export async function planRulesIndexUpdate(input: RulesIndexPlanInput): Promise<
   const indexPath = join(input.rulesDir, RULES_INDEX_FILE);
   const paths = { indexPath, label: `${input.componentPath}/${RULES_INDEX_FILE}` };
   try {
-    return await planFor(input, paths, await entryAt(indexPath, nodeFs.lstat));
+    // Before the read, so that a link that changes in between is noticed
+    const place = await placeOfFile(indexPath);
+    const plan = await planFor(input, paths, await entryAt(indexPath));
+    return plan.action === 'replace' ? { ...plan, place } : plan;
   } catch (err) {
     return keepPlan(
       indexPath,
@@ -739,164 +743,49 @@ export async function planRulesIndexUpdate(input: RulesIndexPlanInput): Promise<
   }
 }
 
-/** The filesystem operations of {@link commitRulesIndexPlan} (injectable for tests) */
-export interface RulesIndexCommitFs {
-  lstat(path: string): Promise<{
-    isFile(): boolean;
-    isSymbolicLink(): boolean;
-    isDirectory(): boolean;
-    mode: number;
-  }>;
-  readFile(path: string): Promise<Buffer>;
-  access(path: string, mode: number): Promise<void>;
-  writeFile(path: string, data: Buffer, options: { flag: 'wx'; mode?: number }): Promise<void>;
-  chmod(path: string, mode: number): Promise<void>;
-  rename(from: string, to: string): Promise<void>;
-  unlink(path: string): Promise<void>;
-}
-
-const NODE_COMMIT_FS: RulesIndexCommitFs = {
-  lstat: (path) => nodeFs.lstat(path),
-  readFile: (path) => nodeFs.readFile(path),
-  access: (path, mode) => nodeFs.access(path, mode),
-  writeFile: (path, data, options) => nodeFs.writeFile(path, data, options),
-  chmod: (path, mode) => nodeFs.chmod(path, mode),
-  rename: (from, to) => nodeFs.rename(from, to),
-  unlink: (path) => nodeFs.unlink(path),
-};
-
 /** What {@link commitRulesIndexPlan} did */
 export type RulesIndexCommitOutcome = 'replaced' | 'kept' | 'unchanged';
 
 type ReplacePlan = Extract<RulesIndexPlan, { action: 'replace' }>;
 
-/** Whether the index is still what the plan read (D-12); a keep reason when it is not */
-async function changedSincePlan(plan: ReplacePlan, fs: RulesIndexCommitFs): Promise<string | null> {
-  let entry: Entry;
-  try {
-    entry = await entryAt(plan.indexPath, fs.lstat);
-    if (entry.kind === 'other') return notRegularReason(entry.what);
-    if (entry.kind === 'absent' && plan.original === null) return null;
-    if (entry.kind === 'file' && plan.original !== null) {
-      const bytes = await fs.readFile(plan.indexPath);
-      if (bytes.equals(plan.original)) return null;
-    }
-  } catch (err) {
-    return `it cannot be read (${errorText(err)}). Run the update again.`;
-  }
-  return 'it changed while the update was running. Run the update again.';
-}
-
-/**
- * Saves the previous index in the run's backup folder and reads it back; throws when it cannot
- * (`ReplaceGuard.saveFor`)
- */
-export type SaveIndex = (label: string, original: Buffer, mode: number) => Promise<SavedCopy>;
-
-/** Why the replacement failed, and a warning naming a temporary file that could not be removed */
-interface ReplaceFailure {
-  reason: string;
-  cleanupWarning: string | null;
-}
-
-/**
- * Write `content` to a new temporary file next to the index and rename it over the index. On a
- * failure the temporary file is removed and the failure is returned; null on success.
- */
-async function replaceViaRename(
-  plan: ReplacePlan,
-  fs: RulesIndexCommitFs
-): Promise<ReplaceFailure | null> {
-  const temporary = `${plan.indexPath}.omcustom-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
-  let created = false;
-  try {
-    await fs.writeFile(temporary, plan.content, { flag: 'wx', mode: plan.mode });
-    created = true;
-    // A new file gets what the umask of the user leaves; a replaced one keeps its mode
-    if (plan.original !== null) await fs.chmod(temporary, plan.mode);
-    await fs.rename(temporary, plan.indexPath);
-    return null;
-  } catch (err) {
-    const reason = `the new index could not be written (${errorText(err)}).`;
-    // An EEXIST from the exclusive create means the temporary name belongs to someone else
-    const ours = created || errorCode(err) !== 'EEXIST';
-    return { reason, cleanupWarning: ours ? await removeTemporary(temporary, fs) : null };
-  }
-}
-
-/** Remove the temporary file; a warning naming it when that fails (null when removed or absent) */
-async function removeTemporary(temporary: string, fs: RulesIndexCommitFs): Promise<string | null> {
-  try {
-    await fs.unlink(temporary);
-    return null;
-  } catch (err) {
-    if (errorCode(err) === 'ENOENT') return null;
-    return `Could not remove the temporary file ${temporary} (${errorText(err)}); delete it from your own terminal.`;
-  }
-}
+/** Replaces the index and keeps the previous one (`ReplaceGuard.replaceText`); throws when it cannot */
+export type ReplaceIndex = (path: string, change: UserFileChange) => Promise<UserFileResult>;
 
 function savedWarning(label: string, backupPath: string, why: string): string {
   return `The previous ${label} was saved to ${backupPath} because ${why}. To restore it, copy it back with cp from your own terminal (not mv); delete the backup from your own terminal when you no longer need it.`;
 }
 
-/** Push the keep warning for `plan` and report the keep */
-function kept(plan: RulesIndexPlan, reason: string, warnings: string[]): RulesIndexCommitOutcome {
-  warnings.push(`Kept ${plan.label} unchanged: ${reason}`);
-  return 'kept';
+/** Why the index stays as it is, for what the user can change; null when nothing is known. */
+async function refusalOf({ indexPath, original }: ReplacePlan): Promise<string | null> {
+  try {
+    const entry = await entryAt(indexPath);
+    if (entry.kind === 'other') return notRegularReason(entry.what);
+  } catch (err) {
+    return `it cannot be read (${errorText(err)}). Run the update again.`;
+  }
+  try {
+    if (original !== null) await nodeFs.access(indexPath, fsConstants.W_OK);
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return CHANGED_REASON;
+    return `it is read-only (${errorText(err)}). To get the new index, make it writable (chmod u+w) and run the update again.`;
+  }
+  return null;
 }
 
-/** The rename needs the folder, also for a new index, and a dry run gets no further than this. */
-async function folderProblem(plan: ReplacePlan): Promise<{ keepReason: string } | null> {
-  return assertFolderWritable(dirname(plan.indexPath)).then(
-    () => null,
-    (err: unknown) => ({ keepReason: `the new index could not be written (${errorText(err)}).` })
-  );
-}
-
-/**
- * The checks before the rename: the index is still what the plan read (D-12), it is writable
- * (D-7), and a needed backup was written (G6). Returns the backup (null for none), or a keep
- * reason.
- */
-async function prepareReplace(
-  plan: ReplacePlan,
-  save: SaveIndex,
-  fs: RulesIndexCommitFs
-): Promise<{ backup: SavedCopy | null } | { keepReason: string }> {
-  const changed = await changedSincePlan(plan, fs);
-  if (changed !== null) return { keepReason: changed };
-  if (plan.original === null) return (await folderProblem(plan)) ?? { backup: null };
-  try {
-    await fs.access(plan.indexPath, fsConstants.W_OK);
-  } catch (err) {
-    return {
-      keepReason: `it is read-only (${errorText(err)}). To get the new index, make it writable (chmod u+w) and run the update again.`,
-    };
-  }
-  const problem = await folderProblem(plan);
-  if (problem !== null) return problem;
-  if (plan.backupReason === null) return { backup: null };
-  try {
-    return { backup: await save(plan.label, plan.original, plan.mode) };
-  } catch (err) {
-    return {
-      keepReason: `${errorText(err)}. It is not replaced without a backup. Free disk space or fix the permissions and run the update again.`,
-    };
-  }
-}
+const CHANGED_REASON = 'it changed while the update was running. Run the update again.';
 
 /**
  * Carry out a plan of {@link planRulesIndexUpdate}: the only write that changes the index is one
- * rename of a temporary file over it. Before it, the index is read again and must still be what
- * the plan read (D-12), it must be writable (D-7), and a needed backup must have been written
- * (G6); otherwise nothing is replaced. Warnings go to `warnings` (one per keep); never throws. With
- * `preview` (and a `save` that writes nothing) it only checks whether the index would be replaced.
+ * rename of a complete file over it. Before it, the index must still be what the plan read (D-12),
+ * it must be writable (D-7), and the previous one must be in the backup (G6); otherwise nothing is
+ * replaced. Warnings go to `warnings` (one per keep); never throws. With `preview` (and a `replace`
+ * that writes nothing) it only checks whether the index would be replaced.
  */
 export async function commitRulesIndexPlan(
   plan: RulesIndexPlan,
   warnings: string[],
-  save: SaveIndex,
-  { preview = false, fs = NODE_COMMIT_FS }: { preview?: boolean; fs?: RulesIndexCommitFs } = {}
+  replace: ReplaceIndex,
+  { preview = false }: { preview?: boolean } = {}
 ): Promise<RulesIndexCommitOutcome> {
   if (plan.action === 'keep') {
     warnings.push(plan.warning);
@@ -904,24 +793,29 @@ export async function commitRulesIndexPlan(
   }
   if (plan.action !== 'replace') return 'unchanged';
 
-  const prepared = await prepareReplace(plan, save, fs);
-  if ('keepReason' in prepared) return kept(plan, prepared.keepReason, warnings);
-  const { backup } = prepared;
-  if (preview) {
-    backup?.confirm();
-    return 'replaced';
-  }
-  const failure = await replaceViaRename(plan, fs);
-  if (failure !== null) {
-    await backup?.discard();
-    kept(plan, failure.reason, warnings);
-    if (failure.cleanupWarning !== null) warnings.push(failure.cleanupWarning);
+  const keepIt = (reason: string): RulesIndexCommitOutcome => {
+    warnings.push(`Kept ${plan.label} unchanged: ${reason}`);
     return 'kept';
+  };
+  const refusal = await refusalOf(plan);
+  if (refusal !== null) return keepIt(refusal);
+  const { original: read, place, content: next, mode } = plan;
+  let result: UserFileResult;
+  try {
+    // A new file gets what the umask of the user leaves; a replaced one keeps its mode
+    const bits = read === null ? { createMode: mode } : { mode };
+    result = await replace(plan.indexPath, { read, place, next, ...bits });
+  } catch (err) {
+    return keepIt(
+      err instanceof ChangedMeanwhileError
+        ? `${CHANGED_REASON}${err.kept === undefined ? '' : ` What was there before is in ${err.kept}.`}`
+        : `the new index could not be written (${errorText(err)}).`
+    );
   }
-  backup?.confirm();
+  if (preview) return 'replaced';
   warnings.push(...plan.warnings);
-  if (backup !== null && plan.backupReason !== null) {
-    warnings.push(savedWarning(plan.label, backup.place, plan.backupReason));
+  if (result.kept !== undefined && plan.backupReason !== null) {
+    warnings.push(savedWarning(plan.label, result.kept, plan.backupReason));
   }
   if (plan.carried.length > 0) {
     info('update.rules_index_entries_carried', {

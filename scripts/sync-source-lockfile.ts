@@ -1,4 +1,5 @@
 import { checkLockfileForDir, generateAndWriteLockfileForDir } from '../src/core/lockfile.js';
+import { withProjectLock } from '../src/core/project-lock.js';
 
 // Source repo only: the tracked lockfile must be reproducible from a fresh clone, so files
 // that git ignores (e.g. the installed `.claude/contexts/`) must not be recorded (#1819).
@@ -26,7 +27,13 @@ if (process.argv.slice(2).includes('--check')) {
   process.exit(0);
 }
 
-const result = await generateAndWriteLockfileForDir(process.cwd(), options);
+// The plain lock errors: the translated ones need a package, see `source-lockfile-imports.test.ts`
+const result = await withProjectLock(process.cwd(), 'sync-source-lockfile', () =>
+  generateAndWriteLockfileForDir(process.cwd(), options)
+).catch((err: unknown) => ({
+  fileCount: 0,
+  warning: err instanceof Error ? err.message : String(err),
+}));
 
 if (result.warning) {
   console.error(`sync-source-lockfile: ${result.warning}`);

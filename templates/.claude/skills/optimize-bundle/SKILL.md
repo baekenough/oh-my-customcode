@@ -30,7 +30,7 @@ Apply bundle size optimizations to reduce build output and improve performance.
 7. Report before/after metrics
 ```
 
-tool-optimizer does these steps but does not make the changes, because it "cannot modify source code": the orchestrator delegates the list from step 4 to the specialist for the project's language or framework (for example lang-typescript-expert or fe-vercel-agent), and then sends tool-optimizer back for steps 5-7.
+tool-optimizer does these steps but does not make the changes, because it must not modify source code: the orchestrator delegates the list from step 4 to the specialist for the project's language or framework (for example lang-typescript-expert or fe-vercel-agent), and then sends tool-optimizer back for steps 5-7.
 
 ## Optimization Levels
 

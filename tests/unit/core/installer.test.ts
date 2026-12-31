@@ -1035,11 +1035,10 @@ describe('installer', () => {
         skipConfirm: true,
       });
 
-      // Install should succeed, with a warning about the malformed JSON
+      // The rest is installed; the file is a failure that is named
       expect(result.success).toBe(true);
-      expect(
-        result.warnings.some((w) => w.includes('Failed to parse existing settings.local.json'))
-      ).toBe(true);
+      expect(result.notWritten).toEqual(['.claude/settings.local.json']);
+      expect(result.warnings.join('\n')).toContain('settings.local.json: ');
     });
   });
 

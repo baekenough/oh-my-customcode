@@ -3,7 +3,6 @@ name: research
 description: 10-team parallel deep analysis with cross-verification of any topic, repo, or technology. Use when user invokes /research or wants deep research.
 scope: core
 user-invocable: true
-teams-compatible: true
 argument-hint: "<topic-or-url> [--force]"
 ---
 
@@ -453,4 +452,4 @@ Agent(
 | result-aggregation | Team results formatted per aggregation skill |
 | `dev-review --multi` | Phase 2 uses multi-model verification pattern |
 
-Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
+Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (agent frontmatter `permissionMode` applies only when the parent is in `default` or `dontAsk`, and never raises the mode to `bypassPermissions`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

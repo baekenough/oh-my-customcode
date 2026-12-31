@@ -139,12 +139,12 @@ describe('self-update integration tests', () => {
       expect(version).toBe('3.1.0');
     });
 
-    it('should normalize version with prerelease', () => {
-      mockExecSync.mockImplementationOnce(() => '"1.2.3-beta.1"\n');
+    it('should keep the prerelease: only that version can be installed (IT-12)', () => {
+      mockExecSync.mockImplementationOnce(() => '"v1.2.3-beta.1+build.2"\n');
 
       const version = fetchLatestVersionFromNpm('test-package');
 
-      expect(version).toBe('1.2.3');
+      expect(version).toBe('1.2.3-beta.1');
     });
   });
 
@@ -216,6 +216,42 @@ describe('self-update integration tests', () => {
       expect(probeCall[1]).toEqual([entry, '--version']);
       expect(exitSpy).toHaveBeenCalledWith(0);
     });
+
+    // IT-12: a candidate and the final version have the same numbers and are not the same version
+    for (const [what, installed, probed, expected] of [
+      ['re-runs on the final version', '2.0.52', '2.0.52', 'relaunched'],
+      ['does not take the old candidate for it', '2.0.52-rc.1', '2.0.52', 'failed'],
+      ['does not take a candidate that answers for it', '2.0.52', '2.0.52-rc.1', 'failed'],
+    ] as const) {
+      it(`from a release candidate: ${what}`, () => {
+        mockNpm('/fake/prefix/lib/node_modules');
+        mockSpawnSync.mockImplementation(((_cmd: string, args: string[]) => ({
+          status: 0,
+          signal: null,
+          stdout: args.includes('--version') ? `${probed}\n` : '',
+        })) as never);
+        const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const outcome = autoSelfUpdate({
+            ...base,
+            currentVersion: '2.0.52-rc.1',
+            fetchLatestVersion: () => '2.0.52',
+            cachePath: join(tempDir, 'cache.json'),
+            argv: ['node', entry, 'init'],
+            deps: {
+              realpathFn: (p) => p,
+              readFileFn: () => JSON.stringify({ name: 'test-package', version: installed }),
+            },
+          });
+          expect(outcome).toBe(expected);
+          expect(mockExecSync).toHaveBeenCalledWith('npm install -g test-package@2.0.52', {
+            stdio: 'inherit',
+          });
+        } finally {
+          warnSpy.mockRestore();
+        }
+      });
+    }
 
     it('holds SIGINT during npm root -g, the install, the --version probe and the re-run (#1948)', () => {
       const seen: Record<string, number> = {};

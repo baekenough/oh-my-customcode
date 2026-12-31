@@ -20,7 +20,7 @@ Research-validated planning — cross-references research findings against actua
 
 ## Overview
 
-Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/research`, (2) Reality-Check Planning with 3 Explore agents cross-referencing code, (3) Plan Verification via 3 focused verification teams. Produces a validated implementation plan before any code is written. Teams-compatible — works from main conversation (R010) and inside Agent Teams members. Full phase detail in `guides/deep-plan/phases.md`.
+Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/research`, (2) Reality-Check Planning with 3 Explore agents cross-referencing code, (3) Plan Verification via 3 focused verification teams. Produces a validated implementation plan before any code is written. Works from the main conversation (R010) and inside Agent Teams members. Full phase detail in `guides/deep-plan/phases.md`.
 
 ## Key Details
 
@@ -28,7 +28,7 @@ Three-phase planning workflow: (1) Discovery Research via 10-team parallel `/res
 - **Version**: 1.0.0
 - **User-invocable**: yes
 - **Command**: `/deep-plan`
-- **Teams-compatible**: yes
+- **In Agent Teams**: can also run inside a team member (no `teams-compatible` field since v2.0.52)
 
 ## Workflow Contract
 

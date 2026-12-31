@@ -113,6 +113,13 @@ for (const kind of KINDS) {
       expect(outcome.status).toBe(400);
       expect(outcome.error).toContain('새 이름');
       expect(readdirSync(join(root, kind.dir))).toEqual([]);
+      if (kind.route === 'skills') {
+        const example = 'go-best-practices';
+        expect(outcome.error).toContain(`(e.g., ${example})`);
+        const page = readFileSync(join(ROUTES, 'skills/create/+page.svelte'), 'utf8');
+        expect(page).toContain(`placeholder="${example}"`);
+        expect(existsSync(join(REPO, 'templates', kind.dir, kind.file(example)))).toBe(true);
+      }
     });
 
     it('does not replace an existing definition', async () => {

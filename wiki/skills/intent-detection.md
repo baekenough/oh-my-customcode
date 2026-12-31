@@ -47,3 +47,4 @@ Since v2.0.52 the code review loop routes to [[evaluator-optimizer]] (code prese
 - Content-drift resync 2026-12-31 (v2.0.52): skill triggers follow the R015 thresholds; package-scope skill rules name an alternative.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): one count per category, joined keyword lists, no `base_confidence`, missing skills replaced before display.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): action verbs extended and two trigger targets changed.
+- Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.

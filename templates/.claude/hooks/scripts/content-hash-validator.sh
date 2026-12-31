@@ -4,7 +4,7 @@
 #   After an Edit, post-edit-checks.sh runs this script once the formatter is done.
 # Purpose: Advisory warning when file content changed outside the model's own Read/Edit/Write
 # Protocol (#1885, per event):
-#   PostToolUse (Read|Edit|Write): store/refresh hash of .tool_input.file_path, stdin pass-through to stdout.
+#   PostToolUse (Read|Edit|Write): store/refresh hash of .tool_input.file_path. Prints nothing.
 #   PreToolUse (Edit): validate; stdout is one JSON line (hookSpecificOutput.additionalContext) or nothing.
 #     No stderr, no passthrough (#1775 probe B: exit-0 stderr did not reach the model in CC 2.1.310 `claude -p`, haiku, one PreToolUse Bash hook run; other events/modes/versions not measured).
 #   Missing hook_event_name: Read and Write store, Edit VALIDATES (Edit was historically PreToolUse-only).
@@ -19,8 +19,8 @@
 
 set -uo pipefail
 
-# Dependency check: exit silently if jq not available
-command -v jq >/dev/null 2>&1 || exit 0
+# Dependency check: without jq read stdin to its end (else its writer gets a broken pipe) and stop
+command -v jq >/dev/null 2>&1 || { command cat >/dev/null || true; exit 0; }
 
 exec 2>/dev/null # bash 4.4 and later warn about a NUL byte in $(cat)
 input=$(cat)
@@ -212,11 +212,13 @@ state_create() {
 }
 # state_append PATH LINE -> appends LINE plus newline when usable; rc 0 (refused or failed
 # silently), rc 1 with "PATH: No such file or directory" on stderr when the parent is missing,
-# except rc 0 and no stderr when the state directory was refused (#2048).
+# except rc 0 and no stderr when the state directory was refused (#2048). The write runs in a subshell
+# without stdout: when the disk is full, bash 3.2 keeps the text of the failed write and prints it with
+# the next output of the same shell.
 state_append() {
   state_create "$1"
   if state_ok "$1"; then
-    { printf '%s\n' "$2" >> "$1"; } 2>/dev/null || true
+    (printf '%s\n' "$2" >> "$1") > /dev/null 2>&1 || true
     return 0
   fi
   _omc_parent "$1"
@@ -229,13 +231,13 @@ state_append() {
 }
 # state_write PATH CONTENT -> when the parent test passes, replaces PATH with CONTENT plus newline
 # via a mktemp sibling and rename(2), never following a final symlink (GNU `mv -T`, else BSD
-# `mv -h`); rc 0, no stderr.
+# `mv -h`); rc 0, no stderr. Subshell: see state_append.
 state_write() {
   local t
   _omc_parent_ok "$1" || return 0
   [ -d "$1" ] && return 0
   t=$(command mktemp "$1.XXXXXX" 2>/dev/null) || return 0
-  if { printf '%s\n' "$2" > "$t"; } 2>/dev/null; then
+  if (printf '%s\n' "$2" > "$t") > /dev/null 2>&1; then
     command mv -fT "$t" "$1" 2>/dev/null || command mv -fh "$t" "$1" 2>/dev/null ||
       command rm -f "$t" 2>/dev/null || true
   else
@@ -266,7 +268,7 @@ case "$mode" in
         mkdir -p "$STORE_DIR"
         if state_dir_ok "$STORE_DIR"; then
           tmp=$(mktemp "$STORE_DIR/.tmp.XXXXXX")
-          printf '%s\n%s\n' "$content_hash" "$file_path" > "$tmp"
+          (printf '%s\n%s\n' "$content_hash" "$file_path" > "$tmp") >/dev/null # see state_append
           mv -f "$tmp" "$STORE_DIR/$(entry_for "$file_path")"
         fi
       } 2>/dev/null || true
@@ -296,13 +298,8 @@ case "$mode" in
     ;;
 esac
 
-if [ "$mode" = "validate" ]; then
-  # Emit advisory to the model (#1885); silent when nothing to advise.
-  if [ -n "$ctx" ]; then
-    jq -cn --arg ctx "$ctx" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$ctx}}'
-  fi
-else
-  # PostToolUse paths and others: unchanged pass-through
-  printf '%s\n' "$input"
+# Emit advisory to the model (#1885); silent when nothing to advise.
+if [ "$mode" = "validate" ] && [ -n "$ctx" ]; then
+  jq -cn --arg ctx "$ctx" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$ctx}}'
 fi
 exit 0

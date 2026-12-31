@@ -21,8 +21,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ensureBackupGitignore } from '../../../src/core/backup-layout.js';
 import { LOCKFILE_NAME } from '../../../src/core/lockfile.js';
-import { writeProjectFile } from '../../../src/core/project-path.js';
 import { exportSnapshot } from '../../../src/core/sync.js';
+import { writeProjectFile } from '../../../src/core/user-file.js';
 import { initI18n } from '../../../src/i18n/index.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 

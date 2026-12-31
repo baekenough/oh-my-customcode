@@ -20,7 +20,7 @@ Model specification is 3-tier — see [[r006]] "3-tier model specification" (the
 
 | Tier | Where valid | Values |
 |------|-------------|--------|
-| 1. CC native alias | Frontmatter `model:` AND Agent tool `model` param | `sonnet` \| `opus` \| `haiku` \| `opusplan` \| `inherit` — resolved by CC itself |
+| 1. CC native alias | Frontmatter `model:`; the four names also in the Agent tool `model` param | `sonnet` \| `opus` \| `haiku` \| `fable` \| `inherit` — resolved by CC itself. `opusplan` is a model setting of the main conversation, not an agent value |
 | 2. Full model ID | Frontmatter `model:` only (recommended) | `claude-sonnet-5-6` \| `claude-sonnet-5-5` \| `claude-sonnet-5` \| `claude-haiku-5-5` \| `claude-opus-5-6` \| `claude-opus-5-5` \| `claude-opus-5` \| `claude-haiku-4-5` \| `claude-opus-4-6` \| `claude-opus-4-8` \| `claude-fable-5` \| `claude-fable-5-1` (previous generation) \| `claude-fable-5-2` (default Fable model since v2.1.321; 1M context, $8/$40 per Mtok, $0.20/Mtok cache reads) (+ optional `[1m]` suffix) |
 | 3. Agent tool `model` param (enum) | Agent tool call only | `sonnet` \| `opus` \| `haiku` \| `fable` — exactly these 4 |
 
