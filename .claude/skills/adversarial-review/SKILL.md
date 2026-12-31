@@ -1,14 +1,20 @@
 ---
 name: adversarial-review
-description: Adversarial code review using attacker mindset — trust boundary, attack surface, business logic, and defense evaluation
+description: Adversarial code review using attacker mindset — trust boundary, attack surface, logic, defenses; --pre checks a change before it is written
 scope: core
-argument-hint: "<file-or-directory> [--depth quick|thorough]"
+argument-hint: '<file-or-directory> [--depth quick|thorough] | --pre "<files or area> — <intent>"'
 user-invocable: true
 ---
 
 # Adversarial Code Review
 
 Review code from an attacker's perspective using STRIDE + OWASP frameworks.
+
+## Before the code exists: `--pre`
+
+`--pre "<files or area> — <intent>"`: no file has to exist. It checks the planned change for trust boundaries and risk patterns and answers PROCEED, CAUTION or BLOCK.
+
+With `--pre`, Read `.claude/skills/adversarial-review/pre-flight.md` first and follow it. If it cannot be read, say so and stop. `--depth` is not used with `--pre`.
 
 ## 4-Phase Review Process
 
@@ -70,7 +76,6 @@ Fix: Recommended remediation
 - Complements `dev-review` (best practices) with attacker perspective
 - Works with `sec-codeql-expert` for pattern-based + logic-based coverage
 - Can be chained: `dev-review` → `adversarial-review` for complete coverage
-- Works with `action-validator` for action-space legality checking
 
 ### Action-Space Legality (AutoHarness Pattern)
 

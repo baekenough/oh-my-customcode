@@ -22,8 +22,8 @@ const putRule = (count: number): void =>
   put(RULE, `Cap: 12.\nCurrent: ${count}/12 skills\nCurrent: 9/12 in an example\n`);
 const putSkill = (name: string, text: string): void => put(`.claude/skills/${name}/SKILL.md`, text);
 
-function run(cwd = root): { code: number; out: string } {
-  const r = Bun.spawnSync(['bash', join(cwd, SCRIPT)], { cwd: tmpdir() });
+function run(cwd = root, shell = 'bash'): { code: number; out: string } {
+  const r = Bun.spawnSync([shell, join(cwd, SCRIPT)], { cwd: tmpdir() });
   return { code: r.exitCode, out: `${r.stdout}${r.stderr}` };
 }
 
@@ -88,6 +88,19 @@ describe('verify-fork-list.sh', () => {
     expect(run()).toMatchObject({ code: 1, out: expect.stringContaining('no "Current: N/12"') });
     rmSync(join(root, RULE));
     expect(run().code).toBe(1);
+  });
+
+  test('zero forks against 3/12 and one fork against 1/12 in /bin/bash', () => {
+    putRule(3);
+    const none = run(root, '/bin/bash');
+    expect(none.code, none.out).toBe(1);
+    expect(none.out).toContain('DRIFT: R006 claims 3 fork skills, actual filesystem has 0');
+    putSkill('one', '---\ncontext: fork\n---\n');
+    putRule(1);
+    const one = run(root, '/bin/bash');
+    expect(one.code, one.out).toBe(0);
+    expect(one.out).toContain('Actual fork skill count: 1\n');
+    expect(one.out).toContain('  - one\n');
   });
 
   test('this repository: R006 states the actual number', () => {

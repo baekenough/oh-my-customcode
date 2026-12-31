@@ -149,7 +149,7 @@ generate_manifest() (
     fail "the target is not a regular file"
   fi
   command -v jq >/dev/null 2>&1 || fail "jq not found"
-  work=$(mktemp -d) || fail "no temporary directory"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-source-hash.XXXXXX") || fail "no temporary directory"
   trap 'rm -rf "$work"' EXIT
 
   # Collects a list into $work/files. An empty or absent source folder is a defective checkout.

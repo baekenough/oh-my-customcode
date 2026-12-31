@@ -2,10 +2,11 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 checks for the canonical ci-coverage-floor block in auto-dev.yaml (#2049).
+// Tier-1 checks for the canonical ci-coverage-floor block in auto-dev (#2049).
 // verify-build item 6 runs the lines between the markers as written (no substitution, no
 // de-indent) from the repository root. The block must count EVERY `THRESHOLD=` line of the
 // `Run tests with coverage and check threshold` step of the `test` job in
@@ -16,11 +17,6 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
 
 const BEGIN_MARK = '# BEGIN ci-coverage-floor (ONE Bash call)';
 const END_MARK = '# END ci-coverage-floor';
@@ -57,7 +53,7 @@ function rawBlock(text: string): string | null {
   return end > begin ? `${lines.slice(begin + 1, end).join('\n')}\n` : null;
 }
 
-const RAW = rawBlock(readText(AUTO_DEV_COPIES[0]));
+const RAW = rawBlock(readAutoDev('.claude'));
 const BLOCK = RAW ?? '';
 
 const created: string[] = [];
@@ -182,9 +178,9 @@ describe('ci-coverage-floor block extraction (#2049)', () => {
     expect(BLOCK).toContain(CI_REL);
   });
 
-  for (const rel of AUTO_DEV_COPIES.slice(1)) {
-    test(`${rel} carries a block byte-identical to ${AUTO_DEV_COPIES[0]}`, () => {
-      expect(rawBlock(readText(rel))).toBe(RAW);
+  for (const rel of AUTO_DEV_TREES.slice(1)) {
+    test(`${rel} carries a block byte-identical to ${AUTO_DEV_TREES[0]}`, () => {
+      expect(rawBlock(readAutoDev(rel))).toBe(RAW);
     });
   }
 

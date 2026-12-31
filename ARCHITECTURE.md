@@ -4,7 +4,7 @@
 
 ## 1. System Overview
 
-oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 49 pre-built subagents, 115 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
+oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 49 pre-built subagents, 96 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
 
 The harness operates on three engineering pillars — **Context Engineering** (what goes into the prompt), **Architectural Constraints** (rules that shape agent behavior), and **Entropy Management** (hooks, verification, and observability that keep the system coherent at scale).
 
@@ -92,7 +92,7 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 
 Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specifying model, tools, skills, memory scope, and optional features (soul identity, isolation mode).
 
-### 3.3 Skill Catalog (115 skills)
+### 3.3 Skill Catalog (96 skills)
 
 **Routing skills (4)**
 
@@ -103,27 +103,33 @@ Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specif
 | de-lead-routing | de-* agents |
 | qa-lead-routing | qa-* agents |
 
-**Orchestration skills (6)**
+**Orchestration skills (3)**
 
-dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
+deep-plan, professor-triage, roundtable-debate
 
-The routing skills do not use `context: fork`: a fork does not see the conversation, and it may not delegate (R010). At most 12 skills may use it (R006); `.github/scripts/verify-fork-list.sh` lists those that do.
+The routing skills do not use `context: fork`: a fork does not see the conversation, and it may not delegate (R010). At most 12 skills may use it (R006); `.github/scripts/verify-fork-list.sh` lists those that do. Since v2.0.52 no skill uses it.
 
-**Best-practices skills (26)**
+**Best-practices skills (20)**
 
-go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, kotlin-best-practices, typescript-best-practices, java-best-practices, react-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, postgres-best-practices, supabase-postgres-best-practices, redis-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, pipeline-architecture-patterns, vercel-deploy, alembic-best-practices
+go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, typescript-best-practices, java-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, supabase-postgres-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, alembic-best-practices
 
-**Slash command / user-invocable skills (45)**
+**Slash command / user-invocable skills (41)**
 
-analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
+analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
 
-**System / internal skills (28)**
+**System / internal skills (17)**
 
-intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate, post-release-followup
+intent-detection, stuck-recovery, result-aggregation, claude-code-bible, cve-triage, skills-sh-search, evaluator-optimizer, systematic-debugging, adaptive-harness, agent-eval-framework, claude-native, crg-integration, omcustom-auto-improve, semble-integration, hada-scout, herdr-delegate, post-release-followup
 
 **Design & product skills (6)**
 
 design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
+
+**Moved names (5)**
+
+help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
+
+These are short notices that name the new command. v2.0.52 merged or removed 24 skills; `docs/reference/skills.md` lists each old name with the place of its function now. 19 skills have `scope: package` (14 tools and these 5 notices): they are not installed into projects that do not already have them.
 
 ### 3.4 Guide Library (56 topics)
 
@@ -169,7 +175,7 @@ The hook system provides cross-cutting concerns across all agent operations. Hoo
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | Append-only audit log for state-changing operations (opt-in: `OMCUSTOM_AUDIT_LOG=1` or `on`) |
 | PostToolUse (any tool) | context-budget-advisor.sh, stuck-detector.sh | Ecomode advisory, loop detection |
 | SubagentStart | agent-start-recorder.sh | Record the subagent start for the outcome duration |
-| PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task) | Silent failure telemetry; subagent failure advisory via additionalContext |
+| PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task), repeated-failure-advisor.sh (Edit/Write/Bash) | Silent failure telemetry; subagent failure advisory via additionalContext; one hint when the same call failed with the same error 3 times in the last 10 failures |
 | SubagentStop | task-outcome-recorder.sh, r007-r008-drift-advisor.sh | Record each completion (always outcome=success; no failure signal on this event); R007/R008 drift advisory (never continues or blocks the workflow) |
 | Stop | eval-core-batch-save.sh, session-reflection.sh | Batch evaluation save, session reflection |
 
@@ -330,9 +336,9 @@ Plan -> Verify -> Implement -> Verify -> Compound -> Done
 
 The stage-blocker hook enforces Write/Edit restrictions outside the implement stage. Each stage transition requires explicit verification.
 
-### 5.7 Reasoning Sandwich
+### 5.7 Reasoning Sandwich (Model Allocation)
 
-The reasoning-sandwich skill structures prompts with context-instruction-context layering to maximize model attention on critical information. It is an internal skill used by routing and orchestration workflows to improve prompt effectiveness.
+A stronger model works before the action and a balanced or lighter one after it: `opus` analyzes and plans, `sonnet` implements, `sonnet` or `haiku` checks the result. The check at the end is always part of it. The pattern fits new features, architecture decisions and security-sensitive changes, not mechanical edits. It is described in the `structured-dev-cycle` skill, "Model allocation"; until v2.0.52 it was a skill of its own, `reasoning-sandwich`.
 
 ### 5.8 Pipeline Engine (/omcustom:pipeline)
 
@@ -454,7 +460,7 @@ MCP saves are non-blocking — failure does not prevent session end.
 
 The task-outcome-recorder hook (wired to SubagentStop only) records each subagent completion per agent type. SubagentStop carries no failure signal and no model, so every entry is outcome=success with model "inherit". Among the hooks, the ledger is read by `eval-core-batch-save.sh`, which reads it through eval-core (`parseOutcomeFile` in `packages/eval-core/src/collect/outcome-parser.ts`, run via `eval-core collect --ppid`), so eval-core is that hook's read path, not a separate reader. Outside the hooks it is also read, among other readers, by the skill-extractor skill, by the sys-memory-keeper agent at session end and by the serve Web UI (`analytics.ts` and `eval-reader.ts` in `packages/serve/src/lib/server/`, reading all `.claude-task-outcomes-*` files in the per-user state directory). Notes on the ledger follow:
 
-**Model Escalation**: since v2.0.51 no hook advises it. `model-escalation-advisor.sh` was removed: the recorder only writes outcome=success, so its failure-based path could not be reached (recording failure rows into this ledger was evaluated and not adopted, #1912). Whether to respawn at a higher model is the orchestrator's decision.
+**Model Escalation**: since v2.0.51 no hook advises it. `model-escalation-advisor.sh` was removed: the recorder only writes outcome=success, so its failure-based path could not be reached (recording failure rows into this ledger was evaluated and not adopted, #1912). Whether to respawn at a higher model is the orchestrator's decision; the criteria are in the `stuck-recovery` skill, "Moving an agent to a higher model".
 
 **Skill Effectiveness**: Each ledger row carries a `skill` field extracted from the description text (or the last assistant message); the field is an empty string when no skill pattern matches. Rows also carry `pattern_used`, `description`, `error_summary` and `duration_seconds`, followed by `session_id` and `cwd` appended last (empty strings when the hook input has none); `eval-core collect --ppid` uses these two fields to derive sessions and projects. Under the current SubagentStop wiring every row is outcome=success (the recorder keeps a failure branch, but it needs `is_error`, which SubagentStop never carries), so a per-skill success rate is 100% by construction and cannot rank skill combinations; the ledger holds no per-skill failure data. This data accumulates in PPID-scoped temp files (`.claude-task-outcomes-$PPID` in the per-user state directory) during a session.
 
@@ -679,7 +685,7 @@ Key current-baseline facts (measured at v1.1.74 / CC v2.1.277; the installed Cla
 | Always loaded at session start | 14 (R000–R005, R007–R011, R013, R015, R020) |
 | Conditional (`paths:` frontmatter, loaded when a matching file is read or written) | 9 (R006, R012, R016, R017, R018, R019, R021, R022, R023) |
 
-The earlier per-file token estimates (~5K for CLAUDE.md, ~28K for rules) were not re-measured and have been removed. Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (cap 12) runs a self-contained skill in an isolated context, preventing its execution from consuming the main conversation's context. Routing skills run in the main conversation.
+The earlier per-file token estimates (~5K for CLAUDE.md, ~28K for rules) were not re-measured and have been removed. Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (cap 12) runs a self-contained skill in an isolated context, preventing its execution from consuming the main conversation's context; since v2.0.52 no skill uses it. Routing skills run in the main conversation.
 
 **Ecomode (R013)** auto-activates based on task type and context usage:
 

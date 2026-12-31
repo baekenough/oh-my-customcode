@@ -11,7 +11,7 @@ user-invocable: false
 
 General-purpose iterative refinement loop. A generator agent produces output, an evaluator agent scores it against a configurable rubric, and the loop continues until the quality gate is met or max iterations are reached.
 
-This skill generalizes the worker-reviewer-pipeline pattern beyond code review to any domain requiring quality-critical output: documentation, architecture decisions, test plans, configurations, and more.
+This skill covers code review (see "Code Preset") and any other domain requiring quality-critical output: documentation, architecture decisions, test plans, configurations, and more.
 
 ## Configuration Schema
 
@@ -28,8 +28,9 @@ evaluator-optimizer:
       weight: {0.0-1.0}
       description: {what to evaluate}
   quality_gate:
-    type: all_pass | majority_pass | score_threshold
+    type: all_pass | majority_pass | score_threshold | severity_gate
     threshold: 0.8                # For score_threshold type
+    limits: {critical: 0, major: 0}  # For severity_gate type; `minor` has no limit unless set
   max_iterations: 3               # Default, hard cap: 5
 ```
 
@@ -95,6 +96,8 @@ evaluator-optimizer:
 
 When `conditional.enabled: true` and ANY `skip_when` condition is met, the evaluator is skipped and the generator's first output is returned directly. This reduces token cost by ~40% for straightforward tasks.
 
+The shortcut does not apply with `severity_gate`: the evaluator always runs.
+
 **Decision matrix**:
 
 | Task Type | Complexity | Evaluator? |
@@ -115,11 +118,12 @@ When `conditional.enabled: true` and ANY `skip_when` condition is met, the evalu
 | `rubric` | Yes | — | List of evaluation criteria with weights |
 | `quality_gate.type` | No | `score_threshold` | Gate strategy |
 | `quality_gate.threshold` | No | `0.8` | Score threshold (for `score_threshold` type) |
+| `quality_gate.limits` | No | `critical: 0, major: 0` | Highest number of issues per severity (for `severity_gate` type) |
 | `max_iterations` | No | `3` | Max refinement loops (hard cap: 5) |
 
 ### Model Selection Guidance
 
-For model selection within the evaluator-optimizer loop, follow the [reasoning-sandwich](../reasoning-sandwich/SKILL.md) pattern:
+For model selection within the evaluator-optimizer loop, follow the section "Model allocation" of [structured-dev-cycle](../structured-dev-cycle/SKILL.md):
 
 - **Generator**: Use `sonnet` (default) — optimized for content generation
 - **Evaluator**: Use `opus` (default) — benefits from stronger reasoning for quality assessment
@@ -132,12 +136,14 @@ For model selection within the evaluator-optimizer loop, follow the [reasoning-s
 | `all_pass` | Every rubric criterion must pass |
 | `majority_pass` | >50% of weighted criteria pass |
 | `score_threshold` | Weighted average score >= threshold |
+| `severity_gate` | Zero Critical or Major issues; other limits only when the user sets them |
 
 ### Gate Evaluation Logic
 
 - **all_pass**: Each criterion scored individually. All must receive `pass: true`.
 - **majority_pass**: Sum weights of passing criteria. If > 0.5 of total weight, gate passes.
 - **score_threshold**: Compute weighted average: `sum(score_i * weight_i) / sum(weight_i)`. Compare against threshold.
+- **severity_gate**: Count the entries of `issues` per severity and compare with `limits`. With `severity_gate`, one Critical or Major issue fails the round, whatever the score is.
 
 ## Workflow
 
@@ -159,6 +165,7 @@ For model selection within the evaluator-optimizer loop, follow the [reasoning-s
 
 4. Max iterations reached → return best output + warning
    → "Best" = output from iteration with highest weighted score
+   → With severity_gate: report it as not passed, see "Code Preset"
 ```
 
 ### Iteration Flow Diagram
@@ -209,6 +216,16 @@ The evaluator MUST return a structured verdict in this format:
 }
 ```
 
+With `severity_gate` the verdict also has `issues`, an empty list when there are none:
+
+```json
+{
+  "issues": [
+    {"severity": "critical | major | minor", "location": "src/auth.ts:42", "description": "Token is not checked for expiry"}
+  ]
+}
+```
+
 ### Verdict Fields
 
 | Field | Type | Description |
@@ -218,12 +235,13 @@ The evaluator MUST return a structured verdict in this format:
 | `score` | number (0.0-1.0) | Weighted average score across all criteria |
 | `rubric_results` | array | Per-criterion evaluation details |
 | `improvement_summary` | string | Summary of changes from previous iteration (empty on iteration 1) |
+| `issues` | array | Severity, location and description of each issue. Required with `severity_gate`; a verdict without it is malformed |
 
 ## Domain Examples
 
 | Domain | Generator | Evaluator | Rubric Focus |
 |--------|-----------|-----------|--------------|
-| Code review | `lang-*-expert` | opus reviewer | Correctness, style, security |
+| Code review | `lang-*-expert` | opus reviewer | Correctness, style, security (see "Code Preset") |
 | Documentation | `arch-documenter` | opus reviewer | Completeness, clarity, accuracy |
 | Architecture | Plan agent | opus reviewer | No SPOFs, no circular deps |
 | Test plans | `qa-planner` | `qa-engineer` | Coverage, edge cases, feasibility |
@@ -289,6 +307,51 @@ evaluator-optimizer:
   max_iterations: 3
 ```
 
+### Code Preset
+
+One agent implements, another one reviews, until no Critical or Major issue is left.
+
+| Condition | Use it? |
+|-----------|-----------|
+| Quality-critical code changes (auth, security, payments) | Yes |
+| Complex refactoring touching 5+ files | Yes |
+| User explicitly requests review cycle | Yes |
+| Simple file edits, config changes | No |
+| Documentation-only changes | No |
+
+```yaml
+evaluator-optimizer:
+  generator:
+    agent: lang-typescript-expert    # or appropriate specialist
+    model: sonnet
+  evaluator:
+    agent: lang-typescript-expert    # can be same or different specialist
+    model: opus                      # often higher model for review
+  rubric:
+    - criterion: correctness
+      weight: 0.4
+      description: Requirements met, logic is correct, edge cases handled
+    - criterion: security
+      weight: 0.4
+      description: No injection risks, proper input validation
+    - criterion: performance
+      weight: 0.2
+      description: No unnecessary allocations, efficient algorithms
+  quality_gate:
+    type: severity_gate
+    limits: {critical: 0, major: 0}  # default; add `minor: 2` for at most 2 Minor issues
+  max_iterations: 3
+```
+
+- **Verdict**: the reviewer MUST output the structured verdict with `issues`: severity, place (`file:line`) and description of each one. The orchestrator counts them; the score never replaces the gate.
+- **No PASS at the limit**: do not present the output as a result. Report partial results to user, with the open issues, and recommend manual review.
+- **Who starts it**: only the main conversation (R010); generator and evaluator are subagents. Do not nest it: for flows with more steps use `.claude/skills/pipeline/reference/dag-orchestration.md`. It can run in parallel with other, independent loops (R009).
+- **No automatic commit**: the orchestrator decides post-pipeline actions; a commit goes through mgr-gitnerd.
+- **Agent Teams (R018)**: when it is enabled, the preset SHOULD use it, with generator and evaluator as members and SendMessage for feedback exchange.
+  - If a member lacks SendMessage: artifact files relayed by the orchestrator, R018 "멤버 도구 부재 시 대체 규약" (#1817). If TaskList is absent: R018 "Task 도구 부재 시 대체 규약" (#1582).
+  - When it is NOT available: sequential Agent tool calls.
+- **Repeated FAIL**: a sign for `stuck-recovery`. Count failures of the generator from observed results; the outcome file records successes only.
+
 ### Domain: Test Coverage Optimization
 
 ```yaml
@@ -341,7 +404,7 @@ evaluator-optimizer:
 | R010 | Orchestrator configures and invokes the loop; generator and evaluator agents execute via Agent tool |
 | R007 | Each iteration displays agent identification for both generator and evaluator |
 | R008 | Tool calls within generator/evaluator follow tool identification rules |
-| R013 | Ecomode: return verdict summary only, skip per-criterion details |
+| R013 | Ecomode: return verdict summary only, skip per-criterion details; with `severity_gate` keep `issues` |
 | R015 | Display configuration block at loop start for intent transparency |
 
 ## Ecomode Behavior
@@ -368,7 +431,7 @@ When ecomode is active (R013), compress output:
 |----------|--------|
 | Generator fails to produce output | Retry once with simplified prompt; if still fails, abort with error |
 | Evaluator returns malformed verdict | Retry once; if still malformed, treat as fail with score 0.0 |
-| Max iterations reached without passing | Return best-scored output with warning: "Quality gate not met after {N} iterations" |
+| Max iterations reached without passing | Return best-scored output with warning: "Quality gate not met after {N} iterations". With `severity_gate`: report as not passed, see "Code Preset" |
 | Rubric has zero total weight | Reject configuration, report error before starting loop |
 | Hard cap exceeded in config | Clamp `max_iterations` to 5, emit warning |
 
@@ -379,7 +442,7 @@ When ecomode is active (R013), compress output:
 - The evaluator prompt MUST include the full rubric to ensure consistent scoring
 - Iteration state (best score, best output) is tracked by the orchestrator
 - The hard cap of 5 iterations prevents runaway refinement loops
-- For multi-sprint runs (5+ iterations), consider context reset: spawn a fresh evaluator agent rather than continuing with degraded context. The pipeline skill supports this via `context: fork` on individual steps. Anthropic's research confirms "context resets provide clean slates superior to compaction" for long-running evaluation.
+- For multi-sprint runs (5+ iterations), consider context reset: spawn a fresh evaluator agent rather than continuing with degraded context. Anthropic's research confirms "context resets provide clean slates superior to compaction" for long-running evaluation.
 
 ## Domain Examples
 
@@ -418,7 +481,7 @@ Integration: Works with [impeccable-design](../impeccable-design/SKILL.md) skill
 
 ### Harness Eval Preset
 
-The `harness-eval` skill provides a structured 15-task SE benchmark rubric that can be used as a preset for the evaluator-optimizer pipeline. When invoked via `/harness-eval`, the harness rubric dimensions (Test Coverage 30%, Architecture 25%, Error Handling 25%, Extensibility 20%) are loaded as the sprint contract criteria.
+The file `.claude/skills/agent-eval-framework/se-benchmark.md` provides a structured 15-task SE benchmark rubric that can be used as a preset for the evaluator-optimizer pipeline. When you use it, Read that file; its rubric dimensions (Test Coverage 30%, Architecture 25%, Error Handling 25%, Extensibility 20%) are loaded as the sprint contract criteria.
 
 Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
 

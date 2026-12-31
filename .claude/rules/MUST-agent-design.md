@@ -122,7 +122,7 @@ RETIRED (은퇴 릴리즈 v1.1.50, 보존 기준 v2.1.230 미만): > **v2.1.201+
 -->
 
 <!-- DETAIL: Fallback Models (non-normative, moved from visible body)
-Settings-level 가용성/과부하 failover — per-agent `model:` frontmatter와는 별개이며 `model-escalation` 스킬을 보완합니다. Fable 5/Mythos 5 프롬프팅 상세: `guides/claude-code/16-fable5-prompting.md`.
+Settings-level 가용성/과부하 failover — per-agent `model:` frontmatter와는 별개이며 `stuck-recovery` 스킬의 상위 모델 전환 기준(「Moving an agent to a higher model」)을 보완합니다. Fable 5/Mythos 5 프롬프팅 상세: `guides/claude-code/16-fable5-prompting.md`.
 -->
 
 <!-- ARCHIVED CC version note (historical):
@@ -130,7 +130,7 @@ Settings-level 가용성/과부하 failover — per-agent `model:` frontmatter�
 -->
 
 <!-- DETAIL: Fallback Models rationale
-This is a settings-level resilience mechanism, distinct from the per-agent `model:` frontmatter. It complements the `model-escalation` skill (outcome-based escalation) by handling availability/overload failover at the platform level.
+This is a settings-level resilience mechanism, distinct from the per-agent `model:` frontmatter. It complements the `stuck-recovery` skill, "Moving an agent to a higher model" (escalation after failures), by handling availability/overload failover at the platform level.
 -->
 
 <!-- ARCHIVED CC version note (historical): > **v2.1.178+**: Compaction now honors the `fallbackModel` chain — on overload or model-availability errors during context compaction, CC falls back to the configured fallback model instead of failing the compaction. Extends the v2.1.166 `fallbackModel` resilience to the compaction path. -->
@@ -399,7 +399,7 @@ The `limitations` field declares what an agent explicitly CANNOT or SHOULD NOT d
 
 ### Escalation Policy
 
-Model escalation is not configured via agent frontmatter, and no hook advises it since v2.0.51; see the model-escalation skill.
+Model escalation is not configured via agent frontmatter, and no hook advises it since v2.0.51; see the stuck-recovery skill, "Moving an agent to a higher model".
 -->
 
 ## Memory Scopes
@@ -417,7 +417,7 @@ Model escalation is not configured via agent frontmatter, and no hook advises it
 | Identity | `.claude/agents/souls/{name}.soul.md` | HOW the agent communicates |
 
 ### Soul File Format: agent: {name}, version: 1.0.0 — Sections: Personality, Style, Anti-patterns
-### Activation: frontmatter soul:true → routing skill reads souls/{name}.soul.md at spawn (Step 5) → prepend to prompt → missing file = graceful fallback
+### Activation: frontmatter soul:true → routing skill reads souls/{name}.soul.md at spawn (Step 4) → prepend to prompt → missing file = graceful fallback
 -->
 
 ## Artifact Output Convention
@@ -602,15 +602,15 @@ Read-only from skill perspective — sys-memory-keeper updates at session end vi
 
 ### Context Fork Criteria
 
-No `context: fork` for skills that route or delegate: a fork does not see the conversation, and it may not delegate (R010). Cap: **12 total**. Current: 3/12 (list: `verify-fork-list.sh`).
+No `context: fork` for skills that route or delegate: a fork does not see the conversation, and it may not delegate (R010). Cap: **12 total**. Current: 0/12 (list: `verify-fork-list.sh`).
 
 <!-- DETAIL: Context Fork decision table
 | Use context:fork | Do NOT use context:fork |
 | Self-contained work that gets everything it needs in its arguments and starts no agent | Routing skills, skills that delegate or coordinate agents, skills that need the conversation, best-practices skills, hook/command skills, single-agent reference, external tool integrations |
 
 Measured 2026-12-31 on CC 2.1.358 (#2148, decision 7), `dev-lead-routing`, 24 runs with the fork and 24 without: of the 21 forked runs that should delegate, the fork delegated itself in 16 (against R010) and did the work itself in 2; the main conversation delegated in 3. Without the fork the main conversation delegated in 21 of 21. A probe fork reported the earlier user messages as not visible.
-The other forks were not measured. Several of them also describe starting agents; check this rule before keeping or changing their fork.
-The number above is compared with the skills by `.github/scripts/verify-fork-list.sh`, which also prints their names.
+The other forks were not measured. Since v2.0.52 no skill has a fork: the last three were merged into other skills. Check this rule before adding one.
+The number above is compared with the skills by `.github/scripts/verify-fork-list.sh`, which also prints their names, or "(none)".
 -->
 
 ## Naming

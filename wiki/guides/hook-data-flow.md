@@ -6,6 +6,8 @@ sources:
   - guides/hook-data-flow/README.md
 related:
   - [[mgr-sauron]]
+  - [[stuck-recovery]]
+  - [[r021]]
 ---
 
 # Hook Data Flow Guide
@@ -19,6 +21,15 @@ Two hooks form the record flow: `agent-start-recorder.sh` (SubagentStart) append
 ## Who Sees Hook Output
 
 Measured in interactive Claude Code 2.1.358 (2026-12-30): stderr with exit 0 reaches nobody; `systemMessage` reaches the user on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop, not on SubagentStart or SubagentStop; `additionalContext` reaches the model; plain stdout reaches the model only on SessionStart and UserPromptSubmit, and on PreCompact the user, after `/compact`. The hooks documentation says that PreCompact stdout with exit 0 becomes instructions for the compaction summary, so a PreCompact hook must not echo its input.
+
+## Failures, Tool Results and Echo (v2.0.52)
+
+- A failed tool call is a `PostToolUseFailure` event (field `error`, no `tool_response`): `failure-ledger.sh` records it in `~/.claude/error-ledger.jsonl`, `subagent-failure-advisor.sh` asks for one corrected retry of Agent/Task, `repeated-failure-advisor.sh` gives one hint when the same call keeps failing with the same error. None blocks.
+- `stuck-detector.sh` (PostToolUse) sees only successful calls and exits 2 after `CLAUDE_STUCK_THRESHOLD` (default 3) identical edits or calls.
+- No hook prints its unchanged input; a hook prints advice, a changed result or nothing.
+- `playwright-compress.sh` is **off** unless `OMCUSTOM_PLAYWRIGHT_COMPRESS=1`; then browser output of 3,000 characters or more goes to a Haiku model (`claude -p`, pages with secrets included) and is replaced by a summary through `hookSpecificOutput.updatedToolOutput`.
+- `post-edit-checks.sh` formats and type-checks an edited file only within the session's project folder or a worktree of the same repository; elsewhere it only stores the hash. It downloads no tool.
+- Nothing continues the work after a SubagentStop: the orchestrator reads the results and decides (R010).
 
 ## Key Topics
 
@@ -69,12 +80,12 @@ Measured in interactive Claude Code 2.1.358 (2026-12-30): stderr with exit 0 rea
 ## Relationships
 
 - **Used by agents**: [[mgr-sauron]]
-- **Related skills**: [[omcustom-loop]]
+- **Related skills**: [[stuck-recovery]] ("Moving an agent to a higher model")
 - **See also**: [[claude-code]], [[skill-bundle-design]], [[herdr-delegate]]
 
 ## Sources
 
-- `guides/hook-data-flow/README.md` — pipeline architecture, data flow diagram, stall detection logic
+- `guides/hook-data-flow/README.md` — record flow, failure events, hooks that change a tool result, state files
 - Content-drift resync 2026-12-08 (v2.0.34, #2021): the README gained "Path overrides and refusal rules (#2021)", summarized above. It covers the override variables and their precedence, `OMCUSTOM_STATE_DIR` scope and exceptions, the `omcustom-state-io` refusal semantics, and the measured residuals and deferred items. The v2.0.32 bullet's "README is unchanged" statement is now scoped to v2.0.32.
 - Content-drift resync 2026-12-08 (v2.0.35): the README moved the StrategicCompact counter into the new `strategic-compact-advisor.sh` and moved the marker directories, the reflection worker and the statusline debug log under `${OMCUSTOM_STATE_DIR:-/tmp}`. The carrier count is now "26 of the 28". What still stays under `/tmp` is the post-compact prompt literals (#2036) and the model-written literals (a decision-needed follow-up). The README also added residuals measured with the #2040 Linux setup and items "from the code", plus the description-change double count. This page replaced its v2.0.34 statements "25 of the 27", "stay under `/tmp`" and the inline counter "deferred".
 - Content-drift resync 2026-12-14 (#2048, #2036): the README gained "Default state directory (#2048)", replaced the literal `/tmp/.claude-*` paths with `<state-dir>`, replaced the "what still stays under `/tmp`" paragraph with the helper one-liner paragraph, and rewrote the task-state paragraph (post-compact prompt lines deleted, restore moved to `claude-md-reinject.sh`). This page replaced its v2.0.37-era statements that the post-compact literals and model-written markers stay under `/tmp` and that the `0700` directory was a follow-up.

@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 checks for the canonical release-branch-precheck block in auto-dev.yaml
+// Tier-1 checks for the canonical release-branch-precheck block in auto-dev
 // (release step 0). The block is extracted as written, de-indented and run in
 // /bin/bash (3.2 on macOS) and `zsh -f` against throw-away repositories with a
 // local bare `origin`. It must delete the local `release` branch only when none of
@@ -15,13 +16,6 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // `--delete-branch`, because gh then removes the local branch with `git branch -D`
 // (cli/cli v2.86.0, git/client.go DeleteLocalBranch), reproduced here with git alone.
 // ---------------------------------------------------------------------------
-
-const REPO_ROOT = resolve(import.meta.dir, '../../..');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
 
 const BEGIN_MARK = '# BEGIN release-branch-precheck (ONE Bash call)';
 const END_MARK = '# END release-branch-precheck';
@@ -42,7 +36,7 @@ function extractBlock(text: string): string {
   return body.map((l) => l.slice(indent)).join('\n');
 }
 
-const BLOCK = extractBlock(readFileSync(resolve(REPO_ROOT, AUTO_DEV_COPIES[0]), 'utf8'));
+const BLOCK = extractBlock(readAutoDev('.claude'));
 
 const SHELLS = [
   { name: '/bin/bash', argv: ['/bin/bash', '-s'] },
@@ -118,9 +112,9 @@ function runBlock(box: Sandbox, argv: string[], block: string = BLOCK) {
 }
 
 describe('release-branch-precheck block text', () => {
-  test('is identical in both auto-dev.yaml copies', () => {
-    for (const rel of AUTO_DEV_COPIES) {
-      expect(extractBlock(readFileSync(resolve(REPO_ROOT, rel), 'utf8'))).toBe(BLOCK);
+  test('is identical in both auto-dev copies', () => {
+    for (const rel of AUTO_DEV_TREES) {
+      expect(extractBlock(readAutoDev(rel))).toBe(BLOCK);
     }
   });
 
@@ -257,13 +251,13 @@ for (const shell of SHELLS) {
 }
 
 describe('release step c merge command', () => {
-  const mergeLines = (rel: string): string[] =>
-    readFileSync(resolve(REPO_ROOT, rel), 'utf8')
+  const mergeLines = (rel: (typeof AUTO_DEV_TREES)[number]): string[] =>
+    readAutoDev(rel)
       .split('\n')
       .filter((l) => l.includes('mgr-gitnerd merges PR: gh pr merge'));
 
-  test('has no branch deletion flag in any auto-dev.yaml copy', () => {
-    for (const rel of AUTO_DEV_COPIES) {
+  test('has no branch deletion flag in any auto-dev copy', () => {
+    for (const rel of AUTO_DEV_TREES) {
       const lines = mergeLines(rel);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('gh pr merge {n} --merge (');

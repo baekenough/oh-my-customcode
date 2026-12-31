@@ -34,7 +34,7 @@ Routes agent management tasks to the appropriate manager agent. This skill conta
 | sys-naggy | TODO management | "todo", "track tasks", "task list" |
 | wiki-curator | Wiki page create/update (all `wiki/` writes, R022) | "wiki page", "wiki write"; wiki generate/ingest/lint requests enter through the `wiki` skill |
 
-**Pipeline-internal (no user triggers)**: `tracker-checkpoint` keeps pipeline state (`.claude-pipeline-*.json`); `dag-orchestration` and `pipeline-guards` delegate to it. Do not route a user request to it directly: a request to resume a halted pipeline goes to `/pipeline resume [name]`, and a question about pipeline state to `/pipeline status [name]` (the `pipeline` skill). It is soft-deprecated for new use (see its agent file).
+**Pipeline-internal (no user triggers)**: `tracker-checkpoint` keeps pipeline state (`.claude-pipeline-*.json`); the pipeline reference files delegate to it. Do not route a user request to it directly: a request to resume a halted pipeline goes to `/pipeline resume [name]`, and a question about pipeline state to `/pipeline status [name]` (the `pipeline` skill). It is soft-deprecated for new use (see its agent file).
 
 ## Routing Decision (Priority Order)
 
@@ -71,14 +71,14 @@ spec     → mgr-claude-code-bible
 memory   → sys-memory-keeper
 todo            → sys-naggy
 wiki page       → wiki-curator
-improve-report  → omcustom-improve-report (skill invocation)
-auto-improve    → omcustom-auto-improve (skill invocation)
+improve-report  → omcustom-improve-report (skill invocation when installed, else say that it is not part of this installation)
+auto-improve    → omcustom-auto-improve (skill invocation when installed, else say that it is not part of this installation)
 batch           → multiple (parallel)
 ```
 
-**improve-report keywords**: "improve-report", "improvement", "개선", "개선 리포트", "improve" → invoke `omcustom-improve-report` skill (read-only, no agent delegation needed)
+**improve-report keywords**: "improve-report", "improvement", "개선", "개선 리포트", "improve" → invoke `omcustom-improve-report` skill (read-only, no agent delegation needed) when installed, else say that it is not part of this installation
 
-**auto-improve keywords**: "auto-improve", "자동 개선", "개선 적용", "apply improvements", "improvement suggestions" → invoke `omcustom-auto-improve` skill (worktree isolation, sauron verification, PR creation)
+**auto-improve keywords**: "auto-improve", "자동 개선", "개선 적용", "apply improvements", "improvement suggestions" → invoke `omcustom-auto-improve` skill (worktree isolation, sauron verification, PR creation) when installed, else say that it is not part of this installation
 
 ### Step 3: Wiki-RAG Enrichment (R019)
 

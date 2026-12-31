@@ -3,6 +3,7 @@ name: roundtable-debate
 description: Multi-agent structured debate with Devil's Advocate, minority protection, 2-round cap. Use when divergent perspectives matter more than consensus.
 scope: core
 version: 1.0.0
+argument-hint: "<topic>"
 ---
 
 # roundtable-debate

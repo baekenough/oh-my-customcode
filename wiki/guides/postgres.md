@@ -1,12 +1,11 @@
 ---
 title: "PostgreSQL Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/postgres/README.md
 related:
   - [[db-postgres-expert]]
-  - [[postgres-best-practices]]
 ---
 
 # PostgreSQL Guide
@@ -25,12 +24,12 @@ Covers PostgreSQL-specific SQL features beyond ANSI SQL (UPSERT, RETURNING, DIST
 - Query planner and `EXPLAIN ANALYZE` interpretation
 - Vacuum, autovacuum tuning, and bloat management
 - Replication: streaming, logical, pg_basebackup
+- Settings: `shared_buffers` 25% of RAM, `work_mem` per operation, `effective_cache_size` 50-75% of RAM, `random_page_cost` 1.1 on SSD; covering indexes (`INCLUDE`) avoid heap fetches
 - Extensions: `pg_stat_statements`, `pg_partman`, `PostGIS`
 
 ## Relationships
 
 - **Used by agents**: [[db-postgres-expert]]
-- **Related skills**: [[postgres-best-practices]]
 - **See also**: [[supabase-postgres]], [[alembic]], [[redis]]
 
 ## Sources

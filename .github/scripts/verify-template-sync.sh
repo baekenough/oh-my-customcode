@@ -12,7 +12,7 @@ errors=0
 drift=0
 skipped=0
 
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-template-sync.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 error() {

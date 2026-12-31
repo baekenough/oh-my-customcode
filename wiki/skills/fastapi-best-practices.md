@@ -1,7 +1,7 @@
 ---
 title: FastAPI Best Practices
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/fastapi-best-practices/SKILL.md
 related:
@@ -27,9 +27,10 @@ Reference patterns for FastAPI: project structure, async route handlers, depende
 ## Relationships
 
 - **Used by agents**: [[be-fastapi-expert]]
-- **Related skills**: [[python-best-practices]], [[alembic-best-practices]], [[postgres-best-practices]]
+- **Related skills**: [[python-best-practices]], [[alembic-best-practices]], [[guides/postgres]]
 - **See also**: guides/fastapi-best-practices/
 
 ## Sources
 
 - `.claude/skills/fastapi-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

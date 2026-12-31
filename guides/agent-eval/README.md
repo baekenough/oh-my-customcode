@@ -23,7 +23,7 @@ LangChain의 Deep Agents 평가 방법론은 "More evals ≠ better agents" 철�
 
 ### oh-my-customcode 맥락
 
-oh-my-customcode의 에이전트 시스템은 49개 전문 에이전트와 115개 스킬로 구성된다. 이 방법론은 신규 에이전트 검증(mgr-creator), 릴리즈 품질 검증(deep-verify), 반복 개선 루프(evaluator-optimizer)에 정량 차원을 추가하는 수단으로 내재화된다.
+oh-my-customcode의 에이전트 시스템은 49개 전문 에이전트와 96개 스킬로 구성된다. 이 방법론은 신규 에이전트 검증(mgr-creator), 릴리즈 품질 검증(deep-verify), 반복 개선 루프(evaluator-optimizer)에 정량 차원을 추가하는 수단으로 내재화된다.
 
 ---
 
@@ -500,7 +500,7 @@ LangChain Deep Agents 방법론은 에이전트 작업을 6개 capability로 분
 
 ### 4.2 oh-my-customcode 도구 매핑
 
-각 capability에 대응하는 oh-my-customcode의 구체적 도구와 에이전트:
+각 capability에 대응하는 oh-my-customcode의 구체적 도구와 에이전트는 다음과 같다. `hada-scout`와 `omcustom-improve-report`는 새 설치에 포함되지 않는다.
 
 **file_operations**
 
@@ -594,7 +594,7 @@ LangSmith 없이 oh-my-customcode 환경에서 에이전트 실행을 추적하�
 |--------------------|----|----------------------|
 | LangSmith trace | step별 실행 기록 수집 | MEMORY.md `## Metrics` 섹션 per step 기록 |
 | Polly (record/replay) | 결정론적 재현을 위한 trace 녹화·재생 | `.claude/outputs/evals/{task-id}/context.md` 환경 스냅샷 |
-| Insights dashboard | 집계 메트릭 시각화 | statusline.sh (R012) + omcustom-improve-report |
+| Insights dashboard | 집계 메트릭 시각화 | statusline.sh (R012) + `omcustom-improve-report`(새 설치에 포함되지 않음) |
 | Annotation UI | ideal trajectory 편집 GUI | YAML 직접 편집 (.claude/outputs/evals/) |
 | Run comparison | 에이전트 버전 간 성능 비교 | git diff 기반 수동 비교 |
 
@@ -621,11 +621,11 @@ eval 실행 전 `.claude/outputs/evals/{task-id}/context.md`에 환경 스냅샷
 
 ### 5.4 statusline.sh + omcustom-improve-report 기반 대시보드
 
-R012의 `statusline.sh`는 실시간 세션 상태를 표시한다. eval 결과는 `omcustom-improve-report` 스킬로 집계 리포트를 생성한다:
+R012의 `statusline.sh`는 실시간 세션 상태를 표시한다. eval 결과는 `omcustom-improve-report` 스킬로 집계 리포트를 생성한다. 이 스킬은 새 설치에 포함되지 않으므로, 없으면 아래 명령으로 직접 집계한다:
 
 ```bash
 # .claude/outputs/evals/ 하위 결과 집계 예시
-find .claude/outputs/eval -name "result.yaml" | \
+find .claude/outputs/evals -name "result.yaml" | \
   xargs yq eval '[.task_id, .correctness, .step_ratio, .tool_call_ratio, .latency_ratio] | @csv' | \
   awk -F',' 'BEGIN{print "task,correct,step_r,tool_r,lat_r"} {print}'
 ```
@@ -661,21 +661,22 @@ mgr-creator는 동적 에이전트 생성 후 즉시 배포하는 대신, correc
 
 **게이트 기준**: `correctness = 1` (신규 에이전트는 기본 작업 정확성 확보 필수)
 
-### 6.2 worker-reviewer-pipeline: 정량 게이트 삽입
+### 6.2 evaluator-optimizer의 Code Preset에 정량 게이트 추가
 
-review → fix 루프에 정량 지표를 종료 조건으로 추가한다:
+review → fix 루프에 정량 지표를 종료 조건으로 추가한다. `severity_gate`를 먼저 적용한다. 점수와 관계없이 Critical 또는 Major가 하나라도 있으면 그 라운드는 실패다. 이 게이트를 통과한 뒤 정량 지표로 종료 여부를 판단한다:
 
 ```
-[worker-reviewer-pipeline + eval 게이트]
+[evaluator-optimizer의 Code Preset + eval 게이트]
 1. Worker: 구현
 2. Reviewer: 코드 리뷰 + eval 실행
    - correctness: 테스트 통과 여부
    - tool_call_ratio: reviewer가 추가로 호출한 도구 수 측정
 3. 게이트 판정:
+   - severity_gate 실패 → 재구현
    - correctness=fail → 재구현 (기존 루프)
    - correctness=pass, tool_call_ratio > 1.5 → 경고 + 루프 종료
    - correctness=pass, tool_call_ratio ≤ 1.5 → 완료
-4. 최대 루프 횟수 도달 시 사람에게 에스컬레이션
+4. 최대 반복 횟수까지 통과하지 못하면 사용자에게 부분 결과를 보고하고 수동 검토 권고
 ```
 
 ### 6.3 deep-verify: 릴리즈 품질 정량 차원 (옵션)
@@ -699,10 +700,10 @@ deep-verify는 보안·품질·UX를 정성적으로 검증한다. 정량 eval�
 
 | 스킬 | 평가 차원 | 접근 방식 | agent-eval-framework와의 관계 |
 |------|-----------|-----------|-------------------------------|
-| `harness-eval` | 15개 SE benchmark tasks | 정량 (pass/fail) | 보완: 4-metric layer 추가 — harness-eval의 task 결과에 step_ratio, tool_call_ratio, latency_ratio 측정 추가 |
+| `/omcustom:agent-eval-framework benchmark` | SE 과제 15개 | 수동 수행·채점 | 보완: 4-metric layer 추가 — correctness를 통과한 과제에 한해 ideal trajectory를 기준으로 step_ratio, tool_call_ratio, latency_ratio 비교 |
 | `evaluator-optimizer` | 정성 rubric loop | LLM-as-judge | 보완: efficiency gate 추가 — rubric 점수가 일정 기준 이상일 때만 efficiency 측정 진행 |
 | `deep-verify` | 릴리즈 품질 (보안·품질·UX) | 정성 + 체크리스트 | 직교: 정량 metric 옵션 차원 — 서로 다른 평가 대상(릴리즈 vs 에이전트 행동) |
-| `multi-model-verification` | 코드 정확성 (다중 모델 합의) | 정량 (합의율) | 직교: trajectory eval 부재 — multi-model-verification은 출력 정확성, agent-eval-framework는 실행 효율성 |
+| `dev-review --multi` | 코드 정확성 (다중 모델 합의) | 정량 (합의율) | 직교: trajectory eval 부재 — `dev-review --multi`는 출력 정확성, agent-eval-framework는 실행 효율성 |
 
 ### 7.2 통합 평가 파이프라인 (권장 순서)
 
@@ -727,19 +728,20 @@ deep-verify는 보안·품질·UX를 정성적으로 검증한다. 정량 eval�
 
 각 단계는 독립적으로 실행 가능하며, 전체 파이프라인은 선택적이다.
 
-### 7.3 harness-eval 통합 상세
+### 7.3 SE 벤치마크 수동 평가
 
-`harness-eval`의 15개 benchmark task에 4-metric layer를 추가하는 방법:
+`/omcustom:agent-eval-framework benchmark`의 15개 SE 과제에는 자동 실행기, 과제 입력, 기대 답안이 없다. 한 에이전트가 과제를 수행하고 다른 에이전트가 채점한다. `benchmark` 뒤에 `all`을 쓰거나 아무것도 쓰지 않으면 전체 과제를, `quick`을 쓰면 1·3·4·5·12번 과제를 선택한다. 개별 과제는 `/omcustom:agent-eval-framework benchmark api-design`처럼 지정한다.
+
+아직 어느 과제에도 ideal trajectory가 없다. 4개 지표를 적용하려면 3절에 따라 과제별로 작성한다. 아래 YAML은 작성 형식을 보여 주는 가상 예시다.
 
 ```yaml
-# harness-eval task에 ideal_trajectory 추가
-# .claude/skills/harness-eval/tasks/task_001.yaml
+# 가상 예시 — SE 과제에 ideal_trajectory 추가 (저장소에 이런 과제 파일은 없음)
 task_id: "harness_001"
-# 기존 harness-eval 필드
+# 평가자가 작성할 과제 설명과 기대 결과
 description: "..."
 expected_output: "..."
 
-# agent-eval-framework 추가 필드
+# 실행 효율 비교를 위한 기준값
 capability: file_operations
 ideal_trajectory:
   - ...
@@ -749,7 +751,7 @@ metrics:
   ideal_latency_ms: 2000
 ```
 
-harness-eval이 task를 실행하면 agent-eval-framework가 4-metric을 측정한다. harness-eval의 기존 pass/fail이 correctness로 매핑된다.
+과제의 통과 여부를 `correctness`로 기록하고 실제 단계 수, 도구 호출 수, 지연 시간을 수집한다. 1단계인 correctness를 반드시 통과해야 하며, 2단계에서는 통과한 결과에 한해 ideal trajectory와 효율을 비교한다.
 
 ---
 
@@ -767,7 +769,7 @@ harness-eval이 task를 실행하면 agent-eval-framework가 4-metric을 측정�
 | 스킬 | 경로 | 역할 |
 |------|------|------|
 | `agent-eval-framework` | `.claude/skills/agent-eval-framework/SKILL.md` | 이 가이드의 방법론을 실행하는 스킬 |
-| `harness-eval` | `.claude/skills/harness-eval/SKILL.md` | 15개 SE benchmark task 실행 |
+| `/omcustom:agent-eval-framework benchmark` | `.claude/skills/agent-eval-framework/se-benchmark.md` | SE 과제 15개의 수동 평가 절차와 채점 기준 |
 | `evaluator-optimizer` | `.claude/skills/evaluator-optimizer/SKILL.md` | 정성 rubric 기반 반복 개선 |
 
 ### 관련 규칙

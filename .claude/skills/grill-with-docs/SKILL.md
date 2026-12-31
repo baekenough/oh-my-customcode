@@ -4,6 +4,7 @@ description: Grilling session challenging a plan against the domain model, updat
 scope: core
 version: 1.0.0
 user-invocable: true
+argument-hint: "[plan or proposal to grill]"
 ---
 
 <what-to-do>

@@ -1,0 +1,30 @@
+      - Any delegation correcting a fact (the issue states an existing statement in a target file
+        is wrong) — not only `claude-code-release` CC-notes — MUST include, as a completion
+        criterion, an exhaustive `grep` across the target file(s) for the claim's key terms (the terms in a file written with the Write tool, run through the quote-verify block of the fixed constraint (c) as a search, not a pass/fail check), not
+        only the single string anchor supplied in the prompt, so a second copy of the same claim
+        elsewhere in the file is also caught; the completion report MUST give a per-key-term count table (the block's per-line
+        output may serve as the table, and its return code is NOT used as a verdict here) and name every key term whose count is 0 — this is a report, not a failure verdict; pure additions (no existing statement is being
+        corrected) are excluded (앵커 1개 한정으로 인한 동일 주장 잔존 사본 방지, R010 「출처
+        인용과 인접 문구 점검」, R022, #1749 찐빠 #4).
+      - When review-correction work is split across file-ownership delegations (one file per
+        agent), every split delegation prompt MUST carry the FULL list of review findings
+        (not only the subset touching that agent's file) as a self-check list, so a fix in one
+        file does not reintroduce a defect the review flagged in a sibling file (#1730 찐빠
+        #2).
+      - 한 lane이 한 파일을 2개 이상 이슈 때문에 고치면, 그 위임의 완료 보고에 이슈별로 바꾸거나 넣은
+        앵커 문자열 목록(이슈 → 앵커)을 넣게 하십시오. 한 이슈만 나중에 분리할 때 행 단위 복원 없이
+        그 hunk를 찾을 수 있어야 합니다(#2010 #4).
+      - Delegations adding visible text to `CLAUDE.md`/`.claude/rules/*.md` MUST keep the
+        delivered text ≤40,000 chars always-loaded and ≤140,000 chars in total (error limits of validate-docs
+        `--programmatic-only`) — retire/DETAIL-wrap something else in-change if needed (R016
+        버전노트 보존정책 / 예산 게이트, #1717). Any delegation that compresses or conceals rule
+        text (DETAIL-wrapping, retirement) MUST deterministically confirm that every visible
+        approval/prohibition/MUST sentence present in the file at HEAD is semantically still
+        present in the new visible text afterwards (의미상 남았는가) — a visible-text-to-visible-
+        text comparison, not a summary-vs-summary one, using a deterministic method: per-sentence
+        check: write the key phrases from each of HEAD's visible approval/prohibition/MUST sentences
+        to a file with the Write tool (one phrase per line), then run the quote-verify block of the fixed constraint (c)
+        with `<target-file>` set to a new comment-stripped text file; an inline `grep -F "…"` with typed phrases is
+        forbidden (#1722 찐빠 #1; #1831 F10, the shell runs a backticked code span inside a double-quoted phrase as a command).
+
+

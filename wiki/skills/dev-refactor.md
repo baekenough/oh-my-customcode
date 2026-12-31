@@ -18,7 +18,7 @@ Refactor code for better structure and patterns.
 
 ## Overview
 
-Routes refactoring work to the language-specific expert agent. Runs pre-flight guards before refactoring: test coverage check (WARN if missing), rename-only detection (suggests IDE rename instead), formatting-only detection (suggests formatter), and file move detection (suggests `git mv`). Supports `--spec` flag to preserve canonical invariants. Detects language from file extensions and selects the appropriate expert.
+Routes refactoring work to the language-specific expert agent. Runs pre-flight guards before refactoring: test coverage check (WARN if missing), rename-only detection (suggests IDE rename instead), formatting-only detection (suggests formatter), and file move detection (suggests `git mv`). Supports `--spec` flag to preserve canonical invariants. Detects language from file extensions and selects the appropriate expert (Kotlin reads `guides/kotlin/`, React uses [[web-design-guidelines]]).
 
 ## Key Details
 
@@ -37,3 +37,4 @@ Routes refactoring work to the language-specific expert agent. Runs pre-flight g
 ## Sources
 
 - `.claude/skills/dev-refactor/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): Kotlin and React targets use a guide or [[web-design-guidelines]].

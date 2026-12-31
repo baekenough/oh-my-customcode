@@ -128,13 +128,13 @@ The `model` field in agent frontmatter accepts EITHER a Tier 1 alias (`sonnet`/`
 
 ## Escalation Pattern
 
-When a task fails at a lower model tier, escalate. Escalation is executed by re-spawning via the Agent tool, so the path MUST use Tier 3 aliases — the Agent tool parameter does not accept full model IDs or `sonnet5`/`opus5`-style names:
+When a task fails at a lower model tier, check the escalation criteria in `stuck-recovery`. Escalation is executed by re-spawning via the Agent tool, so the path MUST use Tier 3 aliases — the Agent tool parameter does not accept full model IDs or `sonnet5`/`opus5`-style names:
 
 ```
 haiku → sonnet → opus
 ```
 
-There is no agent-frontmatter switch for escalation, and since v2.0.51 no hook advises it: `model-escalation-advisor.sh` was removed because the outcome recorder never writes failures (it records success only), so its escalation advisory could not be reached. The orchestrator decides when to escalate. See the `model-escalation` skill.
+There is no agent-frontmatter switch for escalation. Since v2.0.51 no hook advises it either: `model-escalation-advisor.sh` was removed because the outcome recorder writes only successes, never failures. The orchestrator counts observed failures and decides when to escalate using “Moving an agent to a higher model” in `stuck-recovery`.
 
 ## Fast Mode Interaction
 

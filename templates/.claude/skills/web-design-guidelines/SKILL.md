@@ -29,6 +29,8 @@ user-invocable: false
 - Descriptive aria-describedby
 ```
 
+Reference: guides/web-design/accessibility.md (WCAG, color contrast, keyboard navigation and ARIA)
+
 ### Focus States
 ```
 - Visible focus indicators
@@ -76,6 +78,8 @@ user-invocable: false
 - Reduce time to interactive
 - Efficient CSS selectors
 ```
+
+Reference: guides/web-design/performance.md (Core Web Vitals and performance)
 
 ### Navigation
 ```

@@ -100,7 +100,7 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 ## Relationships
 
 - **Used by**: orchestrator (session-end retrospective)
-- **Related skills**: [[omcustom-feedback]] (reporting channel, Phase 5 — requires model-invocable), instinct-extractor (multi-session pattern mining), sys-memory-keeper (runs after homework at session end)
+- **Related skills**: [[omcustom-feedback]] (reporting channel, Phase 5 — requires model-invocable), [[skill-extractor]] `--days` (multi-session failure patterns), sys-memory-keeper (runs after homework at session end)
 - **Rules**: [[R011]] (dedicated entry point), [[R020]] (read-before-characterize), [[R016]] (continuous improvement loop), R010 (orchestrator coordination), R001 (no credential dumps)
 
 ## Sources
@@ -119,3 +119,4 @@ A delegation that writes the artifact or draft issue body must carry the Standar
 - Content-drift resync 2026-12-31 (v2.0.51): makers release their own scratch; the list holds what is left (SKILL 0.2.0).
 - Content-drift resync 2026-12-31 (v2.0.52): transcript extraction reads real record types; one artifact per run, written before the gate (SKILL.md).
 - Content-drift resync 2026-12-31 (v2.0.52, after review): session-ID transcript, text-free row list with masked record reads, non-overwriting artifact.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): multi-session mining moved to `skill-extractor --days`.

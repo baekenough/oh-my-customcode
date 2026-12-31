@@ -4,6 +4,7 @@ description: Generate release-unit development plans from given issue numbers or
 scope: harness
 user-invocable: true
 effort: medium
+argument-hint: "[<issue-number>...] [--release vX.Y.Z] [--next minor|patch] [--dry-run]"
 ---
 
 # /release-plan — Release Unit Planning
@@ -142,7 +143,7 @@ Read current version from `package.json`:
 jq -r '.version' package.json
 ```
 
-Version bump rules (unless overridden by `--release`, `--next` or the user's explicit version). They are the PATCH-PREFERRED policy of the release step in `auto-dev.yaml` (「Version decision (semver)」), which also covers the first tag and a tag that is ahead of `package.json`; when in doubt, patch:
+Version bump rules (unless overridden by `--release`, `--next` or the user's explicit version). They are the PATCH-PREFERRED policy of the release step in `auto-dev.yaml` (「Version decision (semver)」 in `.claude/skills/pipeline/workflows/auto-dev/17-release.yaml`), which also covers the first tag and a tag that is ahead of `package.json`; when in doubt, patch:
 | Release content | Bump |
 |-----------------|------|
 | Default, any priority: fixes, rule/doc/skill/config changes, a skill, agent or integration added or removed | patch |

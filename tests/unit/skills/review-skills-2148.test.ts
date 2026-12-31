@@ -1,5 +1,5 @@
 /**
- * Defects of the review skills (#2148, package A3). The commands are taken from the SKILL.md files
+ * Defects of the review skills (#2148, package A3). The commands are taken from the skills and mode files
  * and run in a scratch repository, in bash and, where it is installed, in zsh.
  *
  * K22 and L8 are covered by skill-shell-blocks.test.ts.
@@ -19,10 +19,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
 import { defined, envWithoutGit } from '../../helpers/git-env';
 
 const SKILLS = resolve(import.meta.dir, '../../../.claude/skills');
-const read = (name: string): string => readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8');
+const read = (name: string, file = 'SKILL.md'): string =>
+  readFileSync(join(SKILLS, name, file), 'utf8');
 const SHELLS = ['bash', 'zsh'].filter((shell) => Bun.which(shell) !== null);
 const env = defined(envWithoutGit({ pinConfig: true, alsoDrop: ['BASH_ENV', 'ENV'] }));
 
@@ -342,9 +344,32 @@ test('F22: plain Java goes to the agent that dev-lead-routing names', () => {
   }
 });
 
+test('severity_gate: one Major issue fails the round, whatever the score is', () => {
+  const text = read('evaluator-optimizer');
+  const preset = extract(text, /### Code Preset\n[\s\S]*?```yaml\n([\s\S]*?)\n```/);
+  const gate = parse(preset)['evaluator-optimizer'].quality_gate;
+  expect(gate.type).toBe('severity_gate');
+  expect(gate.limits).toEqual({ critical: 0, major: 0 });
+  const rule = extract(text, /^- \*\*severity_gate\*\*: (.*)$/m);
+  expect(rule).toContain('Count the entries of `issues` per severity and compare with `limits`.');
+  expect(rule).toContain(
+    'With `severity_gate`, one Critical or Major issue fails the round, whatever the score is.'
+  );
+});
+
+test('dev-review requires an explicit request and approval for --pr', () => {
+  expect(read('dev-review')).toContain(
+    '`--pr` runs only when the user asks for it in this request; it reports and changes nothing without approval.'
+  );
+});
+
 test('E26: the CRG tools have their real names', () => {
-  for (const name of ['dev-review', 'adversarial-review', 'sec-agentshield-wrapper']) {
-    const tools = read(name).match(
+  for (const text of [
+    read('dev-review'),
+    read('adversarial-review'),
+    read('adversarial-review', 'pre-flight.md'),
+  ]) {
+    const tools = text.match(
       /\b(get_impact_radius|query_graph|get_minimal_context|detect_changes)\w*/g
     );
     expect(tools?.length).toBeGreaterThan(0);
@@ -353,16 +378,18 @@ test('E26: the CRG tools have their real names', () => {
 });
 
 test('RA-01: no command of a review skill contains a placeholder for a name', () => {
-  const names = [
-    'deep-verify',
-    'dev-review',
-    'dev-refactor',
-    'adversarial-review',
-    'sec-agentshield-wrapper',
-    'evaluator-optimizer',
-  ];
-  for (const name of names) {
-    const text = read(name);
+  for (const text of [
+    read('deep-verify'),
+    read('dev-review'),
+    read('dev-review', 'multi-model.md'),
+    read('dev-review', 'pull-request.md'),
+    read('dev-refactor'),
+    read('adversarial-review'),
+    read('adversarial-review', 'pre-flight.md'),
+    read('sec-agentshield-wrapper'),
+    read('evaluator-optimizer'),
+    read('agent-eval-framework', 'se-benchmark.md'),
+  ]) {
     const blocks = [...text.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map((match) =>
       match[1].replace(/<<'(\w+)'\n[\s\S]*?^\1$/gm, '')
     );

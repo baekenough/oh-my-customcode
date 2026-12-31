@@ -1,0 +1,20 @@
+name: auto-dev
+description: "Automated development pipeline — from issue triage to release"
+version: "2.2.0"
+
+# Design rule: each pipeline run produces ONE bounded release unit (3-7 issues), not all open issues.
+# This pipeline is a project-agnostic template. Project-specific overrides are not supported:
+# /pipeline reads only .claude/skills/pipeline/workflows/, and a workflows/ folder in the project
+# root is ignored.
+#
+# Design rule (R020 「위임 경계를 Phase 개수로 설계」 배선, Origin: #1595 #4):
+# 아래 `skill:` 스텝 중 다중 Phase 스킬(deep-plan = research→plan→verify, deep-verify = 다각 검증)은
+# 스킬을 그대로 spawn하지 않는다. Phase 경계가 곧 종료 유혹 지점이므로, 발주 전에 스킬의 Phase를
+# 읽고 **단일 목표 1개짜리 위임**으로 분할해 순차 발주한다. 실측(v1.1.48): `skill: deep-plan`을
+# 그대로 호출한 결과 tool_uses=0 / 6.9초 / 산출물 0으로 종료했고, 단일 목표 Plan 에이전트로
+# 재설계하니 1/1 완주했다. `skill:` 값은 **분할의 근거가 되는 스킬 정의**를 가리키는 것이지
+# "이 스킬을 1회 호출하라"는 뜻이 아니다.
+#
+# Design rule (표준 위임 블록, Origin: #1807 제안 4): 이 파이프라인이 만드는 모든 위임서는 implement 단계 Rules의 "Standard delegation-prompt block"을 지닙니다. 블록 본문은 거기에만 두고, 여기서는 제목 구절로만 가리킵니다.
+
+steps:

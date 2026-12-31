@@ -50,7 +50,7 @@ Multiple AI agents can share browser sessions via:
 |------|-------|---------------|
 | `mcp__claude-in-chrome__*` | Chrome DevTools Protocol | MCP server in settings |
 | `mcp__playwright__*` | Playwright automation | MCP server in settings |
-| `playwright-compress` | Output compression (Layer 4) | PostToolUse hook |
+| `playwright-compress` | Summary of long output (Layer 4); sends the page to a Haiku model | PostToolUse hook, off by default; on with `OMCUSTOM_PLAYWRIGHT_COMPRESS=1` |
 
 ## Security Considerations
 

@@ -5,10 +5,10 @@
 #      each cross-checked by a python3 `re` equivalent on the same input;
 #   2. quote-verify: every quotation in a file is searched separately (fixed string) in a target file.
 #
-# The canonical specification stays in auto-dev.yaml (implement step, "fixed constraint" items
-# (a) and (c), the `# BEGIN quote-verify` block). This script is the one-line command for this
-# repository; tests/unit/scripts/verify-text-edit.test.ts pins script == yaml. `scripts/` is not
-# shipped to consumer projects, so the yaml text remains the fallback where this file is absent.
+# The canonical specification is in auto-dev/06-implement-text-edit.yaml (implement step,
+# "fixed constraint" items (a) and (c), and the `# BEGIN quote-verify` block).
+# tests/unit/scripts/verify-text-edit.test.ts checks this command against the joined workflow.
+# Consumer projects do not ship `scripts/` and use the commands in that part directly.
 #
 # Usage:
 #   verify-text-edit.sh [--stdin | --files <edited-file>...] [--quotes <quotation-file> --target <target-file>]

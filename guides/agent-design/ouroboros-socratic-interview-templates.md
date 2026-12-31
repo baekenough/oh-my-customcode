@@ -18,7 +18,7 @@ ouroboros 9 역할별 Socratic Interview 프롬프트 템플릿을 mgr-creator�
 | Tester | "엣지 케이스? 검증 전략?" | 테스트 플랜 | qa-planner, qa-engineer |
 | Reviewer | "어떤 결함이 보이는가? 개선점?" | 리뷰 코멘트, 승인/반려 | dev-review, sec-codeql-expert |
 | Documentarian | "누가 읽는가? 어떤 질문에 답하는가?" | 가이드, API 문서 | arch-documenter, wiki-curator |
-| Researcher | "외부에 유사 솔루션이 있는가?" | 비교 분석 | research, scout |
+| Researcher | "외부에 유사 솔루션이 있는가?" | 비교 분석 | research, `scout`(새 설치에 포함되지 않습니다) |
 | Debugger | "근본 원인은? 재현 절차?" | 원인 분석 보고 | superpowers:systematic-debugging |
 | Integrator | "어떻게 배포? 롤백 계획은?" | 배포 스크립트, CI config | mgr-gitnerd, infra-*-expert |
 

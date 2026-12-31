@@ -5,26 +5,32 @@ updated: 2026-12-31
 sources:
   - .claude/skills/stuck-recovery/SKILL.md
 related:
-  - [[model-escalation]]
-  - [[pipeline-guards]]
+  - [[pipeline]]
   - [[structured-dev-cycle]]
+  - [[evaluator-optimizer]]
+  - [[hook-data-flow]]
+  - [[r010]]
 ---
 
 # Stuck Recovery
 
-Detect stuck loops and advise recovery strategies.
+Detects stuck loops and advises recovery strategies, including when to move an agent to a higher model.
 
 ## Overview
 
-Detects tasks stuck in repetitive failure loops and advises recovery strategies. The `stuck-detector.sh` hook blocks only identical operations in a row (`CLAUDE_STUCK_THRESHOLD`, default 3); everything else is advice, and the orchestrator decides the action.
+Only identical operations in a row are blocked by a hook; everything else is advice, and the orchestrator decides ([[r010]]). "In a row" means `CLAUDE_STUCK_THRESHOLD` calls (default 3).
 
-| Pattern | Hook |
-|---------|------|
-| Identical edit of a file, same tool and target (read-only Bash excluded), or same error, in a row | Hard block (exit 2) |
-| Same error 3 times within the last 10 calls | One `additionalContext` per error and session |
-| Same agent type failing 3+ times in a row | Nothing; the orchestrator watches the results |
+| Signal | Hook |
+|--------|------|
+| Identical edit, or same tool and target, in a row (read-only Bash excluded) | `stuck-detector.sh` blocks (exit 2) |
+| Same call and error 3 times in the last 10 failures | `repeated-failure-advisor.sh`: one hint per error and session |
+| Agent fails 2+ times, or 3+ failures in a row across types | none; the orchestrator watches results |
 
-Both error signals need `is_error: true` in the PostToolUse input, which did not occur in 391 recorded events, so they are not to be counted on. Recovery options: fresh context, applying the [[model-escalation]] criteria, a different file or method, asking the user, or a structured context handoff.
+Strategies: fresh context, a higher model, another approach, asking the user, or a context reset with a written handoff (preferred over compaction above 30 minutes or 80% context).
+
+## Moving an agent to a higher model
+
+The path is haiku, sonnet, opus. Escalate after 2 or more failures of one agent type, or 3 or more consecutive failures across types, when the next spawn would use haiku or sonnet; consider going back after 5 successes. No hook advises this, and the outcome ledger records successes only, so count failures from observed results. This section took over the removed model-escalation skill.
 
 ## Key Details
 
@@ -35,10 +41,11 @@ Both error signals need `is_error: true` in the PostToolUse input, which did not
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[model-escalation]], [[pipeline-guards]], [[task-decomposition]], [[systematic-debugging]] (root-cause workflow for a failure)
-- **See also**: [[R004]], [[R021]]
+- **Related skills**: [[pipeline]] (guard limits), [[evaluator-optimizer]] (repeated FAIL), [[systematic-debugging]] (root-cause workflow for a failure)
+- **See also**: [[r004]], [[r021]], [[hook-data-flow]]
 
 ## Sources
 
-- `.claude/skills/stuck-recovery/SKILL.md` — skill definition
+- `.claude/skills/stuck-recovery/SKILL.md`
 - Content-drift resync 2026-12-31 (v2.0.51): follows the source: what the hook blocks and what it does not.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): absorbed the model-escalation criteria.

@@ -301,7 +301,7 @@ When `homework` is imported into a project OTHER than oh-my-customcode, its auto
 | Skill | Relationship |
 |-------|-------------|
 | `omcustom-feedback` | Reporting channel (Phase 5). Model-invocable with Phase 4A confirmation gate. |
-| `instinct-extractor` | Cross-session failure-pattern mining (complements /homework's single-session focus). For multi-session patterns, run instinct-extractor after homework. |
+| `skill-extractor` | `--days N`: failure patterns across sessions. Run it after homework. |
 | `episodic-memory:search-conversations` | Cross-session retrieval for `--days` mode. |
 | `sys-memory-keeper` | Runs after /homework at session end (R011 order: homework → memory save). |
 
@@ -333,7 +333,7 @@ Write to the printed path only (Read the empty file first, then Write). Report t
 
 Write it at the end of Phase 4, before the Phase 5 gate, so that it exists while the user has not answered yet. After Phase 5, add the result (issue URL, cancelled, or not submitted) to the same file; never write a second one.
 
-When the artifact (or the draft body) is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
+When the artifact (or the draft body) is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
 
 ## Permission Mode Note
 

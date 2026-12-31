@@ -14,6 +14,11 @@ const SERVER_ID_PATH = '/_omcustom/server-id';
 const SERVER_STOP_PATH = '/_omcustom/stop';
 const SERVER_SECRET_HEADER = 'x-omcustom-secret';
 
+const POLICY_HEADER = 'content-security-policy';
+/** error.html has a `<style>` and a link, and no script. */
+const ERROR_PAGE_POLICY =
+	"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 let serverId: string | undefined;
 let serverSecret: string | undefined;
 
@@ -85,6 +90,18 @@ function shutDown(): void {
 	process.emit('SIGTERM', 'SIGTERM');
 }
 
+/**
+ * SvelteKit sends the policy of vite.config.ts with its pages, but none with error.html, which shows
+ * errors before any page can.
+ */
+function withPolicy(response: Response): Response {
+	const isPage = response.headers.get('content-type')?.startsWith('text/html');
+	if (isPage && !response.headers.has(POLICY_HEADER)) {
+		response.headers.set(POLICY_HEADER, ERROR_PAGE_POLICY);
+	}
+	return response;
+}
+
 export function handle<E extends HandleEvent>({
 	event,
 	resolve
@@ -108,5 +125,6 @@ export function handle<E extends HandleEvent>({
 		setTimeout(shutDown, 100); // after this answer
 		return new Response(null, { status: 202 });
 	}
-	return resolve(event);
+	const response = resolve(event);
+	return response instanceof Response ? withPolicy(response) : response.then(withPolicy);
 }

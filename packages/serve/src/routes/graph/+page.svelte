@@ -634,7 +634,9 @@
 			<div class="max-md:hidden space-y-1">
 				{#each Object.entries(domainColor) as [domain, color]}
 					<div class="flex items-center gap-2">
-						<span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:{color}"></span>
+						<svg width="8" height="8" class="shrink-0" aria-hidden="true">
+							<circle cx="4" cy="4" r="4" fill={color} />
+						</svg>
 						<span class="text-zinc-500 text-[10px] capitalize">{domain}</span>
 					</div>
 				{/each}

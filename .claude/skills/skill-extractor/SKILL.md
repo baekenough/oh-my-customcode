@@ -1,9 +1,9 @@
 ---
 name: skill-extractor
-description: Analyze task trajectories to propose reusable SKILL.md candidates from successful patterns
+description: Analyze task trajectories to propose reusable SKILL.md candidates from successful patterns; --days N mines failures across sessions
 scope: core
 user-invocable: true
-argument-hint: "[--mode success|failure] [--threshold <n>] [--all] [--dry-run]"
+argument-hint: "[--mode success|failure] [--threshold <n>] [--all] [--days <n>] [--min-repeat <n>] [--cluster-only] [--dry-run]"
 version: 1.1.0
 ---
 
@@ -26,6 +26,7 @@ Runtime traces (task outcomes) → Pattern analysis → SKILL.md proposal → Us
 /skill-extractor --threshold 2      # Lower success threshold (default: 3)
 /skill-extractor --mode failure     # Analyze feedback memories instead (see the last section)
 /skill-extractor --all              # All recorded sessions of this project
+/skill-extractor --days 14          # Failure patterns in the transcripts of all projects
 /skill-extractor --dry-run          # Preview proposals without writing
 ```
 
@@ -36,9 +37,17 @@ Runtime traces (task outcomes) → Pattern analysis → SKILL.md proposal → Us
 --threshold, -t   Minimum success count for pattern qualification (default: 3)
 --dry-run, -d     Preview proposals to stdout only, no file writes
 --all             Include all sessions (not just current, requires task outcome history)
+--days <n>        Mine failure patterns in the transcripts of the last n days (default: 14)
+--min-repeat, -r  Only with --days: minimum repetitions of a candidate (default: 3)
+--cluster-only    Only with --days: show the clusters, propose no skill
 ```
 
-`--dry-run` wins over every other instruction in this skill, in both modes: no artifact, no delegation to mgr-creator. `--all` belongs to `--mode success`; the failure mode always reads all feedback memories.
+**`--days N` reads main sessions of all projects of the last N days (default 14). Only with this option.** Use it when the same failure pattern repeats 3 times or more (R016 Skill Promotion); no hook or schedule starts it. With `--days`, Read `.claude/skills/skill-extractor/cross-session.md` first and follow it instead of the workflow below. If it cannot be read, say so and stop. That file never prints raw transcript text; without it, do not open a transcript in any other way (R001).
+
+- `--days` has no short form: `-d` is `--dry-run`.
+- `--days` does not combine with `--mode` or `--all`: say so and stop.
+
+`--dry-run` wins over every other instruction in this skill, in both modes and with `--days`: no artifact, no delegation to mgr-creator. `--all` belongs to `--mode success`; the failure mode always reads all feedback memories.
 
 ## Workflow
 

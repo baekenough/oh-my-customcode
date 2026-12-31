@@ -1,7 +1,7 @@
 ---
 title: SDD Dev
 type: skill
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - .claude/skills/sdd-dev/SKILL.md
 related:
@@ -35,3 +35,4 @@ Implements Spec-Driven Development: spec files in `sdd/` define the intended beh
 ## Sources
 
 - `.claude/skills/sdd-dev/SKILL.md` — skill definition
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): only the example path in `templates/decision-record.md` changed; no statement on this page changes.

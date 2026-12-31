@@ -9,23 +9,17 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 checks for the canonical required-checks-verdict block in auto-dev.yaml (#2033).
+// Tier-1 checks for the canonical required-checks-verdict block in auto-dev (#2033).
 // The block is extracted as written, de-indented, filled in (`<N>`, `<polls>`) and run in
 // bash and `zsh -f` against a strict fake `gh` (any argv outside the two expected forms
 // exits 99) and a fake `sleep`. No network, no real gh. Processes run via Bun.spawnSync so a
 // leaked mock.module('node:child_process') cannot replace them.
 // ---------------------------------------------------------------------------
-
-const REPO_ROOT = resolve(import.meta.dir, '../../..');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
 
 const BEGIN_MARK = '# BEGIN required-checks-verdict (ONE Bash call)';
 const END_MARK = '# END required-checks-verdict';
@@ -37,10 +31,6 @@ const MUTANT_FRAGMENT = '$p > 0';
 const UNEXPECTED = 'fake gh: unexpected argv';
 const MISSING_FIXTURE = 'fake gh: missing fixture';
 const ARG_SEP = '\u001f';
-
-function readText(rel: string): string {
-  return readFileSync(resolve(REPO_ROOT, rel), 'utf8');
-}
 
 function countOf(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -61,7 +51,7 @@ function extractBlock(text: string): string {
   return body.map((l) => l.slice(indent)).join('\n');
 }
 
-const BLOCK = extractBlock(readText(AUTO_DEV_COPIES[0]));
+const BLOCK = extractBlock(readAutoDev('.claude'));
 
 function assemble(block: string, polls: number, tail = ''): string {
   expect(countOf(block, '<N>')).toBe(1);
@@ -571,9 +561,9 @@ describe('required-checks-verdict block extraction (#2033)', () => {
     expect(script).not.toContain('<polls>');
   });
 
-  for (const rel of AUTO_DEV_COPIES.slice(1)) {
-    test(`${rel} carries a block byte-identical to ${AUTO_DEV_COPIES[0]}`, () => {
-      expect(extractBlock(readText(rel))).toBe(BLOCK);
+  for (const rel of AUTO_DEV_TREES.slice(1)) {
+    test(`${rel} carries a block byte-identical to ${AUTO_DEV_TREES[0]}`, () => {
+      expect(extractBlock(readAutoDev(rel))).toBe(BLOCK);
     });
   }
 });

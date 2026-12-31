@@ -75,9 +75,15 @@ interface Trigger {
   supported_actions: string[];
   routing_rule?: string;
 }
-const { weights, agents: triggers } = parse(
-  read('.claude/skills/intent-detection/patterns/agent-triggers.yaml')
-) as { weights: Record<string, number>; agents: Record<string, Trigger> };
+const {
+  weights,
+  agents: triggers,
+  action_verbs,
+} = parse(read('.claude/skills/intent-detection/patterns/agent-triggers.yaml')) as {
+  weights: Record<string, number>;
+  agents: Record<string, Trigger>;
+  action_verbs: Record<string, Trigger['keywords']>;
+};
 
 describe('confidence limits (F6, R015)', () => {
   const BOUNDARIES: Array<[number, Action]> = [
@@ -228,6 +234,22 @@ describe('from a request to a confidence (B-28, R015)', () => {
     expect(ambiguous).toContain('Language experts: 20% each');
   });
 
+  test.each(['deploy to vercel', '버셀 배포'])('%s reaches fe-vercel-agent', (request) => {
+    const words = request.split(' ');
+    const actions = Object.entries(action_verbs)
+      .filter(([, verbs]) =>
+        Object.values(verbs)
+          .flat()
+          .some((word) => words.includes(word))
+      )
+      .map(([action]) => action);
+    expect(actions).toContain('deploy');
+    expect(
+      Object.keys(triggers).filter((name) => confidence(name, words, [], actions) === 60)
+    ).toEqual(['fe-vercel-agent']);
+    expect(triggers).not.toHaveProperty('skill-vercel-deploy');
+  });
+
   test('the trigger words of wiki-rag are keywords and list options on their own', () => {
     for (const word of ['아키텍처', '워크플로우', '무슨 에이전트', '규칙']) {
       expect(confidence('skill-wiki-rag', [word], [], [])).toBe(40);
@@ -318,8 +340,7 @@ describe('routing skills in the main conversation (decision 7)', () => {
     expect(examples.filter((example) => routes.toLowerCase().includes(example))).toEqual([]);
   });
 
-  test('no skill that starts agents is a fork, except those that stage 2 of #2148 replaces', () => {
-    const replaced = ['dag-orchestration', 'task-decomposition', 'worker-reviewer-pipeline'];
+  test('no skill that starts agents is a fork', () => {
     const forks = readdirSync(join(REPO, '.claude/skills')).filter(
       (name) =>
         existsSync(join(REPO, '.claude/skills', name, 'SKILL.md')) &&
@@ -328,7 +349,7 @@ describe('routing skills in the main conversation (decision 7)', () => {
     const delegating = forks.filter((name) =>
       /Agent tool|Agent\(|Task tool|spawn|bypassPermissions/i.test(skill(name))
     );
-    expect(delegating.filter((name) => !replaced.includes(name))).toEqual([]);
+    expect(delegating).toEqual([]);
   });
 
   test('the skill generator does not ask for a fork in routing skills', () => {

@@ -16,7 +16,7 @@ Layer 3 of the five-layer token defense stack — audit three recommended Claude
 
 ## Overview
 
-Operates at config time to prevent token overhead before it enters the context window. Works alongside cc-token-saver (Layer 1, cache defense) and R013 Ecomode (Layer 2, runtime compression). Layer 4 is playwright-compress (MCP output compression) and Layer 5 caveman (English output style compression). Each layer is independently deployable and non-overlapping.
+Operates at config time to prevent token overhead before it enters the context window. Works alongside cc-token-saver (Layer 1, cache defense) and R013 Ecomode (Layer 2, runtime compression). Layer 4 is the playwright-compress hook (MCP output compression, off by default) and Layer 5 caveman (English output style compression). Each layer is independently deployable and non-overlapping.
 
 ## Key Details
 
@@ -61,3 +61,4 @@ Low output limits can cause repeated calls (`tail`, chunked re-reads). Unmeasure
 - `.claude/skills/token-efficiency-audit/SKILL.md` — skill definition
 - Content-drift resync 2026-12-08 (v2.0.35): the `apply-ci` warning lines for `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS` and `ENABLE_CLAUDEAI_MCP_SERVERS` were narrowed to the documented effects, marking undocumented effects as such (added "apply-ci levers"). The Modes row's "disables rules/agents/MCP/memory" was replaced.
 - Content-drift resync 2026-12-31 (v2.0.52): three scored settings; output limits are optional and written only on request.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

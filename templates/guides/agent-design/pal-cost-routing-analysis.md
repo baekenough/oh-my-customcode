@@ -1,3 +1,4 @@
+The skill model-escalation was merged into stuck-recovery in v2.0.52.
 # PAL Router vs model-escalation — Cost Routing Analysis
 
 > Source: #992 (ouroboros PAL Router internalization analysis)

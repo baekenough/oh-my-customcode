@@ -36,3 +36,4 @@ Covers WCAG 2.1 compliance (Level AA standard), POUR principles (Perceivable, Op
 ## Sources
 
 - `guides/web-design/accessibility.md` — WCAG principles, contrast ratios, ARIA reference
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): `performance.md` now names the `web-design-guidelines` skill; no statement on this page changes.

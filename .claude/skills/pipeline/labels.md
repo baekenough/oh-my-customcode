@@ -58,7 +58,7 @@ If ALL scoped issues carry at least one lite-eligible label AND scope size ≤ 7
 
 Exceptions: deep-plan always runs as a full skill spawn when a scoped issue concerns security or
 availability, or preserves, merges, replaces or migrates user-owned files. In both compression modes
-the `mgr-sauron:watch` delegation still runs. See `auto-dev.yaml`, compression-mode-eval,
+the `mgr-sauron:watch` delegation still runs. See `workflows/auto-dev/03-compression-mode.yaml`, compression-mode-eval,
 "Additional restriction — security/availability scope".
 
 ## Lifecycle Labels (set by `implement` step)

@@ -1,7 +1,7 @@
 ---
 title: "TypeScript Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/typescript/advanced-types.md
 related:
@@ -31,7 +31,7 @@ Covers TypeScript's advanced type system (utility types, mapped types, condition
 
 - **Used by agents**: [[lang-typescript-expert]], [[fe-vercel-agent]]
 - **Related skills**: [[typescript-best-practices]]
-- **See also**: [[drizzle-orm]], [[react-best-practices]], [[golang]]
+- **See also**: [[drizzle-orm]], [[golang]]
 
 ## Sources
 

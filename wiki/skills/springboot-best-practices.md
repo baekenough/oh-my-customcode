@@ -6,7 +6,7 @@ sources:
   - .claude/skills/springboot-best-practices/SKILL.md
 related:
   - [[be-springboot-expert]]
-  - [[kotlin-best-practices]]
+  - [[guides/kotlin]]
   - [[java-best-practices]]
 ---
 
@@ -27,9 +27,10 @@ Reference patterns for Spring Boot: layered architecture (controller/service/rep
 ## Relationships
 
 - **Used by agents**: [[be-springboot-expert]]
-- **Related skills**: [[kotlin-best-practices]], [[java-best-practices]], [[postgres-best-practices]]
+- **Related skills**: [[guides/kotlin]], [[java-best-practices]], [[guides/postgres]]
 - **See also**: guides/springboot-best-practices/
 
 ## Sources
 
 - `.claude/skills/springboot-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

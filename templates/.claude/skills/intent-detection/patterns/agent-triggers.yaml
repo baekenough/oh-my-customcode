@@ -13,6 +13,9 @@ action_verbs:
   review:
     korean: [리뷰, 검토, 확인, 체크]
     english: [review, check, analyze, audit]
+  analyze:
+    korean: [분석]
+    english: [analyze]
   create:
     korean: [생성, 만들어, 추가]
     english: [create, make, add, new]
@@ -28,6 +31,9 @@ action_verbs:
   resume:
     korean: [재개]
     english: [resume]
+  deploy:
+    korean: [배포]
+    english: [deploy]
 
 # Agent definitions
 agents:
@@ -80,7 +86,7 @@ agents:
       korean: [리액트, 버셀, 넥스트]
       english: [react, vercel, next, nextjs]
     file_patterns: ["*.jsx", "*.tsx", "next.config.*", "vercel.json"]
-    supported_actions: [review, create, fix, refactor]
+    supported_actions: [review, create, fix, refactor, deploy]
 
   fe-vuejs-agent:
     keywords:
@@ -364,8 +370,8 @@ agents:
     file_patterns: []
     supported_actions: [save, recall, remember]
 
-  # tracker-checkpoint has no user triggers: it is pipeline-internal (dag-orchestration
-  # and pipeline-guards delegate to it); resume and state requests go to the pipeline skill.
+  # tracker-checkpoint has no user triggers: it is pipeline-internal (the pipeline
+  # reference files delegate to it); resume and state requests go to the pipeline skill.
 
   wiki-curator:
     keywords:
@@ -591,7 +597,7 @@ agents:
       english: [scout, "url analysis", "external evaluation"]
     file_patterns: []
     supported_actions: [scout, analyze, evaluate]
-    routing_rule: "Invoke scout skill"
+    routing_rule: "Invoke scout skill when installed (package scope: .claude/skills/scout/SKILL.md exists); otherwise use WebFetch and compare with the project directly"
 
   skill-idea:
     keywords:
@@ -659,7 +665,7 @@ agents:
       english: ["worker reviewer", "review cycle", "iterative review"]
     file_patterns: []
     supported_actions: [review, iterate, cycle]
-    routing_rule: "Invoke worker-reviewer-pipeline skill"
+    routing_rule: "Invoke evaluator-optimizer skill (code preset)"
 
   # Debugging skill
   skill-debugging:
@@ -723,14 +729,6 @@ agents:
     routing_rule: "Invoke monitoring-setup skill when installed (package scope: .claude/skills/monitoring-setup/SKILL.md exists); otherwise say that it is not installed and point to the official Claude Code monitoring documentation (code.claude.com)"
 
   # Deployment skill
-  skill-vercel-deploy:
-    keywords:
-      korean: [버셀 배포, 프리뷰, 프로덕션 배포]
-      english: ["vercel deploy", preview, "production deploy"]
-    file_patterns: ["vercel.json"]
-    supported_actions: [deploy, preview, promote]
-    routing_rule: "Invoke vercel-deploy skill"
-
   # ---------------------------------------------------------------------------
   # Guide Reference Triggers — route user questions to relevant guides
   # ---------------------------------------------------------------------------

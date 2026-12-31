@@ -54,15 +54,18 @@ Pipelines are read only from this skill's own folder, `.claude/skills/pipeline/w
 1. Validate pipeline exists: `.claude/skills/pipeline/workflows/{name}.yaml`
 2. Load and validate YAML structure:
    - Required fields: `name`, `description`, `steps[]`
-   - Each step has exactly one of `skill:`, `prompt:` and `parallel:`. The steps inside `parallel:` follow the same rule, but have no `parallel:` of their own
+   - Each step has exactly one of `skill:`, `prompt:`, `prompt_file:` and `parallel:`. The steps inside `parallel:` follow the same rule, but have no `parallel:` of their own
    - Only a skill step may have `args:`
+   - Any step may have `read:`, a list of `file:` and `when:`
+   - The paths in `prompt_file:` and `read:` are relative to `workflows/`, neither absolute nor with `..`, and every file exists. Check all of them now: if one is missing, name it and stop, before any state file is written
    - Referenced skills exist in `.claude/skills/`
    - Skill names must match `^[a-z0-9-]+$` (kebab-case only) — reject path traversal attempts
 3. Run the scan of Resume Mode step 1. If it shows an unfinished run of this pipeline in `this-session` or `ended-session`, ask whether to resume it, to start a new run or to stop. In an unattended run, start a new run and report the file. A new run never changes the file of another run
-4. Announce: `[Pipeline] Starting {name} — {step_count} steps`, and save the state file (「State Tracking」) before the first step
+4. Announce: `[Pipeline] Starting {name} — {step_count} steps`, read the files of the first step (step 5), and save the state file (「State Tracking」) before the first step
 5. Execute steps top-to-bottom, saving the state again before each step:
+   - **Files of a step** (`prompt_file:`, `read:`): Read the file in `prompt_file:` and the files with `when: always` completely before the step does anything, the save of the state in front of it included, and each other file before its condition becomes true. After a compaction or a resume every condition counts as true: read `{name}.yaml`, then the file in `prompt_file:` and all files in `read:` of the step that goes on. Otherwise a file need not be read again only while its full text still stands in the conversation: a summary, shortened tool output or the memory of having read it is not enough. When in doubt, read it. If a file cannot be read, stop
    - **Skill steps** (`skill: name`): Invoke via Skill tool — `Skill(skill: "{name}")`, or `Skill(skill: "{name}", args: "{args}")` when the step has `args:`. Replace each `{outputs.<key>}` in it with the value from `outputs` (「State Tracking」), a list as numbers separated by spaces. If a value is missing or empty, the step fails: never call the skill without its arguments
-   - **Prompt steps** (`prompt: text`): Execute the described action using appropriate agents/tools
+   - **Prompt steps** (`prompt: text`, or `prompt_file: file` that holds the text): Execute the described action using appropriate agents/tools
    - **Foreach steps** (`foreach: collection`): Iterate over collection from previous step output
    - **Parallel steps** (`parallel: [step1, step2]`): Execute contained steps concurrently using Agent tool. Each parallel step runs as an independent Agent. Max 4 concurrent (R009 default; its hard cap is 5). Steps within a parallel block MUST be independent (no shared state, no sequential dependencies). Dependencies between parallel and non-parallel steps use `depends_on:` field.
    - **Agent mode**: Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
@@ -95,11 +98,12 @@ Pipelines are read only from this skill's own folder, `.claude/skills/pipeline/w
    - **Retry** — Re-execute that step. An interrupted step may have done part of its work: check its side effects (branches, commits, issue and PR changes) before you repeat it
    - **Skip** — Mark that step as skipped, continue to next. Offer it only for a step that contains no gate and whose result no later step needs (`depends_on:`, `{outputs.<key>}`); in `auto-dev` that is none
    - **Abort** — Delete state file, cancel pipeline
-7. On resume:
-   1. An `ended-session` file is first taken over: `tracker-checkpoint` renames it so that its name ends with this session's PPID, without overwriting anything. If that fails (the new name exists, or another session was faster), change nothing, report it and stop
-   2. A gate that passed before the interruption does not count any more, also when its step is `completed`: tests, coverage, security audit, reviews, `mgr-sauron:watch`, trust and path checks, user confirmations. Run each of them again on the current tree before the first step that relies on it
-   3. Determine again what the state file does not hold, for example the issue data behind the numbers in `outputs`
-   4. Execute from that step
+7. On resume, in this order:
+   1. Read first, before any delegation, gate or query: load and check `{name}.yaml` (Run Mode step 2), then read all files of the step that goes on, whatever their `when:` says (Run Mode step 5)
+   2. Take over an `ended-session` file: `tracker-checkpoint` renames it so that its name ends with this session's PPID, without overwriting anything. If that fails (the new name exists, or another session was faster), change nothing, report it and stop
+   3. A gate that passed before the interruption does not count any more, also when its step is `completed`: tests, coverage, security audit, reviews, `mgr-sauron:watch`, trust and path checks, user confirmations. Run each of them again on the current tree before the first step that relies on it, with the text of the file that holds it, never from memory. The comment at the top of `{name}.yaml` names that file. If it does not, read all files of the step that the gate belongs to
+   4. Determine again what the state file does not hold, for example the issue data behind the numbers in `outputs`. Issue text comes after its trust check
+   5. Execute from that step
 
 Never offer retry, skip, or abort for a pipeline other than the one asked for.
 
@@ -189,16 +193,26 @@ steps:
 }
 ```
 
+## Reference files
+
+Read the file in `.claude/skills/pipeline/reference/` completely before the moment that its line names. If it cannot be read, say so and stop.
+
+- `pipeline-guards.md`: before any iterative or parallel run. Limits, quality gates, manifest check, kill switch
+- `task-decomposition.md`: when a task passes one of its thresholds (more than 30 minutes, 3 files, 2 domains or 2 agent types)
+- `dag-orchestration.md`: when a workflow has dependencies between its nodes. Order, failure strategies, state
+
 ## Workflow File Locations
 
-A workflow file such as `auto-dev.yaml` exists in **2 locations**.
+A workflow file such as `auto-dev.yaml` exists in **2 locations**. The folder `auto-dev/` next to it belongs to it: `auto-dev.yaml` is the index, and the folder holds its parts, in both locations.
 
 | Path | Role | Used by |
 |------|------|---------|
-| `.claude/skills/pipeline/workflows/auto-dev.yaml` | **Runtime source (실행본)** — the only file `/pipeline` reads | `/pipeline` skill at runtime |
+| `.claude/skills/pipeline/workflows/auto-dev.yaml` | **Runtime source (실행본)** — `/pipeline` reads only this file and the parts it names | `/pipeline` skill at runtime |
 | `templates/.claude/skills/pipeline/workflows/auto-dev.yaml` | Init deployment mirror — copied to the runtime location when `omcustom init` runs | `omcustom init` |
 
 **Key rules:**
+- The parts of `auto-dev/` are cuts of one YAML text. Joined in the order of their names they must parse, with the same step names, order, `skill`, `args` and `depends_on` as the index. The index must name every part.
+- A workflow file without parts, with its texts in `prompt:`, runs as well.
 - Project-specific overrides are not supported: a file with the same name in another folder is ignored.
 - When modifying any workflow YAML, update the mirror as well to prevent drift. `verify-template-sync.sh` (#1286) detects drift automatically on CI.
 - Repo-root `workflows/` is a legacy `/omcustom:workflow` remnant that `/pipeline` does not read. It contains `eraser.yaml`, **deprecated as of v0.167.0 (#1289)** — retained but unmaintained: its ARCHITECTURE.md-sync function moved to the release workflow + validate-docs, and its diagram generation to the `eraser-diagrams` plugin skill. Do not delete without checking for other references.
@@ -207,5 +221,6 @@ A workflow file such as `auto-dev.yaml` exists in **2 locations**.
 
 - Pipeline not found → list available pipelines with suggestion
 - YAML parse error → report with line number
+- Missing or unreadable part of a workflow → stop and name the file
 - Step failure (error: halt-and-report) → stop execution, save state, report failure with context
 - All file writes delegated to agents per R010

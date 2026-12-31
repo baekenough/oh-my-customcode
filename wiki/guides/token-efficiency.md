@@ -25,7 +25,7 @@ Five complementary, non-overlapping layers that address token waste at different
 Layer 1: cc-token-saver  — before session  (cache TTL defense)
 Layer 2: R013 Ecomode    — during session  (runtime compression)
 Layer 3: Settings Gates  — config time     (pre-session prevention)
-Layer 4: playwright-compress — after MCP calls (browser output compression)
+Layer 4: playwright-compress — after MCP calls (browser output summary, opt-in)
 Layer 5: caveman         — output style    (English only, external plugin)
 ```
 
@@ -66,7 +66,7 @@ CI-only (destructive — disables oh-my-customcode; never apply to interactive s
 
 ## Layers 4 and 5
 
-- **Layer 4, playwright-compress**: a PostToolUse hook that summarizes large Playwright and Chrome MCP output with Haiku, keeps `ref=` values, skips output under 3000 characters and falls back to the original on failure.
+- **Layer 4, playwright-compress**: a PostToolUse hook, **off by default** (`OMCUSTOM_PLAYWRIGHT_COMPRESS=1` turns it on). When on, output of 3,000 characters or more is sent to a Haiku model through `claude -p` with the user's login, pages with secrets included, and is replaced by a summary. A summary is not lossless; element references are kept, and the original stays when the summary fails or is not shorter.
 - **Layer 5, caveman**: an external plugin that compresses response style. For English-only output; Korean-first sessions use Layer 2.
 
 ## Re-call Trap Guardrail

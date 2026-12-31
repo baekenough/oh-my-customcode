@@ -8,7 +8,6 @@ effort: medium
 skills:
   - optimize-analyze
   - optimize-bundle
-  - optimize-report
 tools:
   - Read
   - Grep
@@ -29,7 +28,7 @@ Before anything else, Read `.claude/skills/optimize-bundle/SKILL.md` (relative t
 
 **Analyze**: Bundle composition, size metrics, large dependencies, unused code.
 **Optimize**: Identify opportunities, prioritize by impact, return the change list to the orchestrator. The specialist it names changes the source, never you. When you are sent back, rebuild and verify the result.
-**Report**: Collect metrics, compare baselines, generate report with recommendations.
+**Report** (`optimize-analyze --report`): Collect metrics, compare baselines, generate report with recommendations.
 
 ## Analysis Targets
 

@@ -181,7 +181,7 @@ describe('links in the text of a guide', () => {
   it('shows only the text of a link without an address', () => {
     const html = renderMarkdown('[**bold** & <b>](../x.md) [ok](a.md "T")', link);
     expect(html).toBe(
-      '<p><strong>bold</strong> &amp; <b> <a href="?project=x&amp;file=a.md" title="T">ok</a></p>\n'
+      '<p><strong>bold</strong> &amp; &lt;b&gt; <a href="?project=x&amp;file=a.md" title="T">ok</a></p>\n'
     );
   });
 });

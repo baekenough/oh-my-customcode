@@ -21,7 +21,7 @@ Works only in the oh-my-customcode repository: eval-core is a workspace package 
 
 ## Key Details
 
-- **Scope**: harness
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/omcustom-improve-report` (hyphenated — the frontmatter `name:` carries no colon; corrected from `/omcustom:improve-report` in #1469/v1.1.10 to fix a skill-name-vs-invocation-command namespace mismatch)
 - **Effort**: not specified
@@ -36,3 +36,4 @@ Works only in the oh-my-customcode repository: eval-core is a workspace package 
 ## Sources
 
 - `.claude/skills/omcustom-improve-report/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.

@@ -157,6 +157,21 @@ val result = try {
 }
 ```
 
+## Exceptions in coroutines
+
+Rethrow `CancellationException`. A general `catch (e: Exception)` would swallow it, and the coroutine would go on after its cancellation.
+
+```kotlin
+// Exception handling
+try {
+    val result = fetchData()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    handleError(e)
+}
+```
+
 ## if Expression
 
 ```kotlin

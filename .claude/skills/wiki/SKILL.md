@@ -71,7 +71,7 @@ Compare the content of the sources, not dates (R022): `wiki/.source-hashes.json`
 (
   set -e
   manifest=wiki/.source-hashes.json
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-wiki.XXXXXX")
   keep=
   trap '[ ! -e "$tmp/old.json" ] || rm "$tmp/old.json"
     [ -n "$keep" ] || { [ ! -e "$tmp/snapshot.json" ] || rm "$tmp/snapshot.json"; rmdir "$tmp"; }' EXIT
@@ -102,7 +102,7 @@ Compare the content of the sources, not dates (R022): `wiki/.source-hashes.json`
 
 Only exit code 0 is a result. With any other exit code the comparison failed, for example because the script could not list or read every source, or because the manifest is damaged: report it, change no page and do not reseed.
 
-When no Step 6 follows, for example after a check only, remove the snapshot: `rm <snapshot>`, then `rmdir` of its folder.
+Step 6 removes the snapshot and its folder. When Step 6 does not follow or fails, for example after a check only or when the run stops in between, the agent that ran this command removes both: `rm <snapshot>`, then `rmdir` of its folder.
 
 | Printed | What to do |
 |---------|------------|
@@ -326,7 +326,7 @@ meta:
   total_pages: 244      # pages in the folders below wiki/, without the pages in wiki/ itself
   total_sources: 263    # entries of the snapshot of Step 2
   counts:               # pages in wiki/<name>/, not the number of sources
-    skills: 115
+    skills: 96
     agents: 49
     rules: 23
     guides: 46

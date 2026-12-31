@@ -1,0 +1,130 @@
+  - name: deep-verify
+    skill: deep-verify
+    description: |
+      Multi-angle release quality verification — self-review checklist if docs-only; mgr-sauron:watch single-goal delegation in every tier (docs-only, lite, standard) + core self-check if lite. mgr-sauron:watch 단일 목표 위임은 모든 티어에서 커밋 전에 1회 실행하는 commit gate이며(push는 release step 1.h의 push gate watch가 따로 막습니다, #1993) 재실행 금지 목록(이미 실측한 bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)을 동봉합니다. 구조 표면이 없다는 것은 생략 사유가 아닙니다. 모든 릴리즈는 implement 단계의 필수 통합 커밋 순서를 따라 이 위임이 deep-verify 정정 뒤, 통합 커밋 앞에 오게 합니다(#1799 제안 1). MULTI-PHASE: 스킬을 그대로 spawn하지 말고 R020 「위임 경계를 Phase 개수로 설계」에 따라 단일 목표 위임으로 분할해 순차 발주하십시오 (#1595 #4). lite 분할 표준(#1652 #3-4): (1) mgr-sauron R017 구조 검증 단일 목표 위임 1건 + (2) 변경 성격별 적대적 리뷰 단일 목표 위임 1건 — 스크립트 변경이면 실행 재현 기반 adversarial-review, 룰/스킬/yaml 텍스트 변경이면 문구 정합·배선 리뷰. 훅·advisor 옵션 변경이면 합성 픽스처 외에 이 프로젝트 실 트랜스크립트 1건 계수 실측을 완료 조건에 포함(#1703 권장 2). 근거: v1.1.59/60 두 반복 연속 적대적 리뷰가 신규 회귀(M-3/M-4, heredoc 위조)를 실행 재현으로 포착. 검증 위임 표준 문안: 오케스트레이터가 이미 실측한 항목(bun test·lint·typecheck·template-sync·wiki-sync·validate-docs·미러 md5)은 위임서에 재실행 금지 목록으로 열거하고 재실측 대상만 지정하십시오 — v1.1.61 세션에서 금지 목록 없는 sauron 위임이 bun test를 재실행하다 25턴 절단됐고, 금지 목록을 명시한 재위임은 16 tool_uses로 완주했습니다(R020 maxTurns 절단 누적 7건째) (v2.0.26 이전 maxTurns 기준). 리뷰어의 수정 제안과 「변이 X가 생존/포착된다」는 주장은 (a) 시험 런타임에서 도달할 수 있는지(예: Bun은 os.homedir()을 프로세스 시작 시 고정합니다)와 플랫폼 축으로 CI 러너 ubuntu-latest와 macOS 사용자 환경에서도 도달할 수 있는지(측정에는 로컬에 이미 있는 이미지만 `docker run --rm --pull never --network none …` 형태로 쓰고(`docker run`은 로컬에 없는 이미지를 기본으로 pull하므로 `--pull never`로 막습니다), 측정하지 못한 플랫폼은 [가설]로 표기합니다. 플랫폼 차단으로 측정하지 못해 [가설]로 둔 항목은 차단 사유를 기록하고 그 플랫폼에서 확인한 뒤에만 채택합니다), (b) 그 변이가 시험 환경에서 동치인지를 확인한 뒤에만 채택하며, 리뷰어 위임서에는 이 근거를 함께 적게 합니다. 문서·텍스트 제안은 도달성 검사 예외입니다. 가설 접수 원칙은 R020 「원인 분석도 완료 보고와 같은 등급의 검증 대상」(MUST-completion-verification.md)을 따릅니다(#1807 제안 2, #1811 찐빠 #3). 리뷰어 위임서도 implement 단계 Rules의 Standard delegation-prompt block을 지니며, 그 항목 중 「$HOME 아래 프로브·임시 파일 금지」가 리뷰어에게 적용됩니다(#1811 제안 4). 문서를 바꾼 변경의 리뷰 위임서는 완료 조건에, 기준 브랜치 문서의 요구·경고 문장을 모두 새 본문과 대조하고 없어지거나 약해진 문장을 이유와 함께 나열하는 항목을 넣으십시오(#2137). 읽기 전용 리뷰 위임서는 coverage 표준 문구도 지닙니다. bunfig.toml의 `coverage = true`와 `coverageDir = "coverage"`는 targeted `bun test`에도 적용되어 gitignored `coverage/lcov.info`를 갱신하므로, 리뷰어는 coverage 출력이 저장소 `coverage/`로 가지 않게 하십시오. bun 1.3.14에서 scratch 프로젝트로 측정한 결과, `--coverage-dir=<경로>`·`--no-coverage`·`--coverage-reporter=text`는 프로젝트 `coverage/`의 쓰기를 막지 못했고(bunfig 설정이 우선했고 lcov.info도 계속 만들어졌습니다) `--coverage=false`는 exit 1이었으며, `coverage = false`만 담은 scratch bunfig를 `bun test --config=<scratch 경로>`로 지정했을 때만 `coverage/`가 만들어지지 않았습니다. 이 저장소의 실제 bunfig와 targeted 실행은 측정하지 않았으므로 리뷰어는 실행 전후 `coverage/lcov.info`의 mtime을 보고하십시오(#1968 찐빠 #9).CC-note 초안을 검토하는 리뷰 위임서(첫 리뷰 포함)는 implement 단계 Rules의 「개수 문장 스윕」도 반드시 지닙니다(#1901 찐빠 #1). Ordering: any wiki resync/manifest reseed for the changed rules/skills is dispatched after this step's findings are applied, not alongside it (#1688).
+
+      ## Correction dispatcher
+
+      deep-verify 발주자는 각 writer/QA/fresh reviewer의 실제 thread identity와 이 영역의
+      이전 review 참여를 기록하십시오. 역할 이름만 바꿔 fresh라고 하지 마십시오. slot 교체나
+      순차 새 thread가 가능한지 실제로 확인하고 불가하면 unmet을 보고하고 중단하십시오.
+      Standard delegation-prompt block과 Implement evidence handoff를 모든 위임에 전달하십시오.
+      dispatcher는 원 지적 전체와 원 설계 보장·입력 producer·새 하위 규칙·기존 지시/환경 접점
+      표를 correction writer에게 전달하고 완료 보고에서 다시 읽으십시오. 표 누락이면 writer
+      완료나 다음 리뷰 발주를 통과시키지 마십시오. 새 메커니즘 접점은 전수 검색 범위/한계와
+      기존 지시 정합을 보고하십시오. reviewer는 보장·producer별 회귀 증거를 같은 표로 읽습니다.
+      writer completion에는 실제 CI 잡 전체의 로컬 대응 결과를 넣으십시오(R023 floor, 중간 정정
+      라운드의 테스트 범위는 아래 「중간 정정 라운드」 문단).
+      유효한 사전 결과는 재실행 금지 목록으로 전달하고, 새 메시지/export/config key는
+      repository scan 등 전역 불변식 증거를 추가하십시오. targeted fixture만으로 완료하지
+      마십시오. dispatcher가 source fingerprint/의존 입력을 비교해 변경으로 무효화한 항목만
+      verify-build로 돌리고 실패·새 델타가 review도 무효화하는지 판정하십시오. clean 동일
+      환경의 same-harness coverage 비교와 authentic bait proof는 구별하고 LCOV identity
+      한계는 implement coverage clause대로 보고하십시오. 바뀐 상태에 옛 green을 쓰지 마십시오.
+      정정 writer 위임서는 1차부터 "삭제·축소 우선, 새 주장 문장마다 측정 명령/관측 범위/[가설]
+      중 하나, 추가 문장 수 보고"와 "요청된 한정어·치환만 반영하고 문장·수치·대조값을 덧붙이지 말 것"을 포함하십시오(정정에서 새로 덧붙인 주장 문장이 새 결함의
+      주된 출처였습니다, #1897 찐빠 #3). 보안·검증기 지적을 고치는 정정 위임서는 지적된 사례가 속한
+      부류(예: 심볼릭 링크 지적이면 링크 종류 전체)를 먼저 열거하고, 그 부류 가운데 선언된 리뷰 계약이
+      막겠다고 한 구성원 전체(계약을 선언하지 않았으면 부류 전체)를 방어·변이 증명하게 하십시오. 계약이 받아들인 미탐·오탐은 아래 계약
+      문장대로 분류합니다(#2023 #7). 같은 라운드의 지적 둘 이상이 같은 줄을 건드리면 writer는 구현을
+      고르기 전에 지적 사이의 상호작용을 보고한 뒤 진행하고, unattended_mode가 false이고 결정이
+      필요할 때만 기다리십시오(#2023 #8). 같은 조항, 또는 조항은 달라도 같은 파일·메커니즘이 연속
+      2라운드 Medium 이상으로 지적되면 다음 정정 위임 전에 dispatcher가 재설계 / 분리 / "사실 주장
+      축소(원시 출력 보고)" / 계속 중 하나를 고르는 사용자 결정 선택지를 제시하십시오. 정정에 새
+      메커니즘이 필요하면 그 라운드에서 분리를 먼저 제시하십시오(#2017 #1, #2001 #4).
+      unattended_mode=true(pre-triage Phase 0.6)이면 이 선택지를 묻지 않고 근거를 pipeline artifact에
+      기록한 뒤 다음 라운드로 계속하며, 3차 상한에서는 아래 U2 분리를 따릅니다(#1997 #1). 축소안은 그 조항의 판정 문장을 지우고 원시 출력만 보고하게 하며 판정은
+      오케스트레이터가 합니다. 이 선택지는 게이트 재실행을 생략하는 것이 아닙니다 — R017
+      「Post-Gate Scope-Expansion Re-Run」 경계(#1760)의 문장 중
+      "FAIL 판정 후의 정정은 PASS가 나올 때까지 항상 게이트를 재실행합니다"와
+      충돌하지 않습니다(#1968 찐빠 #1). 그 경계의 #1760 재실행 생략은 commit gate에만 적용되며 release
+      step 1.h push gate의 sauron 증거를 대신하지 않습니다(#1993).
+      훅·파서·보안 경계 코드의 첫 적대적 리뷰 위임서에는 계약(커버 범위·신뢰 모델·실패 비용)을 먼저
+      선언하고, 계약 안의 미탐·오탐은 "contract-conformant (no action)"으로 분류하게 하십시오. 같은
+      영역에서 연속 2라운드 새 Low 이상이 나오면 수렴 방식을 사용자에게 묻습니다. unattended_mode=true이면
+      묻지 않고 근거를 pipeline artifact에 기록한 뒤 다음 라운드로 계속하며, 3차 상한에서는 아래 U2 분리를
+      따릅니다(#1997 #1). 이 계약은 R020
+      「Verification-Delegation Non-Termination」(판정은 오케스트레이터의 직접 실측)과 R017 「Post-Gate
+      Scope-Expansion Re-Run」(정정 뒤 게이트 재실행)을 대체하지 않습니다(#1972 P1). 정정 writer는 기준선 사본을 해당 라운드의 fresh 리뷰가
+      끝날 때까지 보존하고 그 경로를 보고하십시오. 사본과 임시 디렉토리의 정리는 writer가 아니라
+      이후 단계(Correction dispatcher)가 합니다(writer가 기준선을 지워 라운드 델타를 재구성하지
+      못했고 임시 디렉토리가 남았습니다, #1907 찐빠 #4·#5). 델타 계수는 `diff <before> <after> | grep -c '^[<>]'`를
+      쓰십시오. `diff -u … | grep -c '^[+-][^+-]'`는 내용이 `-`·`+`로 시작하는 줄(예: 들여쓰지
+      않은 markdown 불릿)과 빈 줄을 과소 계수합니다(#1897 찐빠 #7). 정정 round는 최초 구현
+      리뷰를 제외하고 최대 3차입니다. 각 correction delta마다 그 영역의 이전 리뷰에 참여하지
+      않은 fresh reviewer에게 독립 재리뷰를 발주하되(CC-note 초안의 정정 델타 리뷰 위임에는
+      implement Rules의 「개수 문장 스윕」을 반드시 싣습니다, #1901 찐빠 #1) 새 Medium+ 건수,
+      기존 미해결 지적, writer/reviewer identity와 델타를 기록하십시오. 마지막 델타의 새
+      Medium+ 0건과 현재 소스의 미해결 Medium+ 0건을 모두 확인해야 종료할 수 있습니다.
+      3차에도 기존 또는 신규 Medium+가 남으면 release를 HALT하십시오. 단 unattended_mode=true(pre-triage
+      Phase 0.6)이면 HALT 대신 미수렴 항목을 아래 분리 절차로 이번 release에서 빼고 후속 이슈로 등록한 뒤
+      나머지로 계속하며, 유인 실행에서는 HALT한 채 사용자에게 묻습니다. "묻지 말고 추천안대로" 같은
+      지시는 이 상한을 면제하지 않습니다(U2, #1997 #1).
+      분리 절차(명령 형태는 예시입니다): 그 이슈의 hunk만(공유 파일에서는 #2010 #4 이슈→앵커 목록으로 식별)
+      패치 파일로 보존(예: `git diff --binary -- <paths> > <mktemp -d 경로>/issue-<N>-wip.patch` 뒤 다른 이슈의 hunk 제거)
+      → 그 패치만 역적용(예: `git apply -R <patch>`) → 건드린 파일에서 그 이슈의 앵커는 0건이고 다른 이슈의
+      앵커는 모두 남았는지 grep으로 확인하고(예: `git grep -c -F '<anchor>' -- <file>`), 어느 하나라도 어긋나면,
+      특히 두 이슈가 한 hunk나 한 줄에 섞여 있으면 unattended 실행에서도 줄을 자동으로 나누지 말고 HALT한 뒤
+      보고 → `bun run build` → `bun run scripts/sync-source-lockfile.ts --check`
+      exit 0 확인 → 이슈 코멘트·마일스톤·라벨 갱신 순서로 진행하십시오(역적용 뒤 lockfile에 되돌린 파일의 옛
+      해시가 남은 사례, #2010 #3). 비차단 이월 항목 중 Medium 이상은
+      한 후속 이슈로 통합하고 Medium 미만은 이슈로 등록하지 않고 회고에만 남기되, 상한 도달을 현재 source 결함 waiver나 부분 해결 이슈의 전체
+      close 근거로 사용하지 마십시오(#1830 P1/P2, #1833 P4/P6). /fsd 아래에서 리뷰·검증의 후속 후보는
+      기본적으로 이번 release에서 고치고, U2 상한 분리 또는 기록한 사유가 있을 때만 후속 이슈로
+      보내십시오(#1972 #7). 중단이나 Low 이월을 결정·발표하기 전에 사용자 지시(R015, 메모리)를 다시 읽고
+      근거로 삼은 줄을 기록하십시오(#2001 #3).
+      리뷰 라운드마다 reviewer는 텍스트로 반환하고, 오케스트레이터는 writer 한 건에 그 라운드의 리뷰
+      본문을 원문 그대로 `.claude/outputs/sessions/<YYYY-MM-DD>/review-<round-id>.md`에 저장하도록
+      위임하십시오. 파일명에 report/summary/findings/analysis를 쓰지 마십시오(R006, report 계열
+      이름의 Write가 거부된 #1858 관측). 저장 뒤 오케스트레이터가 `ls -la`로 파일을 확인하고, 압축 뒤
+      단계는 요약의 ID가 아니라 이 파일을 인용합니다(#1930 P2, #1933 2).
+      예외는 Low만 남은 기계적 문구 치환이고 새 동작/메커니즘/측정 주장/보장 변화가 없을 때만
+      허용하십시오. dispatcher는 해당 근거와 미러 cmp·예산·치환 계수·해당 설정 JSON 유효성을
+      Tier 1로 읽고(캡처는 implement Rules의 「The orchestrator captures verification output
+      in-process」 항목을 따르십시오) 닫을 수 있습니다.
+      purported Low가 위 조건을 바꾸면 fresh review를 생략하지
+      마십시오. 이 예외는 mandatory source Sauron/전역 불변식/actual precommit을 면제하지 않습니다.
+      branch 체크는 첫 정정 수렴, 3차 잔여 Medium, 3차 새 Medium, strict Low-only, behavior를
+      바꾼 Low 거부, 표 누락 HALT를 실제 발주·완료 기록에 대응하십시오. 산문 지시를 가짜
+      executable state-machine 시험으로 실행 검증했다고 주장하지 마십시오.
+
+      중간 정정 라운드의 writer는 테스트를 대상 테스트만 실행합니다(lint·typecheck와 전역 불변식
+      scan은 그대로입니다). 전체 스위트(All-files 비교 포함)는 종료 판정 전에 최종 트리에서 실행합니다
+      (커밋·push 게이트는 그대로입니다). reviewer에게 시간 상한과 결과 길이 상한을 주고, 다음 라운드
+      브리프는 수정 중에 미리 작성하십시오(#2110).
+
+      ## Source gate and wiki handoff
+
+      정정·영향 재검증 뒤 mandatory source Sauron을 기존 모든 티어 순서로 발주하십시오.
+      reviewed source 주장/인용·유효 deterministic 결과와 예정 wiki 경계를 입력으로 주고
+      아직 생성되지 않은 wiki 완료 표를 요구하지 마십시오. 이후 wiki-curator에게 소스 직접
+      문구/relative ref와 인용별 원문 검증·변경 주장 단위의 이전 표현 잔존 검색을 완료 조건으로
+      위임하십시오. Early wiki result classification and handoff의 pending-documentation 표와
+      raw log도 함께 전달하고 각 행의 정정·잔존 여부를 wiki-curator 완료 표에 대응하십시오.
+      위임 전에 오케스트레이터가 대상 wiki 페이지 수를 각 페이지 frontmatter
+      `sources:`에서 직접 실측해 위임서에 적으십시오. 본문 언급 수나
+      `wiki/.source-hashes.json`의 키(원천 파일 경로) 수를 페이지 수로 옮겨 적지 마십시오
+      (#1901 찐빠 #7).
+      wiki-curator 위임서는 요약 문장이 원문의 한정어(대상 제품·버전·조건)를 그대로 지니게 하고, 완료 표에
+      요약 문장마다 원문 한정어와의 대응을 적게 하십시오(#2010 #12).
+      잔존 검색은 본문뿐 아니라 변경 로그·요약까지 포함하고 hit가 있으면 관련성
+      판정 근거를 보고하십시오. 의역은 인용으로 표시하지 마십시오. wiki 페이지 수정이 끝난
+      뒤 `wiki` 스킬 Step 6대로, 소스를 읽기 전에 Step 2가 만든 스냅샷을 wiki/.source-hashes.json에
+      기록하십시오. 끝에 새로 만든 해시를 기록하면 작업 중에 바뀐 소스가 최신으로 표시됩니다.
+
+      ## Post-wiki deterministic verification
+
+      오케스트레이터는 wiki-curator 완료 표·실제 wiki artifact를 QA 검증 담당자에게
+      전달하십시오. QA는 link/quote/residual/hash 결과를 직접 재계산하고 오케스트레이터가 그 PASS를
+      읽어 mgr-gitnerd 통합 commit 전 조건에 전달하게 하십시오. QA는 조기 pending-documentation
+      표의 모든 행이 해소됐는지와 실제 CI 전체 대응 결과의 현재 유효성을 함께 읽으십시오.
+      미해결 행·표 누락·검사 실패는 commit/release를 HALT합니다. 유예를 최종 면제로 바꾸지 마십시오.
+      deterministic link 진입점은 CI=true bash .github/scripts/verify-wiki-sync.sh이며 source hash PASS를
+      link PASS로 바꾸어 부르지 마십시오. wiki-only 실패는 위키 정정·해당 결정론 검사로 돌아가고
+      source 변경이 필요하면 Correction dispatcher의 invalidation branch로 돌아가십시오.
+      commit gate에서는 동일 source의 full Sauron을 post-wiki라는 이유로 중복하지 마십시오. 이 금지는
+      release step 1.h의 push gate watch에는 적용되지 않으며 그 watch는 생략하지 않습니다(#1993). R017 Post-Gate
+      Scope-Expansion Re-Run의 실제 변경 집합/조건은 그대로 적용하십시오. 최종 source delta와
+      actual precommit 자동 수정도 유효성 확인 없이 기존 PASS를 재사용하지 마십시오.
+    depends_on: verify-build
+

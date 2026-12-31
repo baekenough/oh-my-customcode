@@ -64,3 +64,4 @@ cc-token-saver is Layer 1 in the five-layer token defense stack. See [[token-eff
 
 - `guides/cc-token-saver/README.md` — integration guide with conflict resolution details
 - `guides/claude-code/14-token-efficiency.md` — five-layer defense stack overview
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): the guide's Layer 4 line now says the browser-output summary is opt-in and sends the page to a Haiku model (see [[token-efficiency]]); no statement on this page changes.

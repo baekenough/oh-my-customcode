@@ -1,7 +1,7 @@
 ---
 name: omcustom-improve-report
 description: Read-only report of improvement suggestions from eval-core analysis engine
-scope: harness
+scope: package
 user-invocable: true
 ---
 

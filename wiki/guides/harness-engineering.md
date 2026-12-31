@@ -5,10 +5,7 @@ updated: 2026-12-31
 sources:
   - guides/harness-engineering/README.md
 related:
-  - [[skills/harness-synthesizer]]
-  - [[skills/action-validator]]
   - [[skills/adaptive-harness]]
-  - [[skills/harness-eval]]
   - [[R006]]
   - [[R021]]
   - [[guides/skill-bundle-design]]
@@ -42,12 +39,14 @@ related:
 
 ## Harness Skill Stack
 
-| 스킬 | 역할 |
+| 설계 또는 스킬 | 역할 |
 |------|------|
-| `harness-synthesizer` | YAML 하네스 자동 합성 (verifier/filter/policy 3-mode) |
-| `action-validator` | 도구 호출 전 선언 범위 확인 (advisory, R021) |
-| `adaptive-harness` | 실패 패턴 학습 → R016 규칙 업데이트 연동 |
-| `harness-eval` | 15개 SE 벤치마크 기반 에이전트 품질 점수화 |
+| 도구 호출 검사 설계(**미구현**) | 호출 전 선언 범위 확인, 정책 캐시. 지금의 검토는 `adversarial-review`의 "Action-Space Legality" 체크리스트 |
+| 검증 규칙 설계(**미구현**) | verifier/filter/policy YAML 예시와 2단계 격리(Base64 입력 + 별도 subprocess, #986). 별도 프로세스는 파일 시스템 접근을 막지 않음 |
+| `adaptive-harness` | 프로젝트 분석 결과와 하네스 구성 권고 |
+| `/omcustom:agent-eval-framework benchmark` | SE 과제 15개의 수동 수행·채점 |
+
+이전의 `action-validator`, `harness-synthesizer` 스킬은 v2.0.52에서 없어졌고, 설계 내용만 가이드 3절에 남아 있습니다.
 
 ## v0.115.0 Extensions
 
@@ -64,7 +63,7 @@ R006 `isolation: worktree | sandbox` + R002 Permission Tiers + `.claude/` 센시
 ## Relationships
 
 - **Rules**: [[R002]] (Permission Tiers), [[R006]] (agent design), [[R009]] (parallel), [[R010]] (orchestrator), [[R013]] (ecomode), [[R021]] (advisory-first)
-- **Skills**: [[skills/action-validator]], [[skills/harness-synthesizer]], [[skills/adaptive-harness]], [[skills/harness-eval]]
+- **Skills**: [[skills/adaptive-harness]], [[adversarial-review]], [[agent-eval-framework]]
 - **Guides**: [[guides/skill-bundle-design]], [[guides/worktree-lifecycle]], [[guides/multi-model-routing]]
 
 ## Sources

@@ -35,3 +35,4 @@ Checks all agents and skills with `source:` frontmatter fields against their ori
 
 - `.claude/skills/update-external/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, after review): self-update depends on how omcustom was started; no verdict without successful queries.
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): only the example source changed (`web-design-guidelines`); no statement on this page changes.

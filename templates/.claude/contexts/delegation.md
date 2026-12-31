@@ -1,6 +1,6 @@
 # Delegation Context Pack (L2)
 
-이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev.yaml` implement Rules의 「Standard delegation-prompt block」도 함께 따릅니다. 항목 끝 `(R0NN 「heading」)`은 세부 위치입니다.
+이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`(Standard delegation-prompt block)도 따릅니다. 항목 끝 `(R0NN 「heading」)`은 세부 위치입니다.
 
 ## 1. 위임서에 적는 사실은 실측값
 
@@ -291,7 +291,7 @@ git branch --list
 ### Pre-trim visible body (10,462 chars, superseded by the compressed visible text above)
 # Delegation Context Pack (L2)
 
-이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev.yaml` implement Rules의 「Standard delegation-prompt block」도 함께 따릅니다. 항목 끝 `(R0NN 「heading」)`은 규칙 파일의 세부 위치입니다.
+이 팩은 Agent·Task·SendMessage 호출 직전에 세션·에이전트당 1회 주입됩니다. 위임서(프롬프트)를 쓸 때 적용하는 규범이며, 파이프라인 위임은 `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`(Standard delegation-prompt block)도 따릅니다. 항목 끝 `(R0NN 「heading」)`은 규칙 파일의 세부 위치입니다.
 
 ## 1. 위임서에 적는 사실은 실측값
 

@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Analyze external URL to evaluate fit with oh-my-customcode project and auto-create GitHub issue with verdict
-scope: core
+scope: package
 version: 1.0.1
 user-invocable: true
 argument-hint: "<url>"

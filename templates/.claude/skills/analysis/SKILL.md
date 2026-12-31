@@ -66,7 +66,7 @@ Detect tech stack by checking indicator files and dependency manifests.
 | Indicator | Files to Check | Agent | Skill |
 |-----------|---------------|-------|-------|
 | TypeScript | tsconfig.json, *.ts, *.tsx | lang-typescript-expert | typescript-best-practices |
-| React/Next.js | next.config.*, package.json (next dep) | fe-vercel-agent | react-best-practices |
+| React/Next.js | next.config.*, package.json (next dep) | fe-vercel-agent | web-design-guidelines |
 | Vue.js | vue.config.*, *.vue | fe-vuejs-agent | - |
 | Svelte | svelte.config.*, *.svelte | fe-svelte-agent | - |
 | Flutter/Dart | pubspec.yaml, *.dart, lib/main.dart | fe-flutter-agent | flutter-best-practices |
@@ -76,22 +76,24 @@ Detect tech stack by checking indicator files and dependency manifests.
 | Go | go.mod, *.go | lang-golang-expert | go-best-practices |
 | Go Backend | go.mod + cmd/ or internal/ dirs | be-go-backend-expert | go-backend-best-practices |
 | Rust | Cargo.toml, *.rs | lang-rust-expert | rust-best-practices |
-| Kotlin | *.kt, build.gradle.kts | lang-kotlin-expert | kotlin-best-practices |
+| Kotlin | *.kt, build.gradle.kts | lang-kotlin-expert | `guides/kotlin/` |
 | Java | *.java, pom.xml | lang-java-expert | java-best-practices |
 | Spring Boot | spring-boot in deps | be-springboot-expert | springboot-best-practices |
 | Express.js | "express" in deps | be-express-expert | - |
 | NestJS | "@nestjs" in deps | be-nestjs-expert | - |
 | Docker | Dockerfile, compose.yml | infra-docker-expert | docker-best-practices |
 | AWS | CDK/SAM/CloudFormation files | infra-aws-expert | aws-best-practices |
-| PostgreSQL | pg, psycopg or asyncpg in deps, postgres in compose or connection settings | db-postgres-expert | postgres-best-practices |
+| PostgreSQL | pg, psycopg or asyncpg in deps, postgres in compose or connection settings | db-postgres-expert | `guides/postgres/` |
 | Alembic | alembic.ini, alembic/, "alembic" in deps | db-alembic-expert | alembic-best-practices |
-| Redis | redis in deps | db-redis-expert | redis-best-practices |
+| Redis | redis in deps | db-redis-expert | `guides/redis/` |
 | Supabase | supabase in deps/config | db-supabase-expert | supabase-postgres-best-practices |
 | Airflow | dags/*.py, airflow in deps | de-airflow-expert | airflow-best-practices |
 | dbt | dbt_project.yml | de-dbt-expert | dbt-best-practices |
 | Kafka | kafka in deps/config | de-kafka-expert | kafka-best-practices |
 | Spark | spark in deps/config | de-spark-expert | spark-best-practices |
 | Snowflake | snowflake in deps/config | de-snowflake-expert | snowflake-best-practices |
+
+A path below `guides/` in the Skill column means that the agent works with that guide and has no skill of its own. Check in Step 2 that the folder exists; when it is missing, report it under Guides, not as a missing skill.
 
 **Detection logic:**
 
@@ -161,7 +163,7 @@ Agents:
 
 Skills:
   + typescript-best-practices  [missing: run `omcustom update`]
-  + react-best-practices        [missing: run `omcustom update`]
+  + web-design-guidelines       [missing: run `omcustom update`]
   ~ docker-best-practices       [already present, skipped]
 
 Rules:   no changes (universal rules kept as-is)

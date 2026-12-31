@@ -247,7 +247,7 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 | Skill / Rule | Role |
 |--------------|------|
 | `omcustom:goal` | Separate planning workflow skill (`/omcustom:goal`); not invoked by the `/goal` in the expression above (built-in command) |
-| `omcustom-loop` | SubagentStop hooks (outcome record and R007/R008 drift advisory) — no orchestrator-workflow continuation; they do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
+| the SubagentStop hooks (`guides/hook-data-flow/README.md`) | They record and advise (outcome record and R007/R008 drift advisory) — no orchestrator-workflow continuation; they do not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
 | `pipeline` | `/pipeline auto-dev` — the core release pipeline per iteration |
 | `homework` | Retrospective 찐빠 audit gate per iteration |
 | `mgr-gitnerd` | PR merge operations — all open PR merges delegated here (R010) |
@@ -262,12 +262,12 @@ That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 e
 
 This skill is intentionally a **thin alias**. It does NOT duplicate:
 - Issue polling logic (owned by `pipeline`)
-- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; `omcustom-loop`'s SubagentStop hooks only record outcomes and emit advisories)
+- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; the SubagentStop hooks (`guides/hook-data-flow/README.md`) only record outcomes and emit advisories)
 - Release pipeline steps (owned by `pipeline auto-dev`)
 - Retrospective analysis (owned by `homework`)
 - PR merge execution (owned by `mgr-gitnerd`)
 - Completion verification (owned by R020 + this skill's loop contract)
-- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; `omcustom-loop` hooks are advisory only
+- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; the SubagentStop hooks (`guides/hook-data-flow/README.md`) are advisory only
 
 If any of those underlying skills evolve, FSD automatically benefits — its only responsibility is declaring the intent and forwarding to the right components.
 
@@ -306,4 +306,4 @@ Artifacts from each iteration follow the conventions of the constituent skills:
 - Pipeline artifacts: `.claude/outputs/sessions/{YYYY-MM-DD}/pipeline-auto-dev-{HHmmss}.md`
 - Homework artifacts: the path that `/homework` reports, under `.claude/outputs/sessions/{YYYY-MM-DD}/`
 
-When the homework artifact is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.
+When the homework artifact is written by delegating to an agent, the delegation prompt MUST include the "Standard delegation-prompt block" defined in `.claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml`, including its one-line Known Limitations lookup for the target agent (Origin: #1807 찐빠 #8). This section only points to the block and does not restate it.

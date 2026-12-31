@@ -19,7 +19,7 @@ Routes agent management tasks to the correct manager agent.
 
 ## Overview
 
-Routes management tasks to the appropriate manager: `mgr-creator` (create), `mgr-updater` (update/sync), `mgr-supplier` (audit), `mgr-gitnerd` (git), `mgr-sauron` (verify), `mgr-claude-code-bible` (spec check), `sys-memory-keeper` (memory), `sys-naggy` (todos), `wiki-curator` (wiki page writes, R022; wiki generate/ingest/lint requests enter through the `wiki` skill). `tracker-checkpoint` is pipeline-internal and takes no user request: resume goes to `/pipeline resume [name]` and state questions to `/pipeline status [name]`. Evaluates Agent Teams eligibility before spawning (R018): Teams needs `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` in the tool list, else routing uses the Agent tool under R009/R010. Supports `improve-report` and `auto-improve` keywords for skill invocation. Includes Wiki-RAG enrichment (R019).
+Routes management tasks to the appropriate manager: `mgr-creator` (create), `mgr-updater` (update/sync), `mgr-supplier` (audit), `mgr-gitnerd` (git), `mgr-sauron` (verify), `mgr-claude-code-bible` (spec check), `sys-memory-keeper` (memory), `sys-naggy` (todos), `wiki-curator` (wiki page writes, R022; wiki generate/ingest/lint requests enter through the `wiki` skill). `tracker-checkpoint` is pipeline-internal and takes no user request: resume goes to `/pipeline resume [name]` and state questions to `/pipeline status [name]`. Evaluates Agent Teams eligibility before spawning (R018): Teams needs `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` **AND** `TeamCreate` in the tool list, else routing uses the Agent tool under R009/R010. Supports `improve-report` and `auto-improve` keywords for skill invocation when those package skills are installed (else it says they are not part of the installation). Includes Wiki-RAG enrichment (R019).
 
 ## herdr Delegation
 
@@ -44,3 +44,4 @@ Added 2026-12-14 (#2065): at session start and before every spawn or dispatch, n
 - Content-drift resync 2026-12-28 (#2139): default roles let Codex own part of file-splittable work and check by part; the orchestrator writes no file.
 - Content-drift resync 2026-12-31 (v2.0.52): Agent Teams availability condition.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed, automatic triggering claim dropped, herdr exit 2 handling.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): package skills are invoked only when installed.

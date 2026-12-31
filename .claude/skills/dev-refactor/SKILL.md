@@ -120,11 +120,13 @@ If only PASS/INFO: proceed automatically.
 | .go | lang-golang-expert | go-best-practices |
 | .py | lang-python-expert | python-best-practices |
 | .rs | lang-rust-expert | rust-best-practices |
-| .kt | lang-kotlin-expert | kotlin-best-practices |
+| .kt | lang-kotlin-expert | `guides/kotlin/` |
 | .ts, .tsx | lang-typescript-expert | typescript-best-practices |
 | .java | lang-java-expert | java-best-practices |
 | .java (Spring Boot) | be-springboot-expert | springboot-best-practices |
-| .jsx, .js (React) | fe-vercel-agent | react-best-practices |
+| .jsx, .js (React) | fe-vercel-agent | web-design-guidelines |
+
+A path below `guides/` is a guide, not a skill: Read it instead of loading a skill.
 
 ## Refactoring Categories
 

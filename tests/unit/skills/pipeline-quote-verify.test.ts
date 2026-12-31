@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 checks for the canonical quote-verify block in auto-dev.yaml (#1831 F1, F7).
+// Tier-1 checks for the canonical quote-verify block in auto-dev (#1831 F1, F7).
 // The block is extracted as written, de-indented, and run in bash and `zsh -f` with
 // positive/negative fixtures. External processes use Bun.spawnSync so a leaked
 // mock.module('node:child_process') cannot replace them.
@@ -13,17 +14,7 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
-
-const AD = AUTO_DEV_COPIES[0];
 const MUTATED_LINE = '[ "$c" -gt 0 ] || miss=1';
-
-function readText(rel: string): string {
-  return readFileSync(resolve(REPO_ROOT, rel), 'utf8');
-}
 
 function run(cmd: string[], stdin: string, env: Record<string, string> = {}, cwd = REPO_ROOT) {
   // Strip every inherited GIT_* so child processes do not resolve from the parent's repo state.
@@ -53,7 +44,7 @@ function extractBlock(text: string): string {
   return body.map((l) => l.slice(indent)).join('\n');
 }
 
-const BLOCK = extractBlock(readText(AD));
+const BLOCK = extractBlock(readAutoDev('.claude'));
 
 let dir = '';
 let target = '';
@@ -164,9 +155,9 @@ describe('quote-verify block (#1831 F1)', () => {
 });
 
 describe('quote-verify wording (#1831 F7)', () => {
-  for (const rel of AUTO_DEV_COPIES) {
+  for (const rel of AUTO_DEV_TREES) {
     test(`${rel} does not contain the stale shell-rule phrase`, () => {
-      expect(readText(rel)).not.toContain('which the shell rule above forbids');
+      expect(readAutoDev(rel)).not.toContain('which the shell rule above forbids');
     });
   }
 });

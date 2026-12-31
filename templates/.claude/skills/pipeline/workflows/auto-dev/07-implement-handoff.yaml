@@ -1,0 +1,69 @@
+      - A delegation that creates or edits TS/JS files located inside biome's configured scope
+        (the `files.includes` globs in `biome.json`, currently `src/**`, `tests/**`, `scripts/**`, applied relative to the root and to
+        `packages/eval-core/` and `packages/memory-mcp-server/`, whose `biome.json` extends it)
+        MUST include in its completion criteria `bunx biome check <the target files>` (the local
+        counterpart of the CI Lint job for those paths, R023 「Delegated Verification Floor」) with
+        the raw exit code reported. For TS/JS files outside that scope (e.g. `packages/serve/**`,
+        `packages/eval-core/drizzle.config.ts`, `.github/scripts/**`) the same command exits 1 regardless of formatting when every target is out of scope (biome
+        silently skips an ignored target mixed with in-scope ones), so the agent MUST check
+        out-of-scope files separately, MUST NOT report that exit as a lint failure and MUST NOT
+        work around it: it reports those files as "outside biome scope" instead. Read-only review
+        delegations are excluded (biome 설정 범위 안의 TS/JS 파일을 만들거나 고치는 위임의 완료
+        조건에 대상 파일의 `bunx biome check`를 포함합니다. 범위 밖 파일은 실패로 보고하지 않고
+        "biome 범위 밖"으로 보고합니다, #1778 찐빠 #3).
+      - 코드를 고치는 writer 위임의 기본 완료 조건에는 전체 `bun run typecheck`를 넣고, logger·i18n 키나
+        export를 추가하는 위임에는 저장소 스캔 시험(예: `tests/unit/utils/logger-keys.test.ts`)도 넣으십시오
+        (#2001 #6). 새 오류·백업·복원 분기를 만드는 writer 위임(정정 위임 포함)은 분기마다 실패 경로(쓰기
+        실패·부분 쓰기) 시험을 완료 조건에 넣으십시오(#2001 #11).
+      - A delegation that writes test code MUST instruct the agent that temp paths created at
+        runtime by that test code come from `mkdtempSync(join(tmpdir(), …))` (or the language's
+        equivalent), and that a session scratchpad path MUST NOT be hardcoded in the code. This
+        applies to every test-writing delegation, not only rule/skill/guide TEXT edits (이 규범은
+        테스트 코드를 작성하는 모든 위임에 적용됩니다, #1778 찐빠 #4).
+      - 테스트·성능·호환성 위임서에는 CI 러너 OS·코어 수, `.bun-version`, python 버전과 로컬의 차이를
+        실측 조건으로 넣으십시오. 테스트는 파일 모드 비트의 러너 차이를 가정하고, 외부 구현의 속도·재귀
+        한계와 벽시계 고정 대기에 기대지 않으며(상한 있는 폴링, 시간 비교는 경계에서 충분히 떨어진 값),
+        리뷰어가 CI 불안정 위험을 지적하면 같은 릴리즈에서 결정론화합니다(#2081, #2071). 훅을 추가하는
+        위임은 항목 수를 고정한 테스트 갱신과, 새 테스트가 처음 로드하는 모듈의 커버리지 확보를 완료
+        조건에 넣으십시오(#2071).
+      - Every delegation prompt (not only rule/skill/guide TEXT edits) MUST instruct the agent
+        that if a guard, classifier, or permission check blocks an action, it MUST NOT route
+        around it (e.g. via a shell glob or path rewrite) — it MUST stop and report the block
+        verbatim (R010 「품질 게이트 우회 금지 — 훅 차단은 보고 대상」, extended here from git
+        hooks to guards/classifiers/permissions generally) (#1728 찐빠 #1). A hard block
+        is something that prevents an action from taking effect — the tool call is refused
+        (PreToolUse exit 2 per R021 Hard Block row, safety-classifier denial, permission denial per
+        R002) or a git hook/gate guarding the action rejects it — and is a stop reason; the
+        agent's own test/lint/typecheck runs are part of its work, not gates. Other hook output
+        (bash-cd-advisor, R007/R008 advisory, context-budget) is noted in the report and the
+        agent continues. stuck-detector output ("=== [Stuck Detection] HARD BLOCK ===") means the
+        agent stops repeating the flagged action and reports it (#1966 #5).
+      - Every delegation prompt MUST instruct the agent that its first Bash call starts with an
+        absolute-path command and that its hand-back ends with the number of top-level `cd` it
+        used (so no persistent `cd` is left in the Bash tool; #1922 P3), and the orchestrator
+        itself MUST NOT use one, `cd X && ( … )` included (the `cd`
+        sits outside the parenthesis, so it is also a persistent `cd`; the parenthesis must open
+        before `cd`, R005 #1816). Use these forms instead: `git -C <absolute path> …` for git,
+        `gh … --repo <owner/repo>` for gh subcommands that accept `-R/--repo` (`gh api` does not
+        on gh 2.86.0 — `gh api --help` lists no `--repo`; write its path as
+        `repos/<owner>/<repo>/…`), absolute paths, or a subshell `( cd <dir> && … )`; confirm a
+        flag with `--help` before writing it (R010 「Delegation Prompt Command Examples」).
+        The delegation prompt MUST present, for that task, the concrete commands in these forms
+        (the measured absolute repository path and owner/repo substituted), not only the
+        prohibition. A bare `cd` stays as the session cwd: hook commands are anchored with
+        `CLAUDE_PROJECT_DIR` and unaffected, but scripts/tools that read relative paths internally
+        and later commands' relative paths can break (see
+        the R005 clause on Bash `cd` remaining as the session cwd, #1778 찐빠 #1, #1767).
+      - The standard wording of EVERY delegation prompt — state-changing ones (git/gh commands,
+        file-creating and file-editing delegations) and read-only review/analysis delegations
+        alike — MUST instruct
+        the agent to report ONLY what it directly observed within its own execution context, and
+        MUST NOT narrate history it did not itself observe (e.g. asserting a branch/file
+        "originally didn't exist" or "already had unrelated uncommitted changes before this
+        session" without having checked) — where the delegation prompt's context leaves a gap, the
+        agent MUST state it as "not observed" rather than fill it by inference. In addition, the
+        completion report of a CODE-modifying delegation MUST attach `git grep -n` output
+        (file:line) to every claim about a code path or call relationship (#1799 찐빠 #3)
+        (모든 위임서의 표준 문안에 "직접 관측한
+        것만 보고하고, 관측하지 않은 이력은 서술하지 말 것"을 포함해야 합니다) (R020 「보유
+        실측값과 어긋나는 서브에이전트 서술은 즉시 정정」, R010, #1754 찐빠 #1).

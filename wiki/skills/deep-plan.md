@@ -44,7 +44,7 @@ The main conversation runs this skill and starts the agents of all phases; the s
 
 ## Lightweight Mode (conditional, v1.1.81)
 
-The full 3-phase pipeline MAY be substituted with a lightweight pass when the conditions defined in `auto-dev.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions itself; they are read from that section (see [[pipeline]] "Cross-tier — Lightweight Skill-Mode Substitution") before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
+The full 3-phase pipeline MAY be substituted with a lightweight pass when the conditions defined in `workflows/auto-dev/03-compression-mode.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions itself; they are read from that section (see [[pipeline]] "compression-mode-eval, triage, plan, deep-plan") before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
 
 ## Positive-Control Gate (Search/Retrieval Experiment Plans, v1.1.81)
 
@@ -65,7 +65,7 @@ Phase 3 verification reports written to `.claude/outputs/sessions/{date}/deep-pl
 ## Relationships
 
 - **Used by agents**: orchestrator, Agent Teams members
-- **Related skills**: [[research]], [[deep-verify]], [[structured-dev-cycle]], [[multi-model-verification]]
+- **Related skills**: [[research]], [[deep-verify]], [[structured-dev-cycle]], [[dev-review]]
 - **See also**: [[R009]], [[R010]], [[R013]], [[R015]], [[R018]], [[guides/deep-plan]] (phase details)
 
 ## Sources
@@ -74,3 +74,4 @@ Phase 3 verification reports written to `.claude/outputs/sessions/{date}/deep-pl
 - Content-drift resync 2026-09-24 (v1.1.81): added "Lightweight Mode (conditional)" — the cross-tier substitution defined in `auto-dev.yaml`, with mode-labeling in the output — and "Positive-Control Gate (Search/Retrieval Experiment Plans)" — a negative/neutral search-experiment result is not trusted without a positive control confirming the measurement can detect an effect.
 - Content-drift resync 2026-12-02 (v2.0.32): REVISE-cap escalation gained scope reduction (#1997); forked-execution disclosure added (#2017).
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): path of the lightweight-mode conditions.

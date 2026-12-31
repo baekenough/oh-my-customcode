@@ -4,21 +4,30 @@ type: skill
 updated: 2026-12-31
 sources:
   - .claude/skills/adversarial-review/SKILL.md
+  - .claude/skills/adversarial-review/pre-flight.md
 related:
   - [[dev-review]]
   - [[sec-codeql-expert]]
-  - [[action-validator]]
+  - [[cve-triage]]
   - [[crg-integration]]
-  - [[token-efficiency-crg]]
+  - [[security-agentshield-pre-flight]]
 ---
 
 # Adversarial Review
 
-Adversarial code review using attacker mindset — trust boundary, attack surface, business logic, and defense evaluation.
+Security review with an attacker's mindset, on existing code or on a planned change.
 
 ## Overview
 
-Reviews code from an attacker's perspective using STRIDE + OWASP frameworks across four phases: trust boundary analysis, attack surface mapping, business logic review, and defense evaluation. Two depth modes: `quick` (phases 1-2) and `thorough` (all 4 phases with detailed exploitation scenarios). Complements `dev-review` with an attacker perspective.
+The review uses STRIDE and OWASP in four phases: trust boundaries, attack surface, business logic, and defenses. `--depth quick` runs the first two, `thorough` all four with exploitation scenarios. Each finding has category, severity, location, attack and fix. A checklist also asks whether agents stay inside their declared tools, file scope and domain.
+
+## Before the code exists: `--pre`
+
+`--pre "<files or area> — <intent>"` needs no existing file (`pre-flight.md`). It classifies the trust-boundary area, matches risk keywords (token, upload, eval, admin and more) and answers PROCEED, CAUTION or BLOCK with a checklist. It is advice only and blocks no tool; its recall is heuristic, so a review after implementation is still needed. It replaces the removed sec-agentshield-wrapper skill.
+
+Recommended order: `--pre`, implementation, review, then [[sec-codeql-expert]].
+
+With CRG connected, `get_impact_radius_tool`, `query_graph_tool`, `get_minimal_context_tool` and `detect_changes_tool` map the boundaries first (recommended for large changes or at 80% context); otherwise grep and the CodeQL expert.
 
 ## Key Details
 
@@ -26,30 +35,17 @@ Reviews code from an attacker's perspective using STRIDE + OWASP frameworks acro
 - **User-invocable**: yes
 - **Command**: `/adversarial-review`
 - **Effort**: not specified
-- **Argument hint**: `<file-or-directory> [--depth quick|thorough]`
+- **Argument hint**: `<file-or-directory> [--depth quick|thorough] | --pre "<files or area> — <intent>"`
 
 ## Relationships
 
 - **Used by agents**: [[sec-codeql-expert]]
-- **Related skills**: [[dev-review]], [[action-validator]]
-- **See also**: [[R002]]
-
-## CRG Integration
-
-공격 표면 분석 시 `crg-integration` 스킬을 우선 호출하여 트러스트 boundary를 빠르게 매핑:
-
-| Phase | CRG Tool | Purpose |
-|-------|----------|---------|
-| Attack surface | `get_impact_radius_tool` | 보안 변경의 영향 추적 (recall-우선) |
-| Caller analysis | `query_graph_tool` | 신뢰 boundary 함수의 모든 caller 추적 |
-| Diff focus | `get_minimal_context_tool` | 보안 변경의 최소 review unit |
-| Regression | `detect_changes_tool` | 보안 의미 변경 감지 |
-
-CRG 미연결 시 `sec-codeql-expert` + grep 조합으로 fallback. CRG의 recall-우선 특성을 sec-codeql-expert(precision-우선)로 보완하는 병행 전략 권장. 대규모 변경 PR (>50 lines) 또는 context >= 80% 시 CRG 우선 호출 (R013). Refs: #1171, #1180.
-
-- [[crg-integration]] — wrapper 스킬 상세
-- [[token-efficiency-crg]] — 설치·설정·워크플로우 통합 가이드
+- **Related skills**: [[dev-review]], [[cve-triage]], [[crg-integration]]
+- **See also**: [[r002]], [[security-agentshield-pre-flight]], [[token-efficiency-crg]]
+- **Old name**: [[skills/sec-agentshield-wrapper|sec-agentshield-wrapper]] (moved-name notice)
 
 ## Sources
 
-- `.claude/skills/adversarial-review/SKILL.md` — skill definition
+- `.claude/skills/adversarial-review/SKILL.md`
+- `.claude/skills/adversarial-review/pre-flight.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): gained the `--pre` mode.

@@ -19,9 +19,10 @@ Fetch Claude Code official documentation into local reference files.
 
 ## Key Details
 
-- **Scope**: harness
+- **Scope**: core
 - **User-invocable**: yes
 - **Command**: `/claude-code-bible`
+- **Argument hint**: `update [--force]`
 - **Effort**: not specified
 
 ## Relationships
@@ -33,3 +34,4 @@ Fetch Claude Code official documentation into local reference files.
 ## Sources
 
 - `.claude/skills/claude-code-bible/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.

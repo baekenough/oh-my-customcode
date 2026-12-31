@@ -40,18 +40,18 @@ oh-my-customcode로 구동됩니다.
 | 개발 | `/dev-review`, `/dev-refactor`, `/sdd-dev`, `/structured-dev-cycle` | 코드 리뷰, 리팩토링, SDD |
 | 검증 | `/omcustom:sauron-watch`, `/deep-verify`, `/adversarial-review` | R017 검증, 릴리즈 품질, 보안 리뷰 |
 | 릴리즈 | `/pipeline auto-dev`, `/omcustom-release-notes`, `/release-plan` | 자동 개발, 릴리즈 노트 |
-| 리서치 | `/research`, `/scout`, `/deep-plan` | 병렬 분석, URL 평가, 연구 계획 |
+| 리서치 | `/research`, `/deep-plan` | 병렬 분석, 연구 계획 |
 | 최적화 | `/token-efficiency-audit` | 토큰 효율 감사 (5계층 방어 스택) |
-| 시스템 | `/omcustom:lists`, `/omcustom:status`, `/omcustom:help` | 전체 목록, 상태, 도움말 |
+| 시스템 | `/omcustom:lists`, `/omcustom:status` | 전체 목록과 도움말(`--help <커맨드>`), 상태 |
 -->
 
-전체 커맨드 목록(60개 이상)은 `/omcustom:lists`로 봅니다.
+전체 커맨드 목록은 `/omcustom:lists`로 봅니다.
 
 ## 프로젝트 구조
 
 ```
 .claude/agents/    # 서브에이전트 정의 (49 파일)
-.claude/skills/    # 스킬 (115 디렉토리)
+.claude/skills/    # 스킬 (96 디렉토리)
 .claude/rules/     # 규칙, hooks/ 훅, contexts/ 컨텍스트 팩
 guides/            # 레퍼런스 문서 (56 토픽)
 ```

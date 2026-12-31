@@ -1,7 +1,7 @@
 ---
 name: omcustom:web
 description: Control and inspect the built-in Web UI (packages/serve) — start, stop, status, open
-scope: harness
+scope: package
 argument-hint: "[start|stop|status|open]"
 user-invocable: true
 ---

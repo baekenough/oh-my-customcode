@@ -23,7 +23,7 @@ The CLI alone decides what runs: it asks the server on the recorded port whether
 
 ## Key Details
 
-- **Scope**: harness
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/omcustom:web`
 - **Effort**: not specified
@@ -39,3 +39,4 @@ The CLI alone decides what runs: it asks the server on the recorded port whether
 - `.claude/skills/omcustom-web/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52): rewritten for `omcustom web` subcommands, the source-repository limit and the CLI-owned state check.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): stop by a secret over 127.0.0.1 with no signal, one state file, "starting" and foreground servers.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.

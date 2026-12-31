@@ -4,11 +4,14 @@ type: skill
 updated: 2026-12-31
 sources:
   - .claude/skills/dev-review/SKILL.md
+  - .claude/skills/dev-review/multi-model.md
+  - .claude/skills/dev-review/pull-request.md
 related:
-  - [[dev-refactor]]
   - [[adversarial-review]]
+  - [[dev-refactor]]
   - [[crg-integration]]
-  - [[token-efficiency-crg]]
+  - [[structured-dev-cycle]]
+  - [[evaluator-optimizer]]
   - [[lang-golang-expert]]
   - [[lang-python-expert]]
   - [[lang-typescript-expert]]
@@ -16,11 +19,23 @@ related:
 
 # Dev Review
 
-Review code against language-specific best practices.
+Review code against language-specific best practices; with several models or on a pull request on demand.
 
 ## Overview
 
-Routes code review to the language-specific expert agent. Runs pre-flight guards: auto-generated code detection (WARN), formatting-only changes detection (INFO), single syntax error detection (INFO), and linter availability check (INFO). Selects the appropriate expert based on file extensions. Optionally persists findings to `.claude/outputs/sessions/`. Complements `adversarial-review` with best-practices coverage.
+The language expert for the file type reviews the target: Go, Python, Rust, TypeScript, Java and Spring Boot use their best-practices skill, Kotlin reads `guides/kotlin/`, and React uses [[web-design-guidelines]]. Pre-flight guards check for generated code (WARN), formatting-only changes, a single syntax error and an available linter. Target names go into a quoted here-document, never into a command. Findings may be saved under `.claude/outputs/sessions/`.
+
+## Modes
+
+| Mode | Behavior |
+|------|----------|
+| default | one expert agent reviews |
+| `--multi` | opus (architecture), sonnet (quality) and haiku (style) review in parallel; findings are merged by severity (CRITICAL, WARNING, INFO) with a consensus list. Agent Teams when available, else parallel Agent calls (`multi-model.md`) |
+| `--pr <number>` | reviews a pull request diff only when the user asks; report only by default, fixes and pushes need approval (`pull-request.md`) |
+
+The two options are not combined; a mode file that cannot be read stops the run. They replace the removed multi-model-verification and pr-auto-improve skills.
+
+With CRG connected, its tools narrow the review scope first ([[crg-integration]]), recommended at 80% context.
 
 ## Key Details
 
@@ -28,30 +43,17 @@ Routes code review to the language-specific expert agent. Runs pre-flight guards
 - **User-invocable**: yes
 - **Command**: `/dev-review`
 - **Effort**: not specified
-- **Argument hint**: `<file-or-directory> [--lang <language>]`
+- **Argument hint**: `<file-or-directory> [--lang <language>] [--multi] | --pr <number>`
 
 ## Relationships
 
-- **Used by agents**: [[lang-golang-expert]], [[lang-python-expert]], [[lang-typescript-expert]], [[lang-rust-expert]], [[lang-kotlin-expert]], [[lang-java-expert]] (`.java`), [[be-springboot-expert]] (Spring Boot), [[fe-vercel-agent]]
-- **Related skills**: [[dev-refactor]], [[adversarial-review]]
-- **See also**: [[R010]]
-
-## CRG Integration
-
-`crg-integration` 스킬 (MCP `code-review-graph` 연결 시) 리뷰 전 선행 호출로 토큰 비용 절감:
-
-| Phase | CRG Tool | Purpose |
-|-------|----------|---------|
-| Pre-review | `get_impact_radius_tool` | 변경 영향 범위 사전 파악 |
-| Search | `query_graph_tool` | AST 기반 호출자/피호출자 추적 |
-| Diff | `get_minimal_context_tool` | 변경 코드 최소 컨텍스트 |
-| Semantic | `detect_changes_tool` | 두 시점 의미적 차이 |
-
-CRG 미연결 시 grep/Grep으로 자동 fallback. context >= 80% 시 CRG 우선 권장 (R013). 벤치마크: 8.2× 토큰 절감 (AST 적합 작업 기준). Refs: #1171, #1180.
-
-- [[crg-integration]] — wrapper 스킬 상세
-- [[token-efficiency-crg]] — 설치·설정·워크플로우 통합 가이드
+- **Used by agents**: language and framework experts
+- **Related skills**: [[adversarial-review]] (attacker view), [[dev-refactor]], [[structured-dev-cycle]] (uses `--multi`), [[evaluator-optimizer]]
+- **See also**: [[r010]], [[token-efficiency-crg]]
 
 ## Sources
 
-- `.claude/skills/dev-review/SKILL.md` — skill definition
+- `.claude/skills/dev-review/SKILL.md`
+- `.claude/skills/dev-review/multi-model.md`
+- `.claude/skills/dev-review/pull-request.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): added the `--multi` and `--pr` modes.

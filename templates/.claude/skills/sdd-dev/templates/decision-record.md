@@ -41,5 +41,5 @@ decision_makers: [{agent or role}]
 ## References
 
 - guides/harness-engineering/README.md
-- {related skill or agent, e.g. .claude/skills/action-validator/SKILL.md}
+- {related skill or agent, e.g. .claude/skills/dev-review/SKILL.md}
 - {link to issue or PR if applicable}

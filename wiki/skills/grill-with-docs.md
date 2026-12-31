@@ -24,7 +24,7 @@ Takes a plan or feature proposal and subjects it to a persistent, one-question-a
 - **Version**: 1.0.0
 - **User-invocable**: yes
 - **Command**: `/grill-with-docs`
-- **Argument hint**: `[plan or proposal text to grill]`
+- **Argument hint**: `[plan or proposal to grill]`
 
 ## Workflow
 

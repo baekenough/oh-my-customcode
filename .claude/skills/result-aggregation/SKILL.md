@@ -143,7 +143,7 @@ When ecomode active:
 ```
 [Batch Complete] 3/4 (1 failed)
 
-✗ lang-kotlin-expert: Skill not found: kotlin-best-practices
+✗ lang-java-expert: Skill not found: java-best-practices
 ✓ lang-golang-expert: Agent created at .claude/agents/lang-golang-expert.md
 ✓ lang-python-expert: Agent created at .claude/agents/lang-python-expert.md
 ✓ lang-rust-expert: Agent created at .claude/agents/lang-rust-expert.md

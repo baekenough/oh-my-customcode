@@ -6,7 +6,7 @@ sources:
   - .claude/skills/airflow-best-practices/SKILL.md
 related:
   - [[de-airflow-expert]]
-  - [[dag-orchestration]]
+  - [[pipeline]]
   - [[dbt-best-practices]]
 ---
 
@@ -27,9 +27,10 @@ Reference patterns for writing, testing, and deploying Apache Airflow DAGs. Cove
 ## Relationships
 
 - **Used by agents**: [[de-airflow-expert]]
-- **Related skills**: [[dag-orchestration]], [[dbt-best-practices]], [[kafka-best-practices]], [[pipeline-architecture-patterns]]
+- **Related skills**: [[pipeline]], [[dbt-best-practices]], [[kafka-best-practices]], [[de-pipeline-expert]]
 - **See also**: guides/airflow-best-practices/
 
 ## Sources
 
 - `.claude/skills/airflow-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

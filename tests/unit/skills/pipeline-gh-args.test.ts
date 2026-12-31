@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
@@ -20,11 +21,6 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
 
 const RELEASE_NOTES_COPIES = [
   '.claude/skills/omcustom-release-notes/SKILL.md',
@@ -83,9 +79,9 @@ function countPrefix(dir: string, prefix: string): number {
 }
 
 describe('F9: auto-dev uses file channels for gh bodies', () => {
-  for (const rel of AUTO_DEV_COPIES) {
+  for (const rel of AUTO_DEV_TREES) {
     test(`${rel}: gh pr create uses --body-file, no legacy inline body`, () => {
-      const text = readText(rel);
+      const text = readAutoDev(rel);
       const lines = text.split('\n').filter((l) => l.includes('gh pr create --base'));
       expect(lines.length).toBeGreaterThan(0);
       for (const line of lines) {
@@ -96,7 +92,7 @@ describe('F9: auto-dev uses file channels for gh bodies', () => {
     });
 
     test(`${rel}: non-npm gh release create uses --notes-file`, () => {
-      const lines = readText(rel)
+      const lines = readAutoDev(rel)
         .split('\n')
         .filter((l) => /gh release create v\{NEW\}/.test(l));
       expect(lines.length).toBeGreaterThan(0);
@@ -171,9 +167,9 @@ describe('F9: argv sandbox (fake gh)', () => {
 });
 
 describe('F10: external text and quote-verify wording', () => {
-  for (const rel of AUTO_DEV_COPIES) {
+  for (const rel of AUTO_DEV_TREES) {
     test(`${rel}: ANY external or repository text rule and quote-verify pointer`, () => {
-      const text = readText(rel);
+      const text = readAutoDev(rel);
       expect(text).toContain('ANY external or repository text');
       expect(text).toContain('use the canonical quote-verify block of the implement step');
       expect(text).toContain('# BEGIN quote-verify');
@@ -227,9 +223,9 @@ describe('F10: backtick span shim sandbox (fake git)', () => {
 });
 
 describe('milestone assignment gate structure', () => {
-  for (const rel of AUTO_DEV_COPIES) {
+  for (const rel of AUTO_DEV_TREES) {
     test(`${rel}: gate precedes gh pr create, paginated, with FAIL marker`, () => {
-      const text = readText(rel);
+      const text = readAutoDev(rel);
       const gate = text.indexOf('Milestone assignment gate');
       const pr = text.indexOf('gh pr create --base');
       expect(gate).toBeGreaterThan(-1);
@@ -277,7 +273,7 @@ esac
 `
     );
     chmodSync(gh, 0o755);
-    const script = gate(readText(AUTO_DEV_COPIES[0]))
+    const script = gate(readAutoDev('.claude'))
       .replaceAll('vX.Y.Z', 'v9.9.9')
       .replace('<N1> <N2>', '101 102');
     return run(['bash', '-c', script], {
@@ -290,8 +286,8 @@ esac
   }
 
   test('all workflow mirrors carry the same executable gate', () => {
-    const expected = gate(readText(AUTO_DEV_COPIES[0]));
-    for (const rel of AUTO_DEV_COPIES.slice(1)) expect(gate(readText(rel))).toBe(expected);
+    const expected = gate(readAutoDev('.claude'));
+    for (const rel of AUTO_DEV_TREES.slice(1)) expect(gate(readAutoDev(rel))).toBe(expected);
   });
 
   test('open milestone with every scope issue assigned passes using pagination', () => {

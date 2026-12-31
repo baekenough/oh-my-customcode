@@ -6,11 +6,9 @@ sources:
   - guides/agent-eval/README.md
 related:
   - [[agent-eval-framework]]
-  - [[harness-eval]]
   - [[evaluator-optimizer]]
   - [[deep-verify]]
-  - [[worker-reviewer-pipeline]]
-  - [[multi-model-verification]]
+  - [[dev-review]]
   - [[mgr-creator]]
   - [[monitoring-setup]]
   - [[R020]]
@@ -43,11 +41,11 @@ Six capabilities classify tasks — `file_operations`, `retrieval`, `tool_use`, 
 
 | Skill | Integration |
 |-------|-------------|
-| [[harness-eval]] | Adds a 4-metric layer to each of its 15 benchmark tasks |
+| `/omcustom:agent-eval-framework benchmark` | 15 SE tasks, run and scored by hand (no runner, inputs or expected answers; no ideal trajectory written yet). Efficiency is compared only for tasks that pass correctness |
 | [[evaluator-optimizer]] | Efficiency gate runs only after the rubric loop converges |
-| [[worker-reviewer-pipeline]] | Review-fix loop exits on `correctness=pass` + `tool_call_ratio<=1.5`, else re-implements |
+| [[evaluator-optimizer]] Code Preset | `severity_gate` first (any Critical or Major fails the round), then exit on `correctness=pass` + `tool_call_ratio<=1.5`; after the last iteration a partial result goes to the user |
 | [[deep-verify]] | Optional quantitative dimension — complements, not replaces, the security/UX checklist |
-| [[multi-model-verification]] | Orthogonal: that skill checks output correctness across models, this framework checks trajectory efficiency |
+| `dev-review --multi` | Orthogonal: it checks output correctness across models, this framework checks trajectory efficiency |
 | [[mgr-creator]] | New dynamic agents must clear `correctness=1` before routing registration |
 
 ## Tracing (LangSmith Alternative)

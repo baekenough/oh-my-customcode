@@ -563,12 +563,37 @@ describe('verify-wiki-sync.sh (#2148)', () => {
     for (const CI of ['', 'true']) expect(runWiki({ CI }).status).not.toBe(0);
   });
 
-  it('fails on drift although no marker file can be written (B-26)', () => {
+  it('works in TMPDIR, also on macOS, and leaves nothing there', () => {
+    // macOS ignores TMPDIR for `mktemp -d` without a template.
+    const tmp = join(fixture, 'tmp');
+    const log = join(fixture, 'mktemp.log');
+    mkdirSync(tmp);
+    const stub = `made=$("${Bun.which('mktemp')}" "$@") || exit; echo "$made" | tee -a "${log}"`;
+    const env = { TMPDIR: tmp, PATH: `${stubDir({ mktemp: stub })}:${process.env.PATH}` };
+    for (const run of [runScript, runWiki]) {
+      const r = run(env);
+      expect(r.status, r.output).toBe(0);
+    }
+    const names = readFileSync(log, 'utf8').trimEnd().split('\n');
+    expect(names.map((path) => path.replace(/\.\w+$/, ''))).toEqual(
+      ['template-sync', 'wiki-sync', 'source-hash'].map((name) => join(tmp, `omcustom-${name}`))
+    );
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+
+  it('does not take a result that it cannot write for "no drift" (B-26)', () => {
+    // The script once reported drift through a file only: when that failed, it passed.
     put('.claude/skills/one/SKILL.md', 'changed\n');
     const real = Bun.which('mktemp');
-    const stub = `[ "$*" = "-d" ] && exec "${real}" -d\nmkdir n 2>/dev/null && echo /nonexistent/x && exit\nexec "${real}" "$@"`;
-    const r = runWiki({ PATH: `${stubDir({ mktemp: stub })}:${process.env.PATH}` });
-    expect(r.status, r.output).toBe(1);
+    const stub = `made=$("${real}" "$@") || exit
+case "$made" in *omcustom-wiki-sync.*) mkdir "$made/drift" ;; esac # nothing can be written there
+echo "$made"`;
+    const PATH = `${stubDir({ mktemp: stub })}:${process.env.PATH}`;
+    expectUnavailable((env) => {
+      const r = runWiki({ ...env, PATH });
+      expect(r.output).not.toContain('no content drift detected');
+      return r;
+    }, 'content drift');
   });
 
   it('warns locally and fails in CI when a list ends early (B-03)', () => {

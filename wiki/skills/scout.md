@@ -32,7 +32,7 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/scout`
 - **Effort**: not specified
@@ -48,3 +48,4 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 - `.claude/skills/scout/SKILL.md` — skill definition
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
 - Content-drift resync 2026-12-31 (v2.0.52): stricter URL guard, fail-closed duplicate check and label setup.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.

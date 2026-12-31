@@ -4,7 +4,7 @@
 
 ## 1. 시스템 개요
 
-oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 49개의 사전 구축된 서브에이전트, 115개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
+oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 49개의 사전 구축된 서브에이전트, 96개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
 
 npm 패키지명 `oh-my-customcode`, CLI: `omcustom`. 현재 버전은 `package.json` 참조.
 
@@ -80,7 +80,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | 시스템 | 4 | sys-memory-keeper, sys-naggy, wiki-curator, tracker-checkpoint |
 | **합계** | **49** | |
 
-### 3.3 스킬 카탈로그 (115개)
+### 3.3 스킬 카탈로그 (96개)
 
 **라우팅 스킬 (4개)**
 
@@ -91,27 +91,33 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | de-lead-routing | de-* 에이전트 |
 | qa-lead-routing | qa-* 에이전트 |
 
-**오케스트레이션 스킬 (6개)**
+**오케스트레이션 스킬 (3개)**
 
-dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
+deep-plan, professor-triage, roundtable-debate
 
-라우팅 스킬은 `context: fork`를 쓰지 않습니다. fork는 대화를 보지 못하고 위임도 할 수 없기 때문입니다(R010). 이 플래그를 쓰는 스킬은 최대 12개이며(R006), `.github/scripts/verify-fork-list.sh`가 해당 스킬을 보여 줍니다.
+라우팅 스킬은 `context: fork`를 쓰지 않습니다. fork는 대화를 보지 못하고 위임도 할 수 없기 때문입니다(R010). 이 플래그를 쓰는 스킬은 최대 12개이며(R006), `.github/scripts/verify-fork-list.sh`가 해당 스킬을 보여 줍니다. v2.0.52부터 이 플래그를 쓰는 스킬은 없습니다.
 
-**베스트 프랙티스 스킬 (26개)**
+**베스트 프랙티스 스킬 (20개)**
 
-go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, kotlin-best-practices, typescript-best-practices, java-best-practices, react-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, postgres-best-practices, supabase-postgres-best-practices, redis-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, pipeline-architecture-patterns, vercel-deploy, alembic-best-practices
+go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, typescript-best-practices, java-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, supabase-postgres-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, alembic-best-practices
 
-**슬래시 커맨드 / 사용자 직접 호출 스킬 (45개)**
+**슬래시 커맨드 / 사용자 직접 호출 스킬 (41개)**
 
-analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, optimize-report, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, help, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, omcustom-loop, fsd, sdd-dev, sdd, harness-synthesizer, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
+analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
 
-**시스템 / 내부 스킬 (28개)**
+**시스템 / 내부 스킬 (17개)**
 
-intent-detection, model-escalation, stuck-recovery, result-aggregation, multi-model-verification, pr-auto-improve, claude-code-bible, cve-triage, skills-sh-search, reasoning-sandwich, evaluator-optimizer, systematic-debugging, action-validator, adaptive-harness, agent-eval-framework, claude-native, crg-integration, harness-eval, instinct-extractor, omcustom-auto-improve, pipeline-guards, playwright-compress, pre-generation-arch-check, sec-agentshield-wrapper, semble-integration, hada-scout, herdr-delegate, post-release-followup
+intent-detection, stuck-recovery, result-aggregation, claude-code-bible, cve-triage, skills-sh-search, evaluator-optimizer, systematic-debugging, adaptive-harness, agent-eval-framework, claude-native, crg-integration, omcustom-auto-improve, semble-integration, hada-scout, herdr-delegate, post-release-followup
 
 **디자인 & 제품 스킬 (6개)**
 
 design-shotgun, archify-integration, stack-diagram-integration, impeccable-design, product-strategy, grill-with-docs
+
+**옮긴 이름 (5개)**
+
+help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
+
+새 명령을 알려 주는 짧은 안내입니다. v2.0.52에서 스킬 24개를 통합하거나 제거했으며, 옛 이름마다 그 기능의 현재 위치는 `docs/reference/skills.md`에 있습니다. `scope: package` 스킬은 19개(도구 14개와 이 안내 5개)이며, 아직 없는 프로젝트에는 설치되지 않습니다.
 
 ### 3.4 가이드 라이브러리 (56개 토픽)
 
@@ -157,7 +163,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 | PostToolUse (Edit/Write/Bash/Agent) | audit-log.sh | 상태 변경 작업의 추가 전용 감사 로그 (선택 사용: `OMCUSTOM_AUDIT_LOG=1` 또는 `on`) |
 | PostToolUse (모든 도구) | context-budget-advisor.sh, stuck-detector.sh | Ecomode 어드바이저리, 반복 루프 감지 |
 | SubagentStart | agent-start-recorder.sh | 결과의 소요 시간 계산용 시작 기록 |
-| PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task) | 무출력 실패 계측; additionalContext로 서브에이전트 실패 어드바이저리 |
+| PostToolUseFailure | failure-ledger.sh, subagent-failure-advisor.sh (Agent/Task), repeated-failure-advisor.sh (Edit/Write/Bash) | 무출력 실패 계측; additionalContext로 서브에이전트 실패 어드바이저리; 최근 실패 10건 안에서 같은 호출이 같은 오류로 3번 실패하면 한 번 알림 |
 | SubagentStop | task-outcome-recorder.sh, r007-r008-drift-advisor.sh | 완료 기록(항상 outcome=success, 이 이벤트에는 실패 신호 없음); R007/R008 드리프트 어드바이저리(워크플로를 이어가거나 차단하지 않음) |
 | Stop | eval-core-batch-save.sh, session-reflection.sh | 배치 평가 저장, 세션 회고 |
 
@@ -381,7 +387,7 @@ MCP 저장은 논블로킹 -- 실패해도 세션 종료를 막지 않습니다.
 
 `task-outcome-recorder.sh` 훅(SubagentStop에만 배선)이 서브에이전트 완료를 에이전트 타입별로 기록합니다. SubagentStop에는 실패 신호와 모델 정보가 없으므로 모든 항목은 outcome=success, model "inherit"입니다. 훅 중에서는 `eval-core-batch-save.sh`가 이 원장을 읽습니다. 이 훅은 eval-core(`packages/eval-core/src/collect/outcome-parser.ts`의 `parseOutcomeFile`, `eval-core collect --ppid`로 실행)를 통해 읽으므로, eval-core는 별도 독자가 아니라 이 훅의 읽기 경로입니다. 훅 외에도 skill-extractor 스킬, 세션 종료 시 sys-memory-keeper 에이전트, serve 웹 UI(`packages/serve/src/lib/server/`의 `analytics.ts`와 `eval-reader.ts`, 사용자 전용 상태 디렉터리의 `.claude-task-outcomes-*` 파일 전체를 읽음) 등이 읽습니다. 아래는 원장에 관한 설명입니다.
 
-v2.0.51부터 모델 에스컬레이션을 자동으로 권고하는 훅은 없습니다. `model-escalation-advisor.sh`는 제거했습니다: 레코더가 outcome=success만 기록하므로 그 훅의 실패 기반 경로에는 도달할 수 없었습니다(원장에 실패 행을 기록하는 방안은 채택하지 않았습니다, #1912). 상위 모델로 다시 스폰할지는 오케스트레이터가 결정합니다.
+v2.0.51부터 모델 에스컬레이션을 자동으로 권고하는 훅은 없습니다. `model-escalation-advisor.sh`는 제거했습니다: 레코더가 outcome=success만 기록하므로 그 훅의 실패 기반 경로에는 도달할 수 없었습니다(원장에 실패 행을 기록하는 방안은 채택하지 않았습니다, #1912). 상위 모델로 다시 스폰할지는 오케스트레이터가 결정하며, 기준은 `stuck-recovery` 스킬의 "Moving an agent to a higher model"에 있습니다.
 
 ```
 haiku -> sonnet -> opus (에스컬레이션 경로)
@@ -638,7 +644,7 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 | 네이티브 자동 메모리 | 에이전트 프론트매터의 `memory:` 필드로 MEMORY.md를 매 세션 컨텍스트에 주입하는 기능. |
 | 동적 생성 (Dynamic Creation) | 매칭되는 에이전트가 없을 때 mgr-creator가 자동으로 새 전문가를 생성하는 폴백 패턴. |
 | Ecomode | 컨텍스트 사용량이 작업 유형별 임계값을 초과할 때 자동 활성화되는 압축 출력 모드. |
-| context: fork | 대화를 보지 못하는 격리된 컨텍스트에서 스킬을 실행하는 SKILL.md 프론트매터 플래그. 라우팅·위임 스킬이 아니라 자체 완결형 스킬용이며 캡은 12. |
+| context: fork | 대화를 보지 못하는 격리된 컨텍스트에서 스킬을 실행하는 SKILL.md 프론트매터 플래그. 라우팅·위임 스킬이 아니라 자체 완결형 스킬용이며 캡은 12. v2.0.52부터 쓰는 스킬은 없음. |
 | R017 (Sauron) | 변경 내용과 무관하게 모든 푸시 직전에 필요한 5라운드 매니저 + 3라운드 심층 리뷰 검증 사이클. |
 | R020 (완료 검증) | 작업 완료 선언 전 task-type-specific 기준을 검증하는 규칙. 거짓 완료 방지. |
 | 컴파일레이션 메타포 | 에이전트 사양을 소스 코드로, 실행 세션을 컴파일된 런타임으로 취급하는 설계 철학. |

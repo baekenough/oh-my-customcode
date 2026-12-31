@@ -65,7 +65,7 @@ Research-only analysis produces findings based on assumptions about the codebase
 
 ## Lightweight Mode (conditional)
 
-Deep Plan MAY substitute a lightweight pass for the full 3-phase pipeline when the conditions defined in `auto-dev.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions; read them from that section before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
+Deep Plan MAY substitute a lightweight pass for the full 3-phase pipeline when the conditions defined in `.claude/skills/pipeline/workflows/auto-dev/03-compression-mode.yaml`'s `## Cross-tier — Lightweight Skill-Mode Substitution` section are met — this skill does not restate those conditions; read them from that section before invoking lightweight mode. The resulting plan artifact or output MUST state which mode ran (`mode: full` or `mode: lightweight`) and MUST include the justification log required by that section.
 
 ## Positive-Control Gate (Search/Retrieval Experiment Plans)
 

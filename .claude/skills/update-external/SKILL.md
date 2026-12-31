@@ -32,10 +32,6 @@ fe-vercel-agent:
 
 ### Skills (from external agents)
 ```yaml
-react-best-practices:
-  source: https://github.com/vercel-labs/agent-skills
-  type: github
-
 web-design-guidelines:
   source: https://github.com/vercel-labs/agent-skills
   type: github
@@ -256,7 +252,7 @@ Agents:
     Status:  UPDATE AVAILABLE
 
 Skills:
-  react-best-practices
+  web-design-guidelines
     Source: github.com/vercel-labs/agent-skills
     Status: UPDATE AVAILABLE (linked to agent)
 
@@ -293,7 +289,7 @@ Updating external resources...
 
 Summary:
   Updated: 1 agent
-  Synced: 3 skills
+  Synced: 1 skill
   Validated: ✓
 
 All external resources updated successfully.

@@ -1,11 +1,10 @@
 ---
 name: tracker-checkpoint
-description: Pipeline state tracker with checkpoint persistence. Reads/writes .claude-pipeline-*-{PPID}.json for dag-orchestration and pipeline-guards.
+description: Pipeline state tracker with checkpoint persistence. Reads/writes .claude-pipeline-*-{PPID}.json for /pipeline runs and DAG workflows.
 model: haiku
 effort: medium
 tools: [Read, Write, Edit, Bash, Glob, Grep]
 memory: local
-skills: [dag-orchestration, pipeline-guards]
 domain: universal
 permissionMode: bypassPermissions
 ---
@@ -16,17 +15,21 @@ permissionMode: bypassPermissions
 > 이 에이전트는 기존 파이프라인 호환을 위해 유지됩니다 — `pipeline auto-dev.yaml`과 `/fsd` 자율 루프가 의존합니다. 삭제 대상이 아니라 신규 사용만 비권장하는 상태입니다.
 > Origin: #1474 (하네스 표면 정리 — 단계적 이행 결정).
 
+## First step
+
+Before anything else, Read `.claude/skills/pipeline/reference/dag-orchestration.md` and `.claude/skills/pipeline/reference/pipeline-guards.md` (relative to the project root) and follow them. If a file cannot be read, say so in your report and stop. Do not rebuild its procedure from memory.
+
 ## Purpose
 
-Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline resume`, `dag-orchestration`, `pipeline-guards`와 협력하여 실패 후 재개를 가능하게 합니다.
+Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline resume`와 `.claude/skills/pipeline/reference/`의 `dag-orchestration.md`, `pipeline-guards.md`에 따라 실패 후 재개를 가능하게 합니다.
 
 ## Capabilities
 
 - Resolve `<state dir>` first: run `bash "<project>/.claude/hooks/scripts/omcustom-state-dir.sh"` with Bash, where `<project>` is the project root the caller passes (it need not be a git repository), and use the absolute path it prints for every Read/Write/Edit (the Write/Read tools do not expand shell variables). If the helper fails (no stdout, exit 1), do not write or read any state file and report the failure to the caller
 - Read/write `<state dir>/.claude-pipeline-{name}-{run}-{PPID}.json` state files (`{run}`: start time; one file per run, never write into the file of another run)
 - Validate state transitions (pending → running → completed | skipped | failed)
-- Coordinate with dag-orchestration for step-level checkpointing
-- Coordinate with pipeline-guards for gate-level state snapshots
+- Follow `.claude/skills/pipeline/reference/dag-orchestration.md` for step-level checkpointing
+- Follow `.claude/skills/pipeline/reference/pipeline-guards.md` for gate-level state snapshots
 - Support `/pipeline resume` by loading last known state, also of a session that has ended
 
 ## Workflow
@@ -79,12 +82,12 @@ Pipeline 실행 상태를 persistent checkpoint 파일로 관리. `/pipeline res
 
 ## Integration Points
 
-- `dag-orchestration` skill — step dependency resolution + tracker coordination
-- `pipeline-guards` skill — guard gate state preservation
+- `.claude/skills/pipeline/reference/dag-orchestration.md` — step dependency resolution + tracker coordination
+- `.claude/skills/pipeline/reference/pipeline-guards.md` — guard gate state preservation
 - `pipeline` skill — `/pipeline resume` state loader
 
 ## Rules Compliance
 
-- R006: Agent artifact; skills (dag-orchestration, pipeline-guards) are source
+- R006: Agent artifact; the two reference files are source
 - R010: File modifications via Write/Edit (prefer over Bash for .claude/ paths)
 - R017: Structural changes require sauron verification

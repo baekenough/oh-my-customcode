@@ -1,3 +1,5 @@
+The skill sec-agentshield-wrapper was merged into adversarial-review --pre in v2.0.52.
+The skill instinct-extractor was merged into skill-extractor --days N in v2.0.52.
 # ECC 흡수 결정 아카이브
 
 > **목적**: ECC (Everything Claude Code) 패턴 흡수 검토 이력 보존.

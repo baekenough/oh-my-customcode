@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 // ---------------------------------------------------------------------------
-// Tier-1 checks for the canonical continuation-anchor-sweep block in auto-dev.yaml (#2051).
+// Tier-1 checks for the canonical continuation-anchor-sweep block in auto-dev (#2051).
 // The block is extracted as written, de-indented (the `PY` terminator must reach column 0),
 // filled in (`<base>`, `<pre-edit-rev>`, `<target-path>`) and run in bash and `zsh -f`
 // against a strict fake `git` (any argv outside `show FAKEREV:<target>` and `ls-files -z`
@@ -13,13 +14,6 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // Processes run via Bun.spawnSync so a leaked mock.module('node:child_process') cannot
 // replace them.
 // ---------------------------------------------------------------------------
-
-const REPO_ROOT = resolve(import.meta.dir, '../../..');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
 
 const BEGIN_MARK = '# BEGIN continuation-anchor-sweep (ONE Bash call)';
 const END_MARK = '# END continuation-anchor-sweep';
@@ -61,10 +55,6 @@ const FORMS = [
 
 const CONTEXT_LINE = '        (.context_window.used_percentage // 0),';
 
-function readText(rel: string): string {
-  return readFileSync(resolve(REPO_ROOT, rel), 'utf8');
-}
-
 function countOf(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
@@ -89,7 +79,7 @@ function deIndent(body: string[]): string {
   return body.map((l) => l.slice(indent)).join('\n');
 }
 
-const RAW = rawBlock(readText(AUTO_DEV_COPIES[0]));
+const RAW = rawBlock(readAutoDev('.claude'));
 const BLOCK = RAW === null ? '' : deIndent(RAW);
 
 function assemble(block: string): string {
@@ -232,9 +222,9 @@ describe('continuation-anchor-sweep block extraction (#2051)', () => {
     expect(BLOCK.split('\n')).toContain('PY');
   });
 
-  for (const rel of AUTO_DEV_COPIES.slice(1)) {
-    test(`${rel} carries a block byte-identical to ${AUTO_DEV_COPIES[0]}`, () => {
-      expect(rawBlock(readText(rel))).toEqual(RAW);
+  for (const rel of AUTO_DEV_TREES.slice(1)) {
+    test(`${rel} carries a block byte-identical to ${AUTO_DEV_TREES[0]}`, () => {
+      expect(rawBlock(readAutoDev(rel))).toEqual(RAW);
     });
   }
 });

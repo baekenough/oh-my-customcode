@@ -39,11 +39,6 @@ interface Finding {
   detail: string;
 }
 
-/** Skills that nobody can open, on purpose. */
-const CLOSED_SKILLS: Readonly<Record<string, string>> = {
-  'playwright-compress': 'documents a hook; moves to a guide with decision 2 (M2) of #2148',
-};
-
 /** Compaction keeps the first 20,000 characters of a skill in a 200K context window (X3). */
 const KEPT_AFTER_COMPACTION = 20_000;
 const SECTIONS_NEEDED_AFTER_COMPACTION: Readonly<Record<string, readonly string[]>> = {
@@ -192,7 +187,7 @@ function findTriggersNotInstalled(root: string, skills: Doc[]): Finding[] {
 }
 
 /** F9: resume looks for `.claude-pipeline-*-{PPID}.json`; a glob in the text is no file name. */
-function findStateFileNames(docs: Doc[]): Finding[] {
+function findStateFileNames(docs: Pick<Doc, 'body' | 'file'>[]): Finding[] {
   return docs.flatMap((doc) =>
     [...doc.body.matchAll(/\.claude-pipeline-[^\s`"'|)]*\.json/g)]
       .map((match) => match[0])
@@ -224,15 +219,26 @@ function findOwnersWithoutWriteTools(agents: Doc[], skills: Doc[]): Finding[] {
   });
 }
 
+const REFERENCE = '.claude/skills/pipeline/reference';
+
+function pipelineReferences(root: string) {
+  return readdirSync(join(root, REFERENCE))
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => {
+      const file = `${REFERENCE}/${name}`;
+      return { file, body: readFileSync(join(root, file), 'utf8') };
+    });
+}
+
 function findAll(root: string): Finding[] {
   const agents = loadAgents(root);
   const skills = loadSkills(root);
   return [
     ...findUnreachablePreloads(agents, skills),
-    ...findClosedSkills(skills).filter((f) => !(f.detail in CLOSED_SKILLS)),
+    ...findClosedSkills(skills),
     ...findLateSections(root, skills),
     ...findTriggersNotInstalled(root, skills),
-    ...findStateFileNames([...agents, ...skills]),
+    ...findStateFileNames([...agents, ...skills, ...pipelineReferences(root)]),
     ...findOwnersWithoutWriteTools(agents, skills),
   ];
 }
@@ -247,9 +253,21 @@ describe('skill reachability of this repository (#2148)', () => {
     expect(findAll(REPO)).toEqual([]);
   });
 
-  test('every documented exception is still needed', () => {
-    const closed = findClosedSkills(loadSkills(REPO)).map((f) => f.detail);
-    expect(Object.keys(CLOSED_SKILLS).filter((name) => !closed.includes(name))).toEqual([]);
+  test('each concrete path under .claude/skills in an agent exists', () => {
+    for (const agent of loadAgents(REPO)) {
+      const text = readFileSync(join(REPO, agent.file), 'utf8');
+      for (const [path] of text.matchAll(/\.claude\/skills\/[\w./-]+/g)) {
+        expect(existsSync(join(REPO, path)), `${agent.file}: ${path}`).toBe(true);
+      }
+    }
+  });
+
+  test('tracker-checkpoint must Read both references first and report a failed Read', () => {
+    const agent = loadDoc(REPO, 'tracker-checkpoint', '.claude/agents/tracker-checkpoint.md');
+    for (const name of ['dag-orchestration.md', 'pipeline-guards.md']) {
+      expect(tellsToRead(agent.body, `${REFERENCE}/${name}`), name).toBe(true);
+    }
+    expect(firstStep(agent.body)).toContain('If a file cannot be read, say so in your report');
   });
 });
 
@@ -278,7 +296,7 @@ describe('checks on planted repositories', () => {
       writeFileSync(join(root, path), text);
     };
     mkdirSync(join(root, '.claude/agents'), { recursive: true });
-    mkdirSync(join(root, '.claude/skills'), { recursive: true });
+    mkdirSync(join(root, REFERENCE), { recursive: true });
     for (const [name, [meta, body]] of Object.entries(agents)) {
       put(`.claude/agents/${name}.md`, `---\nname: ${name}\n${meta}\n---\n${body}\n`);
     }
@@ -342,10 +360,9 @@ describe('checks on planted repositories', () => {
     expect(check({ a: [agent, 'x'] }, { one: [CLOSED, 'x'] })).toEqual(['unreachable-preload one']);
   });
 
-  test('closed-skill: one open way is enough, and only the documented exception may have none', () => {
+  test('closed-skill: every skill needs at least one open way', () => {
     const both = `${CLOSED}\nuser-invocable: false`;
     expect(check({}, { one: [both, 'x'] })).toEqual(['closed-skill one']);
-    expect(check({}, { 'playwright-compress': [both, 'x'] })).toEqual([]);
     expect(
       check({}, { one: [CLOSED, 'x'], two: ['user-invocable: false', 'x'], three: ['', 'x'] })
     ).toEqual([]);

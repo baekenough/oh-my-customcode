@@ -23,15 +23,17 @@ Performs comprehensive multi-perspective verification of a release: code quality
 - **Scope**: core
 - **User-invocable**: yes
 - **Command**: `/deep-verify`
-- **Effort**: not specified
+- **Argument hint**: `[branch|PR]`
+- **Effort**: high
 
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[release-plan]], [[skills/professor-triage|professor-triage]], [[post-release-followup]], [[multi-model-verification]]
+- **Related skills**: [[release-plan]], [[skills/professor-triage|professor-triage]], [[post-release-followup]], [[dev-review]]
 - **See also**: [[R020]]
 
 ## Sources
 
 - `.claude/skills/deep-verify/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, after review): target and base are named first; fixes are serial and undone with `fix-files.cjs`.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.

@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const REPO = resolve(import.meta.dir, '../../..');
@@ -27,11 +28,11 @@ const STATE_HELPER = '.claude/hooks/scripts/omcustom-state-dir.sh';
 const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8');
 const skill = (name: string): string => read(`.claude/skills/${name}/SKILL.md`);
 
-const autoDev = read(AUTO_DEV);
+const autoDev = readAutoDev('.claude');
 const pipeline = skill('pipeline');
 const releasePlan = skill('release-plan');
 const followup = skill('post-release-followup');
-const guards = skill('pipeline-guards');
+const guards = read('.claude/skills/pipeline/reference/pipeline-guards.md');
 const fsd = skill('fsd');
 const agent = read('.claude/agents/tracker-checkpoint.md');
 
@@ -406,7 +407,19 @@ describe('F9: state files and resume', () => {
     }
   });
 
-  test('the guards skill uses the same file name and a status that resume accepts', () => {
+  test('the DAG uses the pipeline run identifier and saves before each layer', () => {
+    const dag = read('.claude/skills/pipeline/reference/dag-orchestration.md');
+    const definition = '`{run}` is the start time from `date -u +%Y%m%dT%H%M%SZ`';
+    expect(section).toContain(definition);
+    expect(dag).toContain(definition);
+    expect(dag).toContain('Before the first layer: `running`');
+    expect(dag).toContain(
+      'Before each further layer: the previous layer `completed` or `skipped`, this one `running`'
+    );
+    expect(dag).not.toContain('각 step 후');
+  });
+
+  test('the guards reference uses the same file name and a status that resume accepts', () => {
     expect(guards).toContain(`Preserved state: <state dir>/${template}`);
     const saved = JSON.parse(
       guards
@@ -474,12 +487,19 @@ describe('F10, F11: one source for pipelines', () => {
 
   test('A-60: the parallel example and auto-dev obey the step rule', () => {
     const example = pipeline.match(/```yaml\n(steps:[\s\S]*?)\n```/)?.[1] ?? '';
-    const kinds = (step: object) => ['skill', 'prompt', 'parallel'].filter((k) => k in step);
-    for (const step of [...parse(example).steps, ...parse(autoDev).steps]) {
+    const kinds = (step: object) =>
+      ['skill', 'prompt', 'prompt_file', 'parallel'].filter((k) => k in step);
+    for (const step of [
+      ...parse(example).steps,
+      ...parse(read(AUTO_DEV)).steps,
+      ...parse(autoDev).steps,
+    ]) {
       expect(kinds(step)).toHaveLength(1);
       for (const child of step.parallel ?? []) expect(kinds(child)).toHaveLength(1);
     }
-    expect(pipeline).toContain('exactly one of `skill:`, `prompt:` and `parallel:`');
+    expect(pipeline).toContain(
+      'Each step has exactly one of `skill:`, `prompt:`, `prompt_file:` and `parallel:`'
+    );
   });
 
   test('no copy outside the skill folder, and both files say so', () => {
@@ -490,7 +510,7 @@ describe('F10, F11: one source for pipelines', () => {
   });
 });
 
-describe('gates of auto-dev.yaml', () => {
+describe('gates of auto-dev', () => {
   test('K13: the exit code of the version check is kept', () => {
     const line = autoDev
       .split('\n')

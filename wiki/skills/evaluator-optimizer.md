@@ -1,25 +1,40 @@
 ---
 title: Evaluator Optimizer
 type: skill
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - .claude/skills/evaluator-optimizer/SKILL.md
 related:
-  - [[worker-reviewer-pipeline]]
-  - [[pipeline-guards]]
-  - [[reasoning-sandwich]]
+  - [[structured-dev-cycle]]
   - [[agent-eval-framework]]
-  - [[harness-eval]]
+  - [[dev-review]]
+  - [[stuck-recovery]]
+  - [[pipeline]]
   - [[skills/impeccable-design|impeccable-design]]
 ---
 
 # Evaluator Optimizer
 
-Parameterized evaluator-optimizer loop for iterative quality improvement, generalized from [[worker-reviewer-pipeline]] beyond code review to any quality-critical domain (documentation, architecture, test plans, configs, UI generation).
+Parameterized generate-and-evaluate loop for quality-critical output, code review included.
 
 ## Overview
 
-A generator agent produces output; an evaluator agent scores it against a configurable rubric (weighted criteria, quality-gate type: `all_pass` | `majority_pass` | `score_threshold`); the loop repeats until the gate passes or `max_iterations` (default 3, hard cap 5) is reached. Runs sequentially within the caller's context — this skill does NOT use `context: fork`. Generator and evaluator MUST be different agent invocations (no self-review), and the evaluator must receive the full rubric for consistent scoring. Iteration state (best score/output) is tracked by the orchestrator, not the skill.
+A generator agent produces output, a different evaluator agent scores it against a weighted rubric, and the loop repeats with the feedback until the quality gate passes or `max_iterations` (default 3, hard cap 5) is reached. Only the main conversation starts it ([[r010]]); it is not nested.
+
+| Gate | Passes when |
+|------|-------------|
+| `all_pass` | every criterion passes |
+| `majority_pass` | more than half of the weight passes |
+| `score_threshold` (default 0.8) | the weighted score reaches it |
+| `severity_gate` | no Critical or Major issue (other limits only if set) |
+
+The verdict is structured JSON; with `severity_gate` it must list `issues` with severity and place, and the evaluator is never skipped. Defaults are a sonnet generator and an opus evaluator, following [[structured-dev-cycle]]'s model allocation. Calibration against lenient evaluators uses skepticism prompts and `fail_example` entries; an optional pre-negotiation aligns the rubric first.
+
+## Code Preset
+
+The preset replaces the removed worker-reviewer-pipeline skill: one agent implements, another reviews, with `severity_gate` at zero Critical and Major. Without a pass at the limit the result is reported as partial with its open issues. Nothing is committed automatically. With Agent Teams active both are members; otherwise sequential Agent calls.
+
+Other presets cover documentation, test coverage and UI generation (originality over craft over functionality). The SE benchmark rubric of [[agent-eval-framework]] can be loaded as criteria.
 
 ## Key Details
 
@@ -27,34 +42,13 @@ A generator agent produces output; an evaluator agent scores it against a config
 - **User-invocable**: no
 - **Effort**: not specified
 
-## Evaluator Leniency Counter-Measures
-
-LLM evaluators default to generous scoring, especially same-model-family reviews. The skill prescribes: skepticism prompting ("default to fail when uncertain"), anti-self-praise bias instructions (credit execution not intent), and rubric `fail_example` fields — anchoring the scale reduces score inflation ~20%. An optional **pre-negotiation** phase (generator proposes rubric interpretation, evaluator adjusts) reduces wasted iterations for tasks needing 3+ rounds.
-
-## Conditional Evaluator (Cost Optimization)
-
-For tasks within the model's reliable capability range (low complexity, high generator confidence, historical pass rate ≥0.9), the evaluator can be skipped entirely — ~40% token savings. Complex/security-critical or previously-failed tasks always run the full loop; see the skill's decision matrix for the complexity/evaluator mapping.
-
-## Efficiency Gate (added v0.113.0)
-
-When multiple optimizer iterations produce passing variants (all meeting the rubric quality threshold), the [[agent-eval-framework]] 4-metric efficiency gate selects the winner:
-
-1. **Quality phase** — existing rubric loop (unchanged)
-2. **Efficiency phase** — among passing variants, prefer lower step_ratio + tool_call_ratio + latency_ratio
-
-Apply when: multiple candidates pass the rubric, an objective tiebreaker is needed, or a cost/latency budget is active. Winner = variant with lowest weighted ratio sum.
-
-## Domain Presets
-
-Documented domain mappings (generator/evaluator/rubric focus) span code review, documentation, architecture, test plans/coverage, agent creation, and security audit. Two named presets: **UI generation** rubrics weight originality > craft > functionality (anti-AI-slop, works with [[skills/impeccable-design|impeccable-design]]); the **[[harness-eval]]** skill supplies a 15-task SE benchmark rubric (Test Coverage 30%, Architecture 25%, Error Handling 25%, Extensibility 20%) as a ready-made sprint contract.
-
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[worker-reviewer-pipeline]], [[pipeline-guards]], [[reasoning-sandwich]], [[agent-eval-framework]], [[harness-eval]], [[skills/impeccable-design|impeccable-design]]
-- **See also**: [[R009]] (sequential dependency — evaluator needs generator output), [[R010]] (orchestrator invokes agents via Agent tool)
-- **Guide**: [Agent Eval guide](../guides/agent-eval.md)
+- **Related skills**: [[dev-review]], [[agent-eval-framework]], [[stuck-recovery]], [[skills/impeccable-design|impeccable-design]]
+- **See also**: [[r009]] (sequential dependency), [[r018]]
 
 ## Sources
 
-- `.claude/skills/evaluator-optimizer/SKILL.md` — skill definition
+- `.claude/skills/evaluator-optimizer/SKILL.md`
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): gained the code preset with `severity_gate` in place of worker-reviewer-pipeline.

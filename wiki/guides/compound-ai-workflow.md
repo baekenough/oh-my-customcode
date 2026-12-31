@@ -1,7 +1,7 @@
 ---
 title: "Compound AI Workflow"
 type: guide
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - guides/compound-ai-workflow/README.md
 related:
@@ -32,7 +32,7 @@ Eugene Yan의 "How to Work and Compound with AI" 5원칙을 oh-my-customcode 인
 | **Taste as Configuration** | `CLAUDE.md`, `.claude/rules/`, `.claude/output-styles/` |
 | **Verification Ladders** | [[r023]], [[deep-verify]], [[adversarial-review]], `mgr-sauron` |
 | **Scaled Delegation** | [[structured-dev-cycle]], `dev-lead-routing`, `/pipeline auto-dev` |
-| **Loop Closure** | [[skill-extractor]] (`--mode failure`), [[r016]], `omcustom-loop` |
+| **Loop Closure** | [[skill-extractor]] (`--mode failure`), [[r016]], [[hook-data-flow]] (후속 작업은 오케스트레이터가 결정, 패턴에서 스킬 생성은 사용자 승인) |
 
 ## Scaled Delegation 스펙트럼
 

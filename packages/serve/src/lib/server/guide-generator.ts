@@ -183,12 +183,3 @@ ${input.trim()}
 - Related guides in this project
 `;
 }
-
-// ---------------------------------------------------------------------------
-// Markdown builder (body only — NO frontmatter)
-// ---------------------------------------------------------------------------
-
-export function buildGuideMarkdown(guide: GeneratedGuide): string {
-	// Guides are pure markdown — return body as-is (no frontmatter)
-	return guide.body;
-}

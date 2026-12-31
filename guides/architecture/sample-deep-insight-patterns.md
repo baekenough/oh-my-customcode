@@ -20,7 +20,7 @@ Coordinator
 |---------|------|-------------------|
 | Coordinator | 최상위 조율, HITL 체크포인트 | orchestrator (main conversation) |
 | Planner | 계획 수립, 단계 분해 | deep-plan skill |
-| Supervisor | 하위 도구 에이전트 관리 | dag-orchestration skill |
+| Supervisor | 하위 도구 에이전트 관리 | `.claude/skills/pipeline/reference/dag-orchestration.md` |
 | Tool agents | 실제 실행 단위 | lang-*/be-*/de-* expert |
 
 ## Patterns Worth Adopting
@@ -61,14 +61,14 @@ omcustom의 기존 skill loading 구조와 이미 정합. 추가 작업 불필�
 
 격리된 컨테이너(Fargate)에서 코드 실행.
 
-omcustom 유사 개념: harness-synthesizer의 2-stage isolation (#986).
+omcustom의 유사 개념은 `guides/harness-engineering/README.md` 3절에 제시한 2단계 격리 설계입니다(#986). 도구 호출 자동 검사는 미구현 상태입니다.
 
 ## Patterns to Avoid
 
 | 패턴 | 이유 |
 |------|------|
 | AgentCore Runtime 직접 종속 | AWS 생태계 락인, 로컬 Claude Code 철학과 충돌 |
-| Cognito/CloudFront 기반 Web UI | omcustom-web + team-auth 스택으로 대체 가능 |
+| Cognito/CloudFront 기반 Web UI | `omcustom-web`과 team-auth로 대체할 수 있습니다. `omcustom-web`은 새 설치에 포함되지 않습니다. |
 | Bedrock 전용 모델 호출 | Claude Code native API와 이중화 비효율 |
 
 ## Recommendation
@@ -83,5 +83,5 @@ omcustom 유사 개념: harness-synthesizer의 2-stage isolation (#986).
 - #975 (source issue)
 - ambiguity-gate skill
 - token-efficiency-audit skill
-- harness-synthesizer skill (2-stage isolation — #986)
+- `guides/harness-engineering/README.md` — 2단계 격리 설계 예시(#986)
 - deep-plan skill

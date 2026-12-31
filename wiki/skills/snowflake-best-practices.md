@@ -1,7 +1,7 @@
 ---
 title: Snowflake Best Practices
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/snowflake-best-practices/SKILL.md
 related:
@@ -26,9 +26,10 @@ Reference patterns for Snowflake: warehouse sizing and auto-suspend, multi-clust
 ## Relationships
 
 - **Used by agents**: [[de-snowflake-expert]]
-- **Related skills**: [[dbt-best-practices]], [[pipeline-architecture-patterns]]
+- **Related skills**: [[dbt-best-practices]], [[de-pipeline-expert]]
 - **See also**: guides/snowflake-best-practices/
 
 ## Sources
 
 - `.claude/skills/snowflake-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

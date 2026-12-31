@@ -35,12 +35,12 @@ afterEach(() => {
   rmSync(box, { recursive: true, force: true });
 });
 
-const read = (root: string, name: string): string =>
-  readFileSync(join(REPO, root, 'skills', name, 'SKILL.md'), 'utf8');
+const read = (root: string, name: string, file = 'SKILL.md'): string =>
+  readFileSync(join(REPO, root, 'skills', name, file), 'utf8');
 
 /** The one bash block of a skill that contains `marker`, without the indentation of a list. */
-function block(root: string, name: string, marker: string): string {
-  const found = [...read(root, name).matchAll(/^([ \t]*)```bash\n([\s\S]*?)^[ \t]*```/gm)]
+function block(root: string, name: string, marker: string, file = 'SKILL.md'): string {
+  const found = [...read(root, name, file).matchAll(/^([ \t]*)```bash\n([\s\S]*?)^[ \t]*```/gm)]
     .filter((m) => m[2].includes(marker))
     .map((m) => m[2].replace(new RegExp(`^${m[1]}`, 'gm'), ''));
   expect(found).toHaveLength(1);
@@ -90,9 +90,7 @@ function write(name: string, text: string): string {
   return file;
 }
 
-describe.each([
-  ...ROOTS,
-])('transcript rows in homework and instinct-extractor (F18, %s)', (root) => {
+describe.each([...ROOTS])('transcript rows in homework and skill-extractor (F18, %s)', (root) => {
   const user = (content: unknown, extra: object = {}): string =>
     JSON.stringify({
       type: 'user',
@@ -145,10 +143,13 @@ describe.each([
     user('see src/core/updater.ts and /Users/me/v2/file-2026.md'),
   ];
 
-  describe.each(['homework', 'instinct-extractor'])('%s', (name) => {
+  describe.each([
+    ['homework', 'SKILL.md'],
+    ['skill-extractor', 'cross-session.md'],
+  ])('%s', (name, file) => {
     test('lists line, kind, tool, exit code and repetition, and no text (A-32)', () => {
       const SESSION = transcript('s1', LINES.join('\n'));
-      const r = run(fill(block(root, name, 'def injected'), { SESSION }));
+      const r = run(fill(block(root, name, 'def injected', file), { SESSION }));
       expect(r.stderr).toBe('');
       expect(r.stdout.trimEnd().split('\n')).toEqual([
         '2\tT1\tuser_text\tsignals 다시,아니\t32 chars\tfirst',
@@ -165,7 +166,7 @@ describe.each([
       const OUT = '[line left out]';
       const view = (content: unknown): string[] => {
         const SESSION = transcript('s2', user(content));
-        const r = run(fill(block(root, name, '--argjson line'), { SESSION, LINE: '1' }));
+        const r = run(fill(block(root, name, '--argjson line', file), { SESSION, LINE: '1' }));
         expect([r.status, r.stderr]).toEqual([0, '']);
         return r.stdout.replace(/\n$/, '').split('\n');
       };
@@ -213,7 +214,9 @@ describe.each([
 
   test('both skills use the same two commands', () => {
     for (const marker of ['def injected', '--argjson line']) {
-      expect(block(root, 'instinct-extractor', marker)).toBe(block(root, 'homework', marker));
+      expect(block(root, 'skill-extractor', marker, 'cross-session.md')).toBe(
+        block(root, 'homework', marker)
+      );
     }
   });
 });
@@ -221,7 +224,7 @@ describe.each([
 describe.each([...ROOTS])('files that must never replace each other (A-05, A-06, %s)', (root) => {
   const loop = (code: string): string | undefined =>
     /# BEGIN new-file\n[\s\S]*# END new-file\n/.exec(code)?.[0];
-  const artifacts = ['homework', 'instinct-extractor', 'skill-extractor'];
+  const artifacts = ['homework', 'skill-extractor'];
 
   test('every skill creates its files with the same loop', () => {
     const save = loop(block(root, 'omcustom-feedback', 'BEGIN feedback-save'));

@@ -1,13 +1,12 @@
 ---
 title: Impeccable Design
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/impeccable-design/SKILL.md
 related:
   - [[fe-design-expert]]
   - [[web-design-guidelines]]
-  - [[react-best-practices]]
 ---
 
 # Impeccable Design
@@ -27,9 +26,10 @@ Defines the oh-my-customcode design language system: typography scale, color tok
 ## Relationships
 
 - **Used by agents**: [[fe-design-expert]]
-- **Related skills**: [[web-design-guidelines]], [[react-best-practices]], [[flutter-best-practices]]
+- **Related skills**: [[web-design-guidelines]], [[flutter-best-practices]]
 - **See also**: guides/web-design/
 
 ## Sources
 
 - `.claude/skills/impeccable-design/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

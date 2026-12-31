@@ -24,6 +24,7 @@ Designed for situations where diverse perspectives matter more than a single ans
 - **Scope**: core
 - **Run by**: the main conversation, which dispatches the personas ([[r010]]); no `context: fork`
 - **Version**: 1.0.0
+- **Argument hint**: `<topic>`
 - **Source**: cc-roundtable pattern (github.com/gaebalai/cc-roundtable)
 
 ## Anti-Groupthink Mechanisms
@@ -59,7 +60,7 @@ When Agent Teams is inactive (R018 Detection), `TeamCreate` is skipped and the s
 |-----------|------------------|
 | Need diverse risk discovery | `roundtable-debate` |
 | Intentional divergence + minority protection | `roundtable-debate` |
-| Single-verdict validation | `multi-model-verification` |
+| Single-verdict validation | `dev-review --multi` |
 
 ## Relationships
 

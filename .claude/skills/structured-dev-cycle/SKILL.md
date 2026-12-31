@@ -27,9 +27,32 @@ Inspired by Pi Coding Agent Workflow Extension's structured development approach
 
 The hook blocks only what the "Blocked Tools" column lists. It does not see Bash, so the Bash limits are instructions that you follow yourself: no modifying command in stage 1, no Bash in stages 2 and 6, only tests in stages 4 and 5. The marker commands under "Stage Tracking" are the only exception.
 
+### Model allocation
+
+Can be used without the six stages. A stronger model works before and a balanced or lighter one after the action, so that complex tasks get proper analysis before and verification after it.
+
+| Phase | Recommended Model | Rationale |
+|-------|------------------|-----------|
+| Before (analyze/plan): requirements, edge cases, success criteria | opus | Complex architectural reasoning, edge case detection |
+| Action (implement/generate) | sonnet | Optimized for code generation, balanced cost |
+| Check afterwards (review/test): criteria, regressions, completeness | sonnet or haiku | Structural verification, checklist validation |
+
+| Scenario | Apply? | Reason |
+|----------|--------|--------|
+| New feature implementation | Yes | Needs analysis → code → verification |
+| Bug fix with clear root cause | No | Direct action sufficient |
+| Architecture decision | Yes | Heavy pre-reasoning, lighter action |
+| Batch file edits | No | Mechanical action, no reasoning needed |
+| Security-sensitive changes | Yes | Extra verification phase critical |
+
+- Always include post-verification phase: without it a false completion is likely
+- Reserve opus for reasoning-heavy phases; do not plan with haiku
+
+`evaluator-optimizer` (generator and evaluator) and `deep-plan` (research, plan, verify) use the same allocation.
+
 ### Stage Model Recommendations
 
-Following the [reasoning-sandwich](../reasoning-sandwich/SKILL.md) pattern:
+The allocation above, per stage:
 
 | Stage | Recommended Model | Rationale |
 |-------|------------------|-----------|
@@ -70,6 +93,7 @@ A PreToolUse hook in `.claude/hooks/hooks.json` checks this marker and blocks Wr
 ├── Read existing code for context
 ├── Search for related patterns
 ├── Define approach with rationale
+├── Run the architecture check below
 └── Output: Implementation plan document
 ```
 
@@ -85,7 +109,7 @@ A PreToolUse hook in `.claude/hooks/hooks.json` checks this marker and blocks Wr
 └── Output: Plan approval or revision requests
 ```
 
-**Exit criteria**: Plan verified by different perspective (ideally different model via multi-model-verification).
+**Exit criteria**: Plan verified by different perspective (ideally different model via `dev-review --multi`).
 
 ### Stage 3: Implement
 ```
@@ -133,6 +157,41 @@ A PreToolUse hook in `.claude/hooks/hooks.json` checks this marker and blocks Wr
 └── Output: Completion summary
 ```
 
+## Architecture check before generation
+
+Finds design violations before any file is generated. Stage 1 runs it. Use it alone for a single new agent, skill or guide.
+
+Compare the request (what is to be generated) and the target paths (where) with these patterns:
+
+| Pattern | Severity | Signal | Suggestion |
+|---------|----------|--------|------------|
+| Skill-in-Agent | WARN | An agent file (`.claude/agents/*.md`) with detailed step-by-step instructions, scripts or workflow logic: body exceeds ~50 lines OR contains code blocks / numbered step sequences | Extract instructions into `.claude/skills/{name}/SKILL.md`, reference from agent `skills:` frontmatter |
+| Agent-in-Skill | WARN | Proposed SKILL.md frontmatter contains agent-only fields (`tools:`, `memory:`, `permissionMode:`); a skill may set `model:` for itself (R006) | Move agent configuration to `.claude/agents/{name}.md`; keep skill focused on instructions |
+| Guide-in-Skill | WARN | Proposed SKILL.md body contains reference documentation, tutorials or conceptual explanations: "## Background", "## Concepts", or sections > 100 lines of prose | Move reference content to `guides/{topic}/`, link from skill |
+| Cross-Concern Write Without mgr-creator | BLOCK | Target paths include files in 2+ of `.claude/agents/`, `.claude/skills/`, `guides/` in the same request, without routing through mgr-creator | Route the request through mgr-creator (R010 protected path rule) |
+| Direct Orchestrator Write | BLOCK | Request implies "I will write X" from orchestrator context rather than "delegate to specialist" | Delegate file writes to appropriate specialist agent per R010 delegation table |
+| Spec-Build Confusion | WARN | Target paths include both `.claude/rules/*.md` and any code or `.claude/agents/` or `.claude/skills/` files | Separate rule updates (spec changes) from agent/skill/code changes (build changes) into distinct commits |
+
+- **BLOCK**: requires architectural redesign before proceeding. BLOCK violations must be resolved before generation continues.
+- **WARN**: proceed with caution, note in generation plan and show it to the user.
+- No hook enforces this; you apply it (advisory-first, R021).
+
+Output without a violation:
+
+```
+[ARCH-CHECK] No violations detected — proceed with generation
+```
+
+Output with violations:
+
+```
+[ARCH-WARNING] {count} potential violation(s) detected:
+├── {pattern-name} ({severity}): {description}
+│   └── Suggestion: {fix}
+```
+
+Rules behind the patterns: R006 (separation of concerns, compilation metaphor) and R010 (protected paths, delegation). Source concept: Contexty AASM (https://github.com/ttalkkak-lab/opencode-contexty). `adversarial-review` and `deep-verify` check the result after generation.
+
 ## Integration
 
 ### With EnterPlanMode
@@ -140,8 +199,8 @@ Stage 1 (Plan) maps to Claude Code's `EnterPlanMode`. When the structured cycle 
 - EnterPlanMode triggers Stage 1
 - ExitPlanMode transitions to Stage 2 (Verify Plan), not directly to implementation
 
-### With Multi-Model Verification
-Stage 2 (Verify Plan) and Stage 4 (Verify Implementation) can invoke the `multi-model-verification` skill for comprehensive review.
+### With Review by Several Models
+Stage 2 (Verify Plan) and Stage 4 (Verify Implementation) can invoke `dev-review --multi` for comprehensive review.
 
 ### With PreToolUse Hooks
 The stage marker file (`<state dir>/.claude-dev-stage-$PPID`, where `<state dir>` is the path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`) is read by a PreToolUse hook that blocks Write and Edit outside stage 3. This provides a safety net beyond instruction-based compliance.
@@ -149,7 +208,7 @@ The stage marker file (`<state dir>/.claude-dev-stage-$PPID`, where `<state dir>
 ### With Agent Teams
 For complex tasks, Agent Teams is **preferred** when available (R018):
 - Plan: architect agent
-- Verify: reviewer agent(s) — multi-model-verification via Agent Teams
+- Verify: reviewer agent(s) — `dev-review --multi` via Agent Teams
 - Implement: domain expert agent
 - Compound: QA agent
 
@@ -162,7 +221,7 @@ When Agent Teams is enabled AND task involves 3+ agents or review→fix cycles, 
 | Simple fix (< 3 files) | Skip — direct implementation |
 | Medium feature (3-10 files) | Stages 1, 3, 4, 6 (skip verify plan, compound) |
 | Complex feature (10+ files) | Full 6-stage cycle |
-| Architecture change | Full 6-stage cycle with multi-model verification |
+| Architecture change | Full 6-stage cycle with `dev-review --multi` |
 | Security-critical code | Full 6-stage cycle (mandatory) |
 
 ## Stage Transition Commands

@@ -1,7 +1,7 @@
 ---
 title: Agent Taxonomy
 type: architecture
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -30,7 +30,7 @@ Core language specialists covering the full implementation layer.
 | [[wiki/agents/lang-golang-expert]] | Go | go-best-practices |
 | [[wiki/agents/lang-python-expert]] | Python | python-best-practices |
 | [[wiki/agents/lang-rust-expert]] | Rust | rust-best-practices |
-| [[wiki/agents/lang-kotlin-expert]] | Kotlin | kotlin-best-practices |
+| [[wiki/agents/lang-kotlin-expert]] | Kotlin | none (reads `guides/kotlin/`) |
 | [[wiki/agents/lang-typescript-expert]] | TypeScript | typescript-best-practices |
 | [[wiki/agents/lang-java-expert]] | Java 25 LTS | java-best-practices |
 

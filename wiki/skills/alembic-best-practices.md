@@ -6,7 +6,7 @@ sources:
   - .claude/skills/alembic-best-practices/SKILL.md
 related:
   - [[db-alembic-expert]]
-  - [[postgres-best-practices]]
+  - [[guides/postgres]]
   - [[fastapi-best-practices]]
 ---
 
@@ -27,9 +27,10 @@ Reference patterns for safe Alembic migrations: naming convention enforcement vi
 ## Relationships
 
 - **Used by agents**: [[db-alembic-expert]]
-- **Related skills**: [[postgres-best-practices]], [[fastapi-best-practices]], [[python-best-practices]]
+- **Related skills**: [[guides/postgres]], [[fastapi-best-practices]], [[python-best-practices]]
 - **See also**: guides/alembic-best-practices/
 
 ## Sources
 
 - `.claude/skills/alembic-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

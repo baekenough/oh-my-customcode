@@ -3,6 +3,7 @@ name: omcustom:goal
 description: Goal-to-execution workflow (ambiguity-gate, repo inspection, sdd-dev/deep-plan, R020 verification). Use when user invokes /omcustom:goal <task>.
 version: 1.0.0
 scope: core
+argument-hint: "<task description>"
 ---
 
 # /omcustom:goal — Disciplined Goal-to-Execution Workflow

@@ -7,13 +7,13 @@ meta:
   # excluded: _Footer.md, _Sidebar.md, Home.md, Agents.md, Built-in-Commands.md,
   #   CLI-Reference.md, Contributing.md, Customization.md, Development.md, Guides.md,
   #   Project-Structure.md, Quick-Start.md, Rules.md, Skills.md, Sub-Agent-Model.md (15 pages)
-  total_pages: 262
+  total_pages: 243
   # total_sources counts the canonical source-hash helper's keys: agents, skills
   # (SKILL.md and the other *.md files), rules, guide topic directories,
   # pipeline workflow files and CLAUDE.md.
-  total_sources: 262
+  total_sources: 271
   counts:
-    skills: 115
+    skills: 96
     guides: 62
     # guides: wiki page count (source topics = 56)
     agents: 49
@@ -35,7 +35,7 @@ pages:
       summary: "oh-my-customcode uses an advisory-first enforcement model: most behavioral rules"
     - file: architecture/skill-taxonomy.md
       title: "Skill Taxonomy"
-      summary: "115 skills are the source code of the system — reusable, composable instructions"
+      summary: "96 skills are the source code of the system — reusable, composable instructions"
 
   agents:
     - file: agents/arch-documenter.md
@@ -187,18 +187,15 @@ pages:
       summary: "Dedicated wiki page CRUD agent — creates, updates, and maintains wiki/ markdown pages"
 
   skills:
-    - file: skills/action-validator.md
-      title: "Action Validator"
-      summary: "Pre-action boundary checking — validates agent tool calls against declared capabilities"
     - file: skills/adaptive-harness.md
       title: "Adaptive Harness"
       summary: "Auto-detect project context and recommend a harness setup — list agents without a match, suggest missing experts, generate a project profile. Recommends only."
     - file: skills/adversarial-review.md
       title: "Adversarial Review"
-      summary: "Adversarial code review using attacker mindset — trust boundary, attack surface"
+      summary: "Adversarial code review using attacker mindset — trust boundary, attack surface, logic, defenses; --pre checks a change before it is written."
     - file: skills/agent-eval-framework.md
       title: "Agent Eval Framework"
-      summary: "Quantitative trajectory-based agent evaluation using 4-metric framework (correctness/step_ratio/tool_call_ratio/latency_ratio) with ideal trajectory annotation and phased gate workflow."
+      summary: "4-metric agent evaluation (correctness, step_ratio, tool_call_ratio, latency_ratio) and the manual 15-task SE benchmark."
     - file: skills/airflow-best-practices.md
       title: "Airflow Best Practices"
       summary: "Apache Airflow 3.x best practices for DAG authoring, testing, and production deployment"
@@ -232,9 +229,6 @@ pages:
     - file: skills/cve-triage.md
       title: "CVE Triage"
       summary: "CVE triage workflow for vulnerability analysis, reproduction assessment, and patch verification."
-    - file: skills/dag-orchestration.md
-      title: "DAG Orchestration"
-      summary: "YAML-based DAG workflow engine with dependency resolution and parallel execution"
     - file: skills/dbt-best-practices.md
       title: "dbt Best Practices"
       summary: "dbt best practices for SQL modeling, testing, and documentation."
@@ -264,7 +258,7 @@ pages:
       summary: "Refactor code for better structure and patterns."
     - file: skills/dev-review.md
       title: "Dev Review"
-      summary: "Review code against language-specific best practices."
+      summary: "Review code against language-specific best practices; --multi uses several models, --pr reviews a pull request on request."
     - file: skills/django-best-practices.md
       title: "Django Best Practices"
       summary: "Django patterns for production-ready Python web applications."
@@ -273,7 +267,7 @@ pages:
       summary: "Docker patterns for optimized container builds and production deployment."
     - file: skills/evaluator-optimizer.md
       title: "Evaluator Optimizer"
-      summary: "Parameterized evaluator-optimizer loop for iterative quality improvement."
+      summary: "Parameterized evaluator-optimizer loop for iterative quality improvement; the code preset is implement-and-review."
     - file: skills/fastapi-best-practices.md
       title: "FastAPI Best Practices"
       summary: "FastAPI patterns for high-performance Python API development."
@@ -303,13 +297,10 @@ pages:
       summary: "In-session pipeline monitoring hada.io RSS with haiku LLM pre-scoring and /scout analysis of high-scoring articles."
     - file: skills/harness-eval.md
       title: "Harness Eval"
-      summary: "Structured SE task evaluation using 15-task benchmark for agent quality assessment"
-    - file: skills/harness-synthesizer.md
-      title: "Harness Synthesizer"
-      summary: "Synthesize executable YAML validation harnesses for agent tool calls — AutoHarness-inspired verifier/filter/policy generation"
+      summary: "Moved to /omcustom:agent-eval-framework benchmark"
     - file: skills/help.md
       title: "Help"
-      summary: "Show help information for commands, agents, and skills."
+      summary: "Moved to /omcustom:lists --help"
     - file: skills/herdr-delegate.md
       title: "herdr-delegate"
       summary: "Delegates independent work to Codex, agy and claude-code terminals inside herdr through the hc CLI (native children or user-opened terminals), with result files and the standard --no-report call (legacy token-based reports optional), automatic folder-trust answers for agy and codex children, an opt-in agy tool auto-allow and argv delivery proof; off with OMCUSTOM_HERDR_ORCHESTRATION=off."
@@ -331,21 +322,12 @@ pages:
     - file: skills/kafka-best-practices.md
       title: "Kafka Best Practices"
       summary: "Apache Kafka best practices for event streaming, topic design, and consumer patterns"
-    - file: skills/kotlin-best-practices.md
-      title: "Kotlin Best Practices"
-      summary: "Idiomatic Kotlin patterns from JetBrains style guide and effective Kotlin."
     - file: skills/lists.md
       title: "Lists"
-      summary: "Show all available commands and slash commands in the system."
-    - file: skills/model-escalation.md
-      title: "Model Escalation"
-      summary: "Criteria for moving an agent to a higher model after failures; the orchestrator applies them."
+      summary: "Show all available commands, agents and rules, or help for one command."
     - file: skills/monitoring-setup.md
       title: "Monitoring Setup"
       summary: "Enable/disable OpenTelemetry console monitoring for Claude Code usage tracking."
-    - file: skills/multi-model-verification.md
-      title: "Multi-Model Verification"
-      summary: "Parallel code verification using multiple Claude models for higher confidence."
     - file: skills/npm-audit.md
       title: "NPM Audit"
       summary: "Audit npm dependencies for security vulnerabilities and outdated packages."
@@ -364,9 +346,6 @@ pages:
     - file: skills/omcustom-improve-report.md
       title: "Omcustom Improve Report"
       summary: "Read-only report of improvement status based on eval-core findings."
-    - file: skills/omcustom-loop.md
-      title: "Omcustom Loop"
-      summary: "What runs on SubagentStop: an outcome record and the R007/R008 drift advisory"
     - file: skills/omcustom-release-notes.md
       title: "Omcustom Release Notes"
       summary: "Generate structured release notes from git history and closed issues."
@@ -378,28 +357,16 @@ pages:
       summary: "Control and inspect the built-in oh-my-customcode Web UI server (packages/serve): start, stop, status, open."
     - file: skills/optimize-analyze.md
       title: "Optimize Analyze"
-      summary: "Analyze bundle size and performance metrics for optimization opportunities."
+      summary: "Analyze bundle size and performance metrics; --report writes a graded report with a baseline comparison."
     - file: skills/optimize-bundle.md
       title: "Optimize Bundle"
       summary: "Reduce bundle size through code splitting, tree shaking, and dependency optimization"
     - file: skills/optimize-report.md
       title: "Optimize Report"
-      summary: "Generate comprehensive optimization report with before/after metrics."
-    - file: skills/playwright-compress.md
-      title: "Playwright Compress"
-      summary: "PostToolUse hook that compresses Playwright MCP tool output via Haiku summarization — Layer 4 of the token defense stack (94-96% reduction)"
-    - file: skills/pipeline-architecture-patterns.md
-      title: "Pipeline Architecture Patterns"
-      summary: "Data pipeline architecture patterns for ETL/ELT design, orchestration, and data quality"
-    - file: skills/pipeline-guards.md
-      title: "Pipeline Guards"
-      summary: "Safety constraints and quality gates for pipeline and workflow execution."
+      summary: "Moved to /optimize-analyze --report"
     - file: skills/pipeline.md
       title: "Pipeline"
-      summary: "Invoke and resume YAML-defined pipelines — /pipeline auto-dev runs the full release"
-    - file: skills/pre-generation-arch-check.md
-      title: "Pre-Generation Architecture Check"
-      summary: "AASM-inspired pre-generation guard — detects R006 and R010 violations before code generation begins"
+      summary: "Invoke and resume YAML-defined pipelines — /pipeline auto-dev runs the full release pipeline; DAG execution and pipeline guards are its reference files."
     - file: skills/product-strategy.md
       title: "Product Strategy"
       summary: "YC-style product strategy assessment with forced questions and CEO scope modes — prevents build-first-think-later anti-pattern"
@@ -409,12 +376,6 @@ pages:
     - file: skills/profile.md
       title: "Profile"
       summary: "Load a skill profile to switch active plugin set — four built-in profiles (web-app/data-eng/harness-dev/minimal) reduce per-session token overhead and plugin enumeration cost"
-    - file: skills/postgres-best-practices.md
-      title: "PostgreSQL Best Practices"
-      summary: "PostgreSQL best practices for database design, query optimization, and performance"
-    - file: skills/pr-auto-improve.md
-      title: "PR Auto-Improve"
-      summary: "Opt-in post-PR analysis and improvement application based on review feedback."
     - file: skills/professor-triage.md
       title: "Professor Triage"
       summary: "Analyze GitHub issues against current codebase to generate prioritized triage reports"
@@ -424,15 +385,6 @@ pages:
     - file: skills/qa-lead-routing.md
       title: "QA Lead Routing"
       summary: "Coordinates QA workflow across planner, writer, and engineer agents."
-    - file: skills/react-best-practices.md
-      title: "React Best Practices"
-      summary: "React/Next.js performance optimization and component architecture patterns."
-    - file: skills/reasoning-sandwich.md
-      title: "Reasoning Sandwich"
-      summary: "Template for pre-reasoning to action to post-reasoning agent pattern."
-    - file: skills/redis-best-practices.md
-      title: "Redis Best Practices"
-      summary: "Redis best practices for caching, session management, and pub/sub patterns."
     - file: skills/release-plan.md
       title: "Release Plan"
       summary: "Generate a release-unit development plan from given issue numbers or all triage-complete issues."
@@ -450,7 +402,7 @@ pages:
       summary: "Idiomatic Rust patterns from official Rust API Guidelines and The Rust Book."
     - file: skills/sec-agentshield-wrapper.md
       title: "sec-agentshield-wrapper"
-      summary: "Pre-flight security analysis before code changes — identifies trust boundary risks, dangerous patterns, and provides proceed/caution/block advisory before implementation starts"
+      summary: "Moved to /adversarial-review --pre"
     - file: skills/sauron-watch.md
       title: "Sauron Watch"
       summary: "Full R017 structural verification — the all-seeing eye for system integrity."
@@ -471,10 +423,10 @@ pages:
       summary: "Routes agent management tasks to the correct manager agent."
     - file: skills/instinct-extractor.md
       title: "instinct-extractor"
-      summary: "Multi-session transcript mining for recurring failure patterns (instinct) — proposes skill candidates via cross-session (domain, action_verb, error_class) clustering. Invoked explicitly when the R016 Skill Promotion condition is seen."
+      summary: "Moved to /skill-extractor --days 14"
     - file: skills/skill-extractor.md
       title: "Skill Extractor"
-      summary: "Analyze task trajectories to propose reusable SKILL.md candidates from successful"
+      summary: "Propose reusable SKILL.md candidates from successful patterns; --days N mines recurring failures across sessions."
     - file: skills/skills-sh-search.md
       title: "Skills.sh Search"
       summary: "Search and install skills from skills.sh marketplace when internal skills are insufficient"
@@ -492,19 +444,16 @@ pages:
       summary: "Show system status and health checks."
     - file: skills/structured-dev-cycle.md
       title: "Structured Dev Cycle"
-      summary: "6-stage structured development cycle with stage-based tool restrictions."
+      summary: "6-stage structured development cycle with stage-based tool restrictions, model allocation and an architecture check before generation."
     - file: skills/stuck-recovery.md
       title: "Stuck Recovery"
-      summary: "Detect stuck loops and advise recovery strategies."
+      summary: "Detect stuck loops and advise recovery strategies, including when to move an agent to a higher model."
     - file: skills/supabase-postgres-best-practices.md
       title: "Supabase PostgreSQL Best Practices"
       summary: "PostgreSQL performance optimization and Row-Level Security patterns for Supabase"
     - file: skills/systematic-debugging.md
       title: "Systematic Debugging"
       summary: "Structured debugging workflow for any bug, test failure, or unexpected behavior."
-    - file: skills/task-decomposition.md
-      title: "Task Decomposition"
-      summary: "Auto-decompose large tasks into DAG of parallel subtasks for execution."
     - file: skills/token-efficiency-audit.md
       title: "Token Efficiency Audit"
       summary: "Five-layer token defense stack, Layer 3: audit settings, apply safe/CI levers, and monitor status"
@@ -517,9 +466,6 @@ pages:
     - file: skills/update-external.md
       title: "Update External"
       summary: "Sync agents and skills sourced from external repositories with their latest versions"
-    - file: skills/vercel-deploy.md
-      title: "Vercel Deploy"
-      summary: "Deploy applications to Vercel with auto-detection and preview URLs."
     - file: skills/web-design-guidelines.md
       title: "Web Design Guidelines"
       summary: "UI code review with 44 rules for accessibility, performance, and UX."
@@ -529,9 +475,6 @@ pages:
     - file: skills/wiki-rag.md
       title: "Wiki RAG"
       summary: "Use the project wiki as a RAG knowledge source — search wiki pages to answer codebase questions before exploring raw files."
-    - file: skills/worker-reviewer-pipeline.md
-      title: "Worker Reviewer Pipeline"
-      summary: "Worker-Reviewer iterative pipeline for quality-gated code generation."
 
   rules:
     - file: rules/r000.md
@@ -679,7 +622,7 @@ pages:
       summary: "Reference documentation for idiomatic Go language patterns, concurrency, error handling"
     - file: guides/harness-engineering.md
       title: "Harness Engineering Guide"
-      summary: "Agent behavior control and infrastructure isolation — 3-layer hierarchy (Coordinator/Planner/Supervisor/Executor), context engineering, and harness skill stack"
+      summary: "Agent behavior control and infrastructure isolation — 3-layer hierarchy, context engineering, and the designs of tool-call checks (not implemented)"
     - file: guides/hook-data-flow.md
       title: "Hook Data Flow Guide"
       summary: "Subagent start and outcome records, shared state files and who sees hook output"
@@ -754,7 +697,7 @@ pages:
       summary: "Quality criteria for .claude/agents/*.md files — four-section structure, frontmatter checklist, anti-patterns, and verification workflow"
     - file: guides/token-efficiency.md
       title: "Token Efficiency — Five-Layer Defense Stack"
-      summary: "Five complementary layers for token waste reduction: cc-token-saver cache TTL guard, R013 Ecomode, settings-based pre-session gates, playwright-compress and caveman"
+      summary: "Five complementary layers for token waste reduction: cc-token-saver cache TTL guard, R013 Ecomode, settings-based pre-session gates, opt-in playwright-compress and caveman"
     - file: guides/token-efficiency-crg.md
       title: "Token Efficiency — CRG Integration Guide"
       summary: "code-review-graph(CRG) MCP server integration for AST-based token-efficient context retrieval. 8.2x token reduction benchmark (AST-suited tasks). Ecomode complement, 4-tool wrapper, recall-first caution."
@@ -781,13 +724,13 @@ pages:
       summary: "Pre-write security analysis pattern guide — full security asset timeline (pre/post-write), standard pipeline, scenario-based advisory examples, and CRG integration for trust boundary analysis"
     - file: guides/skill-promotion-instinct-extraction.md
       title: "Skill Promotion — Instinct Extraction Guide"
-      summary: "Comparison guide for skill-extractor vs instinct-extractor — R016 Skill Promotion workflow, confidence cross-validation matrix, and recommended invocation frequency"
+      summary: "How to choose the analysis range of skill-extractor for R016 Skill Promotion, including cross-session mining with --days N"
     - file: guides/security.md
       title: "Security Guide"
       summary: "Index for guides/security/ — pre-write AgentShield pre-flight pattern, post-write adversarial review, CodeQL static analysis, and CVE triage across the full security asset timeline"
     - file: guides/skill-promotion.md
       title: "Skill Promotion Guide"
-      summary: "Index for guides/skill-promotion/ — skill-extractor vs instinct-extractor comparison, R016 promotion workflow, context fork cap, and mgr-creator delegation for new SKILL.md creation"
+      summary: "Index for guides/skill-promotion/ — skill-extractor analysis ranges, R016 promotion workflow, context fork rules and mgr-creator delegation"
     - file: guides/agent-teams.md
       title: "Agent Teams Troubleshooting Guide"
       summary: "Operational troubleshooting for Agent Teams graceful shutdown failures, member silence (TaskUpdate gap), and residual resource cleanup — 5-stage escalation procedure and R018 compliance reference. v0.150.0 #1210"

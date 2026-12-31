@@ -2,7 +2,7 @@
 title: Goal
 type: skill
 scope: core
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/goal/SKILL.md
 related:
@@ -27,7 +27,7 @@ A thin orchestrator skill that wires together the full task lifecycle in a fixed
 - **Scope**: core
 - **User-invocable**: yes
 - **Command**: `/omcustom:goal` (renamed from bare `/goal` in v0.130.0 so that bare `/goal` reaches Claude Code's built-in completion-condition command; see [[fsd]])
-- **Argument hint**: `<objective or task description>`
+- **Argument hint**: `<task description>`
 - **Issue**: #1109
 
 ## Workflow

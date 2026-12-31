@@ -9,7 +9,6 @@ related:
   - [[r016]]
   - [[mgr-creator]]
   - [[mgr-sauron]]
-  - [[harness-eval]]
   - [[agent-eval-framework]]
   - [[harness-engineering]]
 ---
@@ -38,7 +37,7 @@ Default (no flag) runs `--scan`, `--optimize`, then Save Profile (a delegated wr
 - **Gaps**: suggests `omcustom update` for a shipped agent, [[mgr-creator]] for any other
 - **Followed by**: [[mgr-sauron]] structural verification (R017) after a recommendation was carried out
 - **Feeds**: [[r016]] — failure patterns from `--learn` may trigger rule updates
-- **Data sources for `--learn`**: [[harness-eval]] and [[agent-eval-framework]] output
+- **Data sources for `--learn`**: [[agent-eval-framework]] output, its benchmark included
 - **Positioned in**: [[harness-engineering]] guide, Project Profile Learning perspective
 
 ## Notes
@@ -51,3 +50,4 @@ The user decides what to do with a recommendation; a delegated agent makes any c
 - Sync check 2026-12-28: `SKILL.md` changed one Execution Rules line (R010 delegation now names "agents", not "subagents"); this page has no statement that limits file writers to subagents, so no body change.
 - Content-drift resync 2026-12-31 (v2.0.51): the SessionStart profile check hook was removed (SKILL 1.1.0).
 - Content-drift resync 2026-12-31 (v2.0.52): the skill became recommend-only; it no longer moves agents to `.inactive/` and `--optimize --restore` is gone.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

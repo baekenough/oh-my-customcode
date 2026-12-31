@@ -95,14 +95,18 @@ korean:
   - "러스트" → rust
   - "타입스크립트" → typescript
 
-# Action verbs (Korean)
+# Action verbs (Korean): one or two for each group of `action_verbs`, which has all of them
 actions_kr:
   - "리뷰" → review
+  - "확인" → review
   - "분석" → analyze
-  - "수정" → fix
   - "생성" → create
   - "만들어" → create
-  - "확인" → check
+  - "수정" → fix
+  - "리팩토링" → refactor
+  - "설명" → explain
+  - "재개" → resume
+  - "배포" → deploy
 ```
 
 ### File Pattern Matching

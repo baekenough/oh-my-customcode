@@ -3,6 +3,7 @@ name: claude-code-bible
 description: Fetch Claude Code official documentation. Use when updating local reference docs or checking official spec.
 scope: core
 user-invocable: true
+argument-hint: "update [--force]"
 ---
 
 # Claude Code Bible

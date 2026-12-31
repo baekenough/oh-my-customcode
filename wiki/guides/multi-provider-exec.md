@@ -25,7 +25,7 @@ No hook reports which provider CLIs are installed: since v2.0.51 `session-env-ch
 
 ## Integration
 
-[[reasoning-sandwich]] supports pre/post reasoning around an explicitly selected exec skill. [[model-escalation]] operates within Claude model tiers rather than across providers. The guide introduces no replacement RTK command or automatic provider fallback.
+[[structured-dev-cycle]] "Model allocation" (plan with opus, act with sonnet, verify with sonnet or haiku) combines with any exec skill. [[stuck-recovery]] "Moving an agent to a higher model" escalates within Claude model tiers, not across providers. The guide introduces no replacement RTK command or automatic provider fallback.
 
 ## Design Decisions
 
@@ -34,7 +34,7 @@ Cross-provider results are advisory — Claude remains the primary execution eng
 ## Relationships
 
 - **Complement**: [[multi-model-routing]] — Claude model tier selection (haiku/sonnet/opus)
-- **Integration**: [[skill-bundle-design]] — exec skills compose with `reasoning-sandwich`, `multi-model-verification`
+- **Integration**: [[skill-bundle-design]]; `dev-review --multi` checks with several models
 - **Rules**: [[r006]] (agent design, tool constraints), [[r009]] (parallel exec)
 - **References**: [Multi-Model Routing](multi-model-routing.md), [Skill Bundle Design](skill-bundle-design.md)
 

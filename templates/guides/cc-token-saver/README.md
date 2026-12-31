@@ -96,7 +96,7 @@ cc-token-saver is **Layer 1 (Cache Defense)** of the token efficiency stack:
 - **Layer 1 — cc-token-saver** (this guide): Prompt cache TTL guard
 - **Layer 2 — R013 Ecomode**: Runtime behavior compression (see `.claude/rules/SHOULD-ecomode.md`)
 - **Layer 3 — Settings-based gates**: Pre-session config prevention via `/token-efficiency-audit` skill
-- **Layer 4 — playwright-compress**: Browser/tool output compression before it enters context
+- **Layer 4 — playwright-compress**: Summary of long browser output before it enters context (opt-in with `OMCUSTOM_PLAYWRIGHT_COMPRESS=1`; the page is sent to a Haiku model)
 - **Layer 5 — caveman**: English output token compression for code review and commit messages
 
 **Full stack overview**: `guides/claude-code/14-token-efficiency.md`

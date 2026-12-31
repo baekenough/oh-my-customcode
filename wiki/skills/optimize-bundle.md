@@ -1,13 +1,12 @@
 ---
 title: Optimize Bundle
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/optimize-bundle/SKILL.md
 related:
   - [[tool-optimizer]]
   - [[optimize-analyze]]
-  - [[optimize-report]]
 ---
 
 # Optimize Bundle
@@ -28,9 +27,10 @@ Applies bundle size optimizations based on analysis findings: dynamic imports fo
 ## Relationships
 
 - **Used by agents**: [[tool-optimizer]]
-- **Related skills**: [[optimize-analyze]], [[optimize-report]], [[react-best-practices]]
+- **Related skills**: [[optimize-analyze]] (also the `--report` mode), [[web-design-guidelines]]
 - **See also**: [[R005]]
 
 ## Sources
 
 - `.claude/skills/optimize-bundle/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.

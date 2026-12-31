@@ -7,7 +7,7 @@ AI 에이전트 작업에 적합한 워크플로우 패턴 선택 가이드
 ### 1. 순차 체인 (Sequential Chain)
 
 **사용 시점**: 각 단계가 이전 출력에 의존하는 순서대로 실행해야 할 때
-**프리미티브**: dag-orchestration (선형 모드)
+**프리미티브**: `pipeline`의 DAG 실행 절차(선형 모드)
 **예시**: 입력 파싱 → 변환 → 검증 → 출력
 
 ```
@@ -55,7 +55,7 @@ AI 에이전트 작업에 적합한 워크플로우 패턴 선택 가이드
 ### 3. 평가자-최적화기 (Evaluator-Optimizer)
 
 **사용 시점**: 반복적인 개선이 필요한 품질 중요 출력
-**프리미티브**: worker-reviewer-pipeline, evaluator-optimizer
+**프리미티브**: `evaluator-optimizer`(코드 검토에는 Code Preset 사용)
 **예시**: 코드 리뷰 → 수정 → 재리뷰 사이클
 
 ```
@@ -164,10 +164,10 @@ AI 에이전트 작업에 적합한 워크플로우 패턴 선택 가이드
 
 | 패턴 | oh-my-customcode 프리미티브 | 규칙 |
 |------|---------------------------|------|
-| 순차 체인 | dag-orchestration (linear) | R010 |
+| 순차 체인 | `pipeline`의 DAG 실행 절차(선형 모드) | R010 |
 | 병렬 팬아웃 (소규모) | Agent 도구 | R009 |
 | 병렬 팬아웃 (대규모) | Agent Teams | R018 |
-| 평가자-최적화기 | worker-reviewer-pipeline | R009, R018 |
+| 평가자-최적화기 | `evaluator-optimizer`의 Code Preset | R009, R018 |
 | 오케스트레이터-워커 | Routing 스킬 | R010, R015 |
 | 리서치 | /research (10팀 병렬) | R009, R018 |
 | 계획 수립 | /deep-plan (research → plan → verify) | R009, R018 |
@@ -177,6 +177,6 @@ AI 에이전트 작업에 적합한 워크플로우 패턴 선택 가이드
 - R009: Parallel Execution Rules
 - R010: Orchestrator Coordination Rules
 - R018: Agent Teams Rules
-- `.claude/skills/dag-orchestration/SKILL.md`
-- `.claude/skills/worker-reviewer-pipeline/SKILL.md`
-- `.claude/skills/task-decomposition/SKILL.md`
+- `.claude/skills/pipeline/reference/dag-orchestration.md`
+- `.claude/skills/evaluator-optimizer/SKILL.md` — Code Preset
+- `.claude/skills/pipeline/reference/task-decomposition.md`

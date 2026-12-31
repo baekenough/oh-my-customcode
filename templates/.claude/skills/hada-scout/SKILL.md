@@ -1,7 +1,7 @@
 ---
 name: hada-scout
 description: hada.io RSS feed monitoring with LLM pre-scout filtering for oh-my-customcode relevance
-scope: core
+scope: package
 version: 2.0.0
 user-invocable: true
 argument-hint: "[--limit N] [--threshold N]"
@@ -53,7 +53,7 @@ CronJob deployment under `infra/hada-scout/` was removed in v2.0.27, #1982).
    ```
 
 2. For each passing item (max 5 per run, configurable via `MAX_SCOUT_PER_RUN`):
-   - Run full `/scout` analysis via Skill tool invocation
+   - Run full `/scout` analysis via Skill tool invocation when installed (`.claude/skills/scout/SKILL.md` exists); otherwise use WebFetch, compare with the project directly and report the verdict to the user without creating an issue. The next two lines apply to `/scout` only
    - Scout creates GitHub issue with verdict label on `baekenough/oh-my-customcode`
    - Add `hada-scout` label to the created issue
 3. Dispatch up to 4 scouts in parallel (R009 default; its hard cap is 5)
@@ -64,7 +64,7 @@ The haiku agent receives the following system prompt:
 
 ```
 You are a relevance filter for the oh-my-customcode project — an AI agent harness/orchestration
-system built on Claude Code CLI with 49 agents, 115 skills.
+system built on Claude Code CLI with 49 agents, 96 skills.
 
 Project domains (HIGH relevance):
 - AI agent orchestration, multi-agent systems, agent design patterns
@@ -140,7 +140,7 @@ Items:
 | R009 | Phase 3 scout dispatches run in parallel (4 concurrent by default, hard cap 5) |
 | R010 | Orchestrator manages phases; analysis delegated to haiku/sonnet agents |
 | R015 | Pre-scout scores and reasons displayed before dispatching full scouts |
-| scout skill | Phase 3 invokes `/scout` via Skill tool for each candidate URL |
+| scout skill | Phase 3 invokes `/scout` via Skill tool for each candidate URL when installed; otherwise it compares directly with WebFetch (see Phase 3) |
 
 ## Differences from v1.0
 
@@ -151,7 +151,7 @@ Items:
 | Precision | Low (keyword false positives) | High (context-aware scoring) |
 | Cost per scan | USD 0 (regex) + USD 2.5–7.5 (/scout) | USD 0.05 (pre-scout) + USD 2.5–7.5 (/scout) |
 | False positive rate | ~30–40% | ~5–10% |
-| Scope | `package` | `core` |
+| Scope | `package` | `package` (`core` before v2.0.52) |
 
 ## Tracking
 

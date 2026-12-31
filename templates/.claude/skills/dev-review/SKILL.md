@@ -1,8 +1,8 @@
 ---
 name: dev-review
-description: Review code against language-specific best practices
+description: Review code against language-specific best practices; --multi uses several models, --pr reviews a pull request on request
 scope: core
-argument-hint: "<file-or-directory> [--lang <language>]"
+argument-hint: "<file-or-directory> [--lang <language>] [--multi] | --pr <number>"
 user-invocable: true
 ---
 
@@ -20,6 +20,15 @@ Review code for best practices using language-specific expert agents.
 | Pre-commit quick check | Git hooks with linter integration |
 
 **Pre-execution check**: If the issue is purely formatting, run the appropriate formatter first.
+
+## Modes
+
+- With `--multi`, Read `.claude/skills/dev-review/multi-model.md` first and follow it. If it cannot be read, say so and stop.
+- With `--pr`, Read `.claude/skills/dev-review/pull-request.md` first and follow it. If it cannot be read, say so and stop.
+- `--pr` runs only when the user asks for it in this request; it reports and changes nothing without approval.
+- `--multi` and `--pr` are not used together; if both are given, say so and stop.
+
+Both modes run the pre-flight guards first.
 
 ## Pre-flight Guards
 
@@ -98,7 +107,7 @@ If only PASS/INFO: proceed automatically.
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| path | string | yes | File or directory to review |
+| path | string | yes, except with `--pr` | File or directory to review |
 
 ## Options
 
@@ -106,6 +115,8 @@ If only PASS/INFO: proceed automatically.
 --lang, -l       Language (auto-detected if not specified)
                  Values: go, python, rust, kotlin, typescript, java
 --focus, -f      Focus area (style, performance, security, all)
+--multi          Three models with different roles review in parallel (see "Modes")
+--pr <number>    Review the diff of a pull request, only on request (see "Modes")
 --verbose, -v    Detailed output
 ```
 
@@ -174,11 +185,11 @@ Refs: #1171 (CRG 통합), #1180 (본 cross-ref 추가)
 | .go | lang-golang-expert | go-best-practices |
 | .py | lang-python-expert | python-best-practices |
 | .rs | lang-rust-expert | rust-best-practices |
-| .kt | lang-kotlin-expert | kotlin-best-practices |
+| .kt | lang-kotlin-expert | `guides/kotlin/` |
 | .ts, .tsx | lang-typescript-expert | typescript-best-practices |
 | .java | lang-java-expert | java-best-practices |
 | .java (Spring Boot) | be-springboot-expert | springboot-best-practices |
-| .jsx, .js (React) | fe-vercel-agent | react-best-practices |
+| .jsx, .js (React) | fe-vercel-agent | web-design-guidelines |
 
 ## Output Format
 

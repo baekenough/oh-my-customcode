@@ -21,7 +21,7 @@ The five-layer defense stack addresses this overhead at distinct points in the s
 │  Config time — disable injections before they happen            │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 4: playwright-compress (MCP OUTPUT INTELLIGENCE)         │
-│  PostToolUse hook — Haiku summarization of browser MCP output   │
+│  Opt-in PostToolUse hook — Haiku summary of browser MCP output  │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 5: caveman (OUTPUT STYLE COMPRESSION)                    │
 │  SessionStart hook — primitive-speech output reduces token spend│
@@ -163,24 +163,29 @@ Disabling `includeGitInstructions` removes git workflow guidance from the contex
 | R010 Orchestrator | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` may disable R010 enforcement (undocumented whether rule files are skipped) — CI-only. |
 | R001 Safety | `apply-ci` mode is Risk Level High — requires user confirmation before applying. |
 | R012 HUD Statusline | Statusline shows CTX% — effective measure of Layer 2+3 combined impact. |
-| playwright-compress | Layer 4 hook — complements Layer 3 MAX_MCP_OUTPUT_TOKENS with intelligent lossless compression. |
+| playwright-compress | Layer 4 hook, off by default — complements Layer 3 `MAX_MCP_OUTPUT_TOKENS`: it replaces a long page with a summary instead of cutting it. A summary is not lossless. |
 | caveman | Layer 5 style compression — orthogonal to Layer 2 (volume) and Layer 4 (MCP). R000 Korean-first: use Layer 2 as primary. |
 
 ---
 
 ## Layer 4: MCP Output Intelligence Compression
 
-PostToolUse hook that compresses Playwright and Chrome MCP tool output using Haiku summarization.
+PostToolUse hook that replaces long Playwright and Chrome MCP tool output with a Haiku summary. **It is off by default.** Turn it on with `OMCUSTOM_PLAYWRIGHT_COMPRESS=1` (or `on`).
+
+**When it is on, output of 3,000 characters or more is sent to a Haiku model through `claude -p`, with the login of the user. Pages with secrets are sent as well.** Each such page costs an extra Haiku call.
+
+Up to v2.0.51 the hook was registered but had no effect (`guides/claude-code/15-version-compatibility.md`, section on v2.1.296). The figures below are the claim of the source, [treesoop/claude-native-plugin](https://github.com/treesoop/claude-native-plugin); they were not measured with this hook.
 
 | Metric | Before | After | Reduction |
 |--------|--------|-------|-----------|
 | browser_navigate | 37,983 chars | 1,922 chars | -94% |
 | browser_snapshot | 37,897 chars | 1,435 chars | -96% |
 
-- Preserves `ref=` attribute values for interactive flow
-- Skips output < 3000 chars
-- Falls back to original on Haiku failure
-- No API key needed (uses `claude -p` subscription auth)
+- Keeps the element references (`[ref=e12]`, `ref="e12"`, `ref_12`), so that the interactive flow can go on; those missing in the summary are added at its end
+- A summary is not lossless: other text of the page can be missing
+- Leaves output below 3,000 characters and output with something else than text (an image) as it is
+- Keeps the original when the summary fails, is empty or is not shorter
+- No API key needed (uses `claude -p` with the login of the user)
 
 Configuration: `.claude/hooks/scripts/playwright-compress.sh`
 Hook trigger: `mcp__playwright__.*` and `mcp__claude-in-chrome__.*`
@@ -232,6 +237,6 @@ External plugin (JuliusBrussee/caveman, 41.6k stars, MIT) that rewrites Claude r
 - `.claude/skills/token-efficiency-audit/SKILL.md` — Layer 3 HOW: audit and apply
 - `.claude/skills/monitoring-setup/SKILL.md` — Measure effectiveness via OTel metrics
 - CC bundled `update-config` skill — Generic settings.json manipulation (broader scope; not a project-local skill)
-- `.claude/skills/playwright-compress/SKILL.md` — Layer 4 MCP output compression hook
+- `guides/hook-data-flow/README.md`, “Compression of browser output” — Layer 4 MCP output compression hook (opt-in)
 - `.claude/hooks/scripts/playwright-compress.sh` — Layer 4 hook script
 - `https://github.com/JuliusBrussee/caveman` — Layer 5 caveman plugin (external)

@@ -98,9 +98,9 @@ describe('stuck-detector.sh with a command substitution (bash 4.4-5.2)', () => {
   }
 });
 
-describe('transcript search blocks in homework and instinct-extractor', () => {
-  const blocks = (root: string, skill: string): string[] => {
-    const text = readFileSync(join(REPO, root, 'skills', skill, 'SKILL.md'), 'utf8');
+describe('transcript search blocks in homework and skill-extractor', () => {
+  const blocks = (root: string, skill: string, file = 'SKILL.md'): string[] => {
+    const text = readFileSync(join(REPO, root, 'skills', skill, file), 'utf8');
     return [...text.matchAll(/^[ \t]*```bash\n([\s\S]*?)^[ \t]*```/gm)]
       .map((m) => m[1] ?? '')
       .filter((block) => /find ~\/\.claude\/projects/.test(block) && !block.includes('SESSION='));
@@ -209,11 +209,11 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
     for (const tz of ['Asia/Seoul', 'UTC', 'America/New_York']) {
       test(`the cut-off is local midnight in ${tz} (${root})`, () => {
         const [, lastDays = ''] = blocks(root, 'homework');
-        const [instinct = ''] = blocks(root, 'instinct-extractor');
+        const [crossSession = ''] = blocks(root, 'skill-extractor', 'cross-session.md');
         // 100 days back also crosses a daylight-saving change for most of the year.
         for (const days of [1, 4, 100]) {
           expect(aroundMidnight(tz, days, lastDays)).toEqual(AFTER_MIDNIGHT);
-          expect(aroundMidnight(tz, days, instinct)).toEqual(AFTER_MIDNIGHT);
+          expect(aroundMidnight(tz, days, crossSession)).toEqual(AFTER_MIDNIGHT);
         }
       });
     }
@@ -241,7 +241,10 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
     test(`the searches stop when the number of days or the date is wrong (${root})`, () => {
       transcripts();
       writeFileSync(join(box, 'bin', 'date'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-      for (const block of [blocks(root, 'homework')[1], blocks(root, 'instinct-extractor')[0]]) {
+      for (const block of [
+        blocks(root, 'homework')[1],
+        blocks(root, 'skill-extractor', 'cross-session.md')[0],
+      ]) {
         for (const days of ['', 'x', '-1', '<n>']) {
           const r = bash(['-c', withDays(block, days)], '');
           expect([days, r.status, r.stdout]).toEqual([days, 1, '']);
@@ -254,9 +257,9 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
       }
     });
 
-    test(`instinct-extractor finds main sessions of every project (${root})`, () => {
+    test(`skill-extractor finds main sessions of every project (${root})`, () => {
       transcripts();
-      const [block, ...rest] = blocks(root, 'instinct-extractor');
+      const [block, ...rest] = blocks(root, 'skill-extractor', 'cross-session.md');
       expect(rest).toEqual([]);
       expect(found(withDays(block, 14))).toEqual([otherProject, main(0), main(10)].sort());
       expect(found(withDays(block, 5))).toEqual([otherProject, main(0)].sort());

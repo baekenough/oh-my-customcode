@@ -4,6 +4,7 @@ description: 10-team parallel deep analysis with cross-verification of any topic
 scope: core
 user-invocable: true
 teams-compatible: true
+argument-hint: "<topic-or-url> [--force]"
 ---
 
 # Research Skill
@@ -448,8 +449,8 @@ Agent(
 | R013 | Ecomode auto-activates for 10-team aggregation |
 | R015 | Display research plan with team breakdown before execution |
 | R018 | Agent Teams for cross-team coordination if enabled |
-| dag-orchestration | Phase sequencing follows DAG pattern |
+| `pipeline/reference/dag-orchestration.md` | Phase sequencing follows DAG pattern |
 | result-aggregation | Team results formatted per aggregation skill |
-| multi-model-verification | Phase 2 uses multi-model verification pattern |
+| `dev-review --multi` | Phase 2 uses multi-model verification pattern |
 
 Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".

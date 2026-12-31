@@ -5,6 +5,7 @@ scope: core
 version: 1.1.0
 user-invocable: true
 effort: high
+argument-hint: "[branch|PR]"
 ---
 
 # /deep-verify — Multi-Angle Release Quality Verification

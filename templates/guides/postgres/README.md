@@ -36,6 +36,11 @@ Based on [PostgreSQL official documentation](https://www.postgresql.org/docs/cur
 | GROUPING SETS | `GROUP BY GROUPING SETS ((a), (b), ())` | Multi-level aggregation |
 | Recursive CTE | `WITH RECURSIVE ... UNION ALL` | Tree/graph traversal |
 
+## Settings and index types
+
+- `shared_buffers`: 25% of RAM. `work_mem`: applies per operation, tune carefully. `effective_cache_size`: 50-75% of RAM. `random_page_cost`: 1.1 for SSD.
+- BRIN indexes fit large tables in insertion order (time series). A covering index (`INCLUDE`) avoids heap fetches.
+
 ## Relationship to Other DB Agents
 
 | Agent | Scope | When to Use |
@@ -47,7 +52,6 @@ Based on [PostgreSQL official documentation](https://www.postgresql.org/docs/cur
 
 This guide is referenced by:
 - **Agent**: db-postgres-expert
-- **Skill**: postgres-best-practices
 
 ## External Resources
 

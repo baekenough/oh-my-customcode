@@ -8,7 +8,7 @@
 
 LangChain은 2024년 말 **Agent Middleware** 개념을 공개했습니다. 핵심 아이디어는 단순합니다: 에이전트의 실행 흐름에는 명확한 lifecycle stage가 존재하며, 각 단계에 훅을 걸어 행동을 가로채거나 변환하거나 보강할 수 있다는 것입니다.
 
-oh-my-customcode는 독립적으로 동일한 방향을 진화해 왔습니다. `PreToolUse`, `PostToolUse`, `SessionStart`, `Stop` 같은 Claude Code 네이티브 훅 이벤트와, `pre-generation-arch-check`, `action-validator`, `pipeline-guards` 같은 스킬이 이미 lifecycle 단계별로 에이전트 행동을 제어하고 있습니다.
+oh-my-customcode는 독립적으로 동일한 방향으로 진화해 왔습니다. `PreToolUse`, `PostToolUse`, `SessionStart`, `Stop` 같은 Claude Code 네이티브 훅이 실행 단계별로 동작합니다. `structured-dev-cycle`의 생성 전 아키텍처 검사와 `.claude/skills/pipeline/reference/pipeline-guards.md`의 실행 조건은 작업자가 직접 확인합니다. `guides/harness-engineering/README.md` 3절의 도구 호출 자동 검사는 미구현 설계입니다.
 
 그러나 **공통 어휘가 없었습니다.** 새 스킬이나 훅을 추가할 때 "이것이 어느 lifecycle 단계에 해당하는가"를 묻는 사람이 없었고, 따라서 체계적인 분류 없이 임기응변으로 추가되어 왔습니다.
 
@@ -23,11 +23,11 @@ LangChain이 정의한 6개의 lifecycle hook은 다음과 같습니다. 각 단
 | LangChain Hook | 설명 | oh-my-customcode 대응 | 스킬/훅 예시 |
 |---|---|---|---|
 | `before_agent` | 에이전트 전체 실행 시작 전 | `SessionStart`, `UserPromptSubmit` hook | MEMORY.md 자동 주입 |
-| `before_model` | 모델 호출 직전 (매 추론 루프마다) | `PreToolUse(Agent)`, pre-generation-arch-check | pre-generation-arch-check 스킬 |
+| `before_model` | 모델 호출 직전 (매 추론 루프마다) | `PreToolUse(Agent)`, 생성 전 아키텍처 검사 | `structured-dev-cycle`의 “Architecture check before generation” |
 | `wrap_model_call` | 모델 호출 자체를 래핑 (실제 호출 제어) | Tier 4 permission approval (Bash/WebFetch) | permission hooks, bypassPermissions 게이트 |
-| `wrap_tool_call` | 도구 호출을 래핑 (전후 모두 제어) | `PreToolUse(*) + PostToolUse(*)` | action-validator |
+| `wrap_tool_call` | 도구 호출을 래핑 (전후 모두 제어) | `PreToolUse(*) + PostToolUse(*)` | 하네스 가이드의 도구 호출 검사 설계(미구현) |
 | `after_model` | 모델 응답 수신 직후 | `PostToolUse(Agent)`, result-aggregation | result-aggregation 스킬, evaluator-optimizer |
-| `after_agent` | 에이전트 전체 실행 완료 후 | `Stop`, `SubagentStop`, post-release-followup | SubagentStop 어드바이저리 훅 (omcustom-loop 참조), task-outcome-recorder.sh |
+| `after_agent` | 에이전트 전체 실행 완료 후 | `Stop`, `SubagentStop`, post-release-followup | SubagentStop 권고 훅(`guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do” 참조), task-outcome-recorder.sh |
 
 ### 매핑 해설
 
@@ -35,9 +35,9 @@ LangChain이 정의한 6개의 lifecycle hook은 다음과 같습니다. 각 단
 
 에이전트가 실행을 시작하기 전에 필요한 컨텍스트를 주입하거나 상태를 초기화합니다. oh-my-customcode에서는 `SessionStart` 훅이 이 역할을 담당합니다. native auto-memory의 MEMORY.md 자동 주입이 전형적인 `before_agent` 패턴입니다. R007의 에이전트 식별 헤더 출력도 이 단계의 산물입니다.
 
-**`before_model` → PreToolUse(Agent) + pre-generation-arch-check**
+**`before_model` → PreToolUse(Agent) + `structured-dev-cycle`의 아키텍처 검사**
 
-모델이 추론을 시작하기 직전, 즉 에이전트가 다음 액션을 결정하기 전에 개입합니다. `pre-generation-arch-check` 스킬은 모델이 코드를 생성하기 전에 아키텍처 경계를 검사하는 전형적인 `before_model` 미들웨어입니다. `PreToolUse(Agent)` 훅도 서브에이전트 스폰 직전에 유효성을 검사합니다.
+모델이 추론을 시작하기 직전, 즉 에이전트가 다음 액션을 결정하기 전에 개입합니다. `structured-dev-cycle` 1단계에서 코드 생성 전에 아키텍처 경계를 직접 확인하십시오. WARN은 알리고 기록하며 BLOCK은 생성 전에 반드시 해결하십시오. 이 절차를 강제하는 훅은 없습니다. `PreToolUse(Agent)`는 서브에이전트 스폰 직전의 훅 이벤트입니다.
 
 **`wrap_model_call` → Permission 게이트**
 
@@ -45,7 +45,7 @@ LangChain이 정의한 6개의 lifecycle hook은 다음과 같습니다. 각 단
 
 **`wrap_tool_call` → PreToolUse(*) + PostToolUse(*)**
 
-도구 호출의 전후를 모두 제어하는 단계입니다. `PreToolUse`는 호출 직전 검사(유효성, 권한, 범위 초과 방지), `PostToolUse`는 호출 직후 결과 기록과 감사를 담당합니다. `action-validator` 스킬은 에이전트가 선언된 도구 범위 내에서만 실행하는지 pre-flight 검사를 수행하는 `wrap_tool_call` 패턴의 구현입니다.
+도구 호출의 전후를 모두 제어하는 단계입니다. `PreToolUse`는 호출 직전 검사(유효성, 권한, 범위 초과 방지), `PostToolUse`는 호출 직후 결과 기록과 감사를 담당합니다. 선언된 도구 범위와 호출을 대조하는 `wrap_tool_call` 설계는 `guides/harness-engineering/README.md` 3절에 있습니다. 이 자동 검사는 구현되어 있지 않습니다. 검토 시에는 `adversarial-review`의 “Action-Space Legality” 체크리스트를 사용하십시오.
 
 **`after_model` → PostToolUse(Agent) + result-aggregation**
 
@@ -137,9 +137,9 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 
 | 자산 | 유형 | 역할 |
 |---|---|---|
-| `pre-generation-arch-check` | 스킬 | 코드 생성 전 아키텍처 경계 검사 |
+| `structured-dev-cycle` | 스킬 | 코드 생성 전 아키텍처 경계 검사 |
 | `PreToolUse(Agent)` | 훅 이벤트 | 서브에이전트 스폰 직전 검증 |
-| `pipeline-guards` | 스킬 | 파이프라인 단계 진입 전 사전 조건 검사 |
+| `.claude/skills/pipeline/reference/pipeline-guards.md` | 참조 문서 | 파이프라인 단계 진입 전 사전 조건 검사 |
 | R009 병렬 실행 체크 | 규칙 | 독립 태스크 2+ 시 병렬화 강제 |
 
 ### wrap_model_call 단계
@@ -157,7 +157,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 |---|---|---|
 | `PreToolUse(*)` | 훅 이벤트 | 모든 도구 호출 직전 검증 |
 | `PostToolUse(*)` | 훅 이벤트 | 모든 도구 호출 직후 결과 기록 |
-| `action-validator` | 스킬 | 에이전트가 선언된 도구 범위 내에서 실행하는지 pre-flight 검사 |
+| 하네스 가이드 3절 | 설계(미구현) | 선언된 도구 범위와 호출을 대조하는 사전 검사 |
 | rule-deletion-guard.sh | 훅 스크립트 | 규칙 파일 삭제 시도 하드 블록 (exit 2) |
 | `git-delegation-guard.sh` | 훅 스크립트 | mgr-gitnerd 외 에이전트로 보내는 위임 프롬프트의 git 쓰기 키워드(commit, branch, checkout 등) 감지 및 어드바이저리 전달 (additionalContext, 차단 없음) |
 
@@ -168,7 +168,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 | `PostToolUse(Agent)` | 훅 이벤트 | 서브에이전트 완료 후 결과 처리 |
 | `result-aggregation` | 스킬 | 병렬 에이전트 N개의 결과를 단일 요약으로 합산 |
 | `evaluator-optimizer` | 스킬 | 출력 품질 평가 후 개선 사이클 트리거 |
-| `worker-reviewer-pipeline` | 스킬 | worker 출력 → reviewer 검증 파이프라인 |
+| `evaluator-optimizer`의 Code Preset | 스킬 내 설정 | worker 출력 → reviewer 검증 파이프라인 |
 | R013 ecomode 압축 | 규칙 | 컨텍스트 초과 시 출력 자동 압축 |
 
 ### after_agent 단계
@@ -178,7 +178,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
 | `Stop` hook | 훅 이벤트 | 세션 종료 시 메모리 저장 권고 |
 | `SubagentStop` hook | 훅 이벤트 | 서브에이전트 완료 후 결과 기록·어드바이저리 출력 (오케스트레이터 워크플로 계속 프롬프트 주입 없음) |
 | `task-outcome-recorder.sh` | 훅 스크립트 (SubagentStop) | 서브에이전트 완료 기록(항상 outcome=success) |
-| `omcustom-loop` | 스킬 | SubagentStop 훅 어드바이저리 안내 (오케스트레이터 워크플로 계속 프롬프트 주입 없음) |
+| `guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do” | 가이드 | SubagentStop 훅의 권고 대상과 오케스트레이터가 후속 작업을 결정하는 절차 |
 | sys-memory-keeper | 에이전트 | 세션 종료 시 MEMORY.md 업데이트 |
 | `SubagentStart` hook | 훅 이벤트 | 서브에이전트 시작 기록(`agent-start-recorder.sh`) |
 
@@ -195,7 +195,7 @@ oh-my-customcode에서 이 패턴은 R004의 재시도 정책으로 명문화되
   SessionStart → MEMORY.md 로드 → 이전 세션 컨텍스트 복원
        ↓
 [before_model]
-  pre-generation-arch-check → 아키텍처 경계 검증
+  structured-dev-cycle 1단계 → 아키텍처 경계 검증
        ↓
 [wrap_tool_call]
   PreToolUse → 권한 검사
@@ -256,9 +256,9 @@ limitations:
 
 ```
 [before_model] ─────────────────────────────────────────────
-    ├── [1] lang-golang-expert: pre-generation-arch-check
-    ├── [2] lang-python-expert: pre-generation-arch-check
-    └── [3] lang-typescript-expert: pre-generation-arch-check
+    ├── [1] lang-golang-expert: structured-dev-cycle의 생성 전 아키텍처 검사
+    ├── [2] lang-python-expert: structured-dev-cycle의 생성 전 아키텍처 검사
+    └── [3] lang-typescript-expert: structured-dev-cycle의 생성 전 아키텍처 검사
          ↓ (병렬 완료 후)
 [wrap_tool_call] ────────────────────────────────────────────
     ├── [1] Go 파일 생성
@@ -408,15 +408,15 @@ echo "Exit: $?"  # 0 또는 2 확인
   URL: https://www.langchain.com/blog/how-middleware-lets-you-customize-your-agent-harness
   핵심 개념: 6 lifecycle hooks, PIIMiddleware, SummarizationMiddleware, ModelRetryMiddleware
 
-### 관련 스킬 (oh-my-customcode)
+### 관련 스킬과 참조 문서 (oh-my-customcode)
 
-| 스킬 | Lifecycle Stage | 역할 |
+| 스킬 또는 문서 | Lifecycle Stage | 역할 |
 |---|---|---|
-| `pre-generation-arch-check` | before_model | 코드 생성 전 아키텍처 경계 검사 |
-| `action-validator` | wrap_tool_call | 에이전트 도구 범위 pre-flight 검사 |
-| `pipeline-guards` | before_model | 파이프라인 단계 진입 전 사전 조건 |
+| `structured-dev-cycle` | before_model | 코드 생성 전 아키텍처 경계 검사 |
+| 하네스 가이드 3절 | wrap_tool_call | 에이전트 도구 범위 사전 검사 설계(미구현) |
+| `.claude/skills/pipeline/reference/pipeline-guards.md` | before_model | 파이프라인 단계 진입 전 사전 조건 |
 | `evaluator-optimizer` | after_model | 출력 평가 후 개선 사이클 |
-| `worker-reviewer-pipeline` | after_model | worker 출력 → reviewer 검증 |
+| `evaluator-optimizer`의 Code Preset | after_model | worker 출력 → reviewer 검증 |
 | `result-aggregation` | after_model | 병렬 결과 합산 |
 
 ### 관련 가이드

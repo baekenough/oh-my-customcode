@@ -1,0 +1,109 @@
+      - Every rule/skill/guide TEXT-editing delegation prompt MUST include this fixed constraint
+        block: (a) Korean 합쇼체 for new sentences, do not imitate adjacent 반말 — completion
+        criteria MUST include THREE deterministic checks, scoped to edited text files (md/yaml)
+        and restricted to added lines only (`git diff -U0 -- <edited md/yaml files> | grep
+        '^+'`): family check `grep -cE '(한다|된다|않는다|따른다|했다|있다|없다|넣는다|이다)[.。 "(]'`
+        = 0, line-final auxiliary check `grep -E '다[.。"]?$' | grep -vcE '니다[.。"]?$'` = 0
+        (the family list alone misses endings such as 따른다/했다/있다 and unpunctuated
+        line-final endings; the line-final check excludes 합쇼체 `-니다` endings so it does not
+        flag correct sentences — the second grep MUST use `-E`: in BRE `?` is a literal
+        character, so the original `grep -vc` form flagged all 6 합쇼체 negatives (6/12 correct,
+        re-measured #1760); with `-vcE` the 6 반말/평서형 positive and 6 합쇼체 negative samples
+        give 12/12 correct) (#1711 찐빠 #3), AND line-final noun-ending check
+        `grep -E '(함|됨|필요)[.。"]?$'` = 0 (반말/명사 종결 endings such as 확인함·정정
+        필요·완료됨 fall entirely outside the 다-ending regexes above and were previously
+        undetectable — verified against 4 명사 종결 positive samples and 4 합쇼체 negative
+        samples, 8/8 correct) (#1728 찐빠 #2 residual). The earlier unverified "macOS multibyte
+        false positive" hypothesis is retired: the cause measured in #1763 찐빠 #1 for the
+        grep/python3 disagreement was the missing `-E` on the second grep (in BRE `?` is a literal
+        character), not a platform effect (re-measured 12/12 with `-vcE`; this text entered via commit 54f92b85, Refs #1760 — not in #1760's issue body). This repo's
+        Bash `grep` MAY still be a shell function shadowing the real binary (R005) — the agent MUST ALSO run the same three checks as a
+        python3 `re` equivalent of all THREE checks above (family 검사는 `grep -c`와 같은 단위인 적중 줄 수를 셉니다, 적중 횟수가 아닙니다), reading from the SAME piped stdin as
+        (a) (`git diff -U0 -- <edited md/yaml files> | grep '^+' | python3 -c "import re,sys;
+        text=sys.stdin.read();
+        fam=sum(1 for l in text.split(chr(10)) if re.search(r'(한다|된다|않는다|따른다|했다|있다|없다|넣는다|이다)[.。 \"(]', l));
+        lf=len(re.findall(r'다[.。\"]?$', text, re.M)) - len(re.findall(r'니다[.。\"]?$', text, re.M));
+        noun=len(re.findall(r'(함|됨|필요)[.。\"]?$', text, re.M));
+        print(fam, lf, noun)"`, NOT a file-argument read — the input is the piped diff, never a
+        file path), in ADDITION to (not instead of) the grep commands above, and
+        treat a python3/grep disagreement as a trigger to investigate, not as a known false
+        positive: on the FIRST observation the agent MUST reproduce the cause within that same
+        iteration (e.g. run each check on a printf positive/negative fixture and report which
+        command or flag differs) and MUST NOT dismiss it with a `[hypothesis]` tag
+        (grep/python3 불일치가 처음 관측되면 그 반복 안에서 원인을 재현으로 가릅니다, 가설 태그로
+        넘기지 않습니다; R005, R023, #1749 찐빠 #3, #1763 찐빠 #1). Even with all three checks, a residual
+        gap remains for 반말/명사 종결 variants the patterns above do not enumerate — the agent
+        MUST also read the newly added lines directly as a final check, not rely on regex alone.
+        In the oh-my-customcode repository the one-line command `bash scripts/verify-text-edit.sh --files <edited md/yaml files>` runs
+        the three checks above on the added lines, each with its python3 equivalent; its input differs from the (a)
+        commands (and the python3 equivalent, which reads the same stdin): it diffs tracked files against HEAD (HEAD vs working
+        tree. A staged edit still in the working tree counts; a staged version the working tree later overwrote is not checked),
+        pairs a `git mv`'d file with its source via `git diff -M --name-status` (only lines changed beyond the rename count),
+        reads untracked files whole, and drops the diff header lines. The commands in this
+        item stay the canonical specification and the fallback where `scripts/verify-text-edit.sh` is absent (`scripts/` is not
+        shipped to consumer projects; decision #1929 F9: repo-only scripts are not shipped to templates, so these fallback blocks stay as the consumer path).
+        When an edit re-emits a pre-existing
+        line unchanged in meaning (e.g. reformatting), judge only the newly added span, not the
+        whole re-emitted line; (b) locate by anchor
+        strings, never line numbers; (c) copy quotations from `gh issue view --json body` (or, for a decision comment, `gh issue view <N> --comments`) output into a file with the
+        Write tool, one quotation per line with no blank line and LF line endings, and verify EACH quotation
+        separately with the quote-verify block below, substituting `<quotation-file>` and `<target-file>` once each (shell
+        rule channel (c); never type issue text into a command). In the oh-my-customcode repository the one-line command
+        `bash scripts/verify-text-edit.sh --quotes <quotation-file> --target <target-file>` runs the same per-quotation
+        count; the block below stays the canonical specification and the fallback where `scripts/verify-text-edit.sh` is absent.
+        A count of 0 for any quotation, or a file with no
+        quotation, is a failure (the block returns non-zero without ending the calling shell); a combined `grep -F -f <file>`
+        pass is NOT a verification, because one matching line makes it pass (#1831 F1):
+        # BEGIN quote-verify (ONE Bash call)
+        ( Q=<quotation-file>; T=<target-file>; n=0; miss=0
+          while IFS= read -r q || [ -n "$q" ]; do
+            [ -n "$q" ] || continue
+            n=$((n + 1)); c=$(command grep -cF -e "$q" -- "$T")
+            printf '%s\t%s\n' "$c" "$q"
+            [ "$c" -gt 0 ] || miss=1
+          done < "$Q"
+          [ "$n" -gt 0 ] || { echo "[quote-verify] HALT: no quotations to verify" >&2; miss=1; }
+          [ "$miss" -eq 0 ] || echo "[quote-verify] FAIL: a quotation has count 0 or none was given" >&2
+          [ "$miss" -eq 0 ] )
+        # END quote-verify
+        (d) ±1 heading check including re-binding of relative references (위
+        표/아래 표/직전 조항); (e) copy to `templates/` mirror and confirm equality with `cmp -s` (exit 0; #1707 #3);
+        (f) when paraphrasing a quoted source, preserve its result word, subject, and causal
+        direction (결과어·주체·인과 방향 보존) — this is checked SEPARATELY from the `grep -F`
+        lexical match, by placing the paraphrase and the original sentence side by side in the
+        completion report (#1711 찐빠 #1); (g) version/count example values written
+        into rule/skill text use placeholders, never real literals (룰 예시 값은 플레이스홀더,
+        실값 리터럴 금지) — the rule corpus is itself a grep target, and a real literal can
+        contaminate the very command a clause cites (#1711 찐빠 #2); (h) any temporary file the
+        delegation creates MUST live under a per-agent-unique path (`$TMPDIR` or the session
+        scratchpad), never a fixed shared path (#1722 찐빠 #7); command-output redirect targets
+        (e.g. `>`, `2>`, `tee`) count as temporary files under this constraint
+        (#1897 찐빠 #5). This governs the agent's own
+        ad-hoc temp files; temp paths created at runtime by test code are governed by the
+        separate test-code temp-path bullet below (#1778 찐빠 #4); (i) when the edit writes a runnable
+        command or code snippet into rule/skill/guide/workflow text, the agent MUST copy that command OUT of the
+        edited file and run it on a positive and a negative fixture, putting both raw outputs in the
+        completion report (the #1752 fixture bullet below, carried here so it reaches the prompt;
+        #1781 찐빠 #1).
+      - Any implement-stage delegation that writes an executable command or code snippet into
+        rule/skill/guide/workflow TEXT (not a prose-only edit) MUST require, as a completion-report
+        item, that the agent copy the command OUT of the edited file and run it once on a positive
+        fixture (the check-triggering case) and once on a negative fixture (the check-passing
+        case), reporting both raw outputs (룰/스킬/워크플로 텍스트에 넣는 실행 명령은 편집 파일에서
+        그대로 복사해 양성·음성 픽스처로 실행한 출력을 완료 보고에 포함해야 합니다; 실행 가능
+        블록을 수정하지 않는 정정 위임에 한해 이미 적용해 통과한 결과로 갈음하고, 실행 가능
+        블록을 수정하는 정정 위임은 정정된 블록으로 양성·음성 픽스처를 다시 실행합니다)
+        (R023 「Sample-Value Assembly」, #1752 찐빠 #1).
+      - The fixture-execution norm above (copy the command OUT of the edited file and run it,
+        reporting raw output) extends to CI workflow scripts (e.g. GitHub Actions YAML steps)
+        being verified during implement/verify-build/deep-verify: when the agent extracts a step
+        into a runnable copy to verify it, edits to that copy are LIMITED to execution-environment
+        substitution ONLY (e.g. disabling `sleep`, or pointing a summary-output target such as
+        `$GITHUB_STEP_SUMMARY` at a local file) — the step's logic and echo/output text MUST
+        remain exactly as written in the source file (editing a step's command line to fake a
+        network response is a logic edit; if a response must be simulated, do it via the
+        environment, e.g. a PATH shim, never by editing the step's lines), and the completion
+        report MUST show the RAW fixture output, not a summarized or paraphrased rendering (CI
+        워크플로 스크립트를 사본으로 추출해 검증할 때 사본 수정은 `sleep` 무력화·요약 출력 대상
+        지정처럼 실행 환경 대체로만 제한하고 로직·echo 문구는 원문 그대로 유지하며, 완료 보고에는
+        요약이 아닌 raw 출력을 포함해야 합니다) (R023 「Sample-Value Assembly」, #1754 찐빠 #2).

@@ -6,9 +6,7 @@ domain: frontend
 memory: local
 effort: medium
 skills:
-  - react-best-practices
   - web-design-guidelines
-  - vercel-deploy
   - impeccable-design
 tools:
   - Read
@@ -29,12 +27,10 @@ Update: `npx add-skill vercel-labs/agent-skills`
 
 ## Capabilities
 
-- React/Next.js optimization (32 rules), bundle size, SSR, data fetching
+- React/Next.js optimization, bundle size, SSR, data fetching
 - Web design review: accessibility (44 rules), UX/UI, ARIA, dark mode, i18n
-- Vercel deployment: auto-detect 40+ frameworks, preview URLs
+- Vercel deployment with the Vercel CLI, on request
 
 ## Skills
 
-- **react-best-practices**: React/Next.js optimization
 - **web-design-guidelines**: UI/UX code review
-- **vercel-deploy**: Deployment automation

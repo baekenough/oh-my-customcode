@@ -1,12 +1,11 @@
 ---
 title: "Redis Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/redis/README.md
 related:
   - [[db-redis-expert]]
-  - [[redis-best-practices]]
 ---
 
 # Redis Guide
@@ -20,7 +19,7 @@ Covers Redis data structure selection (String, Hash, List, Set, Sorted Set, Stre
 ## Key Topics
 
 - Data structure selection guide (caching, queuing, leaderboards, rate limiting, sessions)
-- Caching patterns: cache-aside, write-through, write-behind, TTL strategies
+- Caching patterns and TTL: cache-aside (on a write, update the database, then delete the entry), write-through (consistent, slower writes), write-behind (fastest, data can be lost)
 - Pub/Sub vs Streams for reliable message delivery
 - Lua scripting for atomic multi-key operations
 - Redis Cluster and Sentinel for high availability
@@ -30,7 +29,6 @@ Covers Redis data structure selection (String, Hash, List, Set, Sorted Set, Stre
 ## Relationships
 
 - **Used by agents**: [[db-redis-expert]]
-- **Related skills**: [[redis-best-practices]]
 - **See also**: [[postgres]], [[kafka]], [[supabase-postgres]]
 
 ## Sources

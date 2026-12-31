@@ -21,10 +21,10 @@ All `wiki/` writes go through the [[wiki-curator]] agent ([[r010]], [[r022]]). A
 
 ## Key Details
 
-- **Scope**: harness
+- **Scope**: core
 - **User-invocable**: yes
 - **Command**: `/omcustom:wiki`
-- **Effort**: not specified
+- **Effort**: high
 
 ## Relationships
 
@@ -36,3 +36,4 @@ All `wiki/` writes go through the [[wiki-curator]] agent ([[r010]], [[r022]]). A
 
 - `.claude/skills/wiki/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, after review): snapshot from the start of the run, first run, checked page deletion and the `CLAUDE.md` page.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): header fields match the frontmatter.

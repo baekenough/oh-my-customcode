@@ -1,0 +1,107 @@
+      - The orchestrator captures verification output in-process (e.g. `$(...)` with the exit code
+        read first, or a pipe when the exit code is not needed or is preserved) and writes no
+        files, scratchpad included; a check that needs a file is delegated. The only carve-out is
+        R010's PPID-scoped one-line state-dir marker (e.g. `<state dir>/.claude-fsd-$PPID`; R010 「Exception: Simple Tasks」);
+        it never holds verification output (#1904 P3).
+      - No state-changing command (`gh issue create/edit/close`, `gh pr create/edit/close/merge`,
+        `git push`, label changes) — including the orchestrator's own direct commands, not only
+        delegated ones — MAY use a `||` fallback that prints success-looking output; the observed
+        failure mode was a failed `gh issue create` followed by a `||` fallback that printed a
+        DIFFERENT issue's URL, which the orchestrator briefly read as a successful create
+        (#1735 찐빠 #2). Exception: a `||` fallback whose output is explicitly marked as
+        failure (e.g. `|| echo "::warning::…"`, a literal `MISS` token). The errors of a GitHub
+        write stay visible: no `2>/dev/null` and no `|| true` (R005).
+      - After any delegation that creates temporary files under constraint (h) above, the
+        orchestrator MUST confirm that no stray file was left in the repo by comparing the output
+        of `git status --short --untracked-files=all` taken immediately before dispatching the
+        delegation (shell variables do not persist between Bash calls, so keep it in the
+        conversation, or compare its `| cksum`) with the same command after (same mode both times;
+        the pre-triage Phase 0 item 4 baseline is default mode and collapses untracked directories,
+        so it is not comparable) (#1721 찐빠 #7). The orchestrator delegates any live probe (a call
+        made to observe a tool's or MCP server's behaviour that may write state;
+        `--help`/`--version` are not covered) and MUST instruct that delegation to record
+        `git rev-parse HEAD` and save the outputs of `git status --short --untracked-files=all`,
+        `git diff --binary` and `git diff --cached --binary` to scratch files before the probe,
+        then re-run all four after it and compare. If any capture changed in a way the agent cannot
+        explain (a sibling's disclosed scope is not an explanation), the agent stops, does not
+        revert, does not derive paths, and reports verbatim the before/after status,
+        `git diff --name-only`, `git diff --cached --name-only`,
+        `git diff --name-only <saved HEAD> HEAD` when HEAD differs, and the scratch file paths; the
+        orchestrator judges, and any revert goes through the orchestrator under R001. Any further
+        probe runs on a scratch copy, or not at all if the tool cannot target one. The check misses
+        rewrites of existing untracked files, gitignored paths, new empty directories,
+        `git config`, skip-worktree and assume-unchanged files, `.git/` internals, a branch switch
+        at the same SHA, any change (new, rewritten or removed files) inside an untracked nested
+        repository, and writes outside the repo; in a shared worktree a delta is correlation, not
+        proof (#1966 #1).
+      - Any edit delegation requiring verification of N quotations or identifiers (not only
+        claude-code-release CC-note delegations) MUST perform that verification with batched command(s) (a single
+        loop, or one run of the quote-verify block over all N items, the items written to the
+        file with the Write tool), never per-item invocations (검증 비용을 배치 실행으로
+        묶습니다, #1737 찐빠 #1).
+      - A single-file edit delegation (of any type, not only rule/skill/guide TEXT edits) whose
+        target file is ≥1,000 lines (measure `wc -l`) MAY split "본문 편집" (body edit) from "미러 복사·검증·
+        보고" (mirror copy, verification, and completion report) into separate delegations (when
+        split, the body-edit delegation does no mirror copy; the second delegation performs
+        "미러 복사 → 검사·보고" in that order as its first step, per the procedure-order bullet
+        below) (R009, #1749 찐빠 #1).
+      - A text-edit delegation whose target has mirrors (templates copies, the workflow file
+        included, or ko/en pairs) MUST fix the procedure order "본문 편집 → 즉시 미러 복사 →
+        검사·보고" in the delegation prompt, so an interrupted run can no longer leave mirror
+        drift behind; when the ≥1,000-line bullet above is split, the body-edit delegation does
+        no mirror copy and the second delegation runs "미러 복사 → 검사·보고" in that order as
+        its first step, while in a single delegation the full order applies (미러가 있는 텍스트
+        편집 위임은 본문 편집 직후 미러를 복사하고 그다음에 검사와 보고를 진행합니다 — 미러
+        복사가 절차 맨 끝에 있어 중단 시 미러 드리프트가 남던 문제 방지, #1757 찐빠 #2).
+      - A delegation that adds rows to a table MUST include as a completion item a per-cell
+        source table for each new row (every cell mapped 1:1 to a source sentence); a cell
+        without a source is written "—" and never copied from an adjacent row; prose-only
+        edits are excluded (표 행 추가 위임의 완료 조건에 새 행의 모든 셀을 출처 문장과 1:1로
+        대응시킨 표를 넣으며, 근거가 없는 셀은 "—"로 둡니다 — 인접 행을 복사해 새 행을 만드는 과정에서
+        근거 없는 셀과 바뀐 주어가 유입되던 문제 방지, R023, R010 「출처 인용과 인접 문구 점검도 같은 규율」, #1757 찐빠 #3).
+      - Parity delegation prompts (e.g. a ko mirror tracking an en source) MUST require THREE
+        directions — additions, edits, AND deletions — to match the source, never additions
+        only; completion criteria MUST include writing the target's rows/sentences to a file with the
+        Write tool and verifying them against the source file with the quote-verify block
+        (`<quotation-file>` = that file of target rows/sentences, `<target-file>` = the source file),
+        so a count of 0 for any row/sentence means it is present in the target but absent from the
+        source (#1709 #2).
+      - When a delegation prompt or brief states a measured version/count value (CC version,
+        rule-note coverage ceiling, file/skill counts), append the exact command used to
+        measure it (e.g. `claude --version`=X / `git grep -oh '2\.1\.2[0-9][0-9]'
+        .claude/rules | sort -V | tail -1`=Y) so the subagent can distinguish a CLI-install
+        version from a rule-corpus coverage ceiling (#1709 #3).
+      - Before delegating an edit/commit to an EXISTING file (not a newly-created target, which
+        is by definition untracked), confirm the path is git-tracked via `git ls-files -- <path>` (take the result from the scope-selection Step 3 `tracked=` output, or run the check in a `while IFS= read -r p || [ -n "$p" ]; do [ -n "$p" ] || continue; ... "$p" ...; done` loop per the R005 ad hoc loop clause (MAY-optimization.md: arrays / `xargs` / `bash -c`, not unquoted zsh variables) — a path taken from issue text is never typed into the command)
+        — not just existence via Glob/ls. An existing-but-untracked path — verify with
+        `git check-ignore -v --no-index <path>` to confirm intentional exclusion (e.g. a
+        `.gitignore` rule) — MUST be excluded from delegation scope, or its tracked status
+        decided first, before dispatch (R010 「Agent Capability Pre-Check」 git-tracked row)
+        (#1709 #4).
+      - When forwarding a number OR an identifier (file path, rule number, issue number) an
+        agent reported into a subsequent delegation prompt, recompute the number once via
+        diff/ls (e.g. `git show <base-ref>:<path> | diff - <path> | grep -c '^>'` for added
+        lines; use `'^[<>]'` for the whole delta, the same counting standard as deep-verify
+        「Correction dispatcher」 — the older `git diff -U0 | grep -c '^+[^+]'` form undercounts
+        blank added lines and added lines whose content starts with `+`, AD-8 #1899) AND
+        re-check the
+        identifier once via a corpus-wide grep of the reported CONTENT key, not the reported
+        identifier itself (e.g. if an agent reports "<rule-N> covers <content key>", grep the
+        content key — the content key written to a file with the Write tool, then `git -C <absolute repo root> grep -n -F -f <absolute phrase-file> -- ':(top).claude/rules/'` — not `<rule-N>`) and
+        compare the file/rule where that content actually lives against the reported identifier
+        before restating either — do not relay an unverified agent-reported count or identifier
+        (R023 「리서치 위임의 결론 수치는 표에서 재계산해 병기」 #1707 #4 확장, #1709 #5, #1722
+        찐빠 #3). The same applies to a CLASSIFICATION or VERDICT an agent or reviewer reported
+        (e.g. "<script> is a blocking guard"): before carrying it into the next prompt, read the
+        source it rests on once (e.g. the script's exit statements) and state as fact only what that
+        reading confirms (보고된 분류·판정도 근거 출처를 1회 읽어 재확인 후 전달, #1897 찐빠 #1).
+      - Delegations that create files, binaries, worktrees, or branches (artifact-creating
+        delegations only — text-only edits are excluded) MUST include measured output in their
+        completion report — `file <bin>` for binaries, `ls -la <path>` for created paths (the orchestrator re-runs `ls -la` itself, R006 #1858), `git
+        worktree list` for worktrees, `git branch --list` for branches, as applicable — and the
+        orchestrator MUST confirm architecture/path from that measured output before using the
+        artifact, not from the agent's self-report alone (R020 Subagent Self-Report
+        Verification, #1733 찐빠 #1). (#1733 찐빠 #1's third proposal — never use haiku for
+        worktree/cross-compile delegations — is not added separately here: R006
+        (`.claude/rules/MUST-agent-design.md`) already scopes `haiku` to "Fast, cheap tasks
+        (search, simple edits)", which excludes multi-step build/worktree work.)

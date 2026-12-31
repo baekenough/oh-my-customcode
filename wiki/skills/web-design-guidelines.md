@@ -6,7 +6,6 @@ sources:
   - .claude/skills/web-design-guidelines/SKILL.md
 related:
   - [[fe-design-expert]]
-  - [[react-best-practices]]
   - [[skills/impeccable-design|impeccable-design]]
 ---
 
@@ -26,10 +25,11 @@ Comprehensive ruleset for web UI code review covering 44 rules: accessibility (W
 
 ## Relationships
 
-- **Used by agents**: [[fe-design-expert]]
-- **Related skills**: [[react-best-practices]], [[skills/impeccable-design|impeccable-design]], [[flutter-best-practices]]
+- **Used by agents**: [[fe-design-expert]], [[fe-vercel-agent]] (React)
+- **Related skills**: [[skills/impeccable-design|impeccable-design]], [[flutter-best-practices]]
 - **See also**: guides/web-design/
 
 ## Sources
 
 - `.claude/skills/web-design-guidelines/SKILL.md` — skill definition
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): took the React role; the source points to `guides/web-design/` files.

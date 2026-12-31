@@ -3,7 +3,7 @@
  *
  * The script runs the three Korean 합쇼체 checks (family, line-final auxiliary, noun-ending, each
  * cross-checked by python3) and quote-verify in one command. The canonical specification stays in
- * auto-dev.yaml (implement step fixed constraint (a) and (c)); this file pins script == yaml:
+ * auto-dev (implement step fixed constraint (a) and (c)); this file pins script == yaml:
  * the yaml's own grep patterns, python3 command and `# BEGIN quote-verify` block are extracted from
  * the runtime copy and must give the same verdicts as the script on the same inputs, and the
  * parity check is shown to fail on a mutated copy.
@@ -28,17 +28,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { AUTO_DEV_TREES, readAutoDev } from '../../helpers/auto-dev.js';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'verify-text-edit.sh');
 const SCRIPT_TEXT = readFileSync(SCRIPT, 'utf8');
-
-const AUTO_DEV_COPIES = [
-  '.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-] as const;
-const AD = AUTO_DEV_COPIES[0];
 
 interface RunResult {
   code: number | null;
@@ -91,7 +86,7 @@ function script(args: string[], stdin = '', env: Record<string, string> = {}, ru
 }
 
 // ---------------------------------------------------------------------------
-// Fixtures. The original "6/6/4/4" sample sets documented in auto-dev.yaml are not in the repo
+// Fixtures. The original "6/6/4/4" sample sets documented in auto-dev are not in the repo
 // (research D 1.2); these are the reconstructed sets with the documented counts.
 // ---------------------------------------------------------------------------
 
@@ -1267,10 +1262,6 @@ describe('--files on a temp git repository', () => {
 // Script == yaml parity. The yaml fixed constraint (a) and the `# BEGIN quote-verify` block are
 // the canonical specification; they are extracted as written and run on the same inputs.
 // ---------------------------------------------------------------------------
-function readText(rel: string): string {
-  return readFileSync(resolve(REPO_ROOT, rel), 'utf8');
-}
-
 function extractBlock(text: string): string {
   const lines = text.split('\n');
   const begin = lines.findIndex((l) => l.includes('# BEGIN quote-verify (ONE Bash call)'));
@@ -1369,7 +1360,7 @@ function koreanParityHolds(spec: YamlKoreanSpec): boolean {
 }
 
 describe('script == yaml (Korean checks)', () => {
-  const spec = extractYamlKorean(readText(AD));
+  const spec = extractYamlKorean(readAutoDev('.claude'));
 
   test('the extracted yaml commands are the documented ones', () => {
     expect(spec.famPattern).toBe('(한다|된다|않는다|따른다|했다|있다|없다|넣는다|이다)[.。 "(]');
@@ -1405,7 +1396,7 @@ describe('script == yaml (Korean checks)', () => {
   });
 
   test('a yaml python3 that counts hits (findall) disagrees with grep on the multi-hit line', () => {
-    const yaml = readText(AD);
+    const yaml = readAutoDev('.claude');
     const mutated = yaml.replace(
       /fam=sum\(1 for l in text\.split\(chr\(10\)\) if re\.search\((r'[^\n]*?'), l\)\)/,
       'fam=len(re.findall($1, text))'
@@ -1416,7 +1407,7 @@ describe('script == yaml (Korean checks)', () => {
     expect(y.python.fam).toBe(3);
   });
 
-  test('every script pattern literal appears in both auto-dev.yaml copies', () => {
+  test('every script pattern literal appears in both auto-dev copies', () => {
     const literals = [
       '(한다|된다|않는다|따른다|했다|있다|없다|넣는다|이다)[.。 "(]',
       "'다[.。\"]?$'",
@@ -1426,8 +1417,8 @@ describe('script == yaml (Korean checks)', () => {
     for (const lit of literals) {
       expect(SCRIPT_TEXT).toContain(lit);
     }
-    for (const rel of AUTO_DEV_COPIES) {
-      const text = readText(rel);
+    for (const rel of AUTO_DEV_TREES) {
+      const text = readAutoDev(rel);
       for (const lit of literals) {
         expect(text).toContain(lit);
       }
@@ -1435,7 +1426,7 @@ describe('script == yaml (Korean checks)', () => {
   });
 
   test('mutated yaml copies break the parity (negative control)', () => {
-    const yaml = readText(AD);
+    const yaml = readAutoDev('.claude');
     const mutations: Array<[string, (t: string) => string]> = [
       ['BRE second grep (-vcE -> -vc)', (t) => t.replace("grep -vcE '니다", "grep -vc '니다")],
       ['family list loses 했다', (t) => t.replace('따른다|했다|있다', '따른다|있다')],
@@ -1450,7 +1441,7 @@ describe('script == yaml (Korean checks)', () => {
 });
 
 describe('script == yaml (quote-verify block)', () => {
-  const BLOCK = extractBlock(readText(AD));
+  const BLOCK = extractBlock(readAutoDev('.claude'));
 
   function assemble(block: string, qf: string, tail = ''): string {
     return `${block.replace('<quotation-file>', qf).replace('<target-file>', target)}\n${tail}`;
@@ -1534,7 +1525,7 @@ describe('mutation proofs', () => {
     const sepLiteral = 'printf \'%s\\t%s\\n\' "$c" "$q"';
     expect(SCRIPT_TEXT).toContain(sepLiteral);
     const p = mutatedCopy('sep', (t) => t.replace(sepLiteral, 'printf \'%s|%s\\n\' "$c" "$q"'));
-    const BLOCK = extractBlock(readText(AD));
+    const BLOCK = extractBlock(readAutoDev('.claude'));
     const qf = tmpFile('mut-sep.txt', `${REAL1}\n`);
     const b = run(
       ['bash', '-s'],

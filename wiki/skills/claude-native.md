@@ -34,7 +34,7 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/claude-native [--backfill] [--dry-run]`
 - **Effort**: not specified
@@ -55,3 +55,4 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 - Content-drift resync 2026-12-25 (v2.0.45, #2078): the budget check names the always-loaded limit (40,000) as well as the total (140,000).
 - Content-drift resync 2026-12-31 (v2.0.52): dedup queries by label with a limit guard, labels are prepared once and a label failure stops submission.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): existing labels are no longer overwritten.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is now `package`.

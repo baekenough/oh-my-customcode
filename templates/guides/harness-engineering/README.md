@@ -23,7 +23,7 @@ oh-my-customcode는 이미 이 규율의 핵심 자산을 보유하고 있습니
 | 2 | **컨텍스트 압축 시 규칙 망각** — 컨텍스트 창 한계에서 MUST 규칙이 증발 | 압축 뒤 Claude Code가 CLAUDE.md와 상시 규칙(R007/R008/R009/R010)을 다시 로드 (R021). 조건부인 R018은 CLAUDE.md 색인 행으로 안내 |
 | 3 | **비구조적 병렬 실행** — 독립 작업을 순차 실행해 지연 누적 | R009: 2+ 독립 태스크는 반드시 병렬. 최대 5 동시 인스턴스 |
 | 4 | **핸드오프 불투명** — 에이전트 간 결과 전달 경로 불명확 | R015: 라우팅 의도 투명화. `[Intent Detected]` 형식 표시 |
-| 5 | **능력 초과 행동** — 에이전트가 선언된 도구 범위 밖을 실행 | action-validator 스킬이 프리-플라이트 경계 검사 담당 |
+| 5 | **능력 초과 행동** — 에이전트가 선언된 도구 범위 밖을 실행 | `adversarial-review`의 “Action-Space Legality” 체크리스트로 검토합니다. 자동 검사는 3절의 미구현 설계입니다. |
 
 ### Coordinator / Planner / Supervisor / Executor 계층
 
@@ -49,7 +49,7 @@ Deep Insight가 제안하는 4계층 구조는 oh-my-customcode에 이미 구현
 
 ### Tracker 체크포인트 패턴
 
-현재 파이프라인 상태 추적은 사용자 전용 상태 디렉터리의 `.claude-pipeline-{name}-{run}-{PPID}.json` 파일(`{run}`은 실행 시작 시각, `hook-data-flow` 가이드 참조)과 `.claude/outputs/sessions/{YYYY-MM-DD}/` 아티팩트 규약으로 구현되어 있습니다. 실행마다 파일이 따로 있고 마지막 단계가 끝나면 삭제되므로, 남아 있는 파일은 끝나지 않은 실행을 뜻합니다. 재개할 때는 중단 전에 통과한 게이트도 다시 실행합니다(`pipeline` 스킬의 Resume Mode). ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`): 전용 Tracker 에이전트(dag-orchestration / pipeline-guards 통합형)가 배포되어 checkpoint persistence, resume-after-failure, gate state 기록을 담당합니다.
+현재 파이프라인 상태 추적은 사용자 전용 상태 디렉터리의 `.claude-pipeline-{name}-{run}-{PPID}.json` 파일(`{run}`은 실행 시작 시각, `hook-data-flow` 가이드 참조)과 `.claude/outputs/sessions/{YYYY-MM-DD}/` 아티팩트 규약으로 구현되어 있습니다. 실행마다 파일이 따로 있고 마지막 단계가 끝나면 삭제되므로, 남아 있는 파일은 끝나지 않은 실행을 뜻합니다. 재개할 때는 중단 전에 통과한 게이트도 다시 실행합니다(`pipeline` 스킬의 Resume Mode). ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`): 전용 Tracker 에이전트가 `.claude/skills/pipeline/reference/`의 DAG 실행 및 가드 문서를 읽고 checkpoint persistence, resume-after-failure, gate state 기록을 담당합니다.
 
 ---
 
@@ -79,21 +79,187 @@ Deep Insight가 제안하는 4계층 구조는 oh-my-customcode에 이미 구현
 
 ### 행동 제어 (Behavior Control)
 
-에이전트가 **선언된 능력의 경계 내에서만 동작하도록 강제하는 메커니즘**입니다.
+에이전트가 선언된 능력의 경계 안에서 동작하도록 도구 범위를 명시합니다. 사전 검증, 합성 하네스, 정책 캐시는 미구현 설계입니다.
 
-| 레이어 | 구현체 | 작동 방식 |
+| 레이어 | 선언 또는 설계 | 목적 |
 |--------|--------|----------|
 | 선언적 경계 | R006 agent frontmatter `tools`, `domain`, `limitations` | 에이전트 정의 시점에 허용 도구 범위를 명시 |
-| 사전 검증 | `action-validator` 스킬 | 도구 호출 전 선언 범위 대비 일탈 경고 (advisory) |
-| 합성 하네스 | `harness-synthesizer` 스킬 | YAML 검증 규칙 자동 생성 → action-validator 코드-검증 모드로 연동 |
-| 정책 캐시 | `action-validator` Policy Cache Pattern | 반복 워크플로우(mgr-gitnerd git-commit 등)의 검증 결정을 재사용 |
+| 사전 검증 | 도구 호출 검사 설계 | 호출 전 선언 범위 이탈 경고 |
+| 합성 하네스 | YAML 규칙 설계 | verifier/filter/policy로 검증 조건 표현 |
+| 정책 캐시 | 결정 경로 재사용 설계 | 반복 워크플로우(mgr-gitnerd git-commit 등)의 검증 결정 재사용 |
 
-**Enforcement 수준 선택 기준** (R021 advisory-first 원칙 준수):
+### Design: checks of agent tool calls (not implemented)
+
+이 절은 AutoHarness(Google DeepMind, arXiv 2603.03329)에서 착안한 설계안입니다. 도구 호출을 자동 검사하는 기능은 구현되어 있지 않습니다. 아래 규칙과 예제는 설계 검토용입니다. 실제 검토에는 `adversarial-review`의 “Action-Space Legality” 체크리스트를 사용하십시오.
+
+#### 검사 범위와 권고
+
+사전 검사 스킬을 설계할 때 지켜야 할 원칙입니다.
+
+> This skill does NOT block actions (R021 advisory-first model).
+
+- **Does**: Emit warnings, log scope violations, suggest corrections
+- **Does NOT**: Block tool execution, modify agent behavior, override R021
+
+| Check | What | Against |
+|-------|------|---------|
+| Tool scope | Tool being called | Agent's `tools` frontmatter list |
+| File scope | File path in Write/Edit | R002 file access rules |
+| Domain scope | Target file extension | Agent's `domain` frontmatter |
+| Task contract | Operation type | Task description constraints |
+
+범위를 벗어난 호출에 대한 경고 형식은 다음과 같습니다.
 
 ```
-기본: advisory (verifier 모드) — 경고만, 실행 차단 없음
-opt-in: hard-enforce (filter 모드, --hard-enforce 플래그) — 명시적 사용자 동의 후만
+--- [Action Validator] Scope warning ---
+  Agent: {agent-name}
+  Tool: {tool-name}
+  Target: {file-path}
+  Issue: {description}
+  Declared scope: {agent's declared tools/domain}
+  💡 Suggestion: {recommended action}
+---
 ```
+
+R010에 따라 오케스트레이터가 하위 에이전트의 작업 범위를 확인합니다. `PreToolUse` 훅과의 연동은 R021의 승격 기준을 검토해야 하는 설계 선택지입니다.
+
+#### 검증 규칙 설계
+
+대상 에이전트의 `tools`, `domain`, `limitations`를 읽고, 이전 세션 기록이 있으면 `.claude/outputs/`에서 최근 도구 호출 패턴을 확인하십시오. 선언한 능력에 맞춰 YAML 규칙을 작성하고 `evaluator-optimizer`로 경계 사례를 검토하십시오(3 rounds max). 검토 결과에는 규칙 요약과 연동 방법을 포함하십시오. 코드 검증은 프롬프트 기반 검사를 보완하는 용도입니다.
+
+**Verifier**는 실행 결과를 사후 검토하는 기본 설계입니다.
+
+- Default `verifier` mode: advisory only — never blocks tool execution
+
+```yaml
+# Example verifier harness output
+harness:
+  agent: lang-golang-expert
+  mode: verifier
+  rules:
+    - tool: Write
+      checks:
+        - field: file_path
+          pattern: ".*\\.go$"
+          on_fail: warn  # advisory
+        - field: content
+          must_not_contain: "TODO:"
+          on_fail: warn
+    - tool: Bash
+      checks:
+        - command_pattern: "^(go build|go test|go fmt|go vet)"
+          on_fail: warn
+```
+
+**Filter**는 실행 전에 호출을 검토하는 설계입니다. 경고만으로 부족하고 잘못된 호출의 위험이 클 때에도 차단하려면 사용자가 명시적으로 결정해야 합니다. 아래는 해당 결정을 전제로 한 예시입니다.
+
+- `filter` mode without `--hard-enforce`: advisory only — emits warnings
+- Blocking needs an explicit decision of the user (R021)
+
+```yaml
+# Example filter harness output (--hard-enforce)
+harness:
+  agent: mgr-gitnerd
+  mode: filter
+  enforcement: hard
+  rules:
+    - tool: Bash
+      blocks:
+        - pattern: "git push --force"
+          reason: "Force push to protected branch"
+        - pattern: "git reset --hard"
+          reason: "Destructive reset without confirmation"
+```
+
+**Policy**는 같은 목표에 도달하는 유효한 행동이 여러 개일 때 우선순위를 매겨 권장 순서를 제안하는 설계입니다.
+
+```yaml
+# Example policy harness output
+harness:
+  agent: qa-engineer
+  mode: policy
+  policies:
+    - scenario: "test file modification"
+      preferred_sequence:
+        - tool: Read
+          reason: "Read before modifying"
+        - tool: Edit
+          reason: "Edit is safer than Write for existing files"
+      avoid:
+        - tool: Write
+          on_existing_file: true
+          reason: "Overwrites without diff"
+```
+
+#### 정책 캐시
+
+반복 작업에서는 검증한 결정 경로를 재사용하도록 설계해 중복 모델 호출을 줄일 수 있습니다. 다음 예시에서 `git push`는 확인을 권고합니다. 힌트는 일정 계획에 참고하는 권고 사항입니다.
+
+> Policies are advisory — the orchestrator may override.
+
+```yaml
+policy_cache:
+  agent: mgr-gitnerd
+  action: git-commit
+  validated_steps:
+    - tool: Bash
+      pattern: "git add *"
+      verdict: allow
+      hints: { safety: normal, parallel: false, approval: auto }
+    - tool: Bash
+      pattern: "git commit *"
+      verdict: allow
+      hints: { safety: normal, parallel: false, approval: auto }
+    - tool: Bash
+      pattern: "git push *"
+      verdict: warn_confirm
+      hints: { safety: low, parallel: false, approval: needs_approval }
+```
+
+#### 2단계 격리 예시 (#986)
+
+설계의 기본 격리 수준은 두 단계입니다.
+
+- verifier/filter/policy 커스텀 시 Stage 1/2 모두 유지 (한 단계 건너뛰지 말 것)
+
+**Stage 1 — Base64 Encoding (input isolation)**
+
+셸 메타문자, 인용 부호, 여러 줄의 입력을 처리할 때는 다음 원칙을 지키십시오.
+
+> 에이전트 작업 입력 (특히 외부 소스에서 온 데이터)을 직접 shell/Python 컨텍스트에 주입하지 않고 Base64 인코딩한 후 runtime에서 디코드:
+
+```python
+import base64
+
+# Before (unsafe): 직접 삽입
+# subprocess_run(["python", "-c", f"process('{user_input}')"])
+
+# After (Stage 1): Base64 격리
+encoded = base64.b64encode(user_input.encode()).decode()
+subprocess_run([
+    "python", "-c",
+    f"import base64; process(base64.b64decode('{encoded}').decode())"
+])
+```
+
+**Stage 2 — Subprocess Isolation (execution isolation)**
+
+> Stage 1 인코딩 후에도, 실제 실행은 **격리된 subprocess**에서 수행. 메인 에이전트 context에서 직접 eval/exec 금지:
+
+```python
+# Before (unsafe): 메인 프로세스에서 직접 실행
+# exec(decoded_code)  # 에이전트 메모리 오염 가능
+
+# After (Stage 2): subprocess + 리소스 제한
+result = subprocess_run(
+    ["python", "-c", safe_runner_script, encoded],
+    timeout=30,
+    capture_output=True,
+    env={"PATH": "/usr/bin"},  # PATH 제한
+)
+```
+
+별도 프로세스로 실행하면 코드가 부모 에이전트의 상태를 오염시키지 못하고, 30초 제한은 무한 루프를 끊습니다. 환경 변수는 `PATH`만 전달하므로 부모의 다른 환경 변수가 넘어가지 않습니다. 이 설정은 파일 시스템 접근을 막지 않으므로, 접근을 제한하려면 샌드박스나 컨테이너가 따로 필요합니다.
 
 ### 인프라 격리 (Infrastructure Isolation)
 
@@ -112,39 +278,30 @@ opt-in: hard-enforce (filter 모드, --hard-enforce 플래그) — 명시적 사
 
 ---
 
-## 4. oh-my-customcode 하네스 스킬 매핑
+## 4. oh-my-customcode 하네스 설계와 스킬 매핑
 
-| 스킬 | 하네스 차원 | 주요 책임 |
+| 설계 또는 스킬 | 하네스 차원 | 주요 책임 |
 |------|-----------|----------|
-| `harness-synthesizer` | 합성 | AutoHarness-inspired verifier/filter/policy YAML 하네스 자동 생성. 결과물: `.claude/outputs/harnesses/{agent}-{mode}.yaml` |
-| `action-validator` | 사전 검증 | 도구 호출 전 선언 범위 확인. Policy Cache로 반복 워크플로우 검증 재사용. Capability Hints (Opus 4.7+) 지원 |
+| 검증 규칙 설계(미구현) | 합성 | AutoHarness 기반 verifier/filter/policy YAML 예시(3절) |
+| 도구 호출 검사 설계(미구현) | 사전 검증 | 선언 범위 확인 및 정책 캐시로 반복 작업의 결정 경로 재사용(3절) |
 | `adaptive-harness` | 진화 | 프로젝트 프로파일(`.claude/project-profile.yaml`) 학습. `--learn`으로 실패 패턴 추출 → R016 연동 |
-| `harness-eval` | 평가 | 15개 SE 벤치마크 기반 에이전트 품질 점수화. 기준선: 49.5 → 79.3점 (60% 개선) |
+| `/omcustom:agent-eval-framework benchmark` | 평가 | 15개 SE 과제를 수동으로 수행하고 채점합니다. 원 연구(revfactory/claude-code-harness)의 기준선과 개선 결과는 49.5 → 79.3점(60% 개선)입니다. |
 
-### 관련 조율/라우팅 스킬
+### 관련 조율·라우팅 스킬과 참조 문서
 
-| 스킬 | 연관성 |
+| 스킬 또는 참조 문서 | 연관성 |
 |------|--------|
-| `dag-orchestration` | Coordinator 계층의 DAG 실행 흐름 제어 |
-| `worker-reviewer-pipeline` | Worker/Reviewer 역할 분리로 Supervisor 패턴 구현 |
-| `evaluator-optimizer` | harness-eval 루브릭을 입력으로 반복 최적화 루프 실행 |
-| `pipeline-guards` | action-validator 하네스 체크를 파이프라인 품질 게이트로 연동 |
+| `.claude/skills/pipeline/reference/dag-orchestration.md` | Coordinator 계층의 DAG 실행 흐름 제어 |
+| `evaluator-optimizer`의 Code Preset | Worker/Reviewer 역할 분리로 Supervisor 패턴 구현 |
+| `evaluator-optimizer` | `agent-eval-framework`의 SE 벤치마크 루브릭을 입력으로 반복 최적화 루프 실행 |
+| `.claude/skills/pipeline/reference/pipeline-guards.md` | 파이프라인 품질 게이트와 도구 호출 검사 설계의 연동은 미구현입니다. |
 
 ### 스킬 간 통합 흐름
-
-```
-/harness-synthesizer --agent {name} --mode verifier
-  → .claude/outputs/harnesses/{name}-verifier.yaml 생성
-  → action-validator code-verified 모드로 로드
-  → pipeline-guards 품질 게이트로 참조
-  → evaluator-optimizer sprint contract 기준으로 활용
-```
 
 ```
 /omcustom:adaptive-harness --learn
   → .claude/outputs/ + .claude/agent-memory/ 분석
   → 실패 패턴 발견 → R016 규칙 업데이트 권고
-  → harness-synthesizer 트리거 (패턴별 하네스 재합성)
 ```
 
 ---
@@ -164,15 +321,15 @@ opt-in: hard-enforce (filter 모드, --hard-enforce 플래그) — 명시적 사
 
 | 규칙 | 연관 포인트 |
 |------|-----------|
-| R002 (Permission Tiers) | Tier 1-6 도구 분류가 action-validator의 파일 범위 검사 기반 |
-| R005 (Efficiency) | 겹치는 쓰기 병렬 금지·요청 한도 조절. ouroboros PR #353 capability graph 패턴. action-validator Capability Hints와 직접 연동 |
+| R002 (Permission Tiers) | Tier 1-6 도구 분류와 파일 접근 규칙을 3절의 파일 범위 검사 설계에 적용 |
+| R005 (Efficiency) | 겹치는 쓰기 병렬 금지·요청 한도 조절. ouroboros PR #353 capability graph 패턴은 3절 정책 캐시의 힌트 설계에 참고 |
 | R006 (Agent Design) | `tools`, `domain`, `limitations`, `isolation` 필드가 하네스 행동 제어의 선언 계층 |
 | R009 (Parallel Execution) | Executor 병렬화 원칙. adaptive-harness `--scan`의 병렬 Glob/Grep 호출 근거 |
 | R010 (Orchestrator Coordination) | Coordinator 계층의 파일 수정 금지 + CC < 2.1.212에서는 호출별 `mode: "bypassPermissions"` 필요, 2.1.212+에서는 부모 세션 권한 모드 상속(R010 Universal bypassPermissions 절) |
 | R013 (Ecomode) | Context budget thresholds가 Context Engineering 섹션의 per-agent 예산 할당 기반 |
 | R017 (Sync Verification) | mgr-sauron이 Supervisor 계층 역할. 하네스 구조 변경 후 R017 검증 필수 |
 | R018 (Agent Teams) | 3+ 에이전트 또는 review cycle → Agent Teams. 하네스 설계 검토에도 적용 |
-| R021 (Enforcement Policy) | Advisory-first 모델. 하네스 hard-enforce는 명시적 opt-in만 허용 |
+| R021 (Enforcement Policy) | Advisory-first 모델. 3절 설계에서 차단은 사용자가 명시적으로 결정한 경우에만 허용 |
 
 ### 스킬
 
@@ -186,10 +343,10 @@ opt-in: hard-enforce (filter 모드, --hard-enforce 플래그) — 명시적 사
 
 | 항목 | 이관 이유 | 예상 릴리즈 |
 |------|----------|-----------|
-| **Tracker 체크포인트 에이전트** — dag-orchestration / pipeline-guards 통합형 전용 Tracker | ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`) | — |
+| **Tracker 체크포인트 에이전트** — `.claude/skills/pipeline/reference/`의 DAG 실행 및 가드 문서를 읽는 전용 Tracker | ✅ 구현 완료 (v0.106.1 via #983 — `.claude/agents/tracker-checkpoint.md`) | — |
 | **hierarchical-agent-topology 스킬** — 4계층 구조를 자동 검증하는 전용 스킬 | fork 스킬 cap 해소 후 추가 | v0.106.0+ |
 | **sdd-dev Harness Decision Record 템플릿** — 하네스 설계 결정을 ADR 형식으로 기록 | sdd-dev 스킬 업데이트와 병행 | v0.107.0+ |
-| **harness-synthesizer 2단계 격리 구현 예시** — Base64 인코딩 + subprocess 격리의 실제 YAML 예시 | 보안 리뷰 후 추가 | v0.107.0+ |
+| **2단계 격리 구현 예시** — Base64 인코딩 + subprocess 격리 | 3절에 Python 예시 수록 완료(검사 설계는 미구현) | — |
 
 ---
 
@@ -205,7 +362,7 @@ oh-my-customcode 매핑:
 
 | 패턴 | 구현체 |
 |------|--------|
-| 단계별 자체 검증 | `pipeline-guards` 스킬의 품질 게이트 + R020 완료 검증 매트릭스 |
+| 단계별 자체 검증 | `.claude/skills/pipeline/reference/pipeline-guards.md`의 품질 게이트 + R020 완료 검증 매트릭스 |
 | 검증 실패 시 중단 | `deep-verify` 스킬의 다각도 검증 → 회귀 차단 |
 | 결과 기록 | tracker-checkpoint 에이전트의 `<state-dir>/.claude-pipeline-{name}-{run}-{PPID}.json` checkpoint (실행이 완료되면 삭제) |
 
@@ -273,16 +430,16 @@ deepagents-cli는 README / CONTRIBUTING.md / .cursorrules를 자동 로드합니
 
 | # | LangChain 단계 | 설명 | oh-my-customcode 대응 |
 |---|--------------|------|----------------------|
-| 1 | **Source/tag evals** | eval 데이터를 수집·레이블링. 태그로 분류 | `harness-eval` — 15개 SE 벤치마크 + `agent-eval-framework` 4-metric ideal trajectory |
+| 1 | **Source/tag evals** | eval 데이터를 수집·레이블링. 태그로 분류 | `/omcustom:agent-eval-framework benchmark` — 15개 SE 과제와 4개 평가 지표. 과제별 이상적 실행 경로는 아직 없습니다. |
 | 2 | **Optimization/Holdout split** | 보통 80/20으로 분할 — holdout은 일반화 프록시 | **(갭)** 현재 분할 메커니즘 미구현 |
-| 3 | **Baseline** | 현재 하네스의 측정값 기록 | `omcustom-improve-report` 정량 데이터 수집 |
+| 3 | **Baseline** | 현재 하네스의 측정값 기록 | `omcustom-improve-report`로 정량 데이터를 수집합니다. 이 스킬은 새 설치에 포함되지 않습니다. |
 | 4 | **Optimize** | 진단 → 가설 → 실험 → 검증 반복 | `adaptive-harness --learn` 패턴 |
 | 5 | **Validate** | holdout 통과 필수 — 회귀 차단 | `deep-verify` 다각도 검증 |
 | 6 | **Human review** | 최종 sanity check | `mgr-sauron` R017 검증 |
 
 ### 핵심 통찰
 
-**"Quality > Quantity"**: eval 케이스 수보다 케이스의 명확성·대표성이 중요합니다. `harness-eval`의 15개 벤치마크는 이 원칙의 반영입니다 — 수백 개 케이스보다 정밀하게 선별된 소수가 유의미한 개선 신호를 제공합니다.
+**"Quality > Quantity"**: eval 케이스 수보다 케이스의 명확성·대표성이 중요합니다. `/omcustom:agent-eval-framework benchmark`의 15개 SE 과제는 이 원칙의 반영입니다 — 수백 개 케이스보다 정밀하게 선별된 소수가 유의미한 개선 신호를 제공합니다.
 
 **"통과한 evals = 회귀 테스트"**: 한번 통과한 eval 케이스는 변경 불가 지식으로 보존해야 합니다. 새 하네스 버전이 기존 통과 케이스를 실패시키면 퇴행으로 판정합니다.
 
@@ -298,7 +455,7 @@ deepagents-cli는 README / CONTRIBUTING.md / .cursorrules를 자동 로드합니
 |----|------|----------|
 | Optimization/Holdout split | 미구현 | `eval-core` schema에 `split: optimization|holdout` metadata column 추가 |
 | Pass-as-regression-test | 미구현 | 통과 eval을 자동으로 `.claude/outputs/eval-regressions/`에 보존하는 로직 |
-| Spring cleaning | 미구현 | `harness-eval --spring-clean` 플래그로 saturated/obsolete 케이스 감지 |
+| Spring cleaning | 미구현 | `agent-eval-framework`의 SE 벤치마크에서 포화·폐기된 케이스를 감지하는 기능 제안 |
 
 > 이 갭들은 #1036 별도 이슈로 추적을 권장합니다 (eval-core schema 확장).
 
@@ -306,12 +463,12 @@ deepagents-cli는 README / CONTRIBUTING.md / .cursorrules를 자동 로드합니
 
 LangChain이 권장하는 반복 주기: **진단 → 가설 → 실험 → 검증**
 
-oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
+oh-my-customcode에서 이 주기를 적용하는 예시는 다음과 같습니다.
 
 ```
-1. 진단: harness-eval → 점수 하락 벤치마크 식별
+1. 진단: /omcustom:agent-eval-framework benchmark → 수동 평가로 점수가 하락한 과제 식별
 2. 가설: adaptive-harness --learn → 실패 패턴 → 원인 후보 제시
-3. 실험: harness-synthesizer → 새 verifier YAML 합성 → 적용
+3. 실험: 3절의 verifier YAML 예시를 바탕으로 새 검증 규칙 설계 및 검토(미구현)
 4. 검증: deep-verify → holdout 역할로 회귀 차단
 ```
 
@@ -333,7 +490,7 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 | 3 | **Sandboxes** | 실행 환경 격리 | R006 `isolation: worktree \| sandbox` + `sandboxFailIfUnavailable: true` | ✅ 완비 |
 | 4 | **Memory & Search** | 세션 간 지식 유지 + 검색 | native auto-memory + `.claude/agent-memory/` (R011) | ✅ 완비 |
 | 5 | **Context Management** | 컨텍스트 예산 관리 + 압축 | R013 ecomode + auto-injection + Deep Insight Context Handoff Pattern | ✅ 완비 |
-| 6 | **Long-Horizon Execution** | 장기 실행 + 복수 에이전트 조율 | Agent Teams + `worker-reviewer-pipeline` + `omcustom-loop` (SubagentStop 어드바이저리 훅, 오케스트레이터 워크플로 계속 프롬프트 주입 없음) | ✅ 완비 |
+| 6 | **Long-Horizon Execution** | 장기 실행 + 복수 에이전트 조율 | Agent Teams + `evaluator-optimizer`의 Code Preset + SubagentStop 권고 훅(오케스트레이터의 작업을 자동으로 이어 가지 않습니다) | ✅ 완비 |
 
 5개 컴포넌트는 완전히 매핑되며, 1개의 갭이 식별됩니다.
 
@@ -354,8 +511,8 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 ```
 모델 업그레이드 시 권장 워크플로우:
 1. adaptive-harness --learn → 기존 실패 패턴 재분석
-2. harness-eval → 새 모델의 벤치마크 재측정
-3. harness-synthesizer → 새 모델 특성에 맞게 하네스 재합성
+2. /omcustom:agent-eval-framework benchmark → 새 모델의 벤치마크 수동 재측정
+3. 3절의 설계안을 참고해 새 모델 특성에 맞는 검증 규칙 검토(미구현)
 4. deep-verify → 회귀 차단 검증
 ```
 
@@ -378,7 +535,7 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 ```
 단기 실행 (< 3분):      Agent Tool + R009 병렬 실행
 중기 실행 (3-10분):     Agent Teams + shared task list (R018)
-장기 실행 (> 10분):     omcustom-loop(SubagentStop 어드바이저리 훅) + tracker-checkpoint
+장기 실행 (> 10분):     SubagentStop 권고 훅 + tracker-checkpoint
 장기 + 재시작 필요:     <state-dir>/.claude-pipeline-{name}-{run}-{PPID}.json checkpoint → resume
 ```
 
@@ -388,8 +545,10 @@ oh-my-customcode 내에서 이 주기는 다음으로 구현됩니다:
 
 이 가이드는 Deep Insight 시리즈 (#973/#974/#976) 내재화 결과입니다. 원본 외부 자료 링크는 각 이슈 본문을 참조하세요.
 
-구현된 스킬 파일 위치:
-- `.claude/skills/harness-synthesizer/SKILL.md`
-- `.claude/skills/action-validator/SKILL.md`
+설계와 실행 절차를 확인할 위치입니다.
+
+- 이 가이드 3절의 “Design: checks of agent tool calls (not implemented)”
+- `.claude/skills/adversarial-review/SKILL.md`의 “Action-Space Legality”
 - `.claude/skills/adaptive-harness/SKILL.md`
-- `.claude/skills/harness-eval/SKILL.md`
+- `.claude/skills/agent-eval-framework/se-benchmark.md`
+- `guides/hook-data-flow/README.md`의 “What the SubagentStop hooks do not do”

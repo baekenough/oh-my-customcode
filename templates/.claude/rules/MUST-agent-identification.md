@@ -18,7 +18,7 @@ Default (no specific agent): `┌─ Agent: claude (default)`
 ## Simplified Format
 
 For brief responses: `[mgr-creator] Creating agent structure...`
-With skill: `[fe-vercel-agent → react-best-practices] Analyzing...`
+With skill: `[fe-vercel-agent → web-design-guidelines] Analyzing...`
 -->
 
 ## Routing & Skill Context

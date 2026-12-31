@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 
 const REPO = resolve(import.meta.dir, '../../..');
@@ -35,19 +35,40 @@ function block(name: string, marker: string): string {
 }
 
 let base: string;
+/** The name of `base`, different in every run. The projects of the wiki tests have a file with it. */
+let runName: string;
 let count = 0;
+
+/**
+ * What this run left in the system's temp folder: its own folder, or a folder that a block of the
+ * wiki skill made with a snapshot of one of its projects. Another run at the same time has its own.
+ */
+function leftovers(): string[] {
+  return readdirSync(tmpdir()).filter((name) => {
+    if (name === runName) return true;
+    if (!/^(tmp|omcustom-wiki)\./.test(name)) return false;
+    try {
+      return readFileSync(join(tmpdir(), name, 'snapshot.json'), 'utf8').includes(runName);
+    } catch {
+      return false; // no snapshot, or gone by now
+    }
+  });
+}
 
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), 'management-skills-'));
+  runName = basename(base);
 });
 
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
+  expect(leftovers()).toEqual([]);
 });
 
 function sandbox(files: Record<string, string> = {}): string {
   const root = join(base, String(count++));
   mkdirSync(join(root, 'home'), { recursive: true });
+  mkdirSync(join(root, 'tmp'));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -55,10 +76,16 @@ function sandbox(files: Record<string, string> = {}): string {
   return root;
 }
 
-function run(script: string, cwd: string, env: Record<string, string> = {}) {
-  const result = Bun.spawnSync(['bash', '-c', script], {
+/** Runs `script` in the sandbox `cwd`, with its home and temp folder. */
+function run(script: string, cwd: string, env: Record<string, string> = {}, shell = 'bash') {
+  const result = Bun.spawnSync([shell, '-c', script], {
     cwd,
-    env: { PATH: process.env.PATH ?? '', HOME: join(cwd, 'home'), ...env },
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: join(cwd, 'home'),
+      TMPDIR: join(cwd, 'tmp'),
+      ...env,
+    },
   });
   return { code: result.exitCode, out: result.stdout.toString() };
 }
@@ -393,27 +420,19 @@ describe('wiki (K29)', () => {
   const manifest = 'wiki/.source-hashes.json';
   const SHELLS = ['bash', 'zsh'].filter((name) => Bun.which(name));
 
-  /** Runs a block in `shell`, with a temp directory of its own in `root/tmp`. */
-  function runIn(shell: string, script: string, root: string) {
-    mkdirSync(join(root, 'tmp'), { recursive: true });
-    const result = Bun.spawnSync([shell, '-c', script], {
-      cwd: root,
-      env: { PATH: process.env.PATH ?? '', HOME: join(root, 'home'), TMPDIR: join(root, 'tmp') },
-    });
-    return { code: result.exitCode, out: result.stdout.toString() };
-  }
-
   /** Step 2: the printed sources, and the path of the snapshot. */
   function compare(root: string, shell = 'bash') {
-    const { code, out } = runIn(shell, block('wiki', 'mktemp -d'), root);
+    const { code, out } = run(block('wiki', 'mktemp -d'), root, {}, shell);
     const lines = out.trimEnd().split('\n');
     const snapshot = lines.at(-1)?.match(/^snapshot (.*)$/)?.[1];
+    // macOS ignores TMPDIR for `mktemp -d` without a template
+    if (snapshot) expect(snapshot).toStartWith(join(root, 'tmp'));
     return { code, sources: snapshot ? lines.slice(0, -1) : lines, snapshot };
   }
 
   /** Step 6 with that snapshot. */
   const record = (root: string, snapshot = 'missing', shell = 'bash') =>
-    runIn(shell, block('wiki', 'mv -f').replace('{snapshot}', snapshot), root).code;
+    run(block('wiki', 'mv -f').replace('{snapshot}', snapshot), root, {}, shell).code;
 
   /** A project that has never had a manifest. */
   function project(): string {
@@ -424,6 +443,7 @@ describe('wiki (K29)', () => {
       '.claude/agents/changed.md': 'one\n',
       '.claude/agents/gone.md': 'one\n',
       '.claude/agents/same.md': 'one\n',
+      [`.claude/agents/${runName}.md`]: 'one\n',
       '.claude/skills/s/SKILL.md': 'one\n',
       '.claude/skills/s/reference/part.md': 'one\n',
       'wiki/index.yaml': '',
@@ -520,11 +540,11 @@ describe('wiki (K29)', () => {
     ['the sources cannot be listed', 'echo "incomplete" >&2; exit 1', '{}'],
   ])('fails, instead of reporting no change, when %s (B-11)', (_, generate, content) => {
     const root = sandbox({
-      [helper]: `echo '{"a":"1"}' > "$2"\n${generate}\n`,
+      [helper]: `echo '{"${runName}":"1"}' > "$2"\n${generate}\n`,
       [manifest]: content,
     });
     for (const shell of SHELLS) {
-      const { code, out } = runIn(shell, block('wiki', 'mktemp -d'), root);
+      const { code, out } = run(block('wiki', 'mktemp -d'), root, {}, shell);
       expect(code).not.toBe(0);
       expect(out).toBe('');
       expect(readdirSync(join(root, 'tmp'))).toEqual([]); // removed also after a failure
@@ -570,12 +590,9 @@ describe('omcustom-web (K25, L7)', () => {
   ])('the port check does not call a port free when lsof %s (A-42)', (_, stub, expected) => {
     const root = sandbox(stub ? { 'bin/lsof': stub } : { 'bin/x': '' });
     if (stub) chmodSync(join(root, 'bin/lsof'), 0o755);
-    const result = Bun.spawnSync(['/bin/bash', '-c', portCheck(4321)], {
-      cwd: root,
-      env: { PATH: join(root, 'bin') },
-    });
-    expect(result.stdout.toString()).toContain(expected);
-    expect(result.stdout.toString()).not.toMatch(/free|no listener/);
+    const { out } = run(portCheck(4321), root, { PATH: join(root, 'bin') }, '/bin/bash');
+    expect(out).toContain(expected);
+    expect(out).not.toMatch(/free|no listener/);
   });
 });
 
@@ -652,13 +669,26 @@ describe('npm-version (K32, A-19, A-31)', () => {
 });
 
 describe('examples that are calls of a skill (A-31, B-25)', () => {
-  const NAMES = ['npm-version', 'optimize-bundle', 'optimize-analyze', 'optimize-report'];
+  const NAMES = ['npm-version', 'optimize-bundle', 'optimize-analyze'];
 
-  test.each(NAMES)('%s does not show itself as a shell command', (name) => {
+  function exampleCalls(name: string): string[] {
     const text = skillText(name);
     const examples =
       text.slice(text.indexOf('## Examples')).match(/```text\n([\s\S]*?)```/)?.[1] ?? '';
-    const calls = examples.split('\n').filter((line) => line !== '' && !line.startsWith('#'));
+    return examples.split('\n').filter((line) => line !== '' && !line.startsWith('#'));
+  }
+
+  test('optimize-analyze shows report calls alongside ordinary analysis', () => {
+    const calls = exampleCalls('optimize-analyze');
+    const reports = calls.filter((call) =>
+      /^\/(omcustom:)?optimize-analyze --report( |$)/.test(call)
+    );
+    expect(reports.length).toBeGreaterThan(2);
+    expect(calls.length - reports.length).toBeGreaterThan(2);
+  });
+
+  test.each(NAMES)('%s does not show itself as a shell command', (name) => {
+    const calls = exampleCalls(name);
     expect(calls.length).toBeGreaterThan(2);
     for (const call of calls) expect(call).toMatch(new RegExp(`^/(omcustom:)?${name}( |$)`));
   });

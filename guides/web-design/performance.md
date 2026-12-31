@@ -1,6 +1,6 @@
 # Performance Guidelines
 
-> Reference guide for react-best-practices skill
+> Reference guide for the `web-design-guidelines` skill
 
 ## Core Web Vitals
 

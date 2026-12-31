@@ -20,6 +20,8 @@ Pattern-based intent detection for routing decisions. Analyzes user input using 
 
 Skill triggers follow the same thresholds (>= 90% invoke, 70-89% confirm, < 70% list). For a routing rule that says "when installed" (the package-scope `token-efficiency-audit`, `npm-audit` and `monitoring-setup` skills), the candidate is settled first: a missing skill is replaced by the alternative the rule names before anything is shown, offered or invoked.
 
+Since v2.0.52 the code review loop routes to [[evaluator-optimizer]] (code preset), scout routing falls back to WebFetch when the skill is not installed, `deploy` is an action verb, and the vercel-deploy trigger is gone.
+
 ## Precedence Rules
 
 - **Pipeline resume and state** are decided before scoring. Data-engineering pipelines (Airflow, dbt, Spark, Kafka, "data pipeline") are excluded first and go to the data-engineering agents. A request to resume a named or so-called `/pipeline` workflow invokes `pipeline` with `resume [name]`; a question about its state uses `status [name]`. A bare "resume" or "재개" with no pipeline context asks what to resume.
@@ -44,3 +46,4 @@ Skill triggers follow the same thresholds (>= 90% invoke, 70-89% confirm, < 70% 
 - Content-drift resync 2026-12-14 (#2065): `patterns/agent-triggers.yaml` gained a `skill-herdr-delegate` entry (keywords such as herdr, hc, agy, antigravity, "delegate to codex"; actions delegate/dispatch/review/verify; base confidence 80; routing rule: run `hc-detect.sh` first, exit 1 inactive or 8 disabled means Claude subagents only). SKILL.md itself did not change.
 - Content-drift resync 2026-12-31 (v2.0.52): skill triggers follow the R015 thresholds; package-scope skill rules name an alternative.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): one count per category, joined keyword lists, no `base_confidence`, missing skills replaced before display.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): action verbs extended and two trigger targets changed.

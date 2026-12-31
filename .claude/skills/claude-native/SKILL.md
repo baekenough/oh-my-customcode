@@ -1,7 +1,7 @@
 ---
 name: claude-native
 description: Monitor Claude Code releases and auto-generate GitHub issues for each new version
-scope: core
+scope: package
 user-invocable: true
 argument-hint: "[--backfill] [--dry-run]"
 version: 1.0.0

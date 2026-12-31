@@ -1,7 +1,7 @@
 ---
 name: profile
 description: Load a skill profile to switch the plugin set (web-app/data-eng/harness-dev/minimal). Use to focus a workflow and shrink the skill list (#1041).
-scope: core
+scope: package
 user-invocable: true
 argument-hint: "<profile-name> | list | current"
 ---

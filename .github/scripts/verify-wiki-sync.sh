@@ -17,7 +17,7 @@ UNAVAILABLE=0
 MANIFEST="wiki/.source-hashes.json"
 INDEX_YAML="wiki/index.yaml"
 
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-wiki-sync.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 # A check that could not run is a warning on a developer machine (graceful degradation) and a

@@ -22,7 +22,7 @@ Switches the active plugin set in `~/.claude/settings.json` to match a named wor
 
 ## Key Details
 
-- **Scope**: core
+- **Scope**: package
 - **User-invocable**: yes
 - **Command**: `/profile <profile-name> | list | current`
 - **Argument hint**: `<profile-name> | list | current`
@@ -66,3 +66,4 @@ Switches the active plugin set in `~/.claude/settings.json` to match a named wor
 
 - `.claude/skills/profile/SKILL.md` — skill definition
 - Content-drift resync 2026-12-31 (v2.0.52, after review): settings and marker are verified after writing.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`.

@@ -1,7 +1,7 @@
 ---
 name: omcustom:auto-improve
 description: Apply verified improvement suggestions from eval-core analysis to omcustom configuration
-scope: harness
+scope: package
 user-invocable: true
 effort: high
 ---
@@ -21,7 +21,7 @@ Reads improvement suggestions from eval-core analysis, lets the user select whic
 ## Prerequisites
 
 - The oh-my-customcode repository: eval-core is a workspace package that other projects do not have. If `packages/eval-core/src/cli/index.ts` is missing, say so and exit
-- eval-core analysis data exists (run `/omcustom-improve-report` first if empty)
+- eval-core analysis data exists (if empty, run `/omcustom-improve-report` first when installed; otherwise `bun run packages/eval-core/src/cli/index.ts analyze --format markdown` shows the same report). Without `packages/` neither works: the line above applies
 - At least one improvement suggestion, or an action that an earlier run left unfinished
 
 ## Workflow
@@ -52,7 +52,7 @@ Select items: [1,2,3] / "all" / "cancel"
 
 **Self-reference filter**: Exclude items where targetName matches:
 - `omcustom-auto-improve`, `auto-improve`
-- `pipeline-guards`, `evaluator-optimizer`
+- `pipeline/reference/pipeline-guards.md`, `evaluator-optimizer`
 - Any item targeting this skill itself
 
 A leftover and a current suggestion with the same `key` are the same item: show it once, as the leftover. Everything else is its own entry, also when target and action are the same: the source or the reported issue differs.

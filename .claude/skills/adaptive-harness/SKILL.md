@@ -247,7 +247,7 @@ Analyzes session history and eval-core data to populate `usage_stats` and `failu
 
 - `.claude/outputs/` — session artifacts and eval results
 - `.claude/agent-memory/` — agent memory files with usage patterns
-- Any harness eval output from `/harness-eval`
+- Any output of the benchmark of `agent-eval-framework`
 
 ### Step 2: Extract Patterns
 

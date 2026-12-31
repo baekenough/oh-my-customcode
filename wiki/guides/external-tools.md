@@ -1,7 +1,7 @@
 ---
 title: External Tools Guide
 type: guide
-updated: 2026-11-11
+updated: 2026-12-31
 sources:
   - guides/external-tools/graphify-integration.md
   - guides/external-tools/ecc-absorption-decisions.md
@@ -55,6 +55,8 @@ graphify는 code/docs/paper corpus를 queryable knowledge graph로 전환하는 
 - **Background**: issue #977 (scout:integrate)
 
 ## ECC Absorption Decisions
+
+> v2.0.52: `sec-agentshield-wrapper`는 `adversarial-review --pre`로, `instinct-extractor`는 `skill-extractor --days N`으로 통합되었습니다. 아래 표는 결정 당시의 이름입니다.
 
 ECC (Everything Claude Code) 패턴 흡수 결정 이력. v0.142.0–v0.143.0 기간 4개 패턴 검토.
 

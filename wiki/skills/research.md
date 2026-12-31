@@ -1,7 +1,7 @@
 ---
 title: Research
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/research/SKILL.md
 related:
@@ -23,16 +23,17 @@ Spawns 10 parallel research agents (Agent Teams when available, R018) to analyze
 - **Scope**: core
 - **User-invocable**: yes
 - **Command**: `/research`
+- **Argument hint**: `<topic-or-url> [--force]`
 - **Effort**: not specified
-- **Context**: fork
 
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[skills/deep-plan|deep-plan]], [[result-aggregation]], [[task-decomposition]]
+- **Related skills**: [[skills/deep-plan|deep-plan]], [[result-aggregation]], [[pipeline]]
 - **See also**: [[R018]], [[R009]]
 
 ## Sources
 
 - `.claude/skills/research/SKILL.md` — skill definition (teams-compatible flag added; sensitive-path bypass documented #1045)
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
+- Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): the skill has no `context: fork`.
