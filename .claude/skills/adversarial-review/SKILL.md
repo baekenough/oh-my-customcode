@@ -85,10 +85,10 @@ Fix: Recommended remediation
 
 | Phase | CRG Tool | Purpose |
 |-------|----------|---------|
-| Attack surface | `get_impact_radius` | 보안 변경의 영향 추적 (recall-우선) |
-| Caller analysis | `query_graph` | 신뢰 boundary 함수의 모든 caller 추적 |
-| Diff focus | `get_minimal_context` | 보안 변경의 최소 review unit |
-| Regression detect | `detect_changes` | 보안 의미 변경 감지 |
+| Attack surface | `get_impact_radius_tool` | 보안 변경의 영향 추적 (recall-우선) |
+| Caller analysis | `query_graph_tool` | 신뢰 boundary 함수의 모든 caller 추적 |
+| Diff focus | `get_minimal_context_tool` | 보안 변경의 최소 review unit |
+| Regression detect | `detect_changes_tool` | 보안 의미 변경 감지 |
 
 ### Fallback (CRG 미설치 시)
 
@@ -96,7 +96,7 @@ CRG MCP 미연결 시 sec-codeql-expert + grep 조합으로 fallback. CRG의 rec
 
 ### R013 Ecomode 정합
 
-대규모 변경 PR (>50 lines) 또는 context >= 60% 시 CRG 호출 권장.
+대규모 변경 PR (>50 lines) 또는 context >= 80% 시 CRG 호출 권장.
 
 Refs: #1171 (CRG 통합), #1180 (본 cross-ref 추가)
 

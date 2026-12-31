@@ -186,7 +186,12 @@ storage:
   sensitive_data: "flutter_secure_storage v10+ (Keychain/Keystore)"
   never: "SharedPreferences for tokens, PII, or credentials"
   ios: "AppleOptions(useSecureEnclave: true) for high-value"
-  android: "AndroidOptions(encryptedSharedPreferences: true)"
+  android: "AndroidOptions()"
+  # v10 deprecated encryptedSharedPreferences and migrates existing data by default. v11 removed the option, and data
+  # saved with deprecated options is unusable after it unless the app ran v10 first: ship a v10 build before v11.
+  # minSdk is 23 for v10 and 24 for v11. Disable Android auto backup (android:allowBackup="false") or exclude the
+  # storage from it, or a restore can fail with "Failed to unwrap key".
+  # Checked 2026-12-31 against https://pub.dev/packages/flutter_secure_storage/changelog and https://pub.dev/packages/flutter_secure_storage
   web_warning: "flutter_secure_storage on Web uses localStorage by default (XSS vulnerable). Use HttpOnly cookies or in-memory-only for sensitive data."
 
 network:

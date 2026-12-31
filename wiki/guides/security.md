@@ -1,7 +1,7 @@
 ---
 title: "Security Guide"
 type: guide
-updated: 2026-05-18
+updated: 2026-12-31
 sources:
   - guides/security/agentshield-pre-flight.md
 related:
@@ -40,7 +40,7 @@ The pre-write phase (AgentShield) is the primary contribution of this guide dire
 
 **Pre-flight pattern**: Run `/sec-agentshield-wrapper "<description>"` before starting any code change with trust boundary implications. Returns proceed/caution/block advisory.
 
-**CRG integration**: The AgentShield pre-flight can consume `get_minimal_context` from the code-review-graph MCP for AST-based trust boundary analysis with 8.2x token reduction.
+**CRG integration**: The AgentShield pre-flight can consume `get_minimal_context_tool` from the code-review-graph MCP for AST-based trust boundary analysis with 8.2x token reduction.
 
 ## Cross-References
 

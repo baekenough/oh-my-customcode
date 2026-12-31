@@ -10,11 +10,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   buildPrompt,
   CLAUDE_MD_TEMPLATE_LENGTH_LIMIT,
   CLAUDE_MD_TEMPLATES,
+  COMMAND_TABLE_FILES,
   checkClaudeMdTemplates,
   collectDescriptionFiles,
   collectImplementationStats,
@@ -28,6 +29,8 @@ import {
   extractSvgCountClaims,
   extractSvgTexts,
   findDeveloperPaths,
+  findMissingDocuments,
+  findStaleCommands,
   HOOK_COUNT_DOC_FILES,
   hasPathsFrontmatter,
   type ImplementationStats,
@@ -35,8 +38,12 @@ import {
   INSTRUCTION_VISIBLE_LENGTH_ALWAYS_WARN_LIMIT,
   INSTRUCTION_VISIBLE_LENGTH_TOTAL_ERROR_LIMIT,
   INSTRUCTION_VISIBLE_LENGTH_TOTAL_WARN_LIMIT,
+  INVENTORY_CLAIMS,
   type InstructionFileInput,
+  type InventoryClaims,
+  KNOWN_STALE_COMMANDS,
   listDeployedFiles,
+  listUserCommands,
   measureDescriptionBudget,
   measureInstructionBudget,
   measureRepositoryInstructions,
@@ -44,9 +51,12 @@ import {
   type SlashCommandValidation,
   stripHtmlComments,
   type ValidationResult,
+  validateAdditionalDocFiles,
+  validateCommandTables,
   validateDeployedDeveloperPaths,
   validateHookCountClaims,
   validateHookCountDocs,
+  validateInventoryClaims,
   validateSvgCountClaims,
   validateSvgDiagrams,
 } from '../../../.github/scripts/validate-docs';
@@ -1854,6 +1864,14 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     for (const name of ['a.sh', 'b.sh', 'c.sh']) {
       writeFileSync(join(scripts, name), '');
     }
+    // Empty documents state no count and list no command.
+    for (const file of findMissingDocuments(root)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(
+        join(root, file),
+        file.endsWith('SKILL.md') ? '---\ndescription: x\n---\n' : ''
+      );
+    }
     for (const file of CLAUDE_MD_TEMPLATES) {
       writeFileSync(join(root, file), '# Template\n');
     }
@@ -1902,7 +1920,43 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
       expect(exitCode).toBe(1);
       expect(stdout).toContain('README_ko.md:1: hook script count=4, actual=3');
     } finally {
-      rmSync(join(root, 'README_ko.md'), { force: true });
+      writeFileSync(join(root, 'README_ko.md'), '');
+    }
+  });
+
+  test('a missing document fails the run (B-22)', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    for (const file of ['README_ko.md', 'docs/index.md']) {
+      rmSync(join(root, file));
+      try {
+        const { exitCode, stdout } = run();
+        expect(exitCode).toBe(1);
+        expect(stdout).toContain(`❌ ${file}: document is missing`);
+      } finally {
+        writeFileSync(join(root, file), '');
+      }
+    }
+  });
+
+  test('a stale command row fails the run; a known one is only reported', () => {
+    writeFileSync(join(root, 'README.md'), 'ships 3 lifecycle hook scripts\n');
+    const template = join(root, 'templates', 'CLAUDE.md.en');
+
+    try {
+      writeFileSync(template, '| `/codex-exec` | x |\n');
+      const known = run();
+      expect(known.stdout).toContain(
+        'templates/CLAUDE.md.en:1: /codex-exec is no command of a skill that users can call (known'
+      );
+      expect(known.exitCode).toBe(0);
+
+      writeFileSync(template, '| `/codex-exec` | x |\n| `/gone` | x |\n');
+      const unlisted = run();
+      expect(unlisted.stdout).toContain('❌ templates/CLAUDE.md.en:2: /gone is no command');
+      expect(unlisted.stdout).toContain('VALIDATION_STATUS: FAIL');
+      expect(unlisted.exitCode).toBe(1);
+    } finally {
+      writeFileSync(template, '# Template\n');
     }
   });
 
@@ -1950,10 +2004,10 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
 
       expect(exitCode).toBe(1);
       expect(stdout).toContain('.claude/skills/long-one/SKILL.md: 151 chars > 150 cap');
-      expect(stdout).toContain('skills 151 chars across 1 files');
+      expect(stdout).toContain('skills 152 chars across 2 files');
       expect(stdout).toContain('VALIDATION_STATUS: FAIL');
     } finally {
-      rmSync(join(root, '.claude'), { recursive: true, force: true });
+      rmSync(skillDir, { recursive: true, force: true });
     }
   });
 
@@ -1971,7 +2025,7 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
       expect(stdout).toContain('agents 151 chars across 1 files');
       expect(stdout).toContain('VALIDATION_STATUS: FAIL');
     } finally {
-      rmSync(join(root, '.claude'), { recursive: true, force: true });
+      rmSync(agents, { recursive: true, force: true });
     }
   });
 
@@ -1991,6 +2045,128 @@ describe('validate-docs --programmatic-only CLI: README hook count wiring', () =
     } finally {
       writeFileSync(script, '');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Inventory sentences and command tables (#2148)
+// ---------------------------------------------------------------------------
+
+describe('validateInventoryClaims', () => {
+  const claims: InventoryClaims = {
+    file: 'x.md',
+    patterns: [
+      /ships (?<agents>\d+) agents, (?<skills>\d+) skills/,
+      /^## Catalog \((?<skills>\d+)\)/m,
+    ],
+  };
+
+  test('passes on matching counts and ignores numbers outside the listed sentences', () => {
+    const text =
+      'It ships 49 agents, 115 skills.\n\n## Catalog (115)\n\nExample: 2 agents, 3 skills\n';
+    expect(validateInventoryClaims(claims, text, SVG_STATS)).toEqual([]);
+  });
+
+  test('reports every wrong count, including a second sentence of the same field', () => {
+    const text = 'It ships 48 agents, 115 skills.\n\n## Catalog (114)\n';
+    expect(validateInventoryClaims(claims, text, SVG_STATS)).toEqual([
+      { file: 'x.md', field: 'agents', documented: 48, actual: 49 },
+      { file: 'x.md', field: 'skills', documented: 114, actual: 115 },
+    ]);
+  });
+
+  test('every inventory sentence is found in its document of this repository', () => {
+    const absent = INVENTORY_CLAIMS.flatMap(({ file, patterns }) => {
+      const text = readFileSync(join(REPO_ROOT, file), 'utf-8');
+      return patterns.filter((p) => !p.test(text)).map((p) => `${file}: ${p.source}`);
+    });
+    expect(absent).toEqual([]);
+  });
+
+  test('validateAdditionalDocFiles reads the listed documents (repository state)', async () => {
+    const stats = await collectImplementationStats();
+    expect(await validateAdditionalDocFiles(stats)).toEqual([]);
+
+    const oneMore = { ...stats, skill_count: stats.skill_count + 1 };
+    const files = (await validateAdditionalDocFiles(oneMore)).map((m) => m.file);
+    for (const { file, patterns } of INVENTORY_CLAIMS) {
+      if (patterns.some((p) => p.source.includes('<skills>'))) expect(files).toContain(file);
+    }
+  });
+});
+
+describe('command tables', () => {
+  let skillsDir: string;
+
+  beforeAll(() => {
+    skillsDir = mkdtempSync(join(tmpdir(), 'validate-docs-commands-'));
+    for (const [folder, meta] of [
+      ['pipeline', ''],
+      ['omcustom-web', 'name: omcustom:web\n'],
+      ['wiki', 'name: omcustom:wiki\nuser-invocable: true\n'],
+      ['playwright-compress', 'name: playwright-compress\nuser-invocable: false\n'],
+    ]) {
+      mkdirSync(join(skillsDir, folder), { recursive: true });
+      writeFileSync(join(skillsDir, folder, 'SKILL.md'), `---\n${meta}---\ntext\n`);
+    }
+    mkdirSync(join(skillsDir, 'no-skill-file'));
+  });
+
+  afterAll(() => {
+    rmSync(skillsDir, { recursive: true, force: true });
+  });
+
+  test('lists folder and name of each skill, without the ones closed to users', () => {
+    expect([...listUserCommands(skillsDir)].sort()).toEqual(
+      ['omcustom-web', 'omcustom:web', 'omcustom:wiki', 'pipeline', 'wiki'].sort()
+    );
+    expect(listUserCommands(join(skillsDir, 'gone')).size).toBe(0);
+  });
+
+  test('accepts plain, indented, prefixed and argument rows of existing skills', () => {
+    const table = [
+      '  | `/pipeline` | x |',
+      '| `/pipeline resume [name]` | x |',
+      '| `/omcustom:web` | x |',
+      '| `/omcustom:wiki` | x |',
+      'prose `/gone` is no table row',
+    ].join('\n');
+    expect(findStaleCommands('d.md', table, listUserCommands(skillsDir))).toEqual([]);
+  });
+
+  test('reports rows that users cannot call, with file and line (B-22)', () => {
+    const rows = [
+      '| `/gone` | x |',
+      '| `/omcustom:old <arg>` | x |',
+      '  | `/indented` | x |',
+      '| `/playwright-compress` | closed to users |',
+      '| `/web` | the folder is omcustom-web |',
+      '| `/omcustom:pipeline` | the name has no prefix |',
+    ];
+    const stale = findStaleCommands('d.md', rows.join('\n'), listUserCommands(skillsDir));
+    expect(stale.map((hit) => `${hit.file}:${hit.line} ${hit.command}`)).toEqual([
+      'd.md:1 gone',
+      'd.md:2 omcustom:old',
+      'd.md:3 indented',
+      'd.md:4 playwright-compress',
+      'd.md:5 web',
+      'd.md:6 omcustom:pipeline',
+    ]);
+  });
+
+  test('every document that is checked exists, and a missing one is reported (B-22)', () => {
+    expect(findMissingDocuments(REPO_ROOT)).toEqual([]);
+    const missing = findMissingDocuments(skillsDir);
+    for (const file of [...COMMAND_TABLE_FILES, 'templates/README.md', 'wiki/index.yaml']) {
+      expect(missing).toContain(file);
+    }
+  });
+
+  test('the known stale commands still exist, and there are no others', () => {
+    const key = (c: { file: string; command: string }): string => `${c.file} /${c.command}`;
+    expect(validateCommandTables(REPO_ROOT).map(key).sort()).toEqual(
+      KNOWN_STALE_COMMANDS.map(key).sort()
+    );
   });
 });
 

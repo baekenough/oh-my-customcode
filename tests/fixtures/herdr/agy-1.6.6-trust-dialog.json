@@ -1,0 +1,63 @@
+{
+  "recorded": "2026-12-31 11:59 KST, macOS 27.2.0, a new terminal of hc-launch.sh with nothing typed into it",
+  "versions": {
+    "agy": "1.6.6",
+    "hc": "0.1.23"
+  },
+  "replaced": "address, parent, name, labels; @CWD@ and @PID@ stand for the launch folder and the process",
+  "get": {
+    "address": "t9",
+    "argv": ["agy"],
+    "cols": 200,
+    "created_ms": 1798685864887,
+    "cwd": "@CWD@",
+    "die_with_parent": true,
+    "exit_code": null,
+    "finished_ms": null,
+    "foreground": {
+      "argv": ["agy"],
+      "cwd": "@CWD@",
+      "name": "agy",
+      "pid": "@PID@"
+    },
+    "identity": "ghostty 1.3.2-dev",
+    "keep": false,
+    "labels": {},
+    "name": "a1",
+    "notify": true,
+    "parent": "tSELF",
+    "pid": "@PID@",
+    "reason": null,
+    "reported": true,
+    "rm": false,
+    "rows": 120,
+    "screen": "exact",
+    "signal": null,
+    "state": "live",
+    "status": {
+      "app": "antigravity",
+      "kind": "permission",
+      "msg": "Trust this folder?",
+      "state": "blocked"
+    },
+    "status_ms": 1798685865628,
+    "template": null,
+    "title": "",
+    "turn": 1
+  },
+  "screen": [
+    "Accessing workspace:",
+    "",
+    "@CWD@",
+    "",
+    "Do you trust the contents of this project?",
+    "",
+    "Antigravity CLI requires permission to read, edit, and execute files here.",
+    "",
+    "> Yes, I trust this folder",
+    "  No, exit",
+    "",
+    "  ↑/↓ Navigate · enter Confirm",
+    "                                                                                                                                                                               auto · Gemini Neon · high"
+  ]
+}

@@ -18,7 +18,7 @@ Phase 1: Discovery Research
 ### Execution Modes
 
 - **Orchestrator mode**: Delegates to `/research` skill via `Skill(research, args="<topic>")`.
-- **Teams mode**: Executes the research workflow inline — the member spawns research teams directly as sub-agents when its tool set includes Agent (otherwise it reports the needed spawns and the orchestrator spawns them, R018). Does NOT use `Skill(research)` because fork context blocks sub-agent spawning in Teams mode.
+- **Teams mode**: Executes the research workflow inline — the member spawns research teams directly as sub-agents when its tool set includes Agent (otherwise it reports the needed spawns and the orchestrator spawns them, R018). Does NOT use `Skill(research)`: the member's prompt already contains the research workflow (see "Prompt Embedding Pattern" below).
 
 The executor waits for completion before proceeding to Phase 2.
 

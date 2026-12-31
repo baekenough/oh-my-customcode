@@ -1,17 +1,20 @@
 #!/usr/bin/env node
 
 /**
- * fetch-docs.js
+ * fetch-docs.cjs
  *
  * Fetches Claude Code official documentation from code.claude.com
  * and saves it locally for reference.
  *
  * Usage:
- *   node fetch-docs.js [--force] [--output <dir>]
+ *   node fetch-docs.cjs [--force] [--output <dir>]
  *
  * Options:
  *   --force          Skip 24-hour cache check
- *   --output <dir>   Output directory (default: ~/.claude/references/claude-code/)
+ *   --output <dir>   Output directory (default: ~/.claude/references/claude-code/);
+ *                    --output=<dir> works too
+ *
+ * Only https addresses are fetched. Any other argument stops the script.
  */
 
 const https = require('https');
@@ -24,8 +27,10 @@ const LLMS_TXT_URL = 'https://code.claude.com/docs/llms.txt';
 const DEFAULT_OUTPUT_DIR = path.join(homedir(), '.claude', 'references', 'claude-code');
 const FETCH_DELAY_MS = 200;
 const CACHE_HOURS = 24;
+const REQUEST_TIMEOUT_MS = 30000;
 
-// Parse CLI arguments
+// Parse CLI arguments. A mistyped or incomplete argument must not fall back to
+// the default output directory.
 function parseArgs() {
   const args = {
     force: false,
@@ -36,8 +41,14 @@ function parseArgs() {
     const arg = process.argv[i];
     if (arg === '--force') {
       args.force = true;
-    } else if (arg === '--output' && i + 1 < process.argv.length) {
-      args.outputDir = process.argv[++i];
+    } else if (arg === '--output' || arg.startsWith('--output=')) {
+      const value = arg === '--output' ? process.argv[++i] : arg.slice('--output='.length);
+      if (!value || value.startsWith('--')) {
+        throw new Error('--output needs a directory');
+      }
+      args.outputDir = value;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
     }
   }
 
@@ -65,22 +76,45 @@ function isCacheFresh(outputDir) {
 }
 
 // Fetch URL with redirect support
-function fetchUrl(url) {
+function fetchUrl(url, redirects = 0) {
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    // Checked here for index links and redirect targets alike.
+    if (new URL(url).protocol !== 'https:') {
+      return reject(new Error(`Only https is supported: ${url}`));
+    }
+
+    const request = https.get(url, { timeout: REQUEST_TIMEOUT_MS }, (res) => {
+      res.on('error', reject);
+
       // Handle redirects
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return fetchUrl(res.headers.location).then(resolve).catch(reject);
+        res.resume();
+        if (redirects >= 10) {
+          return reject(new Error(`Too many redirects: ${url}`));
+        }
+        try {
+          const next = new URL(res.headers.location, url);
+          return resolve(fetchUrl(next.href, redirects + 1));
+        } catch (error) {
+          return reject(error);
+        }
       }
 
       if (res.statusCode !== 200) {
+        res.resume();
         return reject(new Error(`HTTP ${res.statusCode}: ${url}`));
       }
 
+      res.setEncoding('utf8');
       let data = '';
       res.on('data', (chunk) => data += chunk);
       res.on('end', () => resolve(data));
-    }).on('error', reject);
+    });
+    request.on('error', reject);
+    request.on('timeout', () => {
+      reject(new Error(`No response for ${REQUEST_TIMEOUT_MS / 1000} seconds: ${url}`));
+      request.destroy();
+    });
   });
 }
 
@@ -126,6 +160,37 @@ function urlToFilename(url) {
   return filename;
 }
 
+// Reserve every original name before assigning suffixes. Sort only for naming,
+// so a reordered index fetches in its own order but writes to the same paths.
+function docFilenames(urls) {
+  const names = new Map();
+  const used = new Set();
+  const collisions = [];
+
+  for (const url of [...urls].sort()) {
+    const name = urlToFilename(url);
+    const key = name.toLowerCase();
+    if (used.has(key)) {
+      collisions.push([url, name]);
+    } else {
+      used.add(key);
+      names.set(url, name);
+    }
+  }
+
+  for (const [url, name] of collisions) {
+    const stem = name.slice(0, -3);
+    let suffix = 2;
+    let candidate;
+    do {
+      candidate = `${stem}-${suffix++}.md`;
+    } while (used.has(candidate.toLowerCase()));
+    used.add(candidate.toLowerCase());
+    names.set(url, candidate);
+  }
+  return names;
+}
+
 // Sleep utility
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -140,7 +205,14 @@ function ensureDir(dirPath) {
 
 // Main execution
 async function main() {
-  const args = parseArgs();
+  let args;
+  try {
+    args = parseArgs();
+  } catch (error) {
+    console.error(`Error: ${error.message}`);
+    console.error('Usage: node fetch-docs.cjs [--force] [--output <dir>]');
+    process.exit(1);
+  }
   const { force, outputDir } = args;
 
   console.log('Claude Code Documentation Fetcher');
@@ -170,25 +242,33 @@ async function main() {
     const llmsTxtContent = await fetchUrl(LLMS_TXT_URL);
     console.log('✓ llms.txt fetched\n');
 
+    // Step 2: Extract documentation URLs
+    const docUrls = extractDocUrls(llmsTxtContent);
+    const lastUpdatedPath = path.join(outputDir, 'last-updated.txt');
+
+    // Remove the timestamp before the first file is overwritten, so that an interrupted
+    // or partly failed run is never treated as a fresh cache.
+    fs.rmSync(lastUpdatedPath, { force: true });
+
+    // An index without URLs is a failed fetch: keep the saved index and retry on the next run.
+    if (docUrls.length === 0) {
+      throw new Error(
+        `No documentation URLs found in ${LLMS_TXT_URL}. The index is empty or its format changed; nothing was saved.`
+      );
+    }
+
     // Save llms.txt itself
     const llmsTxtPath = path.join(outputDir, 'llms.txt');
     fs.writeFileSync(llmsTxtPath, llmsTxtContent, 'utf-8');
 
-    // Step 2: Extract documentation URLs
-    const docUrls = extractDocUrls(llmsTxtContent);
-
-    if (docUrls.length === 0) {
-      console.log('⚠ No documentation URLs found in llms.txt');
-      return;
-    }
-
     console.log(`Found ${docUrls.length} documentation URL(s)\n`);
     stats.total = docUrls.length;
+    const filenames = docFilenames(docUrls);
 
     // Step 3: Fetch each documentation page
     for (let i = 0; i < docUrls.length; i++) {
       const url = docUrls[i];
-      const filename = urlToFilename(url);
+      const filename = filenames.get(url);
       const filepath = path.join(outputDir, filename);
 
       try {
@@ -209,10 +289,10 @@ async function main() {
       }
     }
 
-    // Step 4: Write last-updated timestamp
-    const timestamp = new Date().toISOString();
-    const lastUpdatedPath = path.join(outputDir, 'last-updated.txt');
-    fs.writeFileSync(lastUpdatedPath, timestamp, 'utf-8');
+    const timestamp = stats.failed === 0 ? new Date().toISOString() : null;
+    if (timestamp) {
+      fs.writeFileSync(lastUpdatedPath, timestamp, 'utf-8');
+    }
 
     // Summary
     console.log('\n==================================');
@@ -221,7 +301,7 @@ async function main() {
     console.log(`  Downloaded:      ${stats.success}`);
     console.log(`  Failed:          ${stats.failed}`);
     console.log(`  Save location:   ${outputDir}`);
-    console.log(`  Last updated:    ${timestamp}`);
+    if (timestamp) console.log(`  Last updated:    ${timestamp}`);
 
     if (stats.failures.length > 0) {
       console.log('\nFailures:');
@@ -229,6 +309,7 @@ async function main() {
         console.log(`  - ${url}`);
         console.log(`    ${error}`);
       });
+      process.exitCode = 1;
     }
 
   } catch (error) {

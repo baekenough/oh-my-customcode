@@ -37,8 +37,6 @@ const SCRIPT_TEXT = readFileSync(SCRIPT, 'utf8');
 const AUTO_DEV_COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ] as const;
 const AD = AUTO_DEV_COPIES[0];
 
@@ -1418,7 +1416,7 @@ describe('script == yaml (Korean checks)', () => {
     expect(y.python.fam).toBe(3);
   });
 
-  test('every script pattern literal appears in all 4 auto-dev.yaml copies', () => {
+  test('every script pattern literal appears in both auto-dev.yaml copies', () => {
     const literals = [
       '(한다|된다|않는다|따른다|했다|있다|없다|넣는다|이다)[.。 "(]',
       "'다[.。\"]?$'",

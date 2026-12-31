@@ -222,7 +222,9 @@ patterns: |
 
   // Exception handling
   try {
-      val result = async { fetchData() }.await()
+      val result = fetchData()
+  } catch (e: CancellationException) {
+      throw e
   } catch (e: Exception) {
       handleError(e)
   }

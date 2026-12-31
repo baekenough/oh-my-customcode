@@ -29,7 +29,7 @@ grep "ERROR" application.log \
 
 # 초당 에러 수 추이
 grep "ERROR" application.log \
-  | awk '{print $1"T"substr($2,1,5)}' \
+  | awk '{print $1"T"substr($2,1,8)}' \
   | sort | uniq -c
 ```
 

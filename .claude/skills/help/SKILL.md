@@ -13,9 +13,9 @@ Show help information for commands, agents, and system rules.
 ## Options
 
 ```
---agents, -a     List all available agents
+--agents, -a     Show the main agents, and where to find all of them
 --commands, -c   List all commands (same as 'lists')
---rules, -r      List all rules
+--rules, -r      Show the main rules, and where to find all of them
 ```
 
 ## Output Format
@@ -71,7 +71,7 @@ Examples:
 ```
 help --agents
 
-Available Agents:
+Available Agents (a selection):
 
 Manager:
   mgr-creator          Creates new agents
@@ -95,14 +95,14 @@ Infra Engineer:
   infra-docker-expert       Docker containerization
   infra-aws-expert          AWS architecture
 
-Total: 49 agents
+Total: 49 agents (all of them: .claude/agents/*.md)
 ```
 
 ### Rules List
 ```
 help --rules
 
-Global Rules:
+Global Rules (a selection):
 
 MUST (Never violate):
   R000  Language Policy      Korean I/O, English files
@@ -120,5 +120,5 @@ SHOULD (Strongly recommended):
 MAY (Optional):
   R005  Optimization         Efficiency guidelines
 
-Total: 23 rules
+Total: 23 rules (all of them: .claude/rules/*.md)
 ```

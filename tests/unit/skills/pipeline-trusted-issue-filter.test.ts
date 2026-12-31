@@ -36,8 +36,6 @@ const TEMPLATE_FILTER_PATH = resolve(REPO_ROOT, 'templates', FILTER_REL);
 const AUTO_DEV_COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ] as const;
 
 interface Issue {
@@ -560,7 +558,7 @@ describe('shell blocks in auto-dev.yaml run as written (fake gh, no network)', (
   test('interrupt path: gh issue view output (a single object) goes through the same block', () => {
     writeFileSync(viewFile, JSON.stringify(STRANGER_ISSUE));
     const unfiltered =
-      'gh issue list --state open --limit 100 --json number,title,labels,body,milestone,author';
+      'gh issue list --state open --limit 1000 --json number,title,labels,body,milestone,author';
     const res = runTrustBlock((b) => {
       expect(b).toContain(unfiltered);
       return b.replace(
@@ -589,7 +587,7 @@ describe('shell blocks in auto-dev.yaml run as written (fake gh, no network)', (
     test('the extraction command prints only "#N vX.Y.Z ..." lines and no body text', () => {
       const text = readText(AUTO_DEV_COPIES[0]);
       const m = text.match(
-        /^\s*(gh issue list --state open --limit 100 --json number,body --jq '.*')$/m
+        /^\s*(gh issue list --state open --limit 1000 --json number,body --jq '.*')$/m
       );
       expect(m).not.toBeNull();
       writeFileSync(
@@ -769,7 +767,7 @@ describe('auto-dev.yaml wiring of the trust filter (#1824)', () => {
     });
   }
 
-  test('the four auto-dev.yaml copies are byte-identical', () => {
+  test('both auto-dev.yaml copies are byte-identical', () => {
     const [first, ...rest] = AUTO_DEV_COPIES.map(readText);
     for (const other of rest) expect(other).toBe(first as string);
   });
@@ -1010,7 +1008,7 @@ describe('a body that tries to break out of a shell literal is never executed (#
   test('Phase 0 step 5b and the trust-filter block process the hostile body without executing it', () => {
     const text = readText(AUTO_DEV_COPIES[0]);
     const cmd5b = (text.match(
-      /^\s*(gh issue list --state open --limit 100 --json number,body --jq '.*')$/m
+      /^\s*(gh issue list --state open --limit 1000 --json number,body --jq '.*')$/m
     ) ?? [])[1];
     expect(cmd5b).toBeDefined();
     const r1 = run(['bash', '-c', cmd5b as string], '', env());

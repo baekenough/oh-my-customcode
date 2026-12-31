@@ -119,7 +119,7 @@ When `conditional.enabled: true` and ANY `skip_when` condition is met, the evalu
 
 ### Model Selection Guidance
 
-For model selection within the evaluator-optimizer loop, follow the [reasoning-sandwich](/skills/reasoning-sandwich) pattern:
+For model selection within the evaluator-optimizer loop, follow the [reasoning-sandwich](../reasoning-sandwich/SKILL.md) pattern:
 
 - **Generator**: Use `sonnet` (default) — optimized for content generation
 - **Evaluator**: Use `opus` (default) — benefits from stronger reasoning for quality assessment
@@ -414,7 +414,7 @@ evaluator-optimizer:
 
 Weight ordering (originality > craft > functionality) follows Anthropic's anti-slop principle: functionality is table stakes, but originality and craft distinguish quality output from generic AI generation.
 
-Integration: Works with [impeccable-design](/skills/impeccable-design) skill for design language enforcement.
+Integration: Works with [impeccable-design](../impeccable-design/SKILL.md) skill for design language enforcement.
 
 ### Harness Eval Preset
 

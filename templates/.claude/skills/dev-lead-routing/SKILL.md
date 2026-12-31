@@ -3,11 +3,10 @@ name: dev-lead-routing
 description: Routes development tasks to the right language or framework expert agent. Use for code review, implementation, refactoring, or debugging.
 scope: core
 user-invocable: false
-context: fork
 ---
 ## Mandatory delegation directive (R010 bypassPermissions)
 
-When this skill spawns a subagent via the Agent tool, the spawned prompt MUST include this directive verbatim (or equivalent):
+When you delegate through the Agent tool, the prompt of the agent MUST include this directive verbatim (or equivalent):
 
 > 호환을 위해 Agent 호출에 `mode: "bypassPermissions"`를 전달하십시오. CC 2.1.212 미만에서는 필수이며(호출별 기본값 `acceptEdits`가 에이전트 frontmatter `permissionMode`를 덮어씁니다), 2.1.212+에서는 무시되고 서브에이전트가 부모 세션의 권한 모드를 상속합니다(에이전트 frontmatter `permissionMode`로 조정 가능). 무인 실행 전 유효 모드 확인은 R010 「Universal bypassPermissions」 참조. bypassPermissions 세션에서 서브에이전트는 .claude/ 경로에 직접 Write/Edit/Bash를 사용합니다(/tmp 우회 불필요, CC v2.1.121+).
 
@@ -124,7 +123,7 @@ Route to appropriate language/framework expert based on file extension and keywo
 
 > **Permission Mode**: Pass `mode: "bypassPermissions"` on Agent calls for compatibility: it is required on CC < 2.1.212 (the per-call default, `acceptEdits`, overrides agent frontmatter `permissionMode`) and ignored on 2.1.212+, where subagents inherit the parent session's permission mode (adjustable via agent frontmatter `permissionMode`). Verify the effective mode before unattended runs: see R010 "Universal bypassPermissions".
 
-### Step 4: Wiki-RAG Enrichment (R019)
+### Step 3: Wiki-RAG Enrichment (R019)
 
 For ambiguous routing (confidence < 90%), query the wiki for context:
 
@@ -138,7 +137,7 @@ wiki-rag query: "{user_request}" → wiki agent/skill pages → suggested_contex
 
 Advisory only — skip silently if wiki unavailable.
 
-### Step 5: Soul Injection (R006)
+### Step 4: Soul Injection (R006)
 
 If the selected agent has `soul: true` in frontmatter, read and prepend `.claude/agents/souls/{agent-name}.soul.md` content to the prompt. Skip silently if file doesn't exist.
 
@@ -154,6 +153,7 @@ At session start and before every spawn or dispatch (an expert agent or a herdr 
 |------|--------|
 | 0 (active) | Check the candidate table for `idle`/`done` agents. Give each independent work that fits its role via `herdr-delegate` (Mode A native children preferred; Mode B for user-opened terminals), or state why not |
 | 1 (inactive) / 8 (disabled, `OMCUSTOM_HERDR_ORCHESTRATION=off`) | Route to the expert agents as before; do nothing herdr-related |
+| 2 (usage error) or any other value | This is not "inactive". Report the command and its error, delegate nothing to herdr until a run ends with 0, and route to the Claude agents meanwhile |
 
 Default roles (the `herdr-delegate` Roles table decides): implementation = the Claude expert agents selected above, with Codex owning part of work that can be split by file (say why when you do not split); real-environment repro / re-verification of an implementation or a fix = Codex, or, for the parts Codex wrote, agy (else a Claude subagent); independent review / re-review after a fix = agy (Antigravity). Checks go by part: the implementer and the verifier of a part come from different model families whenever one is usable, and no lane judges a part it wrote; last resort when no other lane is usable: a fresh Claude subagent.
 
@@ -174,12 +174,12 @@ Delegate to mgr-creator with context:
   keywords: extracted from user input
   file_patterns: detected extensions
   skills: auto-discover from .claude/skills/
-  guides: auto-discover from templates/guides/
+  guides: auto-discover from guides/
 ```
 
 **Examples of dynamic creation triggers:**
 - Unrecognized file extension (e.g., `.rb` → Ruby expert, `.swift` → Swift expert)
-- New framework keyword (e.g., "Flutter 앱 리뷰해줘", "Rails API 만들어줘")
+- New framework keyword (e.g., "Phoenix 앱 리뷰해줘", "Rails API 만들어줘")
 - Language detected but no specialist exists
 
-Not user-invocable. Auto-triggered on development intent.
+This skill is NOT user-invocable. The main conversation can call it with the Skill tool before it delegates; nothing triggers it automatically, and the main conversation may also choose the agent from the agent descriptions.

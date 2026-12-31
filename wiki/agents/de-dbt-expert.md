@@ -1,7 +1,7 @@
 ---
 title: de-dbt-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/de-dbt-expert.md
 related:
@@ -17,7 +17,7 @@ Expert dbt developer for analytics engineering, SQL modeling, testing, and docum
 
 ## Overview
 
-`de-dbt-expert` covers the complete dbt analytics engineering workflow on **dbt-core 1.11+ with the Fusion engine** (faster parallel execution). It structures projects with the staging/intermediate/marts layering (stg_, int_, fct_, dim_ prefixes), selects appropriate materializations (view, ephemeral, table, incremental), writes schema tests (unique, not_null, relationships, accepted_values), builds DRY SQL with Jinja macros, and manages sources, seeds, snapshots, and documentation.
+`de-dbt-expert` covers the complete dbt analytics engineering workflow. dbt Core 1.x uses the Python engine; the Rust engine belongs to v2, and in 1.12 `--use-v2-parser` opts into the Rust parser only (checked 2026-12-31). The agent structures projects with the staging/intermediate/marts layering (stg_, int_, fct_, dim_ prefixes), selects appropriate materializations (view, ephemeral, table, incremental), writes schema tests (unique, not_null, relationships, accepted_values), builds DRY SQL with Jinja macros, and manages sources, seeds, snapshots, and documentation.
 
 Uses `dbt-best-practices` skill and `guides/dbt/` for reference.
 

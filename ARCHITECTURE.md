@@ -18,7 +18,7 @@ Distributed as `oh-my-customcode` on npm, CLI: `omcustom`. Current version: see 
   <img src="assets/diagrams/01-system-architecture.svg" alt="System Architecture" width="800" />
 </p>
 
-Diagrams 01 and 05 are referenced as SVG (`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`); their PNG versions remain in the repository. The SVG sources of diagrams 01, 03, 04 and 07 are in `assets/diagrams/src/`, and the PNGs of 03, 04 and 07 are rendered from them.
+Diagrams 01 and 05 are referenced as SVG (`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`); these SVG files are the current ones. Their PNG versions remain in the repository, but they are older drawings and are not updated; the same holds for `assets/diagrams/src/01-system-architecture.svg`, which shows the same old state as the PNG of 01. The SVG sources of diagrams 03, 04 and 07 are also in `assets/diagrams/src/`, and their PNGs are rendered from them.
 
 ### 2.1 Compilation Metaphor
 
@@ -94,7 +94,7 @@ Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specif
 
 ### 3.3 Skill Catalog (115 skills)
 
-**Routing skills (4, context: fork)**
+**Routing skills (4)**
 
 | Skill | Routes To |
 |-------|-----------|
@@ -103,11 +103,11 @@ Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specif
 | de-lead-routing | de-* agents |
 | qa-lead-routing | qa-* agents |
 
-**Orchestration skills (6, context: fork)**
+**Orchestration skills (6)**
 
 dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
 
-Together with the 4 routing skills above, 10 skills use `context: fork`.
+The routing skills do not use `context: fork`: a fork does not see the conversation, and it may not delegate (R010). At most 12 skills may use it (R006); `.github/scripts/verify-fork-list.sh` lists those that do.
 
 **Best-practices skills (26)**
 
@@ -340,12 +340,12 @@ The reasoning-sandwich skill structures prompts with context-instruction-context
   <img src="assets/diagrams/09-workflow-engine.png" alt="Pipeline Engine" width="800" />
 </p>
 
-YAML-defined pipeline definitions in the `workflows/` directory. Each pipeline defines sequential steps that invoke skills or actions.
+YAML-defined pipeline definitions in the `.claude/skills/pipeline/workflows/` directory. Each pipeline defines sequential steps that invoke skills or actions.
 
 Available pipelines:
 - `auto-dev` — Full-auto release pipeline: triage → plan → implement → verify → PR
 
-Custom pipelines can be defined by users in `workflows/` with any `^[a-z0-9-]+$` name.
+`/pipeline` reads only this directory. Project-specific overrides are not supported: a pipeline file in another folder, such as `workflows/` in the project root, is ignored.
 
 ### 5.9 Professor Triage (/professor-triage)
 
@@ -358,7 +358,7 @@ Analyzes GitHub issues directly against the current codebase. 5-phase workflow:
 
 ### 5.10 Release Plan (/release-plan)
 
-Collects triage-complete issues, groups by priority and size into release units. Generates structured release plan documents with implementation order and agent suggestions.
+Plans the given issue numbers as one release; without numbers it collects triage-complete issues and groups them by priority and size into release units. Generates structured release plan documents with implementation order and agent suggestions.
 
 ### 5.11 Autonomous Mode (R010)
 
@@ -679,7 +679,7 @@ Key current-baseline facts (measured at v1.1.74 / CC v2.1.277; the installed Cla
 | Always loaded at session start | 14 (R000–R005, R007–R011, R013, R015, R020) |
 | Conditional (`paths:` frontmatter, loaded when a matching file is read or written) | 9 (R006, R012, R016, R017, R018, R019, R021, R022, R023) |
 
-The earlier per-file token estimates (~5K for CLAUDE.md, ~28K for rules) were not re-measured and have been removed. Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (10 active, 12 cap) provides isolated context for routing and orchestration skills, preventing skill execution from consuming the main conversation's context.
+The earlier per-file token estimates (~5K for CLAUDE.md, ~28K for rules) were not re-measured and have been removed. Skills and guides are loaded on-demand when invoked — not pre-loaded. The `context: fork` designation (cap 12) runs a self-contained skill in an isolated context, preventing its execution from consuming the main conversation's context. Routing skills run in the main conversation.
 
 **Ecomode (R013)** auto-activates based on task type and context usage:
 
@@ -701,13 +701,13 @@ The `context-budget-advisor.sh` PostToolUse hook counts tool calls and speaks on
 |------|-----------|
 | Orchestrator | The main Claude Code conversation; the sole coordinator. Never writes files. |
 | Subagent | An isolated agent instance spawned by the orchestrator via the Agent tool. |
-| Routing skill | A `context: fork` skill that maps user intent to the correct specialist agent. |
+| Routing skill | A skill that maps user intent to the correct specialist agent. It runs in the main conversation, without `context: fork`. |
 | Agent Teams | Claude Code experimental feature (R018) enabling peer-to-peer agent messaging via TeamCreate/SendMessage. |
 | Hook | A script bound to a Claude Code lifecycle event (PreToolUse, PostToolUse, etc.) in hooks.json. |
 | Native auto-memory | The `memory:` frontmatter field that injects MEMORY.md into an agent's context each session. |
 | Dynamic creation | The fallback pattern where mgr-creator auto-builds a new specialist when no existing agent matches. |
 | Ecomode | Compact output mode that activates automatically when context usage exceeds task-type thresholds. |
-| context: fork | A SKILL.md frontmatter flag that runs the skill in an isolated context — used for routing and orchestration skills (10 active, 12 cap). |
+| context: fork | A SKILL.md frontmatter flag that runs the skill in an isolated context that does not see the conversation — meant for self-contained skills, not for skills that route or delegate (cap 12). |
 | R017 (Sauron) | The 5-round manager + 3-round deep-review verification cycle required before every push, whatever it changes. |
 | Compilation metaphor | The conceptual framework treating skill/rule authoring as source code that compiles into agent behavior. |
 | Takeover | Reverse compilation — analyzing existing code to generate structured agent/skill specs. |

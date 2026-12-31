@@ -3,9 +3,7 @@
 
 	export let data: PageData;
 
-	$: currentProjectLabel = data.selectedProject
-		? data.selectedProject
-		: data.root?.split('/').pop() ?? 'Default Project';
+	$: currentProjectLabel = data.root?.split('/').pop() ?? 'Default Project';
 
 	$: projectParam = data.selectedProject ? `?project=${data.selectedProject}` : '';
 </script>
@@ -20,12 +18,6 @@
 			<code class="ml-2 text-xs text-zinc-600">{data.root}</code>
 		</p>
 	</div>
-
-	{#if data.projectNotFound}
-		<div class="mb-6 rounded-lg border border-amber-800 bg-amber-950/30 px-4 py-3 text-sm text-amber-300">
-			Project "<code class="font-mono">{data.selectedProject}</code>" not found. Showing default project.
-		</div>
-	{/if}
 
 	<!-- Analytics section -->
 	{#if data.analytics}

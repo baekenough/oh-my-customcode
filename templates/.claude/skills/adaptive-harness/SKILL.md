@@ -1,6 +1,6 @@
 ---
 name: omcustom:adaptive-harness
-description: Auto-detect project context and optimize harness — deactivate unused agents/skills, suggest missing experts, generate project profile
+description: Auto-detect project context and recommend a harness setup — list agents without a match, suggest missing experts, generate project profile
 scope: harness
 version: 1.1.0
 user-invocable: true
@@ -10,21 +10,23 @@ effort: high
 
 # Adaptive Harness Self-Customization Skill
 
-Automatically detects project context and optimizes the oh-my-customcode harness (agents, skills, rules) to fit the project. Generates a persistent project profile that drives agent activation decisions and records learned patterns over time.
+Automatically detects project context and recommends how the oh-my-customcode harness (agents, skills, rules) fits the project. Generates a persistent project profile that holds the recommendations and records learned patterns over time.
+
+This skill only recommends. It does not switch agents off, and it does not move or delete agent files: Claude Code reads the subfolders of `.claude/agents/` too, so a moved agent stays active, and `omcustom update` puts missing shipped files back.
 
 ## Usage
 
 ```
-/omcustom:adaptive-harness              # Full scan + optimize
-/omcustom:adaptive-harness --scan       # Scan only (generate/update project profile)
-/omcustom:adaptive-harness --optimize   # Deactivate unused, suggest missing
+/omcustom:adaptive-harness              # Scan, recommend, then save the project profile
+/omcustom:adaptive-harness --scan       # Scan only: show the result, write nothing
+/omcustom:adaptive-harness --optimize   # Recommend only: agents without a match, missing agents
 /omcustom:adaptive-harness --learn      # Analyze failure patterns, update profile
 /omcustom:adaptive-harness --export     # Export profile as portable bundle
 /omcustom:adaptive-harness --import <path>  # Import profile from another project
-/omcustom:adaptive-harness --dry-run    # Show what would change without modifying
+/omcustom:adaptive-harness --dry-run    # Show what would be written without writing
 ```
 
-Default (no flag): runs `--scan` then `--optimize` in sequence.
+Default (no flag): runs `--scan`, then `--optimize`, then [Save Profile](#save-profile). `--scan` and `--optimize` alone write nothing.
 
 ## Project Profile Format
 
@@ -50,7 +52,7 @@ detection_evidence:
     confidence: high
     suggests: [lang-typescript-expert, fe-vercel-agent]
 
-active_agents:
+active_agents:             # agents that match the project (a recommendation)
   - lang-python-expert
   - be-fastapi-expert
   - lang-typescript-expert
@@ -59,15 +61,16 @@ active_agents:
   - db-redis-expert
   - infra-docker-expert
   - infra-aws-expert
-  # manager agents always active
+  # protected agents, always listed here
   - mgr-creator
   - mgr-gitnerd
   - mgr-sauron
   - mgr-supplier
   - mgr-updater
   - mgr-claude-code-bible
+  # ... and the other protected agents, see below
 
-inactive_agents:
+inactive_agents:           # no match found (a recommendation; they stay installed)
   - lang-golang-expert    # no Go files detected
   - lang-rust-expert      # no Rust files detected
 
@@ -83,7 +86,7 @@ last_optimized: "2026-04-12T10:00:00Z"
 
 ## Workflow: --scan
 
-Scans the TARGET project (the project using oh-my-customcode, not the harness itself) and generates or updates the project profile. Uses Read, Glob, and Grep only — no side effects.
+Scans the TARGET project (the project using oh-my-customcode, not the harness itself) and returns the result. Uses Read, Glob, and Grep only — it writes no file, not even the profile.
 
 ### Step 1: Detect Tech Stack
 
@@ -110,7 +113,8 @@ Check for language manifest files and framework indicators:
 | `cdk.json`, `template.yaml`, `.aws/` | AWS | infra-aws-expert |
 | `terraform/`, `*.tf` | Terraform | infra-aws-expert |
 | `.github/workflows/` | CI/CD | mgr-gitnerd |
-| `*.sql`, `alembic/`, `pg` in deps | PostgreSQL | db-postgres-expert |
+| `pg`, `psycopg` or `asyncpg` in deps, `postgres` in compose or connection settings | PostgreSQL | db-postgres-expert |
+| `alembic.ini`, `alembic/` | Alembic (any database) | db-alembic-expert |
 | `redis` in deps/config | Redis | db-redis-expert |
 | `supabase` in deps/config | Supabase | db-supabase-expert |
 | `prisma/`, `drizzle/` | ORM | db-postgres-expert |
@@ -127,9 +131,9 @@ For each indicator found, record:
 - `confidence`: `high` (direct manifest file) | `medium` (dependency reference) | `low` (indirect signal)
 - `suggests`: list of agent names this indicator implies
 
-### Step 3: Write Project Profile
+### Step 3: Return the Result
 
-Delegate write to a subagent (R010). Merge with existing profile if present — preserve `overrides`, `usage_stats`, and any manual entries.
+Show the detected stack and the evidence. Saving is a separate step: [Save Profile](#save-profile).
 
 Output format:
 
@@ -146,44 +150,66 @@ Tech Stack Detected:
   - Redis      ("redis" in requirements.txt)                  [confidence: medium]
   - AWS        (cdk.json found)                               [confidence: high]
 
-Active agents identified: 8
-Profile written: .claude/project-profile.yaml
+Matching agents identified: 8
+Nothing written. To save the profile, run /omcustom:adaptive-harness
 ```
 
 ## Workflow: --optimize
 
-Reads the project profile and adjusts which agent files are active.
+Compares the installed agents with the project and returns recommendations. Writes nothing.
 
 ### Step 1: Load Profile
 
-Read `.claude/project-profile.yaml`. If the profile does not exist, run `--scan` first.
+Read `.claude/project-profile.yaml`. In the default run, or if the profile does not exist, use the result of `--scan` instead.
 
-### Step 2: Identify Inactive Agents
+### Step 2: Identify Agents Without a Match
 
-Compare all agent files in `.claude/agents/*.md` against `active_agents` list from the profile. Agents not in the active list (and not in the always-active set below) are candidates for deactivation.
+Compare all agent files in `.claude/agents/*.md` against the `active_agents` list. Agents not in that list (and not in the protected set below) are "without a match". List them for the user; leave the files where they are.
 
-### Always-Active Agents (never deactivate)
+### Protected Agents (never listed as without a match)
 
 ```
 mgr-creator, mgr-gitnerd, mgr-sauron, mgr-supplier, mgr-updater, mgr-claude-code-bible
 sys-memory-keeper, sys-naggy
 arch-documenter, arch-speckit-agent
+tracker-checkpoint, wiki-curator
 ```
 
-### Step 3: Move Inactive Agents
+### Step 3: Detect Gaps
 
-Delegate to subagent (R010):
-- Create `.claude/agents/.inactive/` directory if it does not exist
-- Move inactive agent `.md` files to `.claude/agents/.inactive/`
-- Update `inactive_agents` list in project profile
+Check `active_agents` list against files actually present in `.claude/agents/`. If an active agent file is missing, flag it as a gap. For an agent that ships with oh-my-customcode, suggest `omcustom update`; for any other, suggest `mgr-creator` to fill it.
 
-### Step 4: Detect Gaps
+### Step 4: Look for Leftovers of Older Versions
 
-Check `active_agents` list against files actually present in `.claude/agents/`. If an active agent file is missing, flag it as a gap and suggest `mgr-creator` to fill it.
+Up to v2.0.51 this skill moved agent files to `.claude/agents/.inactive/`. If that folder exists, list its files and recommend moving each one back to `.claude/agents/`. If a file with the same name is already there, one of the two can hold the user's own changes: show the differences, keep both, and recommend nothing by date alone. The user names the file that goes; a delegated agent saves a copy of it first and then makes the change (R010).
 
-### Step 5: Log Adaptations
+Output format:
 
-Append a record to `.claude/outputs/harness-adaptations/YYYY-MM-DD.md`:
+```
+[adaptive-harness --optimize]
+
+Protected agents:     12
+Matching the project: 8
+Without a match:      29
+
+Without a match (still installed and active):
+  - lang-golang-expert      no Go files detected
+  - lang-rust-expert        no Rust files detected
+  - de-airflow-expert       no Airflow indicators detected
+  ... (26 more)
+
+Gaps detected: 0
+Leftovers in .claude/agents/.inactive/: 0
+
+Nothing was changed.
+```
+
+## Save Profile
+
+Runs at the end of the default run, of `--learn` and of `--import`. Never part of `--scan` or `--optimize`.
+
+1. Delegate the write of `.claude/project-profile.yaml` to a subagent (R010). Merge with the existing profile if present — preserve `overrides`, `usage_stats`, and any manual entries.
+2. Delegate one new entry in `.claude/outputs/harness-adaptations/YYYY-MM-DD.md` in the same way.
 
 ### Tool: Writing artifacts under .claude/outputs/
 
@@ -191,16 +217,16 @@ Under the `bypassPermissions` permission mode, direct Write/Edit/Bash on `.claud
 
 To write adaptive-harness results under `.claude/outputs/`:
 
-1. Write the artifact body directly to `.claude/outputs/harness-adaptations/$(date +%Y-%m-%d).md` with the Write tool (under the `bypassPermissions` permission mode, R010)
+1. The delegated agent first gets the date (`date +%Y-%m-%d`) for the file name; a tool does not expand a command in a path. If the file of that day exists, it adds the new entry at the end and keeps everything above. It never writes the whole file again, because the file is the audit record of all runs of that day
 2. Read-only Bash on `.claude/outputs/` (e.g., `cat`, `head`, `wc`) is allowed for verification
 
 Reference: R006/R010 sensitive-path handling (CC v2.1.121+), #1101.
 
 
 ```markdown
-## Optimization Run — 2026-04-12T10:00:00Z
+## Profile Update — 2026-04-12T10:00:00Z
 
-Deactivated (moved to .inactive/):
+Without a match (recommendation, nothing moved):
   - lang-golang-expert
   - lang-rust-expert
   - de-airflow-expert
@@ -211,32 +237,7 @@ Gaps detected (agents needed but missing):
 Profile: .claude/project-profile.yaml
 ```
 
-### Restore
-
-Run `--optimize --restore` to move all files from `.claude/agents/.inactive/` back to `.claude/agents/`. This reverses the last optimization.
-
-Output format:
-
-```
-[adaptive-harness --optimize]
-
-Always-active agents: 10 (protected)
-Active per profile:   8
-Candidates for deactivation: 29
-
-Deactivated:
-  - lang-golang-expert      → .claude/agents/.inactive/
-  - lang-rust-expert        → .claude/agents/.inactive/
-  - de-airflow-expert       → .claude/agents/.inactive/
-  ... (26 more)
-
-Gaps detected: 0
-
-Log: .claude/outputs/harness-adaptations/2026-04-12.md
-Summary: 29 deactivated, 18 active, 0 gaps
-```
-
-**--dry-run** mode outputs `[would deactivate]` / `[would restore]` without moving any files.
+With **--dry-run**, print `[would write] .claude/project-profile.yaml` with the content and stop. Neither file is written.
 
 ## Workflow: --learn
 
@@ -258,7 +259,7 @@ Unused agents:      Active agents with zero invocations in recent N sessions
 
 ### Step 3: Update Profile
 
-Merge findings into `usage_stats` and `failure_patterns` sections of the project profile. Preserve existing entries; append new ones.
+With [Save Profile](#save-profile), merge findings into `usage_stats` and `failure_patterns` sections of the project profile. Preserve existing entries; append new ones.
 
 ### Step 4: Generate Suggestions
 
@@ -287,7 +288,7 @@ Failure patterns:
   
 Suggestions:
   - db-postgres-expert: consider effort: high for complex query generation
-  - de-kafka-expert: 0 invocations — candidate for deactivation
+  - de-kafka-expert: 0 invocations — no use seen in this project
 
 Profile updated: .claude/project-profile.yaml
 ```
@@ -316,12 +317,12 @@ Output: `.claude/outputs/harness-bundle-YYYY-MM-DD.json`
 /omcustom:adaptive-harness --import .claude/outputs/harness-bundle-2026-04-12.json
 ```
 
-Reads the bundle and applies the `active_agents` list to the current project by running `--optimize` with the imported profile. Does not overwrite `usage_stats` or `failure_patterns` from the current project.
+Reads the bundle and takes the agents from its top-level `active_agent_names`. That must be a list of agent names; if it is missing or something else, stop and say so. Runs `--optimize` with this list as the active agents (a name without an agent file is a gap) to show the recommendations for the current project, then saves the profile ([Save Profile](#save-profile)). Does not overwrite `usage_stats` or `failure_patterns` from the current project.
 
 ## Execution Rules
 
-- `--scan` uses Read, Glob, Grep only — no writes, safe to run anytime
-- All file writes (profile, logs, agent moves) are delegated to agents (R010)
+- `--scan` and `--optimize` use Read, Glob, Grep only — no writes, safe to run anytime
+- All file writes (profile, logs, export bundle) are delegated to agents (R010)
 - `--dry-run` suppresses all writes; outputs `[would ...]` for every action
 - Profile changes are always logged to `.claude/outputs/harness-adaptations/` for auditability
 - When profile already exists, the skill merges new detections rather than overwriting
@@ -331,19 +332,17 @@ Reads the bundle and applies the `active_agents` list to the current project by 
 
 | Component | Interaction |
 |-----------|-------------|
-| `/omcustom:analysis` | Calls adaptive-harness `--scan` after initial tech stack detection to persist the profile |
-| Session start | No hook checks the profile since v2.0.51; run `/omcustom:adaptive-harness --scan` yourself (first use, or after project manifests change) |
-| `mgr-creator` | Invoked when gaps are detected during `--optimize` to create missing agent files |
+| `/omcustom:analysis` | Offers the default run after its tech stack detection, which also saves the profile |
+| Session start | No hook checks the profile since v2.0.51; run `/omcustom:adaptive-harness` yourself (first use, or after project manifests change) |
+| `mgr-creator` | Suggested when `--optimize` detects a gap that `omcustom update` cannot fill; creates the missing agent file |
 | `R016` (Continuous Improvement) | Failure patterns from `--learn` may trigger rule updates |
 | `eval-core` | Primary data source for `--learn` invocation and usage pattern extraction |
-| `mgr-sauron` | Run after `--optimize` to verify structural integrity (R017) |
+| `mgr-sauron` | Run after a recommendation was carried out (agent created, moved or deleted) to verify structural integrity (R017) |
 
 ## Notes
 
-- Always run `--dry-run` first on a new project to preview deactivation scope
-- `--optimize --restore` is the safe exit if deactivation causes unexpected routing failures
-- The `.inactive/` directory is git-tracked so deactivation decisions are visible in history
-- Manager and system agents are unconditionally protected from deactivation
+- Run `--dry-run` first on a new project to preview the profile
+- Manager and system agents are never listed as without a match
 - Target directory defaults to the project root where Claude Code is running, not the omcustom harness directory
 
 ## Related Guide

@@ -1,7 +1,7 @@
 ---
 title: fe-vercel-agent
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/fe-vercel-agent.md
 related:
@@ -19,7 +19,7 @@ Frontend specialist for React/Next.js optimization, web design review (accessibi
 
 ## Overview
 
-`fe-vercel-agent` is an external agent derived from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (v1.0.0). It covers React/Next.js optimization (40+ rules), web design review with 100+ accessibility and UX/UI rules (ARIA, dark mode, i18n), and automated Vercel deployment with auto-detection for 40+ frameworks.
+`fe-vercel-agent` is an external agent derived from [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) (v1.0.0). It covers React/Next.js optimization (32 rules), web design review for accessibility (44 rules) and UX/UI (ARIA, dark mode, i18n), and automated Vercel deployment with auto-detection for 40+ frameworks.
 
 The agent combines four specialized skills: `react-best-practices` and `web-design-guidelines` for code/UX review, `vercel-deploy` for deployment automation, and `impeccable-design` (AI design language covering typography, color, motion, layout, UX writing) for production-grade UI steering — making it the all-in-one frontend deployment agent.
 

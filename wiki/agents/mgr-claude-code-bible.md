@@ -1,7 +1,7 @@
 ---
 title: mgr-claude-code-bible
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/mgr-claude-code-bible.md
 related:
@@ -53,7 +53,7 @@ Never hallucinate features absent from official docs; always cite the specific d
 
 - **Depends on**: `claude-code-bible` skill, `~/.claude/references/claude-code/` cache
 - **Used by**: [[mgr-sauron]] (Phase 1 official spec compliance check), [[r017]] verification workflow
-- **See also**: [[mgr-sauron]] (full system verification), [[mgr-creator]] (agent creation), [[mgr-updater]] (external sync), [[r011]] (memory scope semantics)
+- **See also**: [[mgr-sauron]] (full system verification), [[mgr-creator]] (agent creation), [[mgr-updater]] (external sync), [[r011]] (memory scope semantics), [[claude-native]] (tracks Claude Code releases as issues)
 
 ## Sources
 

@@ -6,11 +6,12 @@ git history and GitHub release metadata.
 
 Usage
 -----
-    python3 scripts/backfill_changelog.py <START>..<END> [--output FILE]
+    python3 .claude/skills/omcustom-release-notes/scripts/backfill_changelog.py <START>..<END> [--output FILE]
 
 Example
 -------
-    python3 scripts/backfill_changelog.py v0.36.0..v0.127.0 --output backfill.md
+    python3 .claude/skills/omcustom-release-notes/scripts/backfill_changelog.py v0.36.0..v0.127.0 \
+        --output backfill.md
 
 The range is exclusive of START_TAG and inclusive of END_TAG.
 Output is ordered newest-first (reverse semver).
@@ -180,8 +181,9 @@ def parse_commit(subject: str) -> tuple[Optional[str], str, list[str]]:
         message = _build_message(desc, is_breaking)
         return category, message, refs
 
-    # Non-conventional commit → Changed, full subject as message.
-    return "Changed", subject, refs
+    # Non-conventional commit → Changed, full subject as message. The issue numbers
+    # stay in the subject, so none are returned to be appended again.
+    return "Changed", subject, []
 
 
 def format_section(
@@ -246,21 +248,46 @@ def sort_tags_semver(tags: list[str]) -> list[str]:
     Returns:
         New sorted list.
     """
-    def _key(tag: str) -> tuple[int, ...]:
-        cleaned = tag.lstrip("v")
-        parts = cleaned.split(".")
-        try:
-            return tuple(int(p) for p in parts)
-        except ValueError:
-            # Non-semver sorts last (sentinel matches _tags_in_range).
-            return (-1, -1, -1)
-
-    return sorted(tags, key=_key, reverse=True)
+    # Non-semver sorts last.
+    return sorted(tags, key=lambda tag: _version_key(tag) or (-1, -1, -1), reverse=True)
 
 
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+
+def _version_key(tag: str) -> Optional[tuple[int, ...]]:
+    """Return (X, Y, Z) for a tag named ``X.Y.Z`` or ``vX.Y.Z``, else ``None``."""
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag)
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _commit_of(tag: str) -> str:
+    """Return the commit that *tag* points to."""
+    return subprocess.check_output(
+        ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
+    ).strip()
+
+
+def _release_tags(all_tags: list[str]) -> list[str]:
+    """Return one tag per released version, newest first.
+
+    ``vX.Y.Z`` wins over ``X.Y.Z``.  Two names of one version that point to
+    different commits stop the script.
+    """
+    chosen: dict[tuple[int, ...], str] = {}
+    for tag in sorted(all_tags):  # "1.0.0" sorts before "v1.0.0"
+        key = _version_key(tag)
+        if key is None:
+            continue
+        if key in chosen and _commit_of(chosen[key]) != _commit_of(tag):
+            sys.exit(
+                f"Error: tags {chosen[key]!r} and {tag!r} name one version "
+                "on different commits."
+            )
+        chosen[key] = tag
+    return [chosen[key] for key in sorted(chosen, reverse=True)]
 
 
 def _looks_like_addition(desc: str) -> bool:
@@ -331,7 +358,7 @@ def _get_release_date(tag: str) -> str:
     # Git fallback — guard against invalid tags / detached HEAD / empty repo.
     try:
         raw = subprocess.check_output(
-            ["git", "log", "-1", "--format=%aI", tag],
+            ["git", "log", "-1", "--format=%aI", f"refs/tags/{tag}"],
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
@@ -352,10 +379,17 @@ def _get_release_date(tag: str) -> str:
         return "UNKNOWN-DATE"
 
 
-def _get_commits_in_range(prev_tag: str, tag: str) -> list[str]:
-    """Return raw commit subjects between *prev_tag* and *tag* (no merges)."""
+def _get_commits_in_range(prev_tag: Optional[str], tag: str) -> list[str]:
+    """Return raw commit subjects between *prev_tag* and *tag* (no merges).
+
+    Without *prev_tag*, return every commit reachable from *tag*, root included.
+    """
+    # Qualified names: a branch with the same name as a tag must not be read.
+    revision = f"refs/tags/{tag}"
+    if prev_tag:
+        revision = f"refs/tags/{prev_tag}..{revision}"
     output = subprocess.check_output(
-        ["git", "log", f"{prev_tag}..{tag}", "--pretty=%s", "--no-merges"],
+        ["git", "log", revision, "--pretty=%s", "--no-merges"],
         text=True,
     )
     return [line.strip() for line in output.splitlines() if line.strip()]
@@ -371,47 +405,32 @@ def _list_all_tags() -> list[str]:
 
 
 def _tags_in_range(all_tags: list[str], start: str, end: str) -> list[str]:
-    """Return tags strictly after *start* and up to and including *end*.
+    """Return release tags strictly after *start* and up to and including *end*.
 
-    Returns tags in descending semver order (newest first).
+    Returns one tag per version in descending semver order (newest first).
     """
-    sorted_all = sort_tags_semver(all_tags)
+    start_key = _version_key(start)
+    end_key = _version_key(end)
+    if start_key is None or end_key is None:
+        sys.exit(f"Error: START and END must be X.Y.Z versions, got: {start!r}..{end!r}")
 
-    # Build a semver-comparable key for boundary comparison.
-    # Sentinel (-1,-1,-1) matches sort_tags_semver's non-semver fallback,
-    # ensuring consistent treatment across both functions.
-    def _semver(tag: str) -> tuple[int, ...]:
-        cleaned = tag.lstrip("v")
-        parts = cleaned.split(".")
-        try:
-            return tuple(int(p) for p in parts[:3])
-        except ValueError:
-            return (-1, -1, -1)
-
-    start_key = _semver(start)
-    end_key = _semver(end)
-
-    result = []
-    for tag in sorted_all:
-        k = _semver(tag)
-        if start_key < k <= end_key:
-            result.append(tag)
-    return result
+    return [tag for tag in _release_tags(all_tags) if start_key < _version_key(tag) <= end_key]
 
 
 def _previous_tag(sorted_all: list[str], tag: str) -> Optional[str]:
     """Return the semver-immediately-prior tag to *tag* in *sorted_all*.
 
     *sorted_all* must be in **descending** semver order.
-    Returns ``None`` if *tag* is the earliest.
+    Returns the first tag of a strictly smaller version, or ``None`` if there
+    is none.  Tags that are not ``X.Y.Z`` versions are never a previous release.
     """
-    try:
-        idx = sorted_all.index(tag)
-    except ValueError:
+    key = _version_key(tag)
+    if key is None:
         return None
-    # Descending order → next index is the older tag.
-    if idx + 1 < len(sorted_all):
-        return sorted_all[idx + 1]
+    for older in sorted_all:
+        older_key = _version_key(older)
+        if older_key is not None and older_key < key:
+            return older
     return None
 
 
@@ -444,8 +463,8 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Example:\n"
-            "  python3 scripts/backfill_changelog.py v0.36.0..v0.127.0 "
-            "--output backfill.md"
+            "  python3 .claude/skills/omcustom-release-notes/scripts/backfill_changelog.py "
+            "v0.36.0..v0.127.0 --output backfill.md"
         ),
     )
     parser.add_argument(
@@ -457,7 +476,7 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         "--output",
         metavar="FILE",
         default=None,
-        help="Write output to FILE instead of stdout.",
+        help="Write output to a new FILE instead of stdout. An existing file is refused.",
     )
     return parser.parse_args(argv)
 
@@ -479,7 +498,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         )
 
     all_tags = _list_all_tags()
-    sorted_all = sort_tags_semver(all_tags)
+    sorted_all = _release_tags(all_tags)
 
     tags_to_process = _tags_in_range(all_tags, start_tag, end_tag)
 
@@ -491,25 +510,9 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sections: list[str] = []
     for tag in tags_to_process:
-        prev = _previous_tag(sorted_all, tag)
-        if prev is None:
-            # No earlier tag — use git root commit as base.
-            prev_ref = ""
-        else:
-            prev_ref = prev
-
         date = _get_release_date(tag)
         version = tag.lstrip("v")
-
-        if prev_ref:
-            subjects = _get_commits_in_range(prev_ref, tag)
-        else:
-            # Range from first commit to tag.
-            first = subprocess.check_output(
-                ["git", "rev-list", "--max-parents=0", "HEAD"],
-                text=True,
-            ).strip()
-            subjects = _get_commits_in_range(first, tag)
+        subjects = _get_commits_in_range(_previous_tag(sorted_all, tag), tag)
 
         categories = _build_categories(subjects)
         sections.append(format_section(version, date, categories))
@@ -517,8 +520,12 @@ def main(argv: Optional[list[str]] = None) -> None:
     output = "\n".join(sections).rstrip() + "\n"
 
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(output)
+        # "x" creates the file only: a file that someone wrote is never emptied.
+        try:
+            with open(args.output, "x", encoding="utf-8") as fh:
+                fh.write(output)
+        except FileExistsError:
+            sys.exit(f"Error: {args.output!r} already exists. Name a new file for --output.")
         print(f"Written to {args.output}")
     else:
         sys.stdout.write(output)

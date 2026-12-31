@@ -11,11 +11,11 @@ Needs improvement: 2.5s - 4s
 Poor: > 4s
 ```
 
-### FID (First Input Delay)
+### INP (Interaction to Next Paint)
 ```
-Good: < 100ms
-Needs improvement: 100ms - 300ms
-Poor: > 300ms
+Good: <= 200ms
+Needs improvement: > 200ms and <= 500ms
+Poor: > 500ms
 ```
 
 ### CLS (Cumulative Layout Shift)

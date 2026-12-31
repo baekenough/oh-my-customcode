@@ -86,15 +86,10 @@ base_model:
   create_custom: true
   purpose: enforce application-wide standards
   example: |
-    from pydantic import BaseModel
-    from datetime import datetime
+    from pydantic import BaseModel, ConfigDict
 
     class AppBaseModel(BaseModel):
-        class Config:
-            from_attributes = True
-            json_encoders = {
-                datetime: lambda v: v.isoformat()
-            }
+        model_config = ConfigDict(from_attributes=True)
 
 settings:
   split: across modules
@@ -244,11 +239,11 @@ setup:
 
 patterns: |
   import pytest
-  from httpx import AsyncClient
+  from httpx import ASGITransport, AsyncClient
 
   @pytest.fixture
   async def client():
-      async with AsyncClient(app=app, base_url="http://test") as ac:
+      async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
           yield ac
 
   @pytest.mark.asyncio

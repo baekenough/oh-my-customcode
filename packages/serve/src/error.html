@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- For errors of the root layout, such as an ambiguous ?project=; +error.svelte shows the others. -->
+<html lang="en" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>%sveltekit.status% - omcustom</title>
+		<style>
+			body {
+				margin: 0;
+				background: #09090b;
+				color: #d4d4d8;
+				font: 0.875rem/1.7 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+			}
+			main {
+				max-width: 48rem;
+				margin: 0 auto;
+				padding: 15vh 1rem 2rem;
+				overflow-wrap: anywhere;
+			}
+			h1 {
+				margin: 0 0 1rem;
+				color: #71717a;
+				font-size: 3.75rem;
+				line-height: 1;
+			}
+			p {
+				white-space: pre-line;
+			}
+			a {
+				color: #34d399;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>%sveltekit.status%</h1>
+			<p>%sveltekit.error.message%</p>
+			<a href="/">Back to Dashboard</a>
+		</main>
+	</body>
+</html>

@@ -412,8 +412,8 @@ describe('no other code writes files into a project unseen', () => {
    */
   const DIRECT: Record<string, { calls: Record<string, number>; why: string }> = {
     'cli/serve.ts': {
-      calls: { link: 2, rename: 2, unlink: 1, writeFile: 4 },
-      why: 'the PID file of the web server, in the home folder',
+      calls: { chmod: 1, link: 2, open: 1, rename: 2, unlink: 1, writeFile: 4 },
+      why: 'the PID file of the web server and its log, in the home folder',
     },
     'core/backup-layout.ts': {
       calls: {

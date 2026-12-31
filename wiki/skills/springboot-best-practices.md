@@ -1,7 +1,7 @@
 ---
 title: Spring Boot Best Practices
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/springboot-best-practices/SKILL.md
 related:
@@ -12,11 +12,11 @@ related:
 
 # Spring Boot Best Practices
 
-Spring Boot patterns for enterprise Java applications.
+Spring Boot 4.2 patterns for enterprise Java 25 applications (checked 2026-12-31).
 
 ## Overview
 
-Reference patterns for Spring Boot: layered architecture (controller/service/repository/model/dto/config/exception), constructor injection with `@RequiredArgsConstructor`, `@RestController` + `@RequestMapping`, `@Transactional` at service level, Spring Data JPA, `@RestControllerAdvice` for global exception handling, profile-based YAML configuration, Spring Security with `SecurityFilterChain`, and `@WebMvcTest`/`@DataJpaTest`/`@SpringBootTest` testing. Used by `be-springboot-expert`.
+Reference patterns for Spring Boot: layered architecture (controller/service/repository/model/dto/config/exception), constructor injection with `@RequiredArgsConstructor`, `@RestController` + `@RequestMapping`, `@Transactional` at service level, Spring Data JPA, `@RestControllerAdvice` for global exception handling, profile-based YAML configuration, Spring Security with `SecurityFilterChain`, and `@WebMvcTest`/`@DataJpaTest`/`@SpringBootTest` testing, with `@MockitoBean` for mocks and the `spring-boot-starter-webmvc-test` / `-data-jpa-test` starters. Used by `be-springboot-expert`.
 
 ## Key Details
 

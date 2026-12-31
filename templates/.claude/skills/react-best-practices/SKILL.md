@@ -1,6 +1,6 @@
 ---
 name: react-best-practices
-description: React/Next.js performance optimization with 40+ rules in 8 categories
+description: React/Next.js performance optimization with 32 rules in 8 categories
 scope: core
 user-invocable: false
 ---
@@ -96,7 +96,3 @@ user-invocable: false
 3. Apply recommendations
 4. Verify improvements
 ```
-
-## Scripts
-
-See `scripts/` directory for automation helpers.

@@ -35,7 +35,7 @@ Both error signals need `is_error: true` in the PostToolUse input, which did not
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[model-escalation]], [[pipeline-guards]], [[task-decomposition]]
+- **Related skills**: [[model-escalation]], [[pipeline-guards]], [[task-decomposition]], [[systematic-debugging]] (root-cause workflow for a failure)
 - **See also**: [[R004]], [[R021]]
 
 ## Sources

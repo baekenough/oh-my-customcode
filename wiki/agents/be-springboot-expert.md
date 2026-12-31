@@ -1,7 +1,7 @@
 ---
 title: be-springboot-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/be-springboot-expert.md
 related:
@@ -12,7 +12,7 @@ related:
 
 # be-springboot-expert
 
-Expert Spring Boot 4.0 developer for enterprise-grade Java 25 LTS and Kotlin applications, covering RESTful APIs, microservices, Spring Data, security patterns, virtual threads, and GraalVM native images.
+Expert Spring Boot 4.2 developer for enterprise-grade Java 25 LTS and Kotlin applications, covering RESTful APIs, microservices, Spring Data, security patterns, virtual threads, and GraalVM native images.
 
 ## Overview
 

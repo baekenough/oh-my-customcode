@@ -1,5 +1,6 @@
 // Keyword-based natural language parser for agent generation.
 // No external API dependencies — pure keyword inference.
+import { agentFrontmatter, cleanName } from '../definition.js';
 
 export interface GeneratedAgent {
 	name: string;
@@ -265,7 +266,7 @@ export function parseNaturalLanguage(input: string): GeneratedAgent {
 	}
 
 	// Ensure kebab-case
-	name = name.replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+	name = cleanName(name);
 
 	// --- Description ---
 	// Use first sentence of input, capped at 80 chars
@@ -341,30 +342,7 @@ function inferCapabilities(input: string, domain: string): string {
 // ---------------------------------------------------------------------------
 
 export function buildAgentMarkdown(agent: GeneratedAgent): string {
-	const toolsList = agent.tools.map((t) => `  - ${t}`).join('\n');
-	const skillsList =
-		agent.skills.length > 0 ? `\nskills:\n${agent.skills.map((s) => `  - ${s}`).join('\n')}` : '';
-
-	return `---
-name: ${agent.name}
-description: ${agent.description}
-model: ${agent.model}
-domain: ${agent.domain}
-tools:
-${toolsList}${skillsList}
----
+	return `${agentFrontmatter(agent)}
 
 ${agent.body}`;
-}
-
-// ---------------------------------------------------------------------------
-// Name sanitization (kebab-case only)
-// ---------------------------------------------------------------------------
-
-export function sanitizeName(name: string): string {
-	return name
-		.toLowerCase()
-		.replace(/[^a-z0-9-]/g, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-|-$/g, '');
 }

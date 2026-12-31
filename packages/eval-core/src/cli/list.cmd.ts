@@ -1,13 +1,20 @@
 import { Command } from 'commander';
-import { createDb } from '../db/client.js';
-import { runMigrations } from '../db/migrate.js';
 import { getProjectStats, getRecentSessions } from '../query/index.js';
 import { getDefaultConfig } from '../types/config.js';
+import { countSessions } from './count-sessions.js';
+import { formatOption, positiveInteger } from './options.js';
+import { openReadOnlyDb } from './read-only-db.js';
 
 interface ListCliOptions {
   dbPath?: string;
-  limit?: string;
-  format?: string;
+  limit: number;
+  format: string;
+}
+
+/** A column of a table. A cut text ends in "…", so nobody takes it for the whole one. */
+function column(text: string, width: number): string {
+  const room = width - 2;
+  return (text.length > room ? `${text.slice(0, room - 1)}…` : text).padEnd(width);
 }
 
 function formatDuration(ms: number | null): string {
@@ -27,12 +34,11 @@ function formatCost(usd: number | null): string {
 const listProjectsCommand = new Command('projects')
   .description('List all tracked projects')
   .option('--db-path <path>', 'Database file path')
-  .option('--format <format>', 'Output format: table | json', 'table')
+  .addOption(formatOption('table', 'json'))
   .action((options: ListCliOptions) => {
     const config = getDefaultConfig();
     const dbPath = options.dbPath ?? config.sqlitePath;
-    runMigrations(dbPath);
-    const db = createDb(dbPath);
+    const db = openReadOnlyDb(dbPath);
     const stats = getProjectStats(db);
 
     if (options.format === 'json') {
@@ -61,7 +67,7 @@ const listProjectsCommand = new Command('projects')
       const lastSeen = p.lastSeenAt.split('T')[0];
       console.log(
         String(p.id).padEnd(4) +
-          p.name.slice(0, 23).padEnd(25) +
+          column(p.name, 25) +
           String(p.sessionCount).padEnd(10) +
           String(p.totalInvocations).padEnd(13) +
           lastSeen
@@ -73,18 +79,20 @@ const listProjectsCommand = new Command('projects')
 const listSessionsCommand = new Command('sessions')
   .description('List recent sessions')
   .option('--db-path <path>', 'Database file path')
-  .option('--limit <n>', 'Number of sessions to show', '20')
-  .option('--format <format>', 'Output format: table | json', 'table')
+  .option('--limit <n>', 'Number of sessions to show', positiveInteger, 20)
+  .addOption(formatOption('table', 'json'))
   .action((options: ListCliOptions) => {
     const config = getDefaultConfig();
     const dbPath = options.dbPath ?? config.sqlitePath;
-    runMigrations(dbPath);
-    const db = createDb(dbPath);
-    const limit = parseInt(options.limit ?? '20', 10);
-    const sessions = getRecentSessions(db, limit);
+    const db = openReadOnlyDb(dbPath);
+    const sessions = getRecentSessions(db, options.limit);
+    const total = countSessions(db);
 
     if (options.format === 'json') {
       console.log(JSON.stringify(sessions, null, 2));
+      if (total > sessions.length) {
+        console.error(`Newest ${sessions.length} of ${total} sessions. Use --limit for more.`);
+      }
       return;
     }
 
@@ -95,7 +103,7 @@ const listSessionsCommand = new Command('sessions')
       return;
     }
 
-    console.log(`\nRecent Sessions (${sessions.length})\n`);
+    console.log(`\nRecent Sessions (newest ${sessions.length} of ${total})\n`);
     console.log(
       'Session ID'.padEnd(22) +
         'Project'.padEnd(20) +
@@ -108,11 +116,9 @@ const listSessionsCommand = new Command('sessions')
 
     for (const s of sessions) {
       const started = s.startedAt.replace('T', ' ').slice(0, 19);
-      const project = (s.projectName ?? s.cwd ?? '-').slice(0, 18);
-      const sessionShort = s.sessionId.slice(0, 20);
       console.log(
-        sessionShort.padEnd(22) +
-          project.padEnd(20) +
+        column(s.sessionId, 22) +
+          column(s.projectName ?? s.cwd ?? '-', 20) +
           started.padEnd(20) +
           formatDuration(s.durationMs).padEnd(10) +
           String(s.invocationCount).padEnd(13) +

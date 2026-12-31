@@ -34,9 +34,9 @@ user-invocable: false
 
 ### 2. Connection Management (CRITICAL)
 
-- Use Supabase connection pooler (PgBouncer) for serverless/edge functions
-- Use transaction mode for short-lived queries
-- Use session mode only when needed (prepared statements, advisory locks)
+- Use the shared Supavisor pooler in transaction mode for serverless/edge functions and short-lived queries
+- Disable prepared statements in Supavisor transaction mode. Use session mode for prepared statements or session-level advisory locks
+- PgBouncer is the dedicated transaction pooler on paid plans (Pro and above)
 - Set appropriate pool size limits
 - Release connections promptly - avoid holding connections during external calls
 - Use connection timeouts to prevent leaks
@@ -49,7 +49,9 @@ user-invocable: false
 - Use `SECURITY INVOKER` as default for functions
 - Never trust client-side data - validate in policies
 - Test RLS policies with different roles
-- Use `USING` for read policies, `WITH CHECK` for write policies
+- Use `USING` for SELECT and DELETE, and `WITH CHECK` for INSERT.
+- For UPDATE, use `USING` to select existing rows that may change and `WITH CHECK` to validate the new values.
+- Add a SELECT policy too: an UPDATE or DELETE that reads columns (in `WHERE`, `SET` expressions or `RETURNING`) and an `INSERT ... RETURNING` (Supabase `.insert().select()`) also need it ([PostgreSQL CREATE POLICY](https://www.postgresql.org/docs/current/sql-createpolicy.html), checked 2026-12-31).
 
 ### 4. Schema Design (HIGH)
 
@@ -57,7 +59,6 @@ user-invocable: false
 - Add `NOT NULL` constraints where applicable
 - Use `CHECK` constraints for data validation
 - Prefer `text` over `varchar(n)` unless length limit is meaningful
-- Use partial indexes instead of filtered queries
 - Design schemas for the access patterns, not just the data model
 
 ### 5. Concurrency & Locking (MEDIUM-HIGH)
@@ -96,5 +97,3 @@ user-invocable: false
 - Supabase Documentation: https://supabase.com/docs
 - PostgreSQL Official Docs: https://www.postgresql.org/docs/
 - Supabase Agent Skills: https://github.com/supabase/agent-skills
-
-For detailed rule files with specific examples, see templates/guides/supabase-postgres/.

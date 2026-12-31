@@ -1,7 +1,7 @@
 ---
 title: Dev Refactor
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/dev-refactor/SKILL.md
 related:
@@ -30,7 +30,7 @@ Routes refactoring work to the language-specific expert agent. Runs pre-flight g
 
 ## Relationships
 
-- **Used by agents**: [[lang-golang-expert]], [[lang-python-expert]], [[lang-typescript-expert]], [[lang-rust-expert]], [[lang-kotlin-expert]]
+- **Used by agents**: [[lang-java-expert]] (`.java`), [[be-springboot-expert]] (`.java` with Spring Boot), [[lang-golang-expert]], [[lang-python-expert]], [[lang-typescript-expert]], [[lang-rust-expert]], [[lang-kotlin-expert]]
 - **Related skills**: [[dev-review]], [[structured-dev-cycle]], [[omcustom-takeover]]
 - **See also**: [[R010]]
 

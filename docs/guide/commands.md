@@ -386,23 +386,31 @@ omcustom web [command]
 
 | Subcommand | Description |
 |------------|-------------|
-| `web start` | Start the Web UI server |
-| `web stop` | Stop the Web UI server |
-| `web status` | Show the Web UI server status |
-| `web open` | Open the Web UI in the default browser |
+| `web start` | Start the Web UI server in the background and wait until it answers |
+| `web stop` | Ask the Web UI server to end, and wait until it is gone |
+| `web status` | Show whether the Web UI server answers, and its address |
+| `web open` | Open the address of the running Web UI in the default browser, and print it |
+
+The npm package does not contain the server. The Web UI runs only in the oh-my-customcode source repository, after `( cd packages/serve && bun run build )`. A build made before v2.0.52 does not start any more: build it again once.
+
+`web start` waits up to 20 seconds for a new server and exits with `1` when the start fails, for example when the port is in use; the message gives the reason. When a server is already running, or another start is in progress, it says so and exits with `0`. With `--foreground` it runs until the server ends; press Ctrl+C to end it. `web status`, `web stop` and `web open` know only a server in the background. The output of a server in the background is in `~/.omcustom-serve.log`; each start empties this file.
+
+`web stop` never ends a process by its number. When the recorded server does not answer, or a version before v2.0.52 wrote the record, it exits with `1` and names the process, so that you can look at it. It also exits with `1` while a start is in progress, when there is no process to name yet, and when the record is damaged or cannot be read. `web open` exits with `1` when no server answers, when the server runs on another port than `--port`, or when no browser can be started.
+
+The server listens on `127.0.0.1` only, and refuses requests for another address or from another web site. It has no login. Known limit: other accounts of the same computer can reach the port, so do not run it on a shared computer.
 
 ### Options for `web start`
 
 | Option | Description |
 |--------|-------------|
-| `-p, --port <port>` | Port number (default: `4321`) |
+| `-p, --port <port>` | Port number (default: `OMCUSTOM_PORT`, else `4321`) |
 | `--foreground` | Run in the foreground (do not detach) |
 
 ### Options for `web open`
 
 | Option | Description |
 |--------|-------------|
-| `-p, --port <port>` | Port number (default: `4321`) |
+| `-p, --port <port>` | Open only when the Web UI runs on this port |
 
 ## serve and serve-stop (deprecated)
 
@@ -410,7 +418,7 @@ omcustom web [command]
 
 | Option | Description |
 |--------|-------------|
-| `-p, --port <port>` | `serve` only. Port number (default: `4321`) |
+| `-p, --port <port>` | `serve` only. Port number (default: `OMCUSTOM_PORT`, else `4321`) |
 | `--foreground` | `serve` only. Run in the foreground (do not detach) |
 
 ## projects

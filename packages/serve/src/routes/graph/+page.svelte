@@ -13,7 +13,6 @@
 	let svgEl = $state<SVGSVGElement | null>(null);
 	let searchQuery = $state('');
 	let activeFilter = $state<'all' | 'agent' | 'skill' | 'guide'>('all');
-	let currentZoomScale = $state(1);
 	let tooltip = $state<{ visible: boolean; x: number; y: number; node: GraphNode | null }>({
 		visible: false,
 		x: 0,
@@ -78,16 +77,19 @@
 		// Zoom/pan container
 		const g = svg.append('g').attr('class', 'graph-root');
 
+		// Until the user zooms, moves or drags, the view follows the nodes so that all fit in.
+		let following = true;
+		let labelsHidden = false;
+
 		const zoom = d3
 			.zoom<SVGSVGElement, unknown>()
 			.scaleExtent([0.1, 4])
 			.on('zoom', (event) => {
+				if (event.sourceEvent) following = false;
 				g.attr('transform', event.transform);
-				const k = event.transform.k;
-				const wasHidden = currentZoomScale < 0.5;
-				const shouldHide = k < 0.5;
-				currentZoomScale = k;
-				if (wasHidden !== shouldHide) {
+				const shouldHide = event.transform.k < 0.5;
+				if (labelsHidden !== shouldHide) {
+					labelsHidden = shouldHide;
 					g.selectAll('.node text').attr('display', shouldHide ? 'none' : null);
 				}
 			});
@@ -135,12 +137,6 @@
 			.force('collision', d3.forceCollide().radius(15));
 
 		simulationRef = simulation;
-
-		// Reduced-motion: skip animation, position nodes immediately
-		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-			simulation.alpha(0).stop();
-			simulation.tick(300);
-		}
 
 		// Arrow markers
 		const defs = svg.append('defs');
@@ -192,6 +188,7 @@
 				d3
 					.drag<SVGGElement, any>()
 					.on('start', (event, d) => {
+						following = false;
 						if (!event.active) simulation.alphaTarget(0.3).restart();
 						d.fx = d.x;
 						d.fy = d.y;
@@ -337,8 +334,28 @@
 				}
 			});
 
+		function fitView() {
+			const margin = 24; // half a node and its label
+			const [left, right] = d3.extent(simNodes, (d) => d.x as number);
+			const [top, bottom] = d3.extent(simNodes, (d) => d.y as number);
+			if (left === undefined || right === undefined || top === undefined || bottom === undefined) return;
+			const scale = Math.min(
+				1,
+				width / (right - left + 2 * margin),
+				height / (bottom - top + 2 * margin)
+			);
+			zoom.scaleExtent([Math.min(0.1, scale), 4]);
+			svg.call(
+				zoom.transform,
+				d3.zoomIdentity
+					.translate(width / 2, height / 2)
+					.scale(scale)
+					.translate(-(left + right) / 2, -(top + bottom) / 2)
+			);
+		}
+
 		// Tick
-		simulation.on('tick', () => {
+		const draw = () => {
 			linkSel
 				.attr('x1', (d: any) => d.source.x)
 				.attr('y1', (d: any) => d.source.y)
@@ -346,7 +363,15 @@
 				.attr('y2', (d: any) => d.target.y);
 
 			nodeSel.attr('transform', (d: any) => `translate(${d.x},${d.y})`);
-		});
+			if (following) fitView();
+		};
+		simulation.on('tick', draw);
+
+		// Reduced motion: calculate all steps at once and draw the result; tick() sends no event
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			simulation.stop().tick(300);
+			draw();
+		}
 
 		return { linkSel, nodeSel, simNodes, simEdges };
 	}
@@ -413,7 +438,7 @@
 		// Search filter
 		const q = searchQuery.trim().toLowerCase();
 		if (q) {
-			nodes = nodes.filter((n) => n.id.toLowerCase().includes(q));
+			nodes = nodes.filter((n) => n.label.toLowerCase().includes(q));
 		}
 
 		const visibleIds = new Set(nodes.map((n) => n.id));
@@ -477,9 +502,9 @@
 <!-- ============================================================ -->
 <!-- Layout -->
 <!-- ============================================================ -->
-<div class="flex flex-col h-screen bg-zinc-950">
+<div class="flex flex-col h-[calc(100dvh-3.5rem)] md:h-screen bg-zinc-950">
 	<!-- Header -->
-	<header class="flex items-center justify-between px-6 py-4 border-b border-zinc-800 shrink-0">
+	<header class="flex max-md:flex-col items-center max-md:items-start justify-between max-md:gap-3 px-4 md:px-6 py-4 border-b border-zinc-800 shrink-0">
 		<div>
 			<h1 class="text-zinc-100 font-semibold text-base tracking-tight">Dependency Graph</h1>
 			<p class="text-zinc-500 text-xs mt-0.5">
@@ -488,7 +513,7 @@
 		</div>
 
 		<!-- Controls -->
-		<div class="flex items-center gap-3">
+		<div class="flex max-md:flex-wrap items-center gap-3">
 			<!-- Search -->
 			<div class="relative">
 				<span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 text-xs pointer-events-none">⌘K</span>
@@ -603,10 +628,10 @@
 				</div>
 			</div>
 
-			<!-- Domain colors -->
-			<div class="border-t border-zinc-800 my-1"></div>
-			<div class="text-zinc-500 font-semibold uppercase tracking-wider text-[10px] mb-1">Domains</div>
-			<div class="space-y-1">
+			<!-- Domain colors (below `md` they would cover the graph; the tooltip names the domain) -->
+			<div class="max-md:hidden border-t border-zinc-800 my-1"></div>
+			<div class="max-md:hidden text-zinc-500 font-semibold uppercase tracking-wider text-[10px] mb-1">Domains</div>
+			<div class="max-md:hidden space-y-1">
 				{#each Object.entries(domainColor) as [domain, color]}
 					<div class="flex items-center gap-2">
 						<span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:{color}"></span>

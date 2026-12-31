@@ -180,10 +180,10 @@ oh-my-customcode 기본 에이전트는 `maxTurns`를 설정하지 않습니다(
 
 ### Note on `skills:` field
 
-`skills:` frontmatter는 **runtime allowlist가 아닙니다** — access control로 의존하지 마세요(나열 스킬은 사전 로드, 최대 32개).
+`skills:` frontmatter는 **runtime allowlist가 아닙니다** — access control로 의존하지 마세요(나열 스킬은 사전 로드, 최대 32개). `disable-model-invocation: true` 스킬은 나열해도 사전 로드되지 않으므로, 에이전트 본문 첫 단계에 그 `SKILL.md` 경로를 Read하라고 적습니다.
 
 <!-- DETAIL: skills: field full rationale
-The `skills:` frontmatter field is read by oh-my-customcode tooling (graph-builder, mgr-sauron) for documentation and validation, and Claude Code itself PRELOADS the listed skills into the subagent (context cost; v2.1.295: "Changed subagents to preload at most 32 skills from the `skills` field, each once; a subagent with the Skill tool can still invoke the rest" — preloading predates 2.1.295: the 2.0.43 CHANGELOG entry is the primary source — "Added skills frontmatter field to declare skills to auto-load for subagents" — and the 2.1.265 entry also refers to "preloaded skills"). It is **NOT a runtime allowlist** — Claude Code does not restrict skill access based on this field, so do not rely on it for access control.
+The `skills:` frontmatter field is read by oh-my-customcode tooling (graph-builder, mgr-sauron) for documentation and validation, and Claude Code itself PRELOADS the listed skills into the subagent, except skills that set `disable-model-invocation: true` (official docs: "You can't preload skills that set `disable-model-invocation: true`"; #2148 X1: 0 arrivals in every run record checked, and no message) (context cost; v2.1.295: "Changed subagents to preload at most 32 skills from the `skills` field, each once; a subagent with the Skill tool can still invoke the rest" — preloading predates 2.1.295: the 2.0.43 CHANGELOG entry is the primary source — "Added skills frontmatter field to declare skills to auto-load for subagents" — and the 2.1.265 entry also refers to "preloaded skills"). It is **NOT a runtime allowlist** — Claude Code does not restrict skill access based on this field, so do not rely on it for access control.
 -->
 
 <!-- DETAIL: skills: field issue reference
@@ -572,7 +572,7 @@ scope: core                # core | harness | package (default: core)
 context: fork              # Forked context for isolated execution
 version: 1.0.0             # Semantic version
 user-invocable: false      # Whether user can invoke directly
-disable-model-invocation: true  # Prevent model from auto-invoking
+disable-model-invocation: true  # Prevent model from auto-invoking; also excluded from preloading via an agent's skills: field
 effort: medium              # low | medium | high | default | max — overrides model effort level when invoked
 argument-hint: "<arg> [--flag]"  # CLI-style usage hint displayed in /help and command listings
 model: sonnet                      # Override spawned model when skill is invoked via Agent
@@ -583,7 +583,7 @@ hooks:                             # Skill-specific hooks (same syntax as agent 
       command: "echo hook"
 paths: ["src/**/*.ts"]             # Conditional loading — skill auto-injected when matching files are open
 shell: "bash"                      # Shell for embedded script execution
-allowed-tools: [Read, Write, Bash] # Restrict tools available during skill execution
+allowed-tools: [Read, Grep]        # Tools Claude can use WITHOUT asking permission while the skill is active; does not restrict other tools (disallowed-tools removes tools)
 keep-coding-instructions: true     # Preserve coding instructions in plugin output styles (v2.1.94+)
 ```
 
@@ -602,13 +602,15 @@ Read-only from skill perspective — sys-memory-keeper updates at session end vi
 
 ### Context Fork Criteria
 
-Use `context: fork` for multi-agent orchestration skills only. Cap: **12 total**. Current: 10/12 (list via Read tool).
-
-<!-- DETAIL: context:fork skills (10) — secretary/dev-lead/de-lead/qa-lead-routing, dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate. -->
+No `context: fork` for skills that route or delegate: a fork does not see the conversation, and it may not delegate (R010). Cap: **12 total**. Current: 3/12 (list: `verify-fork-list.sh`).
 
 <!-- DETAIL: Context Fork decision table
 | Use context:fork | Do NOT use context:fork |
-| Routing skills, Workflow orchestration (DAG), Multi-agent coordination, Task decomposition | Best-practices skills, Hook/command skills, Single-agent reference, External tool integrations |
+| Self-contained work that gets everything it needs in its arguments and starts no agent | Routing skills, skills that delegate or coordinate agents, skills that need the conversation, best-practices skills, hook/command skills, single-agent reference, external tool integrations |
+
+Measured 2026-12-31 on CC 2.1.358 (#2148, decision 7), `dev-lead-routing`, 24 runs with the fork and 24 without: of the 21 forked runs that should delegate, the fork delegated itself in 16 (against R010) and did the work itself in 2; the main conversation delegated in 3. Without the fork the main conversation delegated in 21 of 21. A probe fork reported the earlier user messages as not visible.
+The other forks were not measured. Several of them also describe starting agents; check this rule before keeping or changing their fork.
+The number above is compared with the skills by `.github/scripts/verify-fork-list.sh`, which also prints their names.
 -->
 
 ## Naming

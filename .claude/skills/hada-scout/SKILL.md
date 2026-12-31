@@ -38,7 +38,20 @@ CronJob deployment under `infra/hada-scout/` was removed in v2.0.27, #1982).
 
 ### Phase 3 — Scout Dispatch
 
-1. Dedup: check existing `hada-scout` labeled issues via `gh issue list --label hada-scout`
+1. Check for duplicates, including closed SKIP issues. Stop dispatch if the query fails or reaches the limit. Each output line is an issue number and one key of that issue: the hada topic id (the `N` of the first `news.hada.io/topic?id=N` address in its body), or the first address in its body that is not a topic address. A feed item with a topic address is a duplicate when its `N` is one of these ids. A feed item without a topic id is a duplicate when its whole URL equals one of these addresses.
+
+   ```bash
+   gh issue list --label hada-scout --state all --limit 1000 --json number,body \
+     --jq 'def address: sub("[.,;:!?*]+$"; "")
+             | if endswith(")") and ([scan("[(]")] | length) < ([scan("[)]")] | length) then .[:-1] | address else . end;
+           if length >= 1000 then error("Hada issue limit reached. Check the full history before dispatch.")
+           else .[] | .number as $number | (.body // "")
+           | (match("news[.]hada[.]io/topic[?]id=([0-9]+)") | .captures[0].string),
+             first(match("https?://[^\\s<>\"`|\\]]+"; "g") | .string | address
+                   | select(test("news[.]hada[.]io/topic[?]id=[0-9]") | not))
+           | "\($number) \(.)" end' || exit "$?"
+   ```
+
 2. For each passing item (max 5 per run, configurable via `MAX_SCOUT_PER_RUN`):
    - Run full `/scout` analysis via Skill tool invocation
    - Scout creates GitHub issue with verdict label on `baekenough/oh-my-customcode`

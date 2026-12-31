@@ -1,7 +1,7 @@
 ---
 title: Airflow Best Practices
 type: skill
-updated: 2026-04-18
+updated: 2026-12-31
 sources:
   - .claude/skills/airflow-best-practices/SKILL.md
 related:
@@ -12,11 +12,11 @@ related:
 
 # Airflow Best Practices
 
-Apache Airflow best practices for DAG authoring, testing, and production deployment.
+Apache Airflow 3.x best practices for DAG authoring, testing, and production deployment.
 
 ## Overview
 
-Reference patterns for writing, testing, and deploying Apache Airflow DAGs. Covers top-level code hygiene (avoid heavy module-level computation), TaskFlow API usage, cron scheduling, unit and integration testing, and production reliability patterns (retries, SLA callbacks, connection pooling). Used by `de-airflow-expert` when authoring or reviewing DAG code.
+Reference patterns for writing, testing, and deploying Apache Airflow DAGs. Covers top-level code hygiene (avoid heavy module-level computation), TaskFlow API usage, cron scheduling, unit and integration testing, and production reliability patterns (retries, Deadline Alerts with callbacks in place of SLAs, connection pooling). Used by `de-airflow-expert` when authoring or reviewing DAG code.
 
 ## Key Details
 

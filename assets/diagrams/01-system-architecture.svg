@@ -1306,8 +1306,8 @@ opened. The complete license is preserved in
         <text x="155" y="82" class="t-muted" font-size="10.5" text-anchor="middle">MUST 14 · SHOULD 8 · MAY 1</text>
         </g>
 
-        <g id="node-skills" data-node-id="skills" data-node-label="115 skills" tabindex="0" role="button" aria-label="Focus 115 skills, 10 declare context: fork, Context engineering" aria-pressed="false" data-node-kind="database" data-node-sublabel="10 declare context: fork" data-node-context="Context engineering">
-          <title>115 skills · 10 declare context: fork · Context engineering</title>
+        <g id="node-skills" data-node-id="skills" data-node-label="115 skills" tabindex="0" role="button" aria-label="Focus 115 skills, max 12 context: fork, Context engineering" aria-pressed="false" data-node-kind="database" data-node-sublabel="max 12 context: fork" data-node-context="Context engineering">
+          <title>115 skills · max 12 context: fork · Context engineering</title>
           <rect x="560" y="40" width="230" height="56" rx="8" class="c-mask"/>
           <rect x="560" y="40" width="230" height="56" rx="8" class="c-database" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(566 46) scale(0.6875)">
@@ -1315,7 +1315,7 @@ opened. The complete license is preserved in
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="675" y="66" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">115 skills</text>
-        <text x="675" y="82" class="t-muted" font-size="10.5" text-anchor="middle">10 declare context: fork</text>
+        <text x="675" y="82" class="t-muted" font-size="10.5" text-anchor="middle">max 12 context: fork</text>
         </g>
 
         <g id="node-guides" data-node-id="guides" data-node-label="56 guides · 5 contexts" tabindex="0" role="button" aria-label="Focus 56 guides · 5 contexts, wiki/ holds 277 pages, Context engineering" aria-pressed="false" data-node-kind="database" data-node-sublabel="wiki/ holds 277 pages" data-node-context="Context engineering">

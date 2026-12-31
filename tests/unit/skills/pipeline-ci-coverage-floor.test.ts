@@ -10,7 +10,8 @@ import { defined, envWithoutGit } from '../../helpers/git-env.js';
 // de-indent) from the repository root. The block must count EVERY `THRESHOLD=` line of the
 // `Run tests with coverage and check threshold` step of the `test` job in
 // .github/workflows/ci.yml, print the value when there is exactly one and it is all digits,
-// and otherwise exit 3 with one HALT line on stderr. Fixtures live in mkdtemp directories
+// and otherwise exit 3 with one HALT line on stderr. A project without this gate (no ci.yml, or
+// neither the step nor any assignment) gets exit 4 with one N/A line (#2148 K14). Fixtures live in mkdtemp directories
 // removed in afterAll; processes run via Bun.spawnSync.
 // ---------------------------------------------------------------------------
 
@@ -19,8 +20,6 @@ const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const AUTO_DEV_COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ] as const;
 
 const BEGIN_MARK = '# BEGIN ci-coverage-floor (ONE Bash call)';
@@ -31,8 +30,8 @@ const SPAWN_TIMEOUT_MS = 10000;
 const TEST_TIMEOUT_MS = 30000;
 
 // Mutation A: count only numeric assignments (the pre-advisory form).
-const COUNT_FRAGMENT = '/^[[:space:]]*THRESHOLD=/ {';
-const COUNT_NUMERIC_ONLY = '/^[[:space:]]*THRESHOLD=[0-9]+[[:space:]]*$/ {';
+const COUNT_FRAGMENT = 'step && /^[[:space:]]*THRESHOLD=/ {';
+const COUNT_NUMERIC_ONLY = 'step && /^[[:space:]]*THRESHOLD=[0-9]+[[:space:]]*$/ {';
 // Mutation B: drop the all-digits check of the single value.
 const DIGIT_FRAGMENT = 'n != 1 || v !~ /^[0-9]+$/';
 const DIGIT_DROPPED = 'n != 1';
@@ -166,10 +165,20 @@ jobs:
           THRESHOLD=80
 `;
 
+// A project that uses the pipeline without this repository's coverage gate.
+const GENERAL_CI = `name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test
+        run: npm test
+`;
+
 describe('ci-coverage-floor block extraction (#2049)', () => {
-  test('block is present once and starts with `command awk`', () => {
+  test('block is present once and runs one `command awk`', () => {
     expect(RAW).not.toBeNull();
-    expect(BLOCK.trimStart().startsWith("command awk '")).toBe(true);
+    expect(countOf(BLOCK, "command awk '")).toBe(1);
     expect(BLOCK).toContain(CI_REL);
   });
 
@@ -262,11 +271,41 @@ for (const sh of SHELLS) {
     );
 
     test(
-      'negative control for "run from the repository root": no ci.yml -> non-zero, no value',
+      'project without the gate: no ci.yml, or a general ci.yml -> N/A, rc 4, no value',
       () => {
-        const r = run(sh, BLOCK, rootWith(null));
-        expect(r.code).not.toBe(0);
-        expect(r.stdout).toBe('');
+        const other = [
+          'MIN_THRESHOLD=80',
+          'echo 1 # THRESHOLD= off',
+          'echo "THRESHOLD=80"',
+          'echo "example THRESHOLD=80"',
+        ];
+        const variants = other.map((command) => GENERAL_CI.replace('npm test', command));
+        for (const ci of [null, GENERAL_CI, ...variants]) {
+          const r = run(sh, BLOCK, rootWith(ci));
+          expect(r.code).toBe(4);
+          expect(r.stdout).toBe('');
+          expect(r.stderr).toStartWith('[verify-build] N/A: ');
+          expect(r.stderr.trimEnd().split('\n')).toHaveLength(1);
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a renamed step still halts while an assignment is left -> HALT 0, rc 3',
+      () => {
+        const step = 'Run tests with coverage and check threshold';
+        expect(REAL_CI).toContain(step);
+        expectHalt(run(sh, BLOCK, rootWith(REAL_CI.replaceAll(step, 'Run tests'))), 0);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    test(
+      'a subfolder of the repository reads the same floor',
+      () => {
+        const r = run(sh, BLOCK, join(REPO_ROOT, 'tests'));
+        expect([r.code, r.stdout]).toEqual([0, `${REAL_VALUE}\n`]);
       },
       TEST_TIMEOUT_MS
     );

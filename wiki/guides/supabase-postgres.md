@@ -1,7 +1,7 @@
 ---
 title: "Supabase PostgreSQL Guide"
 type: guide
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - guides/supabase-postgres/README.md
 related:
@@ -15,12 +15,12 @@ Reference documentation for PostgreSQL best practices in Supabase projects, base
 
 ## Overview
 
-Covers Supabase-specific PostgreSQL patterns: Row Level Security (RLS) policies, Edge Functions integration, connection pooling with PgBouncer, query performance optimization, schema design for multi-tenant apps, concurrency and locking strategies, and monitoring with `pg_stat_*` views. Distinct from the pure PostgreSQL guide — use this for Supabase-hosted projects. Used by `db-supabase-expert`.
+Covers Supabase-specific PostgreSQL patterns: Row Level Security (RLS) policies, Edge Functions integration, connection pooling (shared Supavisor and dedicated PgBouncer), query performance optimization, schema design for multi-tenant apps, concurrency and locking strategies, and monitoring with `pg_stat_*` views. Distinct from the pure PostgreSQL guide — use this for Supabase-hosted projects. Used by `db-supabase-expert`.
 
 ## Key Topics
 
 - Row Level Security (RLS): `CREATE POLICY`, `auth.uid()`, role-based policies
-- Connection management: PgBouncer transaction mode, connection limits
+- Connection management: shared Supavisor in transaction mode for serverless/edge functions and short-lived queries (no prepared statements there; use session mode for prepared statements or session-level advisory locks); dedicated PgBouncer on paid plans (Pro and above); connection limits ([Supabase docs](https://supabase.com/docs/guides/database/connecting-to-postgres), checked 2026-12-31)
 - Query performance: indexes, `EXPLAIN ANALYZE`, `pg_stat_statements`
 - Schema design for Supabase: `public` schema conventions, foreign keys
 - Concurrency: advisory locks, `SELECT FOR UPDATE SKIP LOCKED`

@@ -2,29 +2,34 @@
  * Background web server management for omcustom CLI
  * Manages the lifecycle of the packages/serve SvelteKit server process
  *
- * PID protocol — known limits and design decisions (#1825):
+ * State file (`~/.omcustom-serve.pid`, the "PID file" below) — design decisions (#1825, #2148):
+ * - It holds one record: a start in progress (`starting:<pid>:<nonce>`), or a
+ *   server as JSON with its PID, port, public ID and secret. Older versions wrote
+ *   the PID alone.
+ * - A server counts as running only when the program on its port returns its ID.
+ *   The PID alone proves nothing: after a crash or a reboot another program can
+ *   have it. Its only use is to see that a server is gone, and to name it.
+ * - No process is ever signalled by a recorded PID. `web stop` asks the server to
+ *   end, with the secret that only this user can read.
  * - A start that ends without running cleanup (e.g. SIGKILL; this module
- *   installs no signal handlers) after the spawn but before the PID file is
- *   replaced leaves a detached server that nothing tracks. Accepted limit.
+ *   installs no signal handlers) after the spawn but before the record is written
+ *   leaves a detached server that nothing tracks. Accepted limit.
  * - The protocol is not collapsed into one `wx` lock file that serialises every
  *   operation. That would rewrite a design that has passed two adversarial
  *   reviews (#1822), for a regression risk larger than the gain.
- * - A server record never ages out: when its PID now belongs to another user's
- *   process (EPERM, e.g. after a reboot) it still counts as running. Expiring it
- *   by boot time (`Date.now() - os.uptime()`) was rejected: a clock step after
- *   boot (NTP) could mark a live server's record stale and break the
- *   one-server guarantee. The start message tells the user how to clear it.
  * - Processes in different PID namespaces that share one HOME (e.g. containers
  *   with a mounted home) are unsupported: a PID recorded in one namespace
  *   means nothing in another.
  */
 
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import {
   access,
+  type FileHandle,
   link,
+  open,
   readdir,
   readFile,
   readlink,
@@ -36,17 +41,123 @@ import {
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { type HomeSources, resolveHomeDir } from '../utils/home.js';
+import { parseJson } from '../utils/parse.js';
+import {
+  isPortInUse,
+  probeServer,
+  requestStop,
+  SERVER_ADDRESS,
+  SERVER_ID_VARIABLE,
+  SERVER_SECRET_VARIABLE,
+  serverUrl,
+  waitUntilServing,
+} from './serve-client.js';
 
 export const DEFAULT_PORT = 4321;
 
-const PID_FILE_NAME = '.omcustom-serve.pid';
+/** The user's setting for the port, for commands that are not given `--port`. */
+const PORT_VARIABLE = 'OMCUSTOM_PORT';
+
+/** Thrown by {@link resolvePort}; `source` is the option or the variable with the bad value. */
+export class InvalidPortError extends Error {
+  readonly source: string;
+  readonly value: string;
+
+  constructor(source: string, value: string) {
+    super(`Invalid port in ${source}: ${value}`);
+    this.name = 'InvalidPortError';
+    this.source = source;
+    this.value = value;
+  }
+}
 
 /**
- * A start in progress records `starting:<starter pid>:<nonce>` in the PID file
- * until the server's PID replaces it. The nonce makes every claim distinct, so
+ * The port for a command: `--port`, else `OMCUSTOM_PORT`, else {@link DEFAULT_PORT}. An empty
+ * variable counts as not set.
+ *
+ * @throws {InvalidPortError} when the value that applies is not a whole number from 1 to 65535
+ */
+export function resolvePort(option?: string): number {
+  const [source, value] =
+    option === undefined ? [PORT_VARIABLE, process.env[PORT_VARIABLE]] : ['--port', option];
+  if (option === undefined && (value === undefined || value === '')) {
+    return DEFAULT_PORT;
+  }
+  const port = /^\d+$/.test(value ?? '') ? Number(value) : 0;
+  if (port < 1 || port > 65535) {
+    throw new InvalidPortError(source, String(value));
+  }
+  return port;
+}
+
+const PID_FILE_NAME = '.omcustom-serve.pid';
+
+/** Beside the state file: the output of the last server that was started in the background. */
+const LOG_FILE_NAME = '.omcustom-serve.log';
+
+/**
+ * Prefix of the variables that configure the server: `envPrefix` in packages/serve/vite.config.ts.
+ * The server stops at a variable with this prefix that it does not know, so nothing else may use it.
+ *
+ * @internal exported for tests only
+ */
+export const SERVER_ENV_PREFIX = 'OMCUSTOM_WEB_';
+
+/** Inherited variables that would change where the server listens, or who may stop it. */
+const DROPPED_VARIABLES = new Set([
+  'LISTEN_PID',
+  'LISTEN_FDS',
+  SERVER_ID_VARIABLE,
+  SERVER_SECRET_VARIABLE,
+]);
+
+/** The environment of a server for `projectRoot` on `port`. */
+export function serverEnv(projectRoot: string, port: number): NodeJS.ProcessEnv {
+  const inherited = Object.entries(process.env).filter(
+    ([name]) => !name.startsWith(SERVER_ENV_PREFIX) && !DROPPED_VARIABLES.has(name)
+  );
+  return {
+    ...Object.fromEntries(inherited),
+    [`${SERVER_ENV_PREFIX}PORT`]: String(port),
+    [`${SERVER_ENV_PREFIX}HOST`]: SERVER_ADDRESS,
+    [`${SERVER_ENV_PREFIX}ORIGIN`]: serverUrl(port),
+    [`${SERVER_ENV_PREFIX}SHUTDOWN_TIMEOUT`]: String(SHUTDOWN_TIMEOUT_MS / 1000),
+    OMCUSTOM_PROJECT_ROOT: projectRoot,
+  };
+}
+
+/** How long the server lets open requests finish after it was asked to stop. */
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/** How long `web stop` waits for the end of the server. */
+export const STOP_TIMEOUT_MS = SHUTDOWN_TIMEOUT_MS + 5_000;
+
+/** How long a server that this start gives up gets to end by itself before it is killed. */
+const GIVE_UP_TIMEOUT_MS = 3_000;
+
+/** How often a wait looks again whether a process is gone. */
+const GONE_POLL_INTERVAL_MS = 50;
+
+/**
+ * Age (by mtime) up to which a server record without an answering server is a server that is still
+ * booting. Longer than the start waits for it.
+ *
+ * @internal exported for tests only
+ */
+export const BOOT_MAX_AGE_MS = 30_000;
+
+/**
+ * A start in progress records `starting:<starter pid>:<nonce>` in the state file
+ * until the server's record replaces it. The nonce makes every claim distinct, so
  * a claim can be told apart from another claim made by the same process.
  */
-const STARTING_RECORD = /^starting:(\d+):/;
+const STARTING_RECORD = /^starting:([1-9]\d*):/;
+
+/** What older versions wrote for a server: its PID alone. */
+const OLD_RECORD = /^[1-9]\d*$/;
+
+/** Never overwrites, and readable by the user only: the record holds the server's secret. */
+const STATE_FILE_OPTIONS = { encoding: 'utf-8', flag: 'wx', mode: 0o600 } as const;
 
 /** Largest PID `process.kill` accepts (int32). */
 const MAX_PID = 2147483647;
@@ -97,24 +208,85 @@ const HARD_LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV'
 const SIBLING_REMNANT =
   /^\.omcustom-serve\.pid\.(\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:tmp|taken)$/;
 
+/** A record that cannot be confirmed: see {@link ServeState}. `port` is absent in old records. */
+export interface UnconfirmedServer {
+  status: 'unconfirmed';
+  pid: number;
+  port?: number;
+  pidFile: string;
+}
+
+/**
+ * A state file that exists but says nothing: it cannot be read (`error`), or it holds no valid record
+ * (`error` is `null`). A server may run all the same.
+ */
+export interface UnreadableRecord {
+  status: 'unreadable';
+  pidFile: string;
+  error: string | null;
+}
+
+/**
+ * What the state file and the server on its port say:
+ * - `running`: the server answers with its ID
+ * - `starting`: a start is in progress; there is no address yet
+ * - `unreadable`: see {@link UnreadableRecord}
+ * - `unconfirmed`: the recorded process exists, but no server answers with the ID (or the record
+ *   is of an older version and has none). It can be a server that hangs, or another program
+ * - `stopped`: nothing is recorded, or the recorded process is gone
+ */
+export type ServeState =
+  | { status: 'running'; pid: number; port: number }
+  | { status: 'starting' }
+  | UnconfirmedServer
+  | UnreadableRecord
+  | { status: 'stopped' };
+
 /**
  * What {@link startServeBackground} did, so a caller never reports a server it
  * did not start:
- * - `started`: this call spawned the server and its PID is recorded
- * - `already-running`: another server is running (the PID file holds its PID;
- *   the port it listens on is not recorded). `notPermitted` is set when that PID
- *   belongs to another user, so the record may be stale
-
+ * - `started`: this call spawned the server, it is recorded and it answers
+ * - `already-running`: another server is running, on `port`
  * - `starting-elsewhere`: another start is in progress, or this call lost the
- *   race for the PID file and stopped the server it had spawned
- * - `build-missing` / `spawn-failed`: nothing was started and nothing runs
+ *   race for the state file and ended the server it had spawned
+ * - `unconfirmed`: the recorded process may be a server that hangs; nothing was started
+ * - `build-missing` / `port-in-use` / `spawn-failed`: nothing was started and nothing runs
+ * - `not-serving`: the server was spawned, but it `exited` or did not answer in time
+ *   (`timeout`, then it was ended). Its record is removed; `output` holds the last
+ *   lines it wrote and `logFile` all of them (`null` when the log could not be created)
+ * - `not-ended`: this call had to give up the server it spawned, for any of the reasons above, but
+ *   its process still exists after SIGKILL
  */
 export type ServeStartResult =
   | { status: 'started'; pid: number }
-  | { status: 'already-running'; pid: number; notPermitted?: true }
+  | { status: 'already-running'; pid: number; port: number }
   | { status: 'starting-elsewhere' }
+  | UnconfirmedServer
   | { status: 'build-missing' }
-  | { status: 'spawn-failed' };
+  | { status: 'port-in-use' }
+  | { status: 'spawn-failed' }
+  | { status: 'not-ended'; pid: number; port: number }
+  | {
+      status: 'not-serving';
+      reason: 'exited' | 'timeout';
+      output: string;
+      logFile: string | null;
+    };
+
+/**
+ * What {@link stopServe} did:
+ * - `stopped`: the server accepted the request and is gone
+ * - `still-running`: it accepted the request, but its process still exists; the record stays
+ * - `starting` / `unconfirmed` / `unreadable`: see {@link ServeState}; nothing was done
+ * - `not-running`: no server runs. A record whose process is gone was removed
+ */
+export type ServeStopResult =
+  | { status: 'stopped' }
+  | { status: 'still-running'; pid: number; port: number }
+  | { status: 'starting' }
+  | UnconfirmedServer
+  | UnreadableRecord
+  | { status: 'not-running' };
 
 /**
  * Why {@link startServeBackground} refused to (keep) a server running:
@@ -146,25 +318,6 @@ export class ServePidFileError extends Error {
 }
 
 /**
- * Thrown by {@link stopServe} when the recorded server process exists but the
- * caller may not signal it (`EPERM`): it belongs to another user, or the PID
- * file is stale and the PID now belongs to an unrelated process. The record is
- * left in place; the process is still reported as running by
- * {@link isServeRunning}.
- */
-export class ServeStopPermissionError extends Error {
-  readonly pid: number;
-  readonly pidFile: string;
-
-  constructor(pid: number, pidFile: string, options?: ErrorOptions) {
-    super(`Not permitted to signal the serve process ${pid} recorded in ${pidFile}`, options);
-    this.name = 'ServeStopPermissionError';
-    this.pid = pid;
-    this.pidFile = pidFile;
-  }
-}
-
-/**
  * Path of the serve PID file (`<home>/.omcustom-serve.pid`).
  *
  * The home directory is resolved on EVERY call (never memoised), so a change
@@ -173,7 +326,7 @@ export class ServeStopPermissionError extends Error {
  * Returns `null` when the resolved home is empty or relative: a relative home
  * would make the PID location depend on the current directory, so `serve` and
  * `serve-stop` run from different directories would disagree about whether a
- * server is running. {@link isServeRunning} and {@link stopServe} treat `null` as
+ * server is running. {@link getServeState} and {@link stopServe} treat `null` as
  * "no PID file can exist"; {@link startServeBackground} throws
  * {@link ServePidFileError} `home-unresolved` instead.
  *
@@ -232,55 +385,80 @@ export function findServeBuildDir(
   return null;
 }
 
-/** A parsed PID file record: a running server, or a start in progress. */
-interface PidRecord {
-  /** The server's PID, or the starter's PID while `starting` */
+/** The state file's record of a server. */
+interface ServerRecord {
   pid: number;
-  starting: boolean;
+  port: number;
+  /** Returned by the server to everybody: tells it from another program on the port. */
+  id: string;
+  /** Lets its holder stop the server; the state file is readable by the user only. */
+  secret: string;
 }
 
-/**
- * Parse PID file contents: `<pid>` (a server) or `starting:<pid>:<nonce>`
- * (a start in progress). Returns `null` for anything else.
- */
-function parsePidRecord(raw: string): PidRecord | null {
+/** A parsed state file: a server, a server of an older version, or a start in progress. */
+type StateRecord =
+  | ({ kind: 'server' } & ServerRecord)
+  | { kind: 'old'; pid: number }
+  | { kind: 'claim'; pid: number };
+
+/** Only a real PID: `process.kill` rejects anything else with an error that would read as alive. */
+function isPid(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= MAX_PID;
+}
+
+/** Parse the contents of the state file. Returns `null` for anything that is no record. */
+function parseRecord(raw: string): StateRecord | null {
   const text = raw.trim();
-  const match = STARTING_RECORD.exec(text);
-  const pid = Number(match === null ? text : match[1]);
-  // Only a real PID: `process.kill` rejects anything else with a non-errno error
-  // that would read as "alive" forever
-  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > MAX_PID) {
+  const claim = STARTING_RECORD.exec(text);
+  if (claim !== null || OLD_RECORD.test(text)) {
+    const pid = Number(claim === null ? text : claim[1]);
+    return isPid(pid) ? { kind: claim === null ? 'old' : 'claim', pid } : null;
+  }
+  return parseServerRecord(text);
+}
+
+/** The JSON part of {@link parseRecord}. */
+function parseServerRecord(text: string): StateRecord | null {
+  let value: Partial<ServerRecord> | null;
+  try {
+    value = parseJson(text) as Partial<ServerRecord> | null;
+  } catch {
     return null;
   }
-  return { pid, starting: match !== null };
-}
-
-/** What signal 0 says about a PID: see {@link probeProcess}. */
-type ProcessProbe = 'exists' | 'not-permitted' | 'unknown' | 'gone';
-
-/** Probe a PID with signal 0 (existence check only). Only `ESRCH` proves it is gone. */
-function probeProcess(pid: number): ProcessProbe {
-  try {
-    process.kill(pid, 0);
-    return 'exists';
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === 'ESRCH') {
-      return 'gone';
-    }
-    return code === 'EPERM' ? 'not-permitted' : 'unknown';
-  }
+  const { pid, port, id, secret } = value ?? {};
+  const isText = (field: unknown): field is string => typeof field === 'string' && field !== '';
+  const isPort = Number.isInteger(port) && Number(port) >= 1 && Number(port) <= 65535;
+  return isPid(pid) && isPort && isText(id) && isText(secret)
+    ? { kind: 'server', pid, port: port as number, id, secret }
+    : null;
 }
 
 /**
- * Whether a process with this PID may exist.
+ * Whether a process with this PID may exist (signal 0: a check, nothing is delivered).
  *
  * Only `ESRCH` proves a process is gone. `EPERM` means it exists but belongs to
  * another user, and any other errno proves nothing, so both count as alive:
  * wrongly reclaiming a live server's record would let a second server start.
  */
 function isProcessAlive(pid: number): boolean {
-  return probeProcess(pid) !== 'gone';
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    return errorCode(error) !== 'ESRCH';
+  }
+}
+
+/** Wait until the process is gone. `false` when it still exists after `timeoutMs`. */
+async function waitUntilGone(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (isProcessAlive(pid)) {
+    if (Date.now() >= deadline) {
+      return false;
+    }
+    await delay(GONE_POLL_INTERVAL_MS);
+  }
+  return true;
 }
 
 /** The errno code of a caught error, if any. */
@@ -301,16 +479,44 @@ async function isOlderThan(path: string, ms: number): Promise<boolean> {
   }
 }
 
+/** The state of a record, and whether a new start may replace an `unconfirmed` one. */
+interface Judgement {
+  state: ServeState;
+  replaceable: boolean;
+}
+
 /**
- * Whether a parsed record still stands for a live server or start: its
- * process exists and, for a `starting` claim, the claim is younger than
- * {@link CLAIM_MAX_AGE_MS}.
+ * Judge the record in the state file: see {@link ServeState}.
+ *
+ * An `unconfirmed` record is replaceable when its server certainly does not serve: nothing
+ * listens on its port, or another program answers there. It is not when that could not be found
+ * out (the server may hang, and its record is the only way to stop it), or when an older version
+ * wrote it.
  */
-async function isRecordLive(pidFile: string, record: PidRecord): Promise<boolean> {
-  if (!isProcessAlive(record.pid)) {
-    return false;
+async function judge(pidFile: string, record: StateRecord): Promise<Judgement> {
+  const { kind, pid } = record;
+  if (!isProcessAlive(pid)) {
+    return { state: { status: 'stopped' }, replaceable: true };
   }
-  return !record.starting || !(await isOlderThan(pidFile, CLAIM_MAX_AGE_MS));
+  if (kind === 'claim') {
+    const stale = await isOlderThan(pidFile, CLAIM_MAX_AGE_MS);
+    return { state: { status: stale ? 'stopped' : 'starting' }, replaceable: stale };
+  }
+  if (kind === 'old') {
+    return { state: { status: 'unconfirmed', pid, pidFile }, replaceable: false };
+  }
+  const { port, id } = record;
+  const answer = await probeServer(port, id);
+  if (answer === 'ours') {
+    return { state: { status: 'running', pid, port }, replaceable: false };
+  }
+  if (answer !== 'other' && !(await isOlderThan(pidFile, BOOT_MAX_AGE_MS))) {
+    return { state: { status: 'starting' }, replaceable: false };
+  }
+  return {
+    state: { status: 'unconfirmed', pid, port, pidFile },
+    replaceable: answer !== 'unknown',
+  };
 }
 
 /**
@@ -334,90 +540,99 @@ async function readPidFileSettled(pidFile: string): Promise<string> {
 }
 
 /**
- * Check whether the serve process is currently running.
+ * The state file's contents, or `null` when there is no such file.
  *
- * Reads the PID file and sends signal 0 to verify the recorded process exists.
- * A start in progress counts as running while its starter process is alive
- * and its claim is younger than {@link CLAIM_MAX_AGE_MS}.
- * This is a read only: a record that is malformed, or whose process is gone,
- * is reported as not running but never removed — only a start reclaims it
- * (see {@link startServeBackground}). An unreadable PID file (e.g. a
- * directory) is reported as not running; an absent one is read once more
- * before it is (see {@link readPidFileSettled}).
- * Returns `false` when no PID file location can be resolved (see {@link resolveServePidFile}).
+ * @throws when the file exists but cannot be read
  */
-export async function isServeRunning(): Promise<boolean> {
-  const pidFile = resolveServePidFile();
-  if (pidFile === null) {
-    return false;
-  }
-  return isServeRunningAt(pidFile);
-}
-
-/**
- * {@link isServeRunning} against an already-resolved PID file path.
- */
-async function isServeRunningAt(pidFile: string): Promise<boolean> {
-  return (await readLiveRecord(pidFile)) !== null;
-}
-
-/** The PID file's record when it stands for a live server or start, else `null`. */
-async function readLiveRecord(pidFile: string): Promise<PidRecord | null> {
-  let raw: string;
+async function readStateFile(pidFile: string): Promise<string | null> {
   try {
-    raw = await readPidFileSettled(pidFile);
-  } catch {
-    return null; // absent, or unreadable
+    return await readPidFileSettled(pidFile);
+  } catch (error: unknown) {
+    if (['ENOENT', 'ENOTDIR'].includes(errorCode(error) ?? '')) {
+      return null;
+    }
+    throw error;
   }
-  const record = parsePidRecord(raw);
-  return record !== null && (await isRecordLive(pidFile, record)) ? record : null;
+}
+
+/** The state, with the record it comes from when there is a valid one. */
+interface Inspection {
+  state: ServeState;
+  found?: { pidFile: string; raw: string; record: StateRecord };
+}
+
+/** Read and judge the state file. Changes nothing. */
+async function inspect(): Promise<Inspection> {
+  const pidFile = resolveServePidFile();
+  if (pidFile === null) {
+    return { state: { status: 'stopped' } };
+  }
+  let raw: string | null;
+  try {
+    raw = await readStateFile(pidFile);
+  } catch (error: unknown) {
+    return { state: { status: 'unreadable', pidFile, error: String(error) } };
+  }
+  if (raw === null) {
+    return { state: { status: 'stopped' } };
+  }
+  const record = parseRecord(raw);
+  if (record === null) {
+    const starting = await isBeingWritten(pidFile, raw);
+    return {
+      state: starting ? { status: 'starting' } : { status: 'unreadable', pidFile, error: null },
+    };
+  }
+  const { state } = await judge(pidFile, record);
+  return { state, found: { pidFile, raw, record } };
+}
+
+/** The state of the recorded server. A read only: a stale record is not removed here. */
+export async function getServeState(): Promise<ServeState> {
+  return (await inspect()).state;
 }
 
 /**
- * The result for a start that found the PID file held by `record` (see
- * {@link claimPidFile}): a running server is `already-running` — flagged
- * `notPermitted` when the PID only proved to exist through `EPERM`, so the
- * caller can say the record may be stale — anything else is `starting-elsewhere`.
+ * What a start reports when the state file's contents `raw` forbid it to start, or `null` when it
+ * may replace them.
  */
-function heldResult(record: PidRecord | null): ServeStartResult {
-  if (record === null || record.starting) {
-    return { status: 'starting-elsewhere' };
+async function heldResult(pidFile: string, raw: string): Promise<ServeStartResult | null> {
+  const record = parseRecord(raw);
+  if (record === null) {
+    return (await isBeingWritten(pidFile, raw)) ? { status: 'starting-elsewhere' } : null;
   }
-  const probe = probeProcess(record.pid);
-  if (probe === 'gone') {
-    return { status: 'starting-elsewhere' };
-  }
-  return probe === 'not-permitted'
-    ? { status: 'already-running', pid: record.pid, notPermitted: true }
-    : { status: 'already-running', pid: record.pid };
-}
-
-/** The PID of the live server the PID file records, or `null` (none, or only a start in progress). */
-export async function getServerPid(): Promise<number | null> {
-  const pidFile = resolveServePidFile();
-  if (pidFile === null) {
+  const { state, replaceable } = await judge(pidFile, record);
+  if (replaceable) {
     return null;
   }
-  const record = await readLiveRecord(pidFile);
-  return record !== null && !record.starting ? record.pid : null;
+  switch (state.status) {
+    case 'running':
+      return { status: 'already-running', pid: state.pid, port: state.port };
+    case 'unconfirmed':
+      return state;
+    default:
+      return { status: 'starting-elsewhere' };
+  }
 }
 
 /**
  * Start the SvelteKit web server as a detached background process.
  *
- * A detached server whose PID is not recorded could never be found or stopped
- * again, so the PID file is claimed before the spawn and replaced after it.
+ * A detached server that is not recorded could never be found or stopped
+ * again, so the state file is claimed before the spawn and replaced after it.
  * Steps, in order:
- * 1. Resolve the PID file location; when none can be resolved (empty or
+ * 1. Resolve the state file location; when none can be resolved (empty or
  *    relative home), throw {@link ServePidFileError} `home-unresolved` — even
  *    when the build is missing, since nothing can be checked without a location.
- * 2. Already running (per the PID file) — return `already-running` with the
- *    server's PID, or `starting-elsewhere` when the record is a start in progress.
+ * 2. The recorded server runs, starts or may hang — return that (see {@link heldResult}). The
+ *    state file exists but cannot be read — throw {@link ServePidFileError} `pid-not-writable`.
  * 3. Build missing — return `build-missing`.
- * 4. PID directory not writable — throw {@link ServePidFileError}
+ * 4. Directory of the state file not writable — throw {@link ServePidFileError}
  *    `pid-not-writable` without spawning.
- * 5. Claim the PID file by creating it exclusively with a `starting` record
- *    (see {@link claimPidFile}). When a live record already holds it (another
+ *    Something already accepts connections on `port` — return `port-in-use`, unless a record has
+ *    appeared since step 2: then it can be that start's server, and step 2 decides again.
+ * 5. Claim the state file by creating it exclusively with a `starting` record
+ *    (see {@link claimPidFile}). When a record that must stay already holds it (another
  *    start won the race), return as in step 2 without spawning. A stale record is
  *    removed and the claim re-tried, up to {@link MAX_CLAIM_ATTEMPTS}
  *    attempts; when they run out, return `starting-elsewhere`. When the
@@ -425,17 +640,21 @@ export async function getServerPid(): Promise<number | null> {
  *    {@link ServePidFileError} `pid-not-writable` without spawning.
  * 6. Spawn. When the spawn itself fails (`child.pid` is `undefined`), remove
  *    the claim and return `spawn-failed`: no process exists.
- * 7. Record the child's PID (see {@link recordServerPid}): where the PID path
+ * 7. Record the server (see {@link recordServer}): where the path
  *    is empty — a remover may have taken the claim away for a moment — the
  *    record is created exclusively, so a claim put back later cannot replace
- *    it; where the path still holds this start's claim, the claim is replaced
- *    and `started` is returned.
+ *    it; where the path still holds this start's claim, the claim is replaced.
  *    When the path holds anything else (another start reclaimed the claim,
- *    e.g. after {@link CLAIM_MAX_AGE_MS}), send the child SIGTERM and return
- *    as in step 2 for what took its place, leaving the other record untouched — as in step 5, the PID file
- *    belongs to another start. When the record cannot be written or the PID
- *    file cannot be read, send the child SIGTERM, remove the claim, and throw
- *    {@link ServePidFileError} `pid-not-writable`.
+ *    e.g. after {@link CLAIM_MAX_AGE_MS}), end the child and return
+ *    as in step 2 for what took its place, leaving the other record untouched. When the
+ *    record cannot be written or the state file cannot be read, end the child, remove the
+ *    claim, and throw {@link ServePidFileError} `pid-not-writable`.
+ * 8. Wait until this very server answers on `port` (see {@link waitUntilServing}). When it
+ *    exits before that or takes too long, end it, remove its record and return
+ *    `not-serving`. The record is written before the wait, so an interrupted start still
+ *    leaves a server that `web stop` finds.
+ *
+ * Wherever a child is ended and still exists afterwards, the result is `not-ended` instead.
  *
  * Reading the claim and replacing it are two operations: a record written
  * between them is still overwritten.
@@ -444,7 +663,7 @@ export async function getServerPid(): Promise<number | null> {
  * @param port - TCP port to bind (default: 4321)
  * @param buildDirOpts - Options forwarded to findServeBuildDir (e.g. skipNpmFallback for tests)
  * @returns what the call did; only `started` means it started a server
- * @throws {ServePidFileError} when the server's PID cannot be recorded
+ * @throws {ServePidFileError} when the server cannot be recorded
  */
 export async function startServeBackground(
   projectRoot: string,
@@ -453,13 +672,13 @@ export async function startServeBackground(
 ): Promise<ServeStartResult> {
   const pidFile = resolveServePidFile();
   if (pidFile === null) {
-    // no stable PID location — do not spawn an untrackable server
+    // no stable location — do not spawn an untrackable server
     throw new ServePidFileError('home-unresolved', null);
   }
 
-  const running = await readLiveRecord(pidFile);
-  if (running !== null) {
-    return heldResult(running); // already running or starting — no-op
+  const held = await heldNow(pidFile);
+  if (held !== null) {
+    return held;
   }
 
   const buildDir = findServeBuildDir(projectRoot, buildDirOpts);
@@ -474,6 +693,10 @@ export async function startServeBackground(
     throw new ServePidFileError('pid-not-writable', pidFile, { cause: error });
   }
 
+  if (await isPortInUse(port)) {
+    return (await heldNow(pidFile)) ?? { status: 'port-in-use' };
+  }
+
   let claimed: ClaimResult;
   try {
     claimed = await claimPidFile(pidFile);
@@ -481,34 +704,44 @@ export async function startServeBackground(
     throw new ServePidFileError('pid-not-writable', pidFile, { cause: error });
   }
   if ('held' in claimed) {
-    return heldResult(claimed.held); // another start holds the PID file — it owns the spawn
+    return claimed.held; // another start holds the state file — it owns the spawn
   }
-  const { claim } = claimed;
+  return launch(pidFile, claimed.claim, buildDir, projectRoot, port);
+}
 
-  const child = spawn('node', [join(buildDir, 'index.js')], {
-    env: {
-      ...process.env,
-      OMCUSTOM_PORT: String(port),
-      OMCUSTOM_HOST: 'localhost',
-      OMCUSTOM_ORIGIN: `http://localhost:${port}`,
-      OMCUSTOM_PROJECT_ROOT: projectRoot,
-    },
-    stdio: 'ignore',
-    detached: true,
-  });
+/**
+ * {@link heldResult} for what the state file holds now.
+ *
+ * @throws {ServePidFileError} when the file exists but cannot be read
+ */
+async function heldNow(pidFile: string): Promise<ServeStartResult | null> {
+  let raw: string | null;
+  try {
+    raw = await readStateFile(pidFile);
+  } catch (error: unknown) {
+    throw new ServePidFileError('pid-not-writable', pidFile, { cause: error });
+  }
+  return raw === null ? null : heldResult(pidFile, raw);
+}
 
-  // A failed spawn (e.g. `node` not on PATH) reports itself through an
-  // asynchronous 'error' event; with no listener that event crashes the CLI
-  // with a stack trace. The failure needs no handling here beyond removing the
-  // claim below: no process exists, so the caller's running check reports the
-  // same "failed to start" outcome as any other start that did not happen.
-  // Node may also emit 'error' when a signal cannot be delivered (subprocess.kill()
-  // docs), in which case this listener would also swallow a failed SIGTERM from the
-  // catch below.
-  child.on('error', () => {
-    // intentionally ignored — see above
+/** Steps 6 to 8 of {@link startServeBackground}, with the state file claimed by `claim`. */
+async function launch(
+  pidFile: string,
+  claim: string,
+  buildDir: string,
+  projectRoot: string,
+  port: number
+): Promise<ServeStartResult> {
+  const logPath = join(dirname(pidFile), LOG_FILE_NAME);
+  const log = await createServerLog(logPath);
+  const id = randomUUID();
+  const secret = randomUUID();
+  const child = spawnServer(buildDir, log?.fd ?? 'ignore', {
+    ...serverEnv(projectRoot, port),
+    [SERVER_ID_VARIABLE]: id,
+    [SERVER_SECRET_VARIABLE]: secret,
   });
-  child.unref();
+  await log?.close(); // the server has its own descriptor
 
   if (child.pid === undefined) {
     // spawn failed — no process exists that would need tracking
@@ -516,31 +749,148 @@ export async function startServeBackground(
     return { status: 'spawn-failed' };
   }
 
-  let outcome: Awaited<ReturnType<typeof recordServerPid>>;
-  try {
-    outcome = await recordServerPid(pidFile, claim, String(child.pid));
-  } catch (error: unknown) {
-    // Recording the PID failed (e.g. permissions changed, or the PID file
-    // became unreadable): do not leave the spawned server running untracked.
-    child.kill('SIGTERM');
-    await removePidFileIf(pidFile, claim);
-    throw new ServePidFileError('pid-not-writable', pidFile, { cause: error });
+  const { pid } = child;
+  const server: ServerRecord = { pid, port, id, secret };
+  const failure = await recordAndWait(child, pidFile, claim, server, log === null ? null : logPath);
+  if (failure === null) {
+    return { status: 'started', pid };
   }
-  if (!outcome.recorded) {
-    // The claim was lost (taken over as stale): the PID file is another
-    // start's to record. Do not overwrite it, and do not leave this server
-    // running untracked. What took its place decides the result: a running
-    // server is `already-running`, a start in progress `starting-elsewhere`.
-    child.kill('SIGTERM');
-    return heldResult(outcome.lost);
-  }
-  return { status: 'started', pid: child.pid };
+  // Do not leave a server running that nothing tracks or that does not serve. While it still
+  // exists, its record stays.
+  return (await endChild(child)) ? failure() : { status: 'not-ended', pid, port };
 }
 
 /**
- * Record a spawned server's PID in place of this start's claim.
+ * Steps 7 and 8 of {@link startServeBackground}.
  *
- * An absent PID path does not mean the claim is lost: a remover that judged an
+ * @returns `null` when the server is recorded and answers. Otherwise the server is of no use: end
+ *   it, then call the returned function, which cleans up and gives the result of the start
+ */
+async function recordAndWait(
+  child: ChildProcess,
+  pidFile: string,
+  claim: string,
+  server: ServerRecord,
+  logFile: string | null
+): Promise<(() => Promise<ServeStartResult>) | null> {
+  const record = JSON.stringify(server);
+  let outcome: Awaited<ReturnType<typeof recordServer>>;
+  try {
+    outcome = await recordServer(pidFile, claim, record);
+  } catch (error: unknown) {
+    // e.g. permissions changed, or the state file became unreadable
+    return async () => {
+      await removePidFileIf(pidFile, claim);
+      throw new ServePidFileError('pid-not-writable', pidFile, { cause: error });
+    };
+  }
+  if (!outcome.recorded) {
+    // The claim was lost (taken over as stale): the state file is another
+    // start's to record. Do not overwrite it. What took its place decides the result.
+    const { lost } = outcome;
+    return () => lostResult(pidFile, lost);
+  }
+
+  const reason = await waitUntilServing(child, server.port, server.id);
+  if (reason !== 'serving') {
+    return async () => {
+      await removePidFileIf(pidFile, record);
+      const output = logFile === null ? '' : await readLogTail(logFile);
+      return { status: 'not-serving', reason, output, logFile };
+    };
+  }
+  const current = await readFile(pidFile, 'utf-8').catch(() => null);
+  return current === record ? null : () => lostResult(pidFile, current); // nothing could find it again
+}
+
+/** Spawn the server of `buildDir`, detached from this process, with its output going to `output`. */
+function spawnServer(
+  buildDir: string,
+  output: number | 'ignore',
+  env: NodeJS.ProcessEnv
+): ChildProcess {
+  const child = spawn('node', [join(buildDir, 'index.js')], {
+    env,
+    stdio: ['ignore', output, output],
+    detached: true,
+  });
+  // A failed spawn (e.g. `node` not on PATH) reports itself through an
+  // asynchronous 'error' event; with no listener that event crashes the CLI
+  // with a stack trace. The caller sees the missing PID. Node may also emit
+  // 'error' when a signal cannot be delivered (subprocess.kill() docs);
+  // endChild notices that itself.
+  child.on('error', () => {
+    // intentionally ignored — see above
+  });
+  child.unref();
+  return child;
+}
+
+/** What a start reports that found `raw` in place of its own record. */
+async function lostResult(pidFile: string, raw: string | null): Promise<ServeStartResult> {
+  const held = raw === null ? null : await heldResult(pidFile, raw);
+  return held ?? { status: 'starting-elsewhere' };
+}
+
+/**
+ * End a server that this very call spawned: SIGTERM, then SIGKILL. Its PID cannot be reused
+ * before this process has seen its exit.
+ *
+ * @returns `false` when it still exists after both
+ */
+async function endChild(child: ChildProcess): Promise<boolean> {
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    child.kill(signal);
+    const deadline = Date.now() + GIVE_UP_TIMEOUT_MS;
+    while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+      await delay(GONE_POLL_INTERVAL_MS);
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Create the empty log file that receives the output of a new server. Only the user can read it.
+ *
+ * @returns `null` when it cannot be created; the server then runs without a log
+ * @internal exported for tests only
+ */
+export async function createServerLog(logFile: string): Promise<FileHandle | null> {
+  let log: FileHandle | null = null;
+  try {
+    log = await open(logFile, 'w', 0o600);
+    await log.chmod(0o600); // the mode above only applies to a new file
+    return log;
+  } catch {
+    await log?.close();
+    return null;
+  }
+}
+
+/** Enough for the message above a Node stack trace. */
+const LOG_TAIL_LINES = 20;
+
+/**
+ * The last lines of the server's output, or an empty string when there is none.
+ *
+ * @internal exported for tests only
+ */
+export async function readLogTail(logFile: string): Promise<string> {
+  try {
+    const lines = (await readFile(logFile, 'utf-8')).trimEnd().split('\n');
+    return lines.slice(-LOG_TAIL_LINES).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Record a spawned server in place of this start's claim.
+ *
+ * An absent path does not mean the claim is lost: a remover that judged an
  * older record stale may have taken the claim away and be about to put it
  * back. So the record is first created exclusively (like the claim, see
  * {@link createPidFileExclusive}) — the remover's put-back then finds the path
@@ -549,17 +899,17 @@ export async function startServeBackground(
  * path (taken away again) starts the next attempt, up to
  * {@link MAX_CLAIM_ATTEMPTS}; anything else means the claim was lost.
  *
- * @returns `recorded` when the PID was recorded; otherwise `lost` with the
- *   record found in place of the claim (`null` when none could be read)
- * @throws when the record cannot be written or the PID file cannot be read
+ * @returns `recorded` when the server was recorded; otherwise `lost` with the
+ *   contents found in place of the claim (`null` when none could be read)
+ * @throws when the record cannot be written or the state file cannot be read
  */
-async function recordServerPid(
+async function recordServer(
   pidFile: string,
   claim: string,
-  pid: string
-): Promise<{ recorded: true } | { recorded: false; lost: PidRecord | null }> {
+  record: string
+): Promise<{ recorded: true } | { recorded: false; lost: string | null }> {
   for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-    if (await createPidFileExclusive(pidFile, pid)) {
+    if (await createPidFileExclusive(pidFile, record)) {
       return { recorded: true };
     }
     let current: string;
@@ -572,56 +922,43 @@ async function recordServerPid(
       throw error;
     }
     if (current !== claim) {
-      return { recorded: false, lost: parsePidRecord(current) };
+      return { recorded: false, lost: current };
     }
-    await replacePidFile(pidFile, pid);
+    await replacePidFile(pidFile, record);
     return { recorded: true };
   }
   return { recorded: false, lost: null };
 }
 
 /**
- * Stop the background serve process.
+ * Stop the background server: ask it to end, with the secret of its record, and wait until its
+ * process is gone. Then the record is removed.
  *
- * Only a server record is acted on: its process is sent SIGTERM and, when the
- * signal was delivered, the record is removed. Anything else is left in place
- * and `false` is returned — a start in progress (a `starting` record, whose
- * starter is never signalled), a malformed record, or a record whose process
- * is gone. Reclaiming those is left to the next start.
- *
- * A process that exists but may not be signalled (`EPERM`) is not "nothing
- * running": {@link isServeRunning} reports it as running, so reporting "not
- * running" here would contradict it. It throws instead and keeps the record.
- *
- * @returns `true` if a running process was stopped, `false` if nothing was running
- *   (including when no PID file location can be resolved).
- * @throws {ServeStopPermissionError} when the recorded process cannot be signalled (`EPERM`)
+ * No process is signalled. When no server confirms the record or accepts the secret, nothing
+ * happens and the record stays (see {@link ServeStopResult}). A record whose server is already gone
+ * is removed too: it holds a secret and serves nobody.
  */
-export async function stopServe(): Promise<boolean> {
-  const pidFile = resolveServePidFile();
-  if (pidFile === null) {
-    return false;
-  }
-  let raw: string;
-  try {
-    raw = await readPidFileSettled(pidFile);
-  } catch {
-    return false; // absent, or unreadable
-  }
-  const record = parsePidRecord(raw);
-  if (record === null || record.starting) {
-    return false;
-  }
-  try {
-    process.kill(record.pid, 'SIGTERM');
-  } catch (error: unknown) {
-    if (errorCode(error) === 'EPERM') {
-      throw new ServeStopPermissionError(record.pid, pidFile, { cause: error });
+export async function stopServe(): Promise<ServeStopResult> {
+  const { state, found } = await inspect();
+  if (state.status === 'stopped') {
+    if (found !== undefined) {
+      await removePidFileIf(found.pidFile, found.raw);
     }
-    return false;
+    return { status: 'not-running' };
+  }
+  if (state.status !== 'running') {
+    return state;
+  }
+  const { pidFile, raw, record } = found as NonNullable<Inspection['found']>;
+  const { pid, port, secret } = record as ServerRecord; // only such a record can be running
+  if (!(await requestStop(port, secret))) {
+    return { status: 'unconfirmed', pid, port, pidFile };
+  }
+  if (!(await waitUntilGone(pid, STOP_TIMEOUT_MS))) {
+    return { status: 'still-running', pid, port };
   }
   await removePidFileIf(pidFile, raw);
-  return true;
+  return { status: 'stopped' };
 }
 
 /** A unique sibling path of the PID file, for staging and taking records. */
@@ -635,18 +972,13 @@ function siblingPath(pidFile: string, suffix: string): string {
  *
  * Before claiming, staged and taken siblings left by dead processes are
  * removed (see {@link removeDeadSiblings}). When the PID file exists, its
- * record is judged:
- * - live (see {@link isRecordLive}): the claim gives up;
- * - possibly partial (see {@link isPossiblyPartialRecord}) and younger than
- *   {@link PARTIAL_RECORD_GRACE_MS} (a record still being written): the claim
- *   gives up;
- * - otherwise stale: it is removed and the claim re-tried.
+ * record is judged (see {@link heldResult}): the claim gives up when the record
+ * must stay, or may still be being written; otherwise it is removed and the claim
+ * re-tried.
  * A PID path that is a dangling symbolic link is removed as stale (the link
  * itself, never its target).
  *
- * @returns the claim's record, or `held` with the live record that holds the PID
- *   file (`null` when that record is only possibly partial, or when the claim
- *   still failed after {@link MAX_CLAIM_ATTEMPTS} attempts)
+ * @returns the claim's record, or `held` with what to report instead of a start
  * @throws when the claim cannot be created or an existing PID file cannot be read
  */
 async function claimPidFile(pidFile: string): Promise<ClaimResult> {
@@ -667,34 +999,31 @@ async function claimPidFile(pidFile: string): Promise<ClaimResult> {
       }
       throw error;
     }
-    if (await isRecordHeld(pidFile, raw)) {
-      return { held: parsePidRecord(raw) };
+    const held = await heldResult(pidFile, raw);
+    if (held !== null) {
+      return { held };
     }
     await removePidFileIf(pidFile, raw);
   }
-  return { held: null };
+  return { held: { status: 'starting-elsewhere' } };
 }
 
 /** The outcome of {@link claimPidFile}. */
-type ClaimResult = { claim: string } | { held: PidRecord | null };
-
-/** Whether a record read from the PID file must not be reclaimed (see {@link claimPidFile}). */
-async function isRecordHeld(pidFile: string, raw: string): Promise<boolean> {
-  const record = parsePidRecord(raw);
-  if (record === null) {
-    return isPossiblyPartialRecord(raw) && !(await isOlderThan(pidFile, PARTIAL_RECORD_GRACE_MS));
-  }
-  return isRecordLive(pidFile, record);
-}
+type ClaimResult = { claim: string } | { held: ServeStartResult };
 
 /**
  * Whether unparsable PID file contents may be a record still being written:
- * empty, or a strict prefix of a `starting:<pid>:` claim (a cut-short server
- * PID is itself a parsable number). Anything else can never become a valid
- * record and is reclaimed regardless of its age.
+ * empty, a strict prefix of a `starting:<pid>:` claim, or the beginning of a JSON
+ * record. Anything else can never become a valid record and is reclaimed
+ * regardless of its age.
  */
 function isPossiblyPartialRecord(raw: string): boolean {
-  return 'starting:'.startsWith(raw) || /^starting:\d*$/.test(raw);
+  return 'starting:'.startsWith(raw) || /^starting:\d*$/.test(raw) || raw.startsWith('{');
+}
+
+/** Whether contents that are no record may become one: a partial record of a start in progress. */
+async function isBeingWritten(pidFile: string, raw: string): Promise<boolean> {
+  return isPossiblyPartialRecord(raw) && !(await isOlderThan(pidFile, PARTIAL_RECORD_GRACE_MS));
 }
 
 /**
@@ -735,7 +1064,7 @@ async function removeDeadSiblings(pidFile: string): Promise<void> {
 async function createPidFileExclusive(pidFile: string, content: string): Promise<boolean> {
   const staged = siblingPath(pidFile, 'tmp');
   try {
-    await writeFile(staged, content, { encoding: 'utf-8', flag: 'wx' });
+    await writeFile(staged, content, STATE_FILE_OPTIONS);
     await linkExclusive(staged, pidFile, content);
     return true;
   } catch (error: unknown) {
@@ -759,7 +1088,7 @@ async function linkExclusive(source: string, target: string, content: string): P
     if (!HARD_LINK_UNSUPPORTED.has(errorCode(error) ?? '')) {
       throw error;
     }
-    await writeFile(target, content, { encoding: 'utf-8', flag: 'wx' });
+    await writeFile(target, content, STATE_FILE_OPTIONS);
   }
 }
 
@@ -771,7 +1100,7 @@ async function linkExclusive(source: string, target: string, content: string): P
 async function replacePidFile(pidFile: string, content: string): Promise<void> {
   const staged = siblingPath(pidFile, 'tmp');
   try {
-    await writeFile(staged, content, { encoding: 'utf-8', flag: 'wx' });
+    await writeFile(staged, content, STATE_FILE_OPTIONS);
     await rename(staged, pidFile);
   } catch (error: unknown) {
     await unlinkQuietly(staged);
@@ -787,15 +1116,16 @@ async function replacePidFile(pidFile: string, content: string): Promise<void> {
  * the file is taken (see {@link removePidFileWhen}) and the taken file compared:
  * - it holds `expected`: it is deleted;
  * - it holds anything else, or cannot be read: it is put back.
+ * A file that holds another record is not even taken: the path is empty for a
+ * moment while a record is taken, and another start could claim it then.
  */
 async function removePidFileIf(pidFile: string, expected: string): Promise<void> {
-  await removePidFileWhen(pidFile, async (taken) => {
-    try {
-      return (await readFile(taken, 'utf-8')) === expected;
-    } catch {
-      return false; // unreadable — not the record that was judged removable
-    }
-  });
+  const read = (path: string): Promise<string | null> => readFile(path, 'utf-8').catch(() => null);
+  const current = await read(pidFile);
+  if (current === null || current === expected) {
+    // unreadable after it was taken too — not the record that was judged removable
+    await removePidFileWhen(pidFile, async (taken) => (await read(taken)) === expected);
+  }
 }
 
 /**
@@ -866,7 +1196,7 @@ async function putBack(taken: string, pidFile: string): Promise<void> {
     }
   }
   try {
-    await writeFile(pidFile, await readFile(taken, 'utf-8'), { encoding: 'utf-8', flag: 'wx' });
+    await writeFile(pidFile, await readFile(taken, 'utf-8'), STATE_FILE_OPTIONS);
   } catch {
     // a newer record holds the path, or the taken file is unreadable
   }

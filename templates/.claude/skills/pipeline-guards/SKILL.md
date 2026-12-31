@@ -79,21 +79,27 @@ Guards `templates/manifest.json` against structure loss — e.g. a `source-hash.
 ```
 [Manifest Integrity Gate]
 - File: templates/manifest.json (staged)
-- Structure: {version, lastUpdated, omcustomMinClaudeCode, components[]} present?
-- .version field: present?
+- Structure: {version, lastUpdated, omcustomMinClaudeCode} non-empty strings, components[] a non-empty array?
 - Gate: PASS | FAIL
 ```
 
 | Signal | Action | Enforcement |
 |--------|--------|-------------|
-| `.version` missing in staged templates/manifest.json | Block stage, surface recovery hint | Advisory (skill-level, run jq check before commit) |
-| Staged content is a path→hash map (no `{version,…}` keys) | Block stage, surface recovery hint | Advisory (skill-level) |
-| `.version` present + structure intact | Pass gate, proceed | Commit allowed |
+| One of the four fields missing or of the wrong type in staged templates/manifest.json | Block commit, surface recovery hint | Advisory (skill-level, run the check below before commit) |
+| Staged content is a path→hash map (no `{version,…}` keys) | Block commit, surface recovery hint | Advisory (skill-level) |
+| All four fields present + structure intact | Pass gate, proceed | Commit allowed |
 
-Deterministic check before staging: `jq -e '.version and .components' templates/manifest.json` must succeed.
+Deterministic check of the staged content, after `git add` and right before the commit (exit 0 is required; the working file can differ from what is committed):
+
+```bash
+# BEGIN manifest-check (ONE Bash call)
+staged=$(git show :templates/manifest.json) || exit 1
+printf '%s' "$staged" | jq -se 'length == 1 and (.[0] | type == "object" and ([.version, .lastUpdated, .omcustomMinClaudeCode] | all(type == "string" and length > 0)) and (.components | type == "array" and length > 0))'
+# END manifest-check
+```
 
 ```
-[Guard] OK templates/manifest.json — structure validated (.version present)
+[Guard] OK templates/manifest.json — structure validated (4 fields, components is an array)
 [Guard] BLOCK templates/manifest.json — structure lost (path→hash map) — recover: git show HEAD:templates/manifest.json | jq '.version="<NEW>"'
 ```
 
@@ -147,34 +153,45 @@ When a pipeline or workflow must be terminated:
 ├── Reason: {max_iterations | timeout | user_request | stuck_detected}
 ├── Pipeline: {name}
 ├── Progress: {completed}/{total} steps
-├── Preserved state: <state dir>/.claude-pipeline-$PPID.json
+├── Preserved state: <state dir>/.claude-pipeline-{name}-{run}-{PPID}.json
 └── Action: Stopped gracefully, state saved for resume
 ```
 
 The kill switch:
 1. Signals all running agents to complete current operation
 2. Does NOT terminate mid-write (waits for current tool call)
-3. Saves pipeline state for potential resume
+3. Saves pipeline state with `"status": "halted"` for potential resume (`pipeline` skill, 「State Tracking」)
 4. Reports final status to user
 
 ## State Preservation
 
-On guard-triggered termination:
+On guard-triggered termination, update the state file of the run. It keeps all fields of the `pipeline` skill (「State Tracking」), so that the run can be resumed, and gets a `guard` object:
 
 ```json
 {
   "pipeline": "feature-review",
-  "terminated_at": "2026-03-07T10:15:00Z",
-  "reason": "max_iterations_reached",
-  "completed_iterations": 3,
-  "last_verdict": "FAIL",
-  "remaining_issues": [
-    {"severity": "major", "file": "src/auth.ts", "line": 42, "description": "..."}
+  "project": "/absolute/path/of/the/repository",
+  "started": "2026-03-07T10:00:00Z",
+  "status": "halted",
+  "current_step": 1,
+  "steps": [
+    {"name": "implement", "status": "completed", "duration_ms": 5000},
+    {"name": "review", "status": "failed", "artifacts": ["path of the last worker output"]}
   ],
-  "worker_last_output": "...",
-  "resumable": true
+  "outputs": {},
+  "error": "max_iterations_reached",
+  "guard": {
+    "terminated_at": "2026-03-07T10:15:00Z",
+    "completed_iterations": 3,
+    "last_verdict": "FAIL",
+    "remaining_issues": [
+      {"severity": "major", "file": "src/auth.ts", "line": 42, "description": "..."}
+    ]
+  }
 }
 ```
+
+Name a long output by its path; do not copy it, or text of a GitHub issue, into the file.
 
 ## Display Format
 
@@ -232,5 +249,5 @@ See `.claude/agents/tracker-checkpoint.md` for the tracker spec.
 
 - Guards are advisory at skill level, hard at hook level
 - Cannot prevent infinite loops in agent reasoning (only tool call patterns)
-- State preservation is best-effort (process crash = state loss)
+- State preservation is best-effort (a process crash loses what happened after the last save)
 - Resume from saved state requires user confirmation

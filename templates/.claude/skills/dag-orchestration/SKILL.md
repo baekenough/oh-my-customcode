@@ -9,7 +9,7 @@ user-invocable: false
 # DAG Orchestration Skill
 
 > **Soft-deprecated — 신규 사용 비권장.** 신규 DAG/오케스트레이션 작업은 네이티브 Workflow tool을 우선 사용하십시오. 위상정렬·병렬 팬아웃·재개를 플랫폼이 직접 제공합니다.
-> 이 스킬은 기존 파이프라인 호환을 위해 유지됩니다 — `pipeline auto-dev.yaml`과 `/fsd` 자율 루프가 의존합니다. 삭제 대상이 아니라 신규 사용만 비권장하는 상태입니다.
+> 이 스킬은 기존 파이프라인 호환을 위해 유지됩니다 — `tracker-checkpoint` 에이전트가 이 스킬을 미리 로드하고, `task-decomposition`이 만든 DAG를 이 스킬이 실행합니다. 삭제 대상이 아니라 신규 사용만 비권장하는 상태입니다.
 > Origin: #1474 (하네스 표면 정리 — 단계적 이행 결정).
 
 Defines and executes directed acyclic graph (DAG) workflows. The orchestrator uses this skill to plan multi-step tasks with dependencies, execute them in topologically-sorted order, and handle failures.
@@ -207,14 +207,14 @@ Pipeline 상태는 `tracker-checkpoint` 에이전트로 위임됩니다.
 
 ### Flow
 
-1. Pipeline 시작 → orchestrator가 tracker-checkpoint 호출 → 초기 state 파일 생성 (`<state dir>/.claude-pipeline-{name}-{PPID}.json`)
+1. Pipeline 시작 → orchestrator가 tracker-checkpoint 호출 → 초기 state 파일 생성 (`<state dir>/.claude-pipeline-{name}-{run}-{PPID}.json`)
 2. 각 step 후 → tracker-checkpoint가 state 업데이트 (atomic write)
 3. step 실패 → tracker-checkpoint가 halted 상태로 freeze
 4. `/pipeline resume` → tracker-checkpoint가 state 로드 → orchestrator에 복원 옵션 제공
 
 ### Integration
 
-- PPID-scoped state file 경로: `<state dir>/.claude-pipeline-{name}-{PPID}.json` (`<state dir>`은 헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력하는 절대 경로이며, 헬퍼가 실패하면 state 파일을 쓰지 않고 호출자에게 보고)
+- PPID-scoped state file 경로: `<state dir>/.claude-pipeline-{name}-{run}-{PPID}.json` (`<state dir>`은 헬퍼 `.claude/hooks/scripts/omcustom-state-dir.sh`가 출력하는 절대 경로이며, 헬퍼가 실패하면 state 파일을 쓰지 않고 호출자에게 보고)
 - step 실행 전후로 tracker-checkpoint delegation
 - resume 시 checkpoint → dag 재빌드 → 미완료 step부터 재개
 

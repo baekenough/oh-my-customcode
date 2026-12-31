@@ -18,16 +18,18 @@ Inspired by Pi Coding Agent Workflow Extension's structured development approach
 
 | # | Stage | Allowed Tools | Blocked Tools | Purpose |
 |---|-------|---------------|---------------|---------|
-| 1 | **Plan** | Read, Glob, Grep, WebSearch, WebFetch | Write, Edit, Bash (modifying) | Define approach, analyze requirements |
-| 2 | **Verify Plan** | Read, Glob, Grep | Write, Edit, Bash | Review plan from different perspective |
+| 1 | **Plan** | Read, Glob, Grep, WebSearch, WebFetch | Write, Edit | Define approach, analyze requirements |
+| 2 | **Verify Plan** | Read, Glob, Grep | Write, Edit | Review plan from different perspective |
 | 3 | **Implement** | All tools | None | Write code, create files |
 | 4 | **Verify Implementation** | Read, Glob, Grep, Bash (tests only) | Write, Edit | Review code, run tests |
 | 5 | **Compound** | Read, Bash (tests only) | Write, Edit | Integration testing, cross-module validation |
-| 6 | **Done** | Read | Write, Edit, Bash | Summary and documentation |
+| 6 | **Done** | Read | Write, Edit | Summary and documentation |
+
+The hook blocks only what the "Blocked Tools" column lists. It does not see Bash, so the Bash limits are instructions that you follow yourself: no modifying command in stage 1, no Bash in stages 2 and 6, only tests in stages 4 and 5. The marker commands under "Stage Tracking" are the only exception.
 
 ### Stage Model Recommendations
 
-Following the [reasoning-sandwich](/skills/reasoning-sandwich) pattern:
+Following the [reasoning-sandwich](../reasoning-sandwich/SKILL.md) pattern:
 
 | Stage | Recommended Model | Rationale |
 |-------|------------------|-----------|
@@ -52,8 +54,9 @@ d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-
 # Valid stage values (all block Write/Edit except 'implement'):
 # plan, verify-plan, implement, verify-impl, compound, done
 
-# Clear stage (disable blocking)
-d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && rm -f "$d/.claude-dev-stage-$PPID"
+# Clear stage (disable blocking). `rm` takes no option here: it can be an alias of a trash command
+# that rejects -f, and then the marker would stay and keep blocking.
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && { [ ! -e "$d/.claude-dev-stage-$PPID" ] || rm "$d/.claude-dev-stage-$PPID"; }
 ```
 
 A PreToolUse hook in `.claude/hooks/hooks.json` checks this marker and blocks Write/Edit tools during non-implementation stages.
@@ -141,7 +144,7 @@ Stage 1 (Plan) maps to Claude Code's `EnterPlanMode`. When the structured cycle 
 Stage 2 (Verify Plan) and Stage 4 (Verify Implementation) can invoke the `multi-model-verification` skill for comprehensive review.
 
 ### With PreToolUse Hooks
-The stage marker file (`<state dir>/.claude-dev-stage-$PPID`, where `<state dir>` is the path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`) is read by a PreToolUse hook that enforces tool restrictions. This provides a safety net beyond instruction-based compliance.
+The stage marker file (`<state dir>/.claude-dev-stage-$PPID`, where `<state dir>` is the path printed by `.claude/hooks/scripts/omcustom-state-dir.sh`) is read by a PreToolUse hook that blocks Write and Edit outside stage 3. This provides a safety net beyond instruction-based compliance.
 
 ### With Agent Teams
 For complex tasks, Agent Teams is **preferred** when available (R018):
@@ -172,7 +175,7 @@ d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-
 d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "verify-impl" > "$d/.claude-dev-stage-$PPID"   # Enter impl verification
 d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "compound" > "$d/.claude-dev-stage-$PPID"   # Enter compound testing
 d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && echo "done" > "$d/.claude-dev-stage-$PPID"   # Mark done
-d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && rm -f "$d/.claude-dev-stage-$PPID"   # Clear (disable blocking)
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && { [ ! -e "$d/.claude-dev-stage-$PPID" ] || rm "$d/.claude-dev-stage-$PPID"; }   # Clear (disable blocking)
 ```
 
 ## Limitations

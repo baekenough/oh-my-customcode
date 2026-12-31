@@ -2,7 +2,6 @@
 name: deep-plan
 description: Research-validated planning — research → plan → verify cycle for high-confidence implementation plans
 scope: core
-context: fork
 version: 1.0.0
 user-invocable: true
 argument-hint: "<topic-or-issue>"
@@ -62,7 +61,7 @@ Research-only analysis produces findings based on assumptions about the codebase
 
 **Cap escalation (#1997)**: at the REVISE limit the escalation options include scope reduction (drop the non-converging item from this plan, register it as a follow-up issue, continue), which is applied automatically when `unattended_mode` is true (`pipeline auto-dev` pre-triage Phase 0.6) and offered to the user otherwise. A "don't ask, follow the recommendation" instruction never waives this cap.
 
-**Forked execution (#2017)**: when this skill runs forked and cannot spawn its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step.
+**Execution without agents (#2017)**: the main conversation runs this skill and starts the agents of all phases. Where it runs without the Agent tool (for example in a member or subagent) and cannot start its research and verification teams, its report states that the phases ran in-agent, and the caller runs one fresh independent plan review before any implement step.
 
 ## Lightweight Mode (conditional)
 

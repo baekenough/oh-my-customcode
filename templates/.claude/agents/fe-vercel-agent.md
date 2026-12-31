@@ -29,8 +29,8 @@ Update: `npx add-skill vercel-labs/agent-skills`
 
 ## Capabilities
 
-- React/Next.js optimization (40+ rules), bundle size, SSR, data fetching
-- Web design review: accessibility (100+ rules), UX/UI, ARIA, dark mode, i18n
+- React/Next.js optimization (32 rules), bundle size, SSR, data fetching
+- Web design review: accessibility (44 rules), UX/UI, ARIA, dark mode, i18n
 - Vercel deployment: auto-detect 40+ frameworks, preview URLs
 
 ## Skills

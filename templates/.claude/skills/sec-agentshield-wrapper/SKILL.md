@@ -55,7 +55,7 @@ argument-hint: '"<파일/영역 설명> — <변경 의도>"'
 | 설정/환경 변수 | config, env, secrets | HIGH |
 | 데이터베이스 쿼리 | raw SQL, ORM query builder | HIGH |
 
-CRG `query_graph` 활용 권장 — 변경 함수의 caller 체인을 추적하여 트러스트 경계 도달 여부를 확인한다.
+CRG `query_graph_tool` 활용 권장 — 변경 함수의 caller 체인을 추적하여 트러스트 경계 도달 여부를 확인한다.
 
 ### 2단계: 위험 패턴 매칭
 
@@ -156,9 +156,9 @@ CRG MCP 연결 시 1단계 트러스트 경계 분석 정확도가 향상된다:
 
 | CRG 도구 | 활용 목적 |
 |----------|-----------|
-| `query_graph` | 변경 함수의 caller 체인 추적, 트러스트 경계 도달 여부 확인 |
-| `get_impact_radius` | 변경의 영향 반경 파악, 위험 확산 범위 예측 |
-| `detect_changes` | 보안 관련 함수의 의미적 변경 감지 |
+| `query_graph_tool` | 변경 함수의 caller 체인 추적, 트러스트 경계 도달 여부 확인 |
+| `get_impact_radius_tool` | 변경의 영향 반경 파악, 위험 확산 범위 예측 |
+| `detect_changes_tool` | 보안 관련 함수의 의미적 변경 감지 |
 
 CRG 미연결 시 Grep + Read 조합으로 fallback.
 

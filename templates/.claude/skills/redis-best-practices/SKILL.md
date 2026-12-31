@@ -47,7 +47,7 @@ user-invocable: false
 - Random sampling: `SRANDMEMBER`
 
 ### Sorted Set
-- Leaderboards: `ZADD`, `ZRANGEBYSCORE`
+- Leaderboards: `ZADD`, `ZRANGE leaderboard 0 9 REV`
 - Rate limiting: `ZADD timestamp`
 - Priority queues
 
@@ -73,7 +73,7 @@ user-invocable: false
 ### Redis Cluster
 - Horizontal scaling
 - Automatic sharding (16384 slots)
-- Multi-master replication
+- Each shard has one master. Replication to its replicas is asynchronous.
 
 ### Redis Sentinel
 - Automatic failover

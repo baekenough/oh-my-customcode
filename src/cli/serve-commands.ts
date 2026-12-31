@@ -6,17 +6,21 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { i18n } from '../i18n/index.js';
 import {
-  DEFAULT_PORT,
   type FindServeBuildDirOptions,
   findServeBuildDir,
-  getServerPid,
-  resolveServePidFile,
+  getServeState,
+  InvalidPortError,
+  resolvePort,
   ServePidFileError,
   type ServeStartResult,
-  ServeStopPermissionError,
+  STOP_TIMEOUT_MS,
+  serverEnv,
   startServeBackground,
   stopServe,
+  type UnconfirmedServer,
+  type UnreadableRecord,
 } from './serve.js';
+import { isPortInUse, LISTEN_TIMEOUT_MS, serverUrl } from './serve-client.js';
 
 export interface ServeCommandOptions {
   port?: string;
@@ -32,12 +36,7 @@ export interface ServeCommandOptions {
  * Handler for `omcustom serve [--port 4321] [--foreground]`
  */
 export async function serveCommand(options: ServeCommandOptions): Promise<void> {
-  const port = options.port !== undefined ? Number(options.port) : DEFAULT_PORT;
-
-  if (!Number.isFinite(port) || port < 1 || port > 65535) {
-    console.error(`Invalid port: ${options.port}`);
-    process.exit(1);
-  }
+  const port = portOrExit(options.port);
 
   const cwd = options._projectRoot ?? process.cwd();
   // When _projectRoot is explicitly set (test isolation), skip the npm fallback
@@ -47,7 +46,7 @@ export async function serveCommand(options: ServeCommandOptions): Promise<void> 
   };
 
   if (options.foreground === true) {
-    runForeground(cwd, port, buildDirOpts);
+    await runForeground(cwd, port, buildDirOpts);
     return;
   }
 
@@ -62,37 +61,101 @@ export async function serveCommand(options: ServeCommandOptions): Promise<void> 
     process.exit(1);
   }
 
-  // Only a start this call performed may be reported as started on `port`: the
-  // port of a server that was already running is not recorded anywhere, so the
-  // other outcomes state the situation without naming one (idempotent, exit 0).
+  // The port to name is the one of the server in question: a server that was
+  // already running can listen on another one than `port`.
   switch (result.status) {
+    case 'started':
+      console.log(i18n.t('cli.web.start.started', { url: serverUrl(port) }));
+      return;
     case 'already-running':
       console.log(
-        result.notPermitted === true
-          ? i18n.t('cli.web.start.alreadyRunningNotPermitted', {
-              pid: result.pid,
-              path: String(resolveServePidFile()),
-            })
-          : i18n.t('cli.web.start.alreadyRunning', { pid: result.pid })
+        i18n.t('cli.web.start.alreadyRunning', { pid: result.pid, url: serverUrl(result.port) })
       );
       return;
     case 'starting-elsewhere':
       console.log(i18n.t('cli.web.start.startingElsewhere'));
       return;
-    case 'build-missing':
-    case 'spawn-failed':
-      console.error(i18n.t('cli.web.start.failed'));
+    default:
+      console.error(describeStartFailure(result, port));
       process.exit(1);
   }
+}
 
-  // started: the spawned server may have exited already, and another start may
-  // have taken its place in the PID file — only this call's own server counts
-  if ((await getServerPid()) === result.pid) {
-    console.log(i18n.t('cli.web.start.started', { port }));
-  } else {
-    console.error(i18n.t('cli.web.start.failed'));
+type StartFailure = Exclude<
+  ServeStartResult,
+  { status: 'started' | 'already-running' | 'starting-elsewhere' }
+>;
+
+/** User-facing reason why a start ended without a server. */
+function describeStartFailure(result: StartFailure, port: number): string {
+  switch (result.status) {
+    case 'unconfirmed':
+      return describeUnconfirmed(result);
+    case 'build-missing':
+      return i18n.t('cli.web.start.buildMissing');
+    case 'port-in-use':
+      return i18n.t('cli.web.start.portInUse', { port });
+    case 'not-serving':
+      return describeNotServing(result);
+    case 'not-ended': {
+      const { pid } = result;
+      return i18n.t('cli.web.start.notEnded', {
+        pid,
+        port: result.port,
+        command: checkCommand(pid),
+      });
+    }
+    case 'spawn-failed':
+      return i18n.t('cli.web.start.failed');
+  }
+}
+
+/** User-facing message for a record that does not tell whether the server runs. */
+export function describeUnconfirmed(state: UnconfirmedServer | UnreadableRecord): string {
+  const { pidFile } = state;
+  if (state.status === 'unreadable') {
+    return state.error === null
+      ? i18n.t('cli.web.damaged', { path: pidFile })
+      : i18n.t('cli.web.unreadable', { path: pidFile, error: state.error });
+  }
+  const { pid, port } = state;
+  const command = checkCommand(pid);
+  return port === undefined
+    ? i18n.t('cli.web.unconfirmedOld', { pid, path: pidFile, command })
+    : i18n.t('cli.web.unconfirmed', { pid, port, path: pidFile, command });
+}
+
+/** A command with which the user sees what the process is. */
+function checkCommand(pid: number): string {
+  return process.platform === 'win32' ? `tasklist /V /FI "PID eq ${pid}"` : `ps -fp ${pid}`;
+}
+
+/** {@link resolvePort}, or an error message and exit code 1 for an invalid value. */
+export function portOrExit(option?: string): number {
+  try {
+    return resolvePort(option);
+  } catch (error: unknown) {
+    if (!(error instanceof InvalidPortError)) {
+      throw error;
+    }
+    const { source, value } = error;
+    console.error(i18n.t('cli.web.invalidPort', { source, value }));
     process.exit(1);
   }
+}
+
+/** User-facing report of a server that was spawned but does not serve, with its last output. */
+function describeNotServing(result: Extract<ServeStartResult, { status: 'not-serving' }>): string {
+  const reason =
+    result.reason === 'exited'
+      ? i18n.t('cli.web.start.exited')
+      : i18n.t('cli.web.start.notListening', { seconds: LISTEN_TIMEOUT_MS / 1000 });
+  const log =
+    result.logFile === null
+      ? i18n.t('cli.web.start.noLog')
+      : i18n.t('cli.web.start.log', { path: result.logFile });
+  // not passed to i18n: the output may contain anything, including placeholders
+  return [reason, log, ...(result.output === '' ? [] : ['', result.output])].join('\n');
 }
 
 /**
@@ -107,51 +170,77 @@ function describePidFileError(error: ServePidFileError): string {
 }
 
 /**
- * Handler for `omcustom serve-stop`
+ * Handler for `omcustom serve-stop`. Exits with 1 when a server may be left running.
  */
 export async function serveStopCommand(): Promise<void> {
-  let stopped: boolean;
-  try {
-    stopped = await stopServe();
-  } catch (error: unknown) {
-    if (!(error instanceof ServeStopPermissionError)) {
-      throw error;
-    }
-    console.error(i18n.t('cli.web.stop.notPermitted', { pid: error.pid, path: error.pidFile }));
-    process.exit(1);
+  const result = await stopServe();
+  switch (result.status) {
+    case 'stopped':
+      console.log(i18n.t('cli.web.stop.stopped'));
+      return;
+    case 'not-running':
+      console.log(i18n.t('cli.web.stop.notRunning'));
+      return;
+    case 'starting':
+      console.error(i18n.t('cli.web.stop.starting'));
+      break;
+    case 'still-running':
+      console.error(
+        i18n.t('cli.web.stop.stillRunning', {
+          pid: result.pid,
+          port: result.port,
+          seconds: STOP_TIMEOUT_MS / 1000,
+          command: checkCommand(result.pid),
+        })
+      );
+      break;
+    case 'unconfirmed':
+    case 'unreadable':
+      console.error(describeUnconfirmed(result));
+      break;
   }
-  if (stopped) {
-    console.log(i18n.t('cli.web.stop.stopped'));
-  } else {
-    console.log(i18n.t('cli.web.stop.notRunning'));
-  }
+  process.exit(1);
 }
 
 /**
  * Run the SvelteKit server in the foreground (blocking).
- * Exits the current process with an error if the build is missing.
+ * Exits the current process with an error if the build is missing, another program uses the port, or
+ * the server fails; the server's own output goes to the terminal. The server is not recorded: only
+ * its terminal ends it.
  */
-function runForeground(
+async function runForeground(
   projectRoot: string,
   port: number,
   buildDirOpts?: FindServeBuildDirOptions
-): void {
+): Promise<void> {
   const buildDir = findServeBuildDir(projectRoot, buildDirOpts);
   if (buildDir === null) {
-    console.error('Web UI build not found. Run: cd packages/serve && bun run build');
+    console.error(i18n.t('cli.web.start.buildMissing'));
     process.exit(1);
   }
 
-  console.log(`Web UI: http://localhost:${port}`);
+  if (await isPortInUse(port)) {
+    const state = await getServeState();
+    if (state.status === 'running' && state.port === port) {
+      const { pid } = state;
+      console.log(i18n.t('cli.web.start.alreadyRunning', { pid, url: serverUrl(port) }));
+      return;
+    }
+    console.error(i18n.t('cli.web.start.portInUse', { port }));
+    process.exit(1);
+  }
 
-  spawnSync('node', [join(buildDir, 'index.js')], {
-    env: {
-      ...process.env,
-      OMCUSTOM_PORT: String(port),
-      OMCUSTOM_HOST: 'localhost',
-      OMCUSTOM_ORIGIN: `http://localhost:${port}`,
-      OMCUSTOM_PROJECT_ROOT: projectRoot,
-    },
+  console.log(i18n.t('cli.web.start.foreground', { url: serverUrl(port) }));
+
+  const { error, status, signal } = spawnSync('node', [join(buildDir, 'index.js')], {
+    env: serverEnv(projectRoot, port),
     stdio: 'inherit',
   });
+  // The server ends with 0 after SIGINT and SIGTERM; before it is ready these signals end it
+  // directly. Any other signal is a crash or a kill.
+  const stoppedByUser = signal === 'SIGINT' || signal === 'SIGTERM';
+  if (error !== undefined || (status !== 0 && !stoppedByUser)) {
+    console.error(i18n.t('cli.web.start.failed'));
+    process.exit(1);
+  }
 }

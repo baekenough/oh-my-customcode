@@ -1,7 +1,7 @@
 ---
 title: Omcustom Improve Report
 type: skill
-updated: 2026-07-19
+updated: 2026-12-31
 sources:
   - .claude/skills/omcustom-improve-report/SKILL.md
 related:
@@ -17,7 +17,7 @@ Read-only report of improvement suggestions gathered by the eval-core analysis e
 
 ## Overview
 
-Checks that `eval-core` is installed (`command -v eval-core` or `node_modules/.bin/eval-core`), then runs `eval-core analyze --format markdown` and renders the output as structured markdown. Counts the sessions-recorded figure in the output metadata and prepends a confidence annotation: under 5 sessions → `[confidence: low]` with an explicit "최소 5세션 이상 필요" data-insufficiency notice, 5–20 → `[confidence: medium]`, over 20 → `[confidence: high]` shown without caveats. If eval-core isn't installed or its database is empty, it falls back silently to a "데이터 없음" message rather than erroring. Design intent: give the user a cheap, side-effect-free window into eval-core's routing-quality/skill-effectiveness/agent-usage signals before committing to the higher-cost, mutating [[omcustom-auto-improve]] pipeline — this skill only reads eval-core's own analysis, it does not aggregate harness-eval or sauron findings.
+Works only in the oh-my-customcode repository: eval-core is a workspace package that the npm package does not contain. It checks for `packages/eval-core/src/cli/index.ts`, then runs `bun run packages/eval-core/src/cli/index.ts analyze --format markdown` without `--save`, so no database is created or changed. It reads the `Sessions recorded: {N}` line and prepends a confidence annotation: under 5 sessions `[confidence: low]`, 5 to 20 `[confidence: medium]`, over 20 `[confidence: high]`. It shows a "데이터 없음" message when eval-core is absent or when no session and no suggestion exists; a failed command shows its error instead. It is a side-effect-free look before the mutating [[omcustom-auto-improve]] pipeline.
 
 ## Key Details
 

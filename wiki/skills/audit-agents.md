@@ -1,7 +1,7 @@
 ---
 title: Audit Agents
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/audit-agents/SKILL.md
 related:
@@ -16,7 +16,7 @@ Audit agent dependencies and references for consistency and validity.
 
 ## Overview
 
-Validates all agent definitions in `.claude/agents/` for frontmatter completeness, skill reference integrity, guide reference integrity, and routing table consistency. Used by `mgr-supplier` to catch broken references before commits. Reports missing skills, invalid model aliases, orphaned agents, and mismatched counts. Part of the R017 verification workflow.
+Validates all agent definitions in `.claude/agents/` for frontmatter completeness, skill reference integrity, guide reference integrity, and routing table consistency. Used by `mgr-supplier` to catch broken references before commits. Reports missing skills, invalid model aliases, orphaned agents, and mismatched counts. Part of the R017 verification workflow. The audit only reads: `mgr-supplier` has no Write, Edit or Bash, so fixes go through `/omcustom:fix-refs`, where `mgr-creator` edits the agent files (`--fix` follows those steps).
 
 ## Key Details
 

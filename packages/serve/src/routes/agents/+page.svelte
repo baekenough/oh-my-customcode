@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
@@ -101,7 +102,7 @@
 	};
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<div class="mb-6 flex items-center justify-between">
 		<div>
 			<h1 class="text-2xl font-bold text-zinc-50">Agents</h1>
@@ -114,7 +115,7 @@
 			</p>
 		</div>
 		<a
-			href="/agents/create"
+			href={projectLink('/agents/create', data.selectedProject)}
 			class="flex items-center gap-2 px-3 py-2 rounded bg-emerald-800/60 border border-emerald-700 text-emerald-300 text-sm hover:bg-emerald-800 hover:border-emerald-500 transition-colors font-medium"
 		>
 			<span class="text-base leading-none">+</span> New Agent
@@ -177,8 +178,8 @@
 	{/if}
 
 	<!-- Table -->
-	<div class="border border-zinc-800 rounded-lg overflow-hidden">
-		<table class="w-full text-sm">
+	<div class="border border-zinc-800 rounded-lg overflow-x-auto">
+		<table class="w-full max-md:min-w-[44rem] text-sm">
 			<thead>
 				<tr class="bg-zinc-900 border-b border-zinc-800">
 					<th
@@ -204,7 +205,7 @@
 				{#each sorted as agent, i}
 					<tr class="border-t border-zinc-800 hover:bg-zinc-900/60 transition-colors {i % 2 === 1 ? 'bg-zinc-900/30' : ''}">
 						<td class="px-4 py-3">
-							<a href="/agents/{agent.name}" class="text-emerald-400 hover:text-emerald-300 font-medium">
+							<a href={projectLink(`/agents/${encodeURIComponent(agent.name)}`, data.selectedProject)} class="text-emerald-400 hover:text-emerald-300 font-medium">
 								{agent.name}
 							</a>
 						</td>

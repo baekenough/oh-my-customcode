@@ -109,19 +109,22 @@ Install via `/plugin install <name>`:
 | superpowers | claude-plugins-official | TDD, debugging, collaboration patterns |
 | superpowers-developing-for-claude-code | superpowers-marketplace | Claude Code development documentation |
 | elements-of-style | superpowers-marketplace | Writing clarity guidelines |
-| obsidian-skills | - | Obsidian markdown support |
+| obsidian | obsidianmd/obsidian-skills | Obsidian markdown support |
 | context7 | claude-plugins-official | Library documentation lookup |
 
 ### Setup Commands
 
 ```bash
-# Add marketplace
+# Add marketplaces
 /plugin marketplace add obra/superpowers-marketplace
+/plugin marketplace add obsidianmd/obsidian-skills
 
 # Install plugins
 /plugin install superpowers
 /plugin install superpowers-developing-for-claude-code
 /plugin install elements-of-style
+/plugin install obsidian@obsidian-skills
+/plugin install context7
 ```
 -->
 

@@ -1,7 +1,7 @@
 ---
 title: Security — AgentShield Pre-flight Guide
 type: guide
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - guides/security/agentshield-pre-flight.md
   - .claude/skills/sec-agentshield-wrapper/SKILL.md
@@ -54,7 +54,7 @@ related:
 
 ## [[crg-integration]] 연동
 
-CRG `query_graph`로 변경 함수의 caller 체인을 추적하면 트러스트 경계 도달 여부 분석 정확도가 향상된다. CRG 미연결 시 Grep + Read fallback.
+CRG `query_graph_tool`로 변경 함수의 caller 체인을 추적하면 트러스트 경계 도달 여부 분석 정확도가 향상된다. CRG 미연결 시 Grep + Read fallback.
 
 ## Sources
 

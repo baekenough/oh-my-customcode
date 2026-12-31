@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData, ActionData } from './$types';
 	import { enhance } from '$app/forms';
+	import { agentFrontmatter, cleanName, fileText, projectAction } from '#lib/definition.js';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 	export let form: ActionData;
@@ -43,22 +45,17 @@
 	}
 
 	// Live markdown preview
-	$: frontmatter = buildFrontmatter(agentName, agentDescription, agentModel, agentDomain, agentTools, agentSkills);
-	$: preview = frontmatter + '\n' + agentBody;
-
-	function buildFrontmatter(
-		name: string,
-		desc: string,
-		model: string,
-		domain: string,
-		tools: string[],
-		skills: string[]
-	): string {
-		const toolLines = tools.map((t) => `  - ${t}`).join('\n');
-		const skillsBlock =
-			skills.length > 0 ? `\nskills:\n${skills.map((s) => `  - ${s}`).join('\n')}` : '';
-		return `---\nname: ${name}\ndescription: ${desc}\nmodel: ${model}\ndomain: ${domain}\ntools:\n${toolLines}${skillsBlock}\n---`;
-	}
+	$: savedName = cleanName(agentName);
+	// The save step refuses a place outside the project that this page has not shown.
+	$: outside = (form && 'outside' in form && form.outside) || data.outside;
+	$: preview = fileText(agentFrontmatter({
+		name: savedName,
+		description: agentDescription,
+		model: agentModel,
+		domain: agentDomain,
+		tools: agentTools,
+		skills: agentSkills
+	}) + '\n\n' + agentBody);
 
 	function toggleTool(tool: string) {
 		if (agentTools.includes(tool)) {
@@ -94,10 +91,10 @@
 	};
 </script>
 
-<div class="p-8 max-w-5xl">
+<div class="p-4 md:p-8 max-w-5xl">
 	<div class="mb-6">
-		<a href="/agents" class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Agents</a>
-		<div class="flex items-center gap-3">
+		<a href={projectLink('/agents', data.selectedProject)} class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Agents</a>
+		<div class="flex flex-wrap items-center gap-3">
 			<h1 class="text-2xl font-bold text-zinc-50">New Agent</h1>
 			<!-- Claude availability badge -->
 			{#if data.claudeAvailable}
@@ -111,6 +108,7 @@
 			{/if}
 		</div>
 		<p class="text-zinc-500 text-sm mt-1">Describe your agent in natural language, then refine the generated spec.</p>
+		<p class="text-zinc-500 text-xs mt-1">Project: <code class="font-mono text-zinc-300 break-all">{data.root}</code></p>
 	</div>
 
 	<!-- Natural language input section -->
@@ -130,7 +128,7 @@
 
 		<form
 			method="POST"
-			action="?/analyze"
+			action={projectAction('analyze', data.selectedProject)}
 			use:enhance={() => {
 				analyzing = true;
 				return async ({ update }) => {
@@ -140,7 +138,7 @@
 			}}
 		>
 			<input type="hidden" name="input" value={nlInput} />
-			<div class="mt-3 flex items-center gap-3">
+			<div class="mt-3 flex flex-wrap items-center gap-3">
 				<button
 					type="submit"
 					disabled={analyzing || !nlInput.trim()}
@@ -169,9 +167,9 @@
 	</div>
 
 	{#if analyzed}
-		<div class="grid grid-cols-2 gap-6">
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 			<!-- Left: editable form -->
-			<div class="space-y-4">
+			<div class="space-y-4 min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide">Agent Spec</h2>
 
 				<!-- Name -->
@@ -184,6 +182,11 @@
 						placeholder="my-agent-expert"
 						class="w-full bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-zinc-500 font-mono"
 					/>
+					{#if agentName.trim() && savedName !== agentName}
+						<p class="text-amber-400 text-xs mt-1">
+							{savedName ? `Name changed: it is saved as "${savedName}".` : 'Use letters a-z and digits, separated by hyphens.'}
+						</p>
+					{/if}
 				</div>
 
 				<!-- Description -->
@@ -275,7 +278,7 @@
 							bind:value={newSkill}
 							list="skill-options"
 							placeholder="skill name..."
-							class="flex-1 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500"
+							class="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500"
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSkill(); } }}
 						/>
 						<datalist id="skill-options">
@@ -305,7 +308,7 @@
 			</div>
 
 			<!-- Right: live preview -->
-			<div>
+			<div class="min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide mb-3">Preview</h2>
 				<pre class="bg-zinc-900 border border-zinc-800 rounded-lg p-4 text-xs text-zinc-300 font-mono overflow-auto max-h-[600px] whitespace-pre-wrap break-words">{preview}</pre>
 			</div>
@@ -313,13 +316,21 @@
 
 		<!-- Save form -->
 		<div class="mt-6 pt-5 border-t border-zinc-800">
+			<p class="text-zinc-500 text-xs mb-3">
+				Saved to: <code class="font-mono text-zinc-300 break-all">{outside || data.folder}/{savedName || '…'}.md</code>
+			</p>
+			{#if outside}
+				<p class="text-amber-400 text-xs mb-3">
+					A folder of this project is a link. The file is saved outside the project, in <code class="font-mono break-all">{outside}</code>.
+				</p>
+			{/if}
 			{#if form?.error}
 				<p class="text-red-400 text-sm mb-3">{form.error}</p>
 			{/if}
 
 			<form
 				method="POST"
-				action="?/save"
+				action={projectAction('save', data.selectedProject)}
 				use:enhance={() => {
 					saving = true;
 					return async ({ update }) => {
@@ -328,13 +339,15 @@
 					};
 				}}
 			>
-				<input type="hidden" name="name" value={agentName} />
+				<input type="hidden" name="name" value={savedName} />
+				<input type="hidden" name="outside" value={outside} />
+				<input type="hidden" name="root" value={data.root} />
 				<input type="hidden" name="content" value={preview} />
 
-				<div class="flex gap-3">
+				<div class="flex flex-wrap gap-3">
 					<button
 						type="submit"
-						disabled={saving || !agentName.trim()}
+						disabled={saving || !savedName}
 						class="px-5 py-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm rounded font-medium transition-colors"
 					>
 						{#if saving}
@@ -347,7 +360,7 @@
 						{/if}
 					</button>
 					<a
-						href="/agents"
+						href={projectLink('/agents', data.selectedProject)}
 						class="px-4 py-2 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-sm rounded transition-colors"
 					>
 						Cancel

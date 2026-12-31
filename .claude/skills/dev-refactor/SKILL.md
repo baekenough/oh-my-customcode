@@ -122,7 +122,8 @@ If only PASS/INFO: proceed automatically.
 | .rs | lang-rust-expert | rust-best-practices |
 | .kt | lang-kotlin-expert | kotlin-best-practices |
 | .ts, .tsx | lang-typescript-expert | typescript-best-practices |
-| .java | be-springboot-expert | springboot-best-practices |
+| .java | lang-java-expert | java-best-practices |
+| .java (Spring Boot) | be-springboot-expert | springboot-best-practices |
 | .jsx, .js (React) | fe-vercel-agent | react-best-practices |
 
 ## Refactoring Categories

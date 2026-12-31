@@ -109,7 +109,7 @@ transcript view에서 다음 단축키를 사용할 수 있습니다:
 
 모델 tokenizer 기반 추정값과 반올림 표시가 적용됩니다.
 
-**oh-my-customcode 연관**: R013 ecomode context budget 관리 (threshold: 80%)에서 각 skill이 소비하는 토큰을 더 정확히 파악할 수 있습니다. `context: fork` skill (현재 10/12 사용 중) 비용 모니터링에 직접 활용 가능.
+**oh-my-customcode 연관**: R013 ecomode context budget 관리 (threshold: 80%)에서 각 skill이 소비하는 토큰을 더 정확히 파악할 수 있습니다. `context: fork` skill (상한 12개) 비용 모니터링에 직접 활용 가능.
 
 **Action items**: None — 모두 additive. `/context all`로 fork skill 비용 정기 점검 권장.
 
@@ -748,7 +748,7 @@ Auto mode에서 user 또는 skill이 명시적으로 요청한 경우 `AskUserQu
 
 deterministic multi-agent orchestration을 위한 새 `Workflow` 도구가 추가되었습니다. `CLAUDE_CODE_WORKFLOWS=1` 환경 변수로 활성화할 수 있으며, 기본값은 비활성입니다.
 
-**oh-my-customcode 연관**: oh-my-customcode `/pipeline` 스킬(workflows/*.yaml 기반)과 개념적으로 중첩됩니다. 향후 네이티브 `Workflow` 도구 통합 검토 후보이나, 현재 기본 off이므로 영향 없음. 호환.
+**oh-my-customcode 연관**: oh-my-customcode `/pipeline` 스킬(`.claude/skills/pipeline/workflows/*.yaml` 기반)과 개념적으로 중첩됩니다. 향후 네이티브 `Workflow` 도구 통합 검토 후보이나, 현재 기본 off이므로 영향 없음. 호환.
 
 ### `/simplify` → `/code-review` 개명 (+ effort level, `--comment`)
 
@@ -1044,7 +1044,7 @@ Opus 4.8이 출시되었습니다. 기본 effort는 `high`이며, `/effort xhigh
 
 `Workflow` 도구가 일반 공개되었습니다. `/workflows`로 실행 중인 워크플로우를 확인할 수 있습니다. 백그라운드에서 수십~수백 개의 에이전트를 오케스트레이션합니다.
 
-**oh-my-customcode 연관**: R009 병렬 실행 및 R018 Agent Teams와 개념적으로 중첩됩니다. oh-my-customcode `/pipeline` 스킬(workflows/*.yaml)과의 통합 가능성이 높아졌습니다. 현재는 네이티브 `Workflow` 도구를 실험적으로 평가하는 단계이며, R009/R018 기존 패턴이 기본으로 유지됩니다. 중장기 통합 후보 (P2).
+**oh-my-customcode 연관**: R009 병렬 실행 및 R018 Agent Teams와 개념적으로 중첩됩니다. oh-my-customcode `/pipeline` 스킬(`.claude/skills/pipeline/workflows/*.yaml`)과의 통합 가능성이 높아졌습니다. 현재는 네이티브 `Workflow` 도구를 실험적으로 평가하는 단계이며, R009/R018 기존 패턴이 기본으로 유지됩니다. 중장기 통합 후보 (P2).
 
 ### Lean system prompt 기본값 변경
 

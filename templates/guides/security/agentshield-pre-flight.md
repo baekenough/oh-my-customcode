@@ -182,7 +182,7 @@ CVE 알림 수신 시:
 
 ### 향후 개선 방향
 
-1. **CRG 통합 강화**: `query_graph`로 caller 체인 자동 분석 → 트러스트 경계 도달 여부 자동 판단
+1. **CRG 통합 강화**: `query_graph_tool`로 caller 체인 자동 분석 → 트러스트 경계 도달 여부 자동 판단
 2. **프로젝트별 패턴 학습**: `instinct-extractor` 연동으로 프로젝트 고유 위험 패턴 축적 (#1169)
 3. **CI 통합**: PR 생성 시 변경 파일 기반 자동 pre-flight 실행
 4. **severity calibration**: 프로젝트 히스토리 기반 false positive 감소

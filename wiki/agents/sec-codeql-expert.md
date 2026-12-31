@@ -1,7 +1,7 @@
 ---
 title: sec-codeql-expert
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/sec-codeql-expert.md
 related:
@@ -43,7 +43,7 @@ Remediation: {concrete fix guidance}
 
 - **Depends on**: `cve-triage` skill, `adversarial-review` skill, CodeQL MCP server or CodeQL CLI
 - **Used by**: `secretary-routing` (security audit requests), `/adversarial-review` command
-- **See also**: [[qa-engineer]] (functional testing), [[mgr-gitnerd]] (CI/CD security gates)
+- **See also**: [[qa-engineer]] (functional testing), [[mgr-gitnerd]] (CI/CD security gates), [[guides/security]] (security analysis patterns)
 
 ## Sources
 

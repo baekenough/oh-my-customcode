@@ -275,8 +275,8 @@ omcustom doctor --fix          # Auto-fix issues
 omcustom security              # Scan for security issues
 omcustom projects              # List managed projects with version status
 omcustom update --all          # Check every registered installation, write only where something differs
-omcustom serve                 # Start built-in Web UI
-omcustom serve-stop            # Stop Web UI
+omcustom web start             # Start built-in Web UI (only in the oh-my-customcode source repository)
+omcustom web stop              # Stop Web UI
 ```
 
 - **Agent Teams flag**: by default `init` writes `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"` to the project `.claude/settings.json`. Other keys and env entries are kept, and an existing value for that key is never overwritten. A file that is not a JSON object is left untouched and `init` prints a warning. `--no-agent-teams` writes nothing, and `--from-snapshot` does not apply it (the team's settings are copied verbatim). This is separate from `teamMode` in `.omcustomrc.json`, which stays `false` by default. The variable only expresses intent: Agent Teams works only if your Claude Code version exposes the Agent Teams tools.

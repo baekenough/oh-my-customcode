@@ -33,8 +33,8 @@ Manage the complete Alembic migration lifecycle: autogenerate from SQLAlchemy mo
 ## Key Capabilities
 
 1. **Migration Generation** — Run `alembic revision --autogenerate` and perform a post-generation safety review before any migration is committed
-2. **Dangerous Pattern Detection** — Identify rename-as-drop+add sequences, anonymous constraints, lock-risky operations (non-concurrent index creation, NOT NULL without server default on large tables), and missing downgrade paths
-3. **Expand-Contract Pattern** — Design and implement zero-downtime migrations across three phases: Expand (add nullable column), Migrate (backfill data), Contract (enforce NOT NULL, drop old column)
+2. **Dangerous Pattern Detection** — Identify rename-as-drop+add sequences, anonymous constraints, lock-risky operations (non-concurrent index creation), `NOT NULL` columns without `server_default` on non-empty tables (fails on PostgreSQL), and missing downgrade paths
+3. **Expand-Contract Pattern** — Design and implement zero-downtime migrations across three phases: Expand (add nullable column), Migrate (backfill data, then enforce NOT NULL), Contract (drop old column)
 4. **env.py Configuration** — Set up sync, async (asyncpg/asyncio), multi-tenant, and multi-database environments with proper connection URL handling and credential sourcing from environment variables
 5. **pytest-alembic Testing** — Configure built-in tests (single_head_revision, upgrade, model_match, up_down_consistency) and custom pre/post migration data checks
 6. **alembic-utils Integration** — Manage PostgreSQL-specific objects (views, functions, triggers, row-level security policies) as Replaceable Objects with proper dependency ordering

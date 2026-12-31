@@ -1,7 +1,7 @@
 ---
 title: sec-agentshield-wrapper
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/sec-agentshield-wrapper/SKILL.md
   - guides/security/agentshield-pre-flight.md
@@ -39,7 +39,7 @@ related:
 
 ## 분석 단계
 
-1. **트러스트 경계 식별** — 인증/인가, 외부 입력, API 호출, DB 쿼리 등 고위험 영역 분류. [[crg-integration]] `query_graph`로 caller 체인 추적 가능 (선택)
+1. **트러스트 경계 식별** — 인증/인가, 외부 입력, API 호출, DB 쿼리 등 고위험 영역 분류. [[crg-integration]] `query_graph_tool`로 caller 체인 추적 가능 (선택)
 2. **위험 패턴 매칭** — token/jwt/session/upload/exec 등 키워드 기반 자동 트리거
 3. **Advisory 출력** — PROCEED / CAUTION / BLOCK 3단계 + 체크리스트
 

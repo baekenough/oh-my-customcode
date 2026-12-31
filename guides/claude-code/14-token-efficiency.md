@@ -78,29 +78,32 @@ Each layer is independently deployable and non-overlapping. Together they form a
 
 **What it does:** Disables token-consuming injections and sets output caps in configuration files before sessions start. These gates prevent overhead from ever entering the context window.
 
-**Why it matters:** Certain Claude Code defaults inject tokens on every session start regardless of whether they are needed:
-- `includeGitInstructions: true` (default) injects git workflow context on every session
-- `autoConnectIde: true` injects file lists from connected IDEs
-- Uncapped `BASH_MAX_OUTPUT_LENGTH` allows tool output to flood the context
+**Why it matters:** Claude Code can include Git workflow instructions, repository status and tool output in the context.
+- `includeGitInstructions` defaults to `true` and controls the Git instructions and status snapshot.
+- Bash output already has a default limit of 30,000 characters. A lower limit may require more calls.
 
-**How to apply:** `token-efficiency-audit` skill — see `.claude/skills/token-efficiency-audit/SKILL.md`
+**How to apply:** The `token-efficiency-audit` skill counts only `includeGitInstructions`, `attribution.commit` and `attribution.pr` toward the score (N/3). Its `apply-interactive` mode writes an optional limit only when the user requests that variable by name. See `.claude/skills/token-efficiency-audit/SKILL.md`.
 
 ---
 
 ## Lever Reference Table
 
-### Interactive Session Levers (safe for development)
+### Interactive Session Levers
 
-| Lever | Location | Default | Recommended | Token Impact | Risk |
+[Claude Code environment variables](https://code.claude.com/docs/en/env-vars) (checked 2026-12-31) give the defaults below. `bashOutputMaxChars` takes precedence over `BASH_MAX_OUTPUT_LENGTH`. The default file read limit is at least 25,000 tokens. You can override it with a lower value. With enough context, `allow_large` can exceed the limit. For MCP tools that specify `anthropic/maxResultSizeChars`, that character limit governs the text response.
+
+The [Claude Code settings reference](https://code.claude.com/docs/en/settings-reference#autoconnectide) (checked 2026-12-31) lists `autoConnectIde` under global configuration. The audit skill leaves it to the user.
+
+| Lever | Location | Default | Recommendation or option | Token Impact | Risk |
 |-------|----------|---------|-------------|-------------|------|
 | `includeGitInstructions` | settings.json | `true` | `false` | Medium — removes git workflow injection | None for most projects |
-| `autoConnectIde` | settings.json | `true` | `false` | Low — removes IDE file list injection | Loses IDE file awareness |
+| `autoConnectIde` | `~/.claude.json` | `false` | Set by hand if needed | Controls automatic IDE connection from an external terminal | An IDE terminal or `--ide` can still connect |
 | `attribution.commit` | settings.json | auto text | `""` | Low — removes attribution boilerplate | None |
 | `attribution.pr` | settings.json | auto text | `""` | Low — removes attribution boilerplate | None |
-| `BASH_MAX_OUTPUT_LENGTH` | env | unlimited | `15000` | High — caps bash output | Output truncated if > 15000 chars |
-| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | env | unlimited | `8000` | Medium — caps file read output | Large files truncated |
-| `MAX_MCP_OUTPUT_TOKENS` | env | unlimited | `8000` | Medium — caps MCP output | MCP results truncated |
-| `CLAUDE_CODE_GLOB_NO_IGNORE` | env | `true` | `false` | Low — respects .gitignore | Fewer files visible in globs |
+| `BASH_MAX_OUTPUT_LENGTH` | env | 30,000 characters (maximum 150,000) | `15000` (optional, not measured) | Limits Bash output | Long results may require another call |
+| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | env | At least 25,000 tokens | `8000` (optional, not measured) | Limits file reads | Large files may need multiple reads |
+| `MAX_MCP_OUTPUT_TOKENS` | env | 25,000 tokens | `8000` (optional, not measured) | Limits MCP output | Long results may be incomplete |
+| `CLAUDE_CODE_GLOB_NO_IGNORE` | env | `true` | `false` | Low — respects .gitignore | Fewer files visible in globs. The audit skill does not check it (not part of N/3) |
 
 ### CI/Worker-Only Levers (destructive — disables oh-my-customcode)
 
@@ -119,8 +122,10 @@ Each layer is independently deployable and non-overlapping. Together they form a
 |-------|----------|---------|-------------|-------------|
 | `features.apps` | config.toml | `true` | `false` | Medium |
 | `apps._default.enabled` | config.toml | `true` | `false` | Medium |
-| `web_search` | config.toml | `"auto"` | `"disabled"` | Medium — web search adds significant context |
-| `tool_output_token_limit` | config.toml | `10000` | `10000` | High — do not lower below 5000 |
+| `web_search` | config.toml (top level) | `"cached"` (`"live"` with full access) | `"disabled"` | Medium — web search adds significant context |
+| `tool_output_token_limit` | config.toml (top level) | `10000` (unverified) | `10000` | Values below 5000 may cause repeated calls (not measured) |
+
+The [Codex configuration reference](https://developers.openai.com/codex/config-reference) (checked 2026-12-31) lists both keys at the top level. The `10000` default for `tool_output_token_limit` is unconfirmed: the reference gives no numeric default for that key.
 
 ---
 
@@ -128,14 +133,16 @@ Each layer is independently deployable and non-overlapping. Together they form a
 
 ### The re-call trap
 
-Setting output limits too low forces the model into repeated re-call loops — the model issues `tail -n 50 output.txt` or re-reads files in chunks, which costs more tokens than the original uncapped output. The minimum values below are empirically safe floors:
+Low limits can trigger repeated calls such as `tail -n 50 output.txt` or reading a file in chunks. These extra calls can cost more tokens than the original output.
 
-| Variable | Safe minimum | Recommended |
-|----------|-------------|-------------|
-| `BASH_MAX_OUTPUT_LENGTH` | 10000 | 15000 |
-| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | 4000 | 8000 |
-| `MAX_MCP_OUTPUT_TOKENS` | 4000 | 8000 |
-| Codex `tool_output_token_limit` | 5000 | 10000 |
+Use the figures below to flag possible repeated calls. The warning thresholds have not been measured.
+
+| Variable | Warning threshold (not measured) | Example |
+|----------|----------------------------------|---------|
+| `BASH_MAX_OUTPUT_LENGTH` | 10000 characters | 15000 (optional, not measured) |
+| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | 4000 tokens | 8000 (optional, not measured) |
+| `MAX_MCP_OUTPUT_TOKENS` | 4000 tokens | 8000 (optional, not measured) |
+| Codex `tool_output_token_limit` | 5000 tokens | 10000 (default unverified) |
 
 ### Version drift
 
@@ -152,7 +159,7 @@ Disabling `includeGitInstructions` removes git workflow guidance from the contex
 | Rule / Component | Interaction |
 |-----------------|-------------|
 | R013 Ecomode | Layer 2 runtime compression. These layers are complementary — apply both. |
-| cc-token-saver | Layer 1 cache defense. `Token Guardian` + `BASH_MAX_OUTPUT_LENGTH` together eliminate the two largest waste sources. |
+| cc-token-saver | Layer 1 protects the prompt cache. The optional `BASH_MAX_OUTPUT_LENGTH` setting controls how much Bash output enters the context. |
 | R010 Orchestrator | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` may disable R010 enforcement (undocumented whether rule files are skipped) — CI-only. |
 | R001 Safety | `apply-ci` mode is Risk Level High — requires user confirmation before applying. |
 | R012 HUD Statusline | Statusline shows CTX% — effective measure of Layer 2+3 combined impact. |

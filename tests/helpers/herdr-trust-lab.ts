@@ -255,6 +255,16 @@ export function get(cwd: string, over: Record<string, unknown> = {}): string {
   });
 }
 
+/** agy 1.6.6 at its trust dialog, as recorded live on 2026-12-31: turn 1, nothing typed before. */
+export function recordedAgy166(cwd: string): { get: string; screen: string } {
+  const file = join(import.meta.dir, '../fixtures/herdr/agy-1.6.6-trust-dialog.json');
+  const { get: answer, screen } = JSON.parse(readFileSync(file, 'utf8'));
+  return {
+    get: JSON.stringify(answer).replaceAll('"@PID@"', String(agy.pid)).replaceAll('@CWD@', cwd),
+    screen: `${screen.join('\n').replaceAll('@CWD@', cwd)}\n`,
+  };
+}
+
 export function answers(lab: Lab, kind: 'get' | 'screen', ...values: string[]): void {
   values.forEach((v, i) => {
     writeFileSync(join(lab.dir, `${kind}.${i + 1}.${kind === 'get' ? 'json' : 'txt'}`), v);

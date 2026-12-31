@@ -57,12 +57,14 @@ principles:
 patterns:
   executor: "Executors.newVirtualThreadPerTaskExecutor()"
   direct: "Thread.ofVirtual().start(() -> { ... })"
-  structured: "StructuredTaskScope.ShutdownOnFailure() for fork/join"
+  structured: "Use StructuredTaskScope.open(StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow()). Keep each Subtask returned by fork() and call join() before get()."
+  # JDK 25 preview (JEP 505): compile and run with --enable-preview. Checked 2026-12-31 against https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html
 
 antipatterns:
   - "Executors.newFixedThreadPool() for I/O tasks — use Virtual Threads instead"
   - "Thread.sleep() on platform threads for rate limiting — use Virtual Threads"
-  - "synchronized blocks in Virtual Thread code — use ReentrantLock instead"
+  - "Frequent, long blocking operations inside synchronized blocks on JDK 21–23 pin the carrier thread — use ReentrantLock there. From JDK 24, synchronized avoids pinning in nearly all cases; native methods and foreign functions can still pin virtual threads."
+  # Checked 2026-12-31 against https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html, https://www.oracle.com/java/technologies/javase/24-relnote-issues.html and https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html
 ```
 
 Reference: guides/java/modern-java.md

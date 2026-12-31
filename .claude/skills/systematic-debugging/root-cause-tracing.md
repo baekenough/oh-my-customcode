@@ -73,7 +73,9 @@ async function gitInit(directory: string) {
 
 ## Finding Which Test Causes Pollution
 
-If something appears during tests but you don't know which test, use the bisection script `find-polluter.sh` in this directory.
+Run `.claude/skills/systematic-debugging/find-polluter.sh "bun test" "should not have side effects"` from the project root. The pattern is a literal string, not a regular expression. Choose one that is unique to the failing test in both its source and the runner output; the script stops and lists the files when more than one test file contains it. The script checks the full suite and the target file alone, then searches sorted file prefixes for the same failure. This assumes one polluter and a consistent test order. Pass `vitest run` rather than `vitest`, and use a verbose reporter with Jest or Vitest so that passing titles are printed.
+
+The optional third argument sets the timeout in seconds (default 60). Without `timeout` or `gtimeout`, the script warns and runs without a time limit. A timeout or runner error stops the search.
 
 ## Key Principle
 

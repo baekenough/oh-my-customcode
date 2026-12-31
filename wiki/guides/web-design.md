@@ -1,7 +1,7 @@
 ---
 title: "Web Design Guide"
 type: guide
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - guides/web-design/accessibility.md
 related:
@@ -11,7 +11,7 @@ related:
 
 # Web Design Guide
 
-Reference documentation for web accessibility, responsive design, and UI best practices with 100+ actionable rules.
+Reference documentation for web accessibility, responsive design, and UI best practices. The `web-design-guidelines` skill that uses it checks 44 rules.
 
 ## Overview
 

@@ -1,10 +1,11 @@
-import { getAgents, getSkills, getGuides } from './data.js';
+import { findSkill, getAgents, getSkills, getGuides } from './data.js';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
 export interface GraphNode {
+	/** Kind and name: a skill and a guide can have the same name. */
 	id: string;
 	label: string;
 	type: 'agent' | 'skill' | 'guide';
@@ -28,6 +29,8 @@ export interface GraphData {
 // Builder
 // ---------------------------------------------------------------------------
 
+const nodeId = (type: GraphNode['type'], name: string): string => `${type}:${name}`;
+
 export async function buildGraphData(root: string): Promise<GraphData> {
 	const [agents, skills, guides] = await Promise.all([
 		getAgents(root),
@@ -38,13 +41,10 @@ export async function buildGraphData(root: string): Promise<GraphData> {
 	const nodes: GraphNode[] = [];
 	const edges: GraphEdge[] = [];
 
-	// Build a skill name set for validation
-	const skillNames = new Set(skills.map((s) => s.name));
-
 	// Agent nodes + requires edges
 	for (const agent of agents) {
 		nodes.push({
-			id: agent.name,
+			id: nodeId('agent', agent.name),
 			label: agent.name,
 			type: 'agent',
 			domain: agent.domain || undefined,
@@ -53,18 +53,22 @@ export async function buildGraphData(root: string): Promise<GraphData> {
 
 		// agent.skills → requires edges
 		for (const skillRef of agent.skills) {
-			if (skillNames.has(skillRef)) {
-				edges.push({ source: agent.name, target: skillRef, relation: 'requires' });
-			}
+			const skill = findSkill(skills, skillRef);
+			if (!skill) continue;
+			edges.push({
+				source: nodeId('agent', agent.name),
+				target: nodeId('skill', skill.name),
+				relation: 'requires'
+			});
 		}
 	}
 
 	// Skill nodes (collect routes_to data for deferred edge creation)
-	const pendingRoutesTo: Array<{ skillName: string; targets: string[] }> = [];
+	const pendingRoutesTo: Array<{ source: string; targets: string[] }> = [];
 
 	for (const skill of skills) {
 		nodes.push({
-			id: skill.name,
+			id: nodeId('skill', skill.name),
 			label: skill.name,
 			type: 'skill',
 			scope: skill.scope || 'core'
@@ -73,7 +77,7 @@ export async function buildGraphData(root: string): Promise<GraphData> {
 		const routesTo = skill.frontmatter['routes_to'];
 		if (Array.isArray(routesTo)) {
 			pendingRoutesTo.push({
-				skillName: skill.name,
+				source: nodeId('skill', skill.name),
 				targets: routesTo.map((t) => String(t))
 			});
 		}
@@ -82,7 +86,7 @@ export async function buildGraphData(root: string): Promise<GraphData> {
 	// Guide nodes (no edges from frontmatter)
 	for (const guide of guides) {
 		nodes.push({
-			id: guide.name,
+			id: nodeId('guide', guide.name),
 			label: guide.name,
 			type: 'guide'
 		});
@@ -92,11 +96,16 @@ export async function buildGraphData(root: string): Promise<GraphData> {
 	const allNodeIds = new Set(nodes.map((n) => n.id));
 
 	// routes_to edges — only add when target node exists
-	for (const { skillName, targets } of pendingRoutesTo) {
+	for (const { source, targets } of pendingRoutesTo) {
 		for (const t of targets) {
-			if (allNodeIds.has(t)) {
-				edges.push({ source: skillName, target: t, relation: 'routes_to' });
-			}
+			// A name can belong to several kinds: skills mostly route to agents, then to skills.
+			const candidates = [
+				nodeId('agent', t),
+				nodeId('skill', findSkill(skills, t)?.name ?? t),
+				nodeId('guide', t)
+			];
+			const target = candidates.find((id) => allNodeIds.has(id));
+			if (target) edges.push({ source, target, relation: 'routes_to' });
 		}
 	}
 

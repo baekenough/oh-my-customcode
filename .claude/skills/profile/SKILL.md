@@ -4,7 +4,6 @@ description: Load a skill profile to switch the plugin set (web-app/data-eng/har
 scope: core
 user-invocable: true
 argument-hint: "<profile-name> | list | current"
-allowed-tools: [Read, Bash, Edit, Write]
 ---
 
 # Profile Loader
@@ -17,13 +16,20 @@ Switch the active plugin set to match a workflow profile, reducing per-spawn ski
 /profile list                   # Show all available profiles
 /profile current                # Show currently active profile
 /profile load <name>            # Activate a profile (requires session restart)
-/profile reset                  # Remove active profile marker (restores full plugin set)
+/profile reset                  # Remove the active profile marker only (plugins stay as they are)
 ```
+
+## Where this works
+
+The profiles are in the oh-my-customcode source repository only. `omcustom init` and `omcustom update` do not install `.claude/profiles/`, so in another project `/profile list` finds nothing. Say so there and stop; do not create profiles.
 
 ## Implementation rules
 
+> **User-wide file: ask first (R002)**
+> `~/.claude/settings.json` applies to every project of the user. `/profile load` writes it only after the user has seen the diff and approved it in this call. No permission mode replaces this approval, and an unattended run stops at the diff.
+
 > **.claude/ path handling (CC v2.1.121+)**
-> Direct Write/Edit on `.claude/profiles/.active` and `~/.claude/settings.json` is permitted under the `bypassPermissions` permission mode (CC v2.1.121+, #1101). The legacy `/tmp/*.sh` bypass is deprecated. For CC < v2.1.121, see git history for the legacy pattern.
+> Direct Write/Edit on `.claude/profiles/.active` is permitted under the `bypassPermissions` permission mode (CC v2.1.121+, #1101). The legacy `/tmp/*.sh` bypass is deprecated. For CC < v2.1.121, see git history for the legacy pattern.
 
 ## Profiles directory
 
@@ -52,7 +58,7 @@ Active: web-app  (restart required to apply plugin changes)
 
 1. Read `.claude/profiles/.active`
 2. If exists: print `Active profile: <name>`
-3. If missing: print `No profile active (full plugin set in use)`
+3. If missing: print `No profile marker. The plugins in use are those in enabledPlugins of ~/.claude/settings.json`
 
 ## Workflow: `/profile load <name>`
 
@@ -70,13 +76,28 @@ Profile: web-app
   Disable: codex, ralph-wiggum, agent-sdk-dev, ...
 ```
 
-6. Apply changes via direct Edit on `~/.claude/settings.json` (under `bypassPermissions` permission mode, CC v2.1.121+):
-   - Read `~/.claude/settings.json`, merge the computed diff into `enabledPlugins` (set enabled plugins to `true`, disabled plugins to `false`), then Write the updated JSON back.
+6. Ask for approval with AskUserQuestion, and wait for the answer:
 
-7. Write active marker via direct Write on `.claude/profiles/.active` (under `bypassPermissions` permission mode):
-   - Write the profile `<name>` as plain text content to `.claude/profiles/.active`.
+```
+[Permission Request]
+Action: change enabledPlugins in ~/.claude/settings.json (applies to all your projects)
+Required: Write | Reason: load profile 'web-app' | Risk: Medium
+Approve?
+```
 
-8. Confirm:
+   - Approved: go on with step 7.
+   - Declined, no answer, or nobody to ask: write nothing, neither the settings file nor the marker. Print `[Cancelled] No file changed` and stop.
+
+7. Apply the approved changes to `~/.claude/settings.json`:
+   - Read `~/.claude/settings.json` again. If a plugin of this profile has another value than when the diff was shown, write nothing: show the new diff and go back to step 6.
+   - Merge the diff into `enabledPlugins` (set enabled plugins to `true`, disabled plugins to `false`), then Write the updated JSON back.
+   - Read the file once more. Go on only if it is valid JSON and every plugin of the diff has its new value. Otherwise print `[Failed] ~/.claude/settings.json was not changed as shown` with the plugins that differ, write no marker, and stop.
+
+8. Write active marker via direct Write on `.claude/profiles/.active` (under `bypassPermissions` permission mode):
+   - Write the profile `<name>` as plain text content to `.claude/profiles/.active`, and read it back.
+   - If that fails: print `[Partly done] The plugins were changed in ~/.claude/settings.json, but the marker .claude/profiles/.active was not written`, and stop.
+
+9. Confirm:
 
 ```
 [Done] Profile 'web-app' applied to ~/.claude/settings.json
@@ -87,12 +108,13 @@ IMPORTANT: Restart this Claude Code session for plugin changes to take effect.
 ## Workflow: `/profile reset`
 
 1. Remove `.claude/profiles/.active` marker via direct `Bash: [ -e .claude/profiles/.active ] && rm .claude/profiles/.active` (no `-f`, no `/bin/rm`; an `rm` that resolves to a safety wrapper is used as is) (under `bypassPermissions` permission mode)
-2. Print: `[Done] Profile marker removed. Full plugin set will be active after restart.`
-3. Note: does NOT revert `~/.claude/settings.json` — user should re-run `/profile load <other>` or manually restore
+2. Check that `.claude/profiles/.active` is gone. If it still exists, print `[Failed] The marker could not be removed` with the error, and stop.
+3. Print: `[Done] Profile marker removed. ~/.claude/settings.json is unchanged, so the plugins stay as they are.`
+4. Note: does NOT revert `~/.claude/settings.json` — user should re-run `/profile load <other>` or manually restore
 
 ## Notes
 
 - Profile changes to `~/.claude/settings.json` take effect only after session restart
 - Profiles define a subset: plugins not listed in `enabled` or `disabled` keep their current state
 - Profile JSON `enabled`/`disabled` lists use full plugin keys: `<name>@<marketplace>` format
-- All `.claude/` writes use direct Write/Edit/Bash (CC v2.1.121+, no `/tmp` wrapping — see Implementation rules above)
+- All writes in the project's `.claude/` use direct Write/Edit/Bash (CC v2.1.121+, no `/tmp` wrapping — see Implementation rules above)

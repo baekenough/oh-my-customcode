@@ -1,7 +1,7 @@
 ---
 title: Professor Triage
 type: skill
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - .claude/skills/professor-triage/SKILL.md
 related:
@@ -29,9 +29,10 @@ Analyzes GitHub issues directly against the current codebase. For each issue, se
 - **User-invocable**: yes
 - **Command**: `/professor-triage`
 - **Effort**: high
-- **Context**: fork
 
 ## Workflow Contract
+
+The main conversation is the orchestrator: it runs phases 1 and 3 itself and starts the agents ([[r010]]). The skill no longer uses `context: fork`.
 
 5-phase pipeline:
 
@@ -71,10 +72,11 @@ Under the `bypassPermissions` permission mode, Phase 4 agents write directly to 
 
 - **Used by agents**: orchestrator
 - **Related skills**: [[release-plan]], [[deep-verify]], [[post-release-followup]]
-- **See also**: [[R009]], [[R010]], [[R018]], [[R020]]
+- **See also**: [[R009]], [[R010]], [[R018]], [[R020]], [[guides/professor-triage]] (phase details)
 
 ## Sources
 
 - `.claude/skills/professor-triage/SKILL.md` — skill definition (restructured v2.3.0, #1054: 16KB→6KB, phase detail moved to guides/professor-triage/phases.md)
 - Content-drift resync 2026-09-24 (v1.1.81): added "Lightweight Mode (Cross-Tier Substitution)" — cross-references the `auto-dev.yaml` gate rather than duplicating its conditions; requires the output to state which mode produced it.
 - Content-drift resync 2026-09-25 (v1.1.83, #1734): renamed the Phase 5 completed-triage label to `triage-complete` (meaning: triaged but not selected this cycle); added "Auto-dev manifest detection" — when `pipeline auto-dev`'s triage step invokes this skill with a scope-selection-supplied manifest, manifest issues get `verify-ready` instead.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed.

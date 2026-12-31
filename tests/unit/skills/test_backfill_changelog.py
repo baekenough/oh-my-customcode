@@ -1,35 +1,35 @@
 """
-Tests for scripts/backfill_changelog.py
+Tests for .claude/skills/omcustom-release-notes/scripts/backfill_changelog.py
 
-Run with:
-    python3 -m pytest tests/scripts/test_backfill_changelog.py -v
+`bun test` runs this file through backfill-changelog.test.ts. Run it alone with:
+    python3 tests/unit/skills/test_backfill_changelog.py
 """
 
+import io
+import os
 import sys
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 # ---------------------------------------------------------------------------
-# Import the module under test.
-# The script lives at scripts/backfill_changelog.py; add the project root to
-# sys.path so we can import it as `scripts.backfill_changelog`.
+# Import the module under test from the skill folder. No bytecode is written,
+# so the skill folder (and its templates/ copy) gets no __pycache__.
 # ---------------------------------------------------------------------------
-import importlib
-import os
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+SCRIPT_DIR = os.path.join(PROJECT_ROOT, ".claude", "skills", "omcustom-release-notes", "scripts")
+sys.dont_write_bytecode = True
+sys.path.insert(0, SCRIPT_DIR)
 
-# Ensure project root is on sys.path regardless of how pytest is invoked.
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from scripts.backfill_changelog import (  # noqa: E402
+from backfill_changelog import (  # noqa: E402
     format_section,
     parse_commit,
     extract_issue_refs,
     sort_tags_semver,
     CATEGORY_ORDER,
     _get_release_date,
+    _previous_tag,
     _tags_in_range,
     main,
 )
@@ -442,6 +442,147 @@ class TestMainRangeValidation(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             main(["v1.0.0.."])
         self.assertNotEqual(ctx.exception.code, 0)
+
+
+# ---------------------------------------------------------------------------
+# Previous-release selection
+# ---------------------------------------------------------------------------
+
+
+class TestPreviousTag(unittest.TestCase):
+    """The base of a release is the next older X.Y.Z tag, or the whole history."""
+
+    def test_other_tags_are_never_the_previous_release(self):
+        ordered = sort_tags_semver(["v1.0.0", "wiki-9", "v1.0.0-rc1", "v1.1.0"])
+        self.assertEqual(_previous_tag(ordered, "v1.1.0"), "v1.0.0")
+        self.assertIsNone(_previous_tag(ordered, "v1.0.0"))
+
+    def test_oldest_release_includes_the_root_commit(self):
+        logs = []
+
+        def fake_check_output(cmd, **kwargs):
+            if cmd[0] == "gh":
+                return "2026-01-01T00:00:00Z\n"
+            if cmd[:3] == ["git", "tag", "--list"]:
+                return "v1.0.0\nwiki-9\n"
+            logs.append(cmd)
+            return "feat: first\n"
+
+        with patch("subprocess.check_output", side_effect=fake_check_output):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                main(["v0.0.0..v1.0.0"])
+        self.assertEqual(logs, [["git", "log", "refs/tags/v1.0.0", "--pretty=%s", "--no-merges"]])
+        self.assertIn("- first", out.getvalue())
+
+
+class TestOneTagPerVersion(unittest.TestCase):
+    """Two names of a version, and tags that are not X.Y.Z, must not add sections."""
+
+    TAGS = "1.0.0\nv1.0.0\nv1.1.0.5\nv1.2.0\n"
+
+    def run_main(self, commits):
+        logs = []
+
+        def fake_check_output(cmd, **kwargs):
+            if cmd[0] == "gh":
+                return "2026-01-01T00:00:00Z\n"
+            if cmd[:3] == ["git", "tag", "--list"]:
+                return self.TAGS
+            if cmd[:2] == ["git", "rev-parse"]:
+                return commits[cmd[2]] + "\n"
+            logs.append(cmd[2])
+            return "feat: x\n"
+
+        with patch("subprocess.check_output", side_effect=fake_check_output):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                main(["v0.0.0..v1.2.0"])
+        return out.getvalue(), logs
+
+    def test_one_section_per_version_from_qualified_tag_names(self):
+        same = {"refs/tags/1.0.0^{commit}": "a", "refs/tags/v1.0.0^{commit}": "a"}
+        output, logs = self.run_main(same)
+        self.assertEqual(output.count("## [1.0.0]"), 1)
+        self.assertNotIn("1.1.0.5", output)
+        self.assertEqual(logs, ["refs/tags/v1.0.0..refs/tags/v1.2.0", "refs/tags/v1.0.0"])
+
+    def test_two_names_on_different_commits_stop_the_run(self):
+        different = {"refs/tags/1.0.0^{commit}": "a", "refs/tags/v1.0.0^{commit}": "b"}
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(different)
+        self.assertIn("different commits", str(ctx.exception.code))
+
+    def test_a_range_bound_that_is_not_a_version_is_refused(self):
+        with self.assertRaises(SystemExit) as ctx:
+            _tags_in_range(["v1.0.0"], "wiki-9", "v1.0.0")
+        self.assertIn("X.Y.Z", str(ctx.exception.code))
+
+
+# ---------------------------------------------------------------------------
+# Command line: range errors, issue numbers, date lookup, output file
+# ---------------------------------------------------------------------------
+
+
+def fake_one_release(cmd, **kwargs):
+    if cmd[0] == "gh":
+        return "2026-01-01T00:00:00Z\n"
+    if cmd[:3] == ["git", "tag", "--list"]:
+        return "v1.0.0\n"
+    return "Update auth flow (#42)\n"
+
+
+def run_one_release(*args):
+    with patch("subprocess.check_output", side_effect=fake_one_release):
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            main(list(args))
+    return out.getvalue()
+
+
+class TestCommandLine(unittest.TestCase):
+    def test_a_range_without_two_dots_is_refused(self):
+        with self.assertRaises(SystemExit) as ctx:
+            run_one_release("v1.0.0")
+        self.assertIn("START..END", str(ctx.exception.code))
+
+    def test_a_range_without_a_tag_is_an_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            run_one_release("v2.0.0..v3.0.0")
+        self.assertIn("No tags found", str(ctx.exception.code))
+
+    def test_a_title_without_a_prefix_shows_its_issue_number_once(self):
+        output = run_one_release("v0.0.0..v1.0.0")
+        self.assertIn("- Update auth flow (#42)\n", output)
+        self.assertNotIn("(#42) (#42)", output)
+
+    def test_the_date_fallback_reads_the_tag_not_a_branch_of_the_same_name(self):
+        asked = []
+
+        def fake_check_output(cmd, **kwargs):
+            if cmd[0] == "gh":
+                raise FileNotFoundError
+            asked.append(cmd[-1])
+            return "2026-01-02T00:00:00+00:00\n"
+
+        with patch("subprocess.check_output", side_effect=fake_check_output):
+            self.assertEqual(_get_release_date("v1.0.0"), "2026-01-02")
+        self.assertEqual(asked, ["refs/tags/v1.0.0"])
+
+    def test_output_creates_a_new_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "backfill.md")
+            run_one_release("v0.0.0..v1.0.0", "--output", target)
+            with open(target, encoding="utf-8") as fh:
+                self.assertIn("## [1.0.0]", fh.read())
+
+    def test_output_refuses_an_existing_file_and_keeps_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "CHANGELOG.md")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("written by hand\n")
+            with self.assertRaises(SystemExit) as ctx:
+                run_one_release("v0.0.0..v1.0.0", "--output", target)
+            self.assertIn("already exists", str(ctx.exception.code))
+            with open(target, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "written by hand\n")
 
 
 # ---------------------------------------------------------------------------

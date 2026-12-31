@@ -19,8 +19,6 @@ const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const AUTO_DEV_COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ] as const;
 
 const BEGIN_MARK = '# BEGIN continuation-anchor-sweep (ONE Bash call)';

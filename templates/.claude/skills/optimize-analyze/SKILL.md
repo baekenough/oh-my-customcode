@@ -45,13 +45,15 @@ target           Build output path or project root (optional, auto-detects)
 
 ## Examples
 
-```bash
+These are calls of this skill in Claude Code, not shell commands:
+
+```text
 # Analyze current project
-optimize-analyze
+/optimize-analyze
 
 # Analyze specific output directory
-optimize-analyze ./dist
+/optimize-analyze ./dist
 
 # Verbose analysis
-optimize-analyze --verbose
+/optimize-analyze --verbose
 ```

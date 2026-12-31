@@ -440,8 +440,9 @@ hd_trust_on() {
 }
 
 # hd_agy_persist_on: the SECOND opt-in (OMCUSTOM_HERDR_AGY_PERSIST = 1, on,
-# true or yes) that lets agy-answer.sh choose option 3 (persist) - and only
-# for an exact match. Without it every answer is the one-time option 1.
+# true or yes) for every permanent grant: agy-answer.sh may choose option 3
+# (persist), only for an exact match, and agy-allow.sh may write. Without it
+# every answer is the one-time option 1 and agy-allow.sh writes nothing.
 hd_agy_persist_on() {
   hd_agy_autoallow_on || return 1
   case "$(hd_lower "${OMCUSTOM_HERDR_AGY_PERSIST:-}")" in
@@ -1186,26 +1187,36 @@ def field(answer, test, *path):
 '
 
 # hd_trust_state agy|codex <hc-get-json>: prints "<terminal pid> <pid>
-# <started> <dialog> <verdict>" for the folder-trust approval (#2118): the
+# <started> <dialog> <turn> <verdict>" for the folder-trust approval (#2118): the
 # top-level pid (the process hc started) and the foreground pid (each `-` when
 # not given); the foreground program's first two argv words (argv[0] and, for
 # an interpreter, the script) as one JSON word without blanks, to compare
 # unchanged (`-` when unusable); 1 when the live terminal reports that
-# program's folder-trust dialog, else 0; and `trust` when it also is at turn 0
+# program's folder-trust dialog, else 0; the turn number, to compare unchanged
+# (`-` when it is no count); and `trust` when it also is still at its start,
 # with the process hc launched in the foreground, started under the program's
 # name (`trust <script>` when that is the script of an interpreter), else one
 # line saying what differs. Reported means (recorded 2026-12-24, hc 0.1.23):
 #   agy 1.6.4      .status blocked, kind permission, msg "Trust this folder?"
+#   agy 1.6.6      the same at turn 1 (recorded 2026-12-31, nothing typed)
 #   codex 0.180.0  .status null and .records["startup/trust"] blocked, kind
 #                  permission, with no other blocked record beside it
 # The pids and argv words to compare are read wherever the answer has them
 # (HD_PY_ANSWER); the verdict accepts top-level fields only, as recorded.
+# Still at its start: hc raises the turn each time the status leaves `working`
+# (hc schema), and agy 1.6.6 reports `working` while it starts, before the
+# dialog. So agy may be at turn 1, or 2 when a sign-in block came first (not
+# recorded); codex, which reports no status there, only at turn 0. The caller
+# adds what a number cannot show: nothing was sent, and the turn stands still.
 hd_trust_state() {
   printf '%s' "$2" | python3 -I -c "$HD_PY_ANSWER"'
 import json, sys
 program = sys.argv[1]
 def positive(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**9
+def turn(d):
+    v = d.get("turn")
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9 else "-"
 def dialog(d):
     st = d.get("status")
     if d.get("state") != "live":
@@ -1222,7 +1233,9 @@ def dialog(d):
 def verdict(d, fg, argv):
     if not dialog(d):
         return "%s does not report its folder-trust dialog" % program
-    if d.get("turn") != 0 or isinstance(d.get("turn"), bool):
+    if program == "agy" and turn(d) not in (0, 1, 2):
+        return "the terminal is past its start (turn %s)" % turn(d)
+    if program != "agy" and turn(d) != 0:
         return "the terminal is past turn 0"
     if not positive(fg.get("pid")) or d.get("pid") != fg.get("pid"):
         return "the foreground program is not the process this launch started"
@@ -1245,10 +1258,10 @@ try:
     fg = d.get("foreground")
     fg = fg if isinstance(fg, dict) else {}
     argv = fg.get("argv")
-    print(*pids, started, int(dialog(d)), verdict(d, fg, argv[:2] if words(argv) else []))
+    print(*pids, started, int(dialog(d)), turn(d), verdict(d, fg, argv[:2] if words(argv) else []))
 except Exception:
-    print("- - - 0 the answer of hc get could not be read")
-' "$1" 2>/dev/null || printf '%s' "- - - 0 the terminal state could not be checked"
+    print("- - - 0 - the answer of hc get could not be read")
+' "$1" 2>/dev/null || printf '%s' "- - - 0 - the terminal state could not be checked"
 }
 
 # hd_startup_block <hc-get-json>: prints the blocked startup records of a

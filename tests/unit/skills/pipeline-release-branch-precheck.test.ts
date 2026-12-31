@@ -21,8 +21,6 @@ const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const AUTO_DEV_COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ] as const;
 
 const BEGIN_MARK = '# BEGIN release-branch-precheck (ONE Bash call)';
@@ -120,7 +118,7 @@ function runBlock(box: Sandbox, argv: string[], block: string = BLOCK) {
 }
 
 describe('release-branch-precheck block text', () => {
-  test('is identical in all four auto-dev.yaml copies', () => {
+  test('is identical in both auto-dev.yaml copies', () => {
     for (const rel of AUTO_DEV_COPIES) {
       expect(extractBlock(readFileSync(resolve(REPO_ROOT, rel), 'utf8'))).toBe(BLOCK);
     }

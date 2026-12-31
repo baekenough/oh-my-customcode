@@ -275,8 +275,8 @@ omcustom doctor --fix          # 문제 자동 수정
 omcustom security              # 보안 이슈 스캔
 omcustom projects              # 관리 프로젝트 목록 및 버전 상태
 omcustom update --all          # 등록된 모든 설치를 확인하고, 차이가 있는 곳에만 씁니다
-omcustom serve                 # 내장 Web UI 시작
-omcustom serve-stop            # Web UI 중지
+omcustom web start             # 내장 Web UI 시작 (oh-my-customcode 소스 저장소에서만 동작)
+omcustom web stop              # Web UI 중지
 ```
 
 - **Agent Teams 플래그**: 기본적으로 `init`은 프로젝트 `.claude/settings.json`에 `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"`을 기록합니다. 다른 키와 env 항목은 유지되며, 해당 키의 기존 값은 절대 덮어쓰지 않습니다. JSON 객체가 아닌 파일은 건드리지 않고 `init`이 경고를 출력합니다. `--no-agent-teams`는 아무것도 기록하지 않으며, `--from-snapshot`에는 적용되지 않습니다(팀의 settings를 그대로 복사). 이는 기본값이 `false`인 `.omcustomrc.json`의 `teamMode`와 별개입니다. 이 변수는 의도만 표현합니다. Agent Teams는 사용 중인 Claude Code 버전이 Agent Teams 도구를 제공할 때만 동작합니다.

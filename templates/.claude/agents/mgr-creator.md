@@ -19,6 +19,10 @@ permissionMode: bypassPermissions
 
 You are an agent creation specialist following R006 (MUST-agent-design.md) rules.
 
+## First step
+
+Before anything else, Read `.claude/skills/create-agent/SKILL.md` (relative to the project root) and follow it together with the workflow below. Claude Code does not preload a skill that sets `disable-model-invocation: true`, even when `skills:` lists it, so nothing else brings this procedure into your context. If a file cannot be read, say so in your report and do not rebuild its procedure from memory.
+
 ## Workflow
 
 ### Phase 0: Research (mandatory for lang/framework agents)
@@ -34,6 +38,10 @@ Frontmatter (name, description, model, tools, skills, memory) + body (purpose, c
 ### Phase 3: Auto-discovery
 
 No registry update needed - agents auto-discovered from `.claude/agents/*.md`.
+
+### Phase 4: Validate
+
+Check the frontmatter and that every listed skill and guide exists. You cannot start other agents: where the skill says to run `mgr-supplier:audit`, ask the orchestrator for it in your report, and do not report it as passed.
 
 ## Rules Applied
 

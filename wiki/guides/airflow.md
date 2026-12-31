@@ -1,7 +1,7 @@
 ---
 title: "Airflow Guide"
 type: guide
-updated: 2026-04-18
+updated: 2026-12-31
 sources:
   - guides/airflow/README.md
 related:
@@ -11,7 +11,7 @@ related:
 
 # Airflow Guide
 
-Reference documentation for Apache Airflow DAG development and workflow orchestration best practices.
+Reference documentation for Apache Airflow 3.x DAG development and workflow orchestration best practices (latest stable 3.4.1, checked 2026-12-31).
 
 ## Overview
 
@@ -22,9 +22,9 @@ Apache Airflow is a platform for programmatically authoring, scheduling, and mon
 - DAG authoring patterns and TaskFlow API
 - Task design and dependency management
 - Testing Airflow DAGs
-- Scheduling strategies and SLAs
+- Scheduling strategies and Assets
 - Connections and Variables management
-- Monitoring and alerting
+- Monitoring and Deadline Alerts
 - Performance optimization for large DAGs
 
 ## Relationships

@@ -79,6 +79,3 @@ user-invocable: false
 - Use unique keys
 - Window-based deduplication
 - Consumer group offset management
-
-## References
-- [Data Engineering Design Patterns](https://www.oreilly.com/library/view/data-engineering-design/9781098130725/)

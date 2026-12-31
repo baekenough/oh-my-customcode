@@ -289,7 +289,7 @@ Reference: guides/django-best-practices/README.md
 
 ```yaml
 wsgi_asgi:
-  wsgi: gunicorn (4 workers per CPU core)
+  wsgi: gunicorn (start with (2 x cores) + 1 workers)
   asgi: uvicorn with gunicorn workers (for async/WebSocket)
 
 static_files:

@@ -1,7 +1,7 @@
 ---
 title: Grill With Docs
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/grill-with-docs/SKILL.md
 related:
@@ -16,7 +16,7 @@ Domain-model grilling — interviews a plan one question at a time against the c
 
 ## Overview
 
-Takes a plan or feature proposal and subjects it to a persistent, one-question-at-a-time interview (grilling) using the project's own domain model as the frame. Each answer is evaluated against `CONTEXT.md` (terminology/glossary) and existing `docs/adr/` records before the next question is asked. When an answer confirms or refines a domain term, the skill captures it inline into `CONTEXT.md`. When a decision is irreversible, surprising, or involves meaningful trade-offs, the skill drafts an ADR stub for author review. Inspired by Matt Pocock's grill-with-docs pattern; packaged for w00ing/skills.
+Takes a plan or feature proposal and subjects it to a persistent, one-question-at-a-time interview (grilling) using the project's own domain model as the frame. Each answer is evaluated against `CONTEXT.md` (terminology/glossary) and existing `docs/adr/` records before the next question is asked. When an answer confirms or refines a domain term, the skill captures it inline into `CONTEXT.md`. When a decision is irreversible, surprising, or involves meaningful trade-offs, the skill offers an ADR for author review. The main conversation writes none of these files itself ([[r010]]): every `CONTEXT.md` update (one delegation per resolved term, one at a time) and every accepted ADR goes to [[arch-documenter]]. Inspired by Matt Pocock's grill-with-docs pattern; packaged for w00ing/skills.
 
 ## Key Details
 

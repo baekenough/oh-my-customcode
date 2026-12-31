@@ -1,6 +1,6 @@
 ---
 name: web-design-guidelines
-description: UI code review with 100+ rules for accessibility, performance, and UX
+description: UI code review with 44 rules for accessibility, performance, and UX
 scope: core
 user-invocable: false
 ---

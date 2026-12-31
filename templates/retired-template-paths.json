@@ -434,6 +434,12 @@
       ]
     },
     {
+      "path": ".claude/skills/claude-code-bible/scripts/fetch-docs.js",
+      "sha256": [
+        "39feb5316be8f83c502860133fd67f1510842659476c74787f57916f7123a508"
+      ]
+    },
+    {
       "path": ".claude/skills/codex-exec/SKILL.md",
       "sha256": [
         "11f38df259b4213448bd55e68941c3aaa875e52af0a245387320ab6df4f3cf1b",

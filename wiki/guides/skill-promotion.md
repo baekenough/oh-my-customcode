@@ -1,7 +1,7 @@
 ---
 title: "Skill Promotion Guide"
 type: guide
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - guides/skill-promotion/instinct-extraction.md
 related:
@@ -29,17 +29,17 @@ oh-my-customcode provides two complementary skill mining tools:
 | Tool | Scope | Trigger | Input |
 |------|-------|---------|-------|
 | `skill-extractor --mode failure` | Single session | Explicit call | `feedback_*.md` in agent-memory |
-| `instinct-extractor` | Multi-session timeline | Auto / R016 3x repeat | Main-session transcripts `<slug>/<uuid>.jsonl` (feedback memory as a secondary input) |
+| `instinct-extractor` | Multi-session timeline | Explicit call only, considered when a pattern recurs (no hook or schedule runs it) | Main-session transcripts `<slug>/<uuid>.jsonl` (feedback memory as a secondary input) |
 
 Both tools target the same goal — converting failure patterns into permanent SKILL.md structures — but operate at different time scales.
 
 ## Promotion Workflow
 
 1. Feedback memory accumulates (`feedback_*.md`) via R016 violation responses
-2. After 3+ repeated patterns, R016 triggers skill promotion evaluation
+2. A pattern seen twice is proposed for candidate analysis; at 3+ repeats it is promoted to a failure pattern and actual skill creation is considered
 3. Run `skill-extractor --mode failure` (single session) or `instinct-extractor` (cross-session)
 4. Review proposed SKILL.md candidates — user approval required
-5. Check `context: fork` cap (max 12) before creating orchestration skills
+5. Check the `context: fork` rules before creating skills: no fork for skills that route or delegate; cap 12
 6. Delegate creation to `mgr-creator` (R010 Protected Paths)
 
 ## Cross-References

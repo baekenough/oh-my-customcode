@@ -1,7 +1,7 @@
 ---
 title: Skills
 type: architecture
-updated: 2026-12-02
+updated: 2026-12-31
 sources:
   - .claude/skills/
   - .claude/rules/MUST-agent-design.md
@@ -29,7 +29,7 @@ oh-my-customcode includes **115 skills**. Skills hold reusable instructions for 
 
 The rows sum to 115. R006 documents `core` as the omitted-field default, but this inventory separates explicit declarations from an absent field. These are repository metadata counts, not measurements of runtime availability or deployment.
 
-Ten skills declare `context: fork`, within the documented limit of 12. Functional groupings such as routing, best practices, workflows, and utilities overlap; the [Skill Taxonomy](architecture/skill-taxonomy.md) explains them without an unsupported count breakdown.
+`context: fork` is limited to 12 skills and is not used by skills that route or delegate. Functional groupings such as routing, best practices, workflows, and utilities overlap; the [Skill Taxonomy](architecture/skill-taxonomy.md) explains them without an unsupported count breakdown.
 
 ## Finding a Skill
 

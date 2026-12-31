@@ -26,7 +26,7 @@ Invoke and resume YAML-defined pipelines — `/pipeline auto-dev` runs the full 
 
 ## Overview
 
-YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and displays available pipelines. In run mode, loads and validates a pipeline YAML, then executes steps sequentially (skill steps via Skill tool, prompt steps via agent delegation, parallel steps via Agent tool). Tracks state per step in `<state-dir>/.claude-pipeline-{name}-{PPID}.json` (`<state-dir>` is printed by `omcustom-state-dir.sh`; list mode reports and stops if the helper fails). Resume mode re-executes from the failed step; status mode only reads state. Parallel steps run 4 at a time ([[r009]] default; hard cap 5).
+YAML-based pipeline executor. Pipelines are read only from `.claude/skills/pipeline/workflows/` (a `workflows/` folder in the project root is not read, and project overrides are not supported); list mode shows that folder. In run mode, loads and validates a pipeline YAML, then executes steps sequentially (skill steps via Skill tool, prompt steps via agent delegation, parallel steps via Agent tool). Each step has exactly one of `skill:`, `prompt:` or `parallel:`; only a skill step may take `args:` (with `{outputs.<key>}` values). Tracks state per step in one file per run, `<state-dir>/.claude-pipeline-{name}-{run}-{PPID}.json` (`<state-dir>` is printed by `omcustom-state-dir.sh`; resume and status report and stop if the helper fails). Resume mode re-executes from the failed or interrupted step; status mode only reads state. Parallel steps run 4 at a time ([[r009]] default; hard cap 5).
 
 ## Key Details
 
@@ -42,8 +42,11 @@ YAML-based pipeline executor. In list mode, scans `workflows/*.yaml` and display
 
 `status` and `resume` are reserved words, checked before a pipeline name is looked up; no workflow may use them as its name.
 
-- `/pipeline resume [name]` considers only `halted` state files (of that name if given), asks which one if several remain, shows the failed step and error, and offers retry, skip or abort for that pipeline only.
-- `/pipeline status [name]` reports each state file's name, status, current step and any failure. It runs, retries, skips and deletes nothing. State is saved on failure, so a missing file does not show that no pipeline is running.
+- The state is saved before the first step, before each further step and on a failure or guard stop (`halted`); after the last step the file is deleted, so a state file always means an unfinished run. `tracker-checkpoint` writes it, with the project root and the outputs later steps need (numbers, versions and mode names; reports by path). A save that fails does not stop the pipeline. A new run that finds an unfinished one of the same pipeline asks whether to resume (unattended: it starts anew and reports the file).
+- `/pipeline resume [name]` considers `halted` and `running` (cut-off) state files of this session or of ended sessions for this project. Files of another live or unknown session, or without a project, are only reported. It asks which one if several remain (also several runs of one name) and offers retry (check side effects of an interrupted step first), skip (only for a step with no gate and no needed result; none in `auto-dev`) or abort. A file of an ended session is first renamed to this PPID. Gates that passed before the interruption (tests, coverage, audit, reviews, `mgr-sauron:watch`, trust and path checks, confirmations) run again on the current tree.
+- `/pipeline status [name]` reports each state file's owner, name, status, current step and any failure. It changes nothing. A save can fail, so a missing file does not prove that no pipeline is running.
+
+A workflow file exists in two places: the runtime source `.claude/skills/pipeline/workflows/` and its `templates/` mirror (copied by `omcustom init`). Repo-root `workflows/` is a legacy remnant that `/pipeline` does not read.
 
 ## auto-dev Pipeline Steps
 
@@ -86,7 +89,7 @@ Counter-example recorded in the workflow: adding one skill plus one agent (agora
 
 ### Phase 0: label bootstrap must run literally, not as a loop (#1743)
 
-`pre-triage`'s label-bootstrap block (`gh label create in-progress|verify-ready|needs-review ...`, three `gh label create` calls) now carries an explicit inline instruction: run the three commands literally as written — do NOT rewrite them as a shell loop over an array of label names. Reason: zsh does not word-split an unquoted `$var`, so a loop iterating a label-name variable can silently create a malformed label (one combined string) instead of three separate labels — the shell error (`shift count must be <= $#`) was printed, but the `gh label create` call itself was still reported as successful. See the labels reference for the matching rename-verification pitfall (`.claude/skills/pipeline/labels.md` "Rename Verification" — a label rename must be confirmed absent via `gh label list`, not via an issue count filtered on the old label name, since GitHub resolves the old name to the renamed label and still returns matching issues).
+Labels are no longer created in `pre-triage`, which changes nothing on GitHub. `scope-selection` Step 4 creates only the missing ones (`in-progress`, `verify-ready`, `needs-review`) after all trust, label, decision and path checks, leaving existing colors and descriptions. The block is run literally as written, never as a shell loop over a variable, because zsh does not word-split an unquoted `$var` (#1743). After a label rename, confirm the old name is gone with `gh label list`, not with an issue count filtered on it (`.claude/skills/pipeline/labels.md`).
 
 ### Phase 0: Sync (G1 — #1159, v0.137.0)
 
@@ -147,7 +150,7 @@ Cross-reference: [[fsd]] "Issue Trust Boundary and PR Merge Boundary".
 5. Build script (if exists)
 6. **Coverage threshold check (v1.1.81; floor source changed in v2.0.36, #2049)** — the item is now described as the coverage gate of the CI Test job in `.github/workflows/ci.yml`. It exists so that a deferred implement-stage commit (see the `implement` step's required combined-commit ordering below) is coverage-gated at the CI floor before release, even though neither the hook nor CI has run on it yet.
    - It reuses item 4's same-state standalone `bun test --coverage --parallel` result (direct exit code; changed inputs invalidate it) and extracts Function/Line coverage from the "All files" summary line.
-   - It reads the CURRENT floor at run time from `.github/workflows/ci.yml` with the `ci-coverage-floor` block, run as written. The block counts every `THRESHOLD=` line in the `Run tests with coverage and check threshold` step of the `test` job. It prints the value only when there is exactly one such line with an all-digit value; otherwise it exits 3 with a HALT line.
+   - It reads the CURRENT floor at run time from `.github/workflows/ci.yml` with the `ci-coverage-floor` block, run as written. The block counts every `THRESHOLD=` line in the `Run tests with coverage and check threshold` step of the `test` job. It prints the value only when there is exactly one such line with an all-digit value. Since v2.0.52 it exits 4 with an N/A line when the gate does not apply (no `ci.yml`, or neither the step nor any `THRESHOLD=` assignment; then the project's own threshold applies if there is one); every other failure, such as only one of the two present, still halts with exit 3.
    - No threshold number is hardcoded in the workflow, and `.husky/pre-commit`'s new-source-file relaxation is NOT applied, because that relaxation applies only to the local commit hook and the CI Test job has no relaxation branch.
    - If either value is below the floor, the step halts and reports the shortfall. As in the CI comparison, a value equal to the floor passes.
    - Up to v2.0.35 this item read the threshold and the relaxation from `.husky/pre-commit` instead.
@@ -174,7 +177,7 @@ The adoption condition for reviewer fix proposals and "mutant X survives/is caug
 
 ### scope-selection: milestone 3-branch state machine + docs-only/lite side-effect discipline (#1553 찐빠 #3)
 
-`scope-selection` Step 0 is explicitly documented as a **3-branch state machine**, not a gate-only pre-check: `closed → HALT` / `open → reuse` / `absent → CREATE` (`gh api .../milestones --method POST`). The `absent → create` branch is a STATE CHANGE, so it is **never** skipped by `docs-only`/`lite` compression. After the create branch, a **mandatory post-condition re-query** (`gh api ... --paginate --jq ...`) confirms the milestone actually exists and is open before proceeding — `--paginate` is required because a 100+ milestone repo can silently drop the newest entry on a single unpaginated page, making a just-created milestone read back as absent. If the re-query returns nothing, the step HALTs rather than proceeding on an unverified milestone.
+`scope-selection` Steps 0 and 4 form a **3-branch state machine**: `closed → HALT` / `open → reuse` / `absent → CREATE` (`gh api .../milestones --method POST`). Step 0 only reads (a failed query halts and is not `absent`); Step 4 creates. The `absent → create` branch is a STATE CHANGE, so it is **never** skipped by `docs-only`/`lite` compression. After the create branch, a **mandatory post-condition re-query** (`gh api ... --paginate --jq ...`) confirms the milestone actually exists and is open before proceeding — `--paginate` is required because a 100+ milestone repo can silently drop the newest entry on a single unpaginated page, making a just-created milestone read back as absent. If the re-query returns nothing, the step HALTs rather than proceeding on an unverified milestone.
 
 `compression-mode-eval` now carries an explicit **"Cross-tier — State-Change Side Effects Are NEVER Compressed"** section: `docs-only`/`lite` compression substitutes ANALYSIS ARTIFACTS ONLY (skip the professor-triage/deep-plan skill spawn, use integrated analysis instead) — it never authorizes skipping a step's `gh` state mutations (milestone create/assign, label add/remove, issue assign/comment/close). A per-step side-effect inventory table lists which steps carry mandatory state changes (`pre-triage`, `scope-selection`, `implement`, `release`, `post-release-followup`) vs. which are pure analysis and therefore compressible (`triage`, `plan`, `deep-plan`, `deep-verify`). Both the `docs-only` and `lite` tier sections now point back to this Cross-tier section explicitly.
 
@@ -213,7 +216,7 @@ Before step 0 (the stale-local-`release`-branch pre-check), the `release` step n
 
 The `release` step's version-bump sub-steps were reordered so the `release/v{NEW}` branch is created **before** any bump edit (previously the branch was created afterwards, in step 3.a, from an already-bumped `develop`). Pushing the bump commit to `develop` first leaves `develop` and `release/v{NEW}` at the same commit → PR diff=0 → `gh pr create` fails with `GraphQL: No commits between develop and release/v{NEW}` (observed v1.1.38).
 
-The reordering preserves every prior guard: Pre-Branch Freshness Gate (`git pull develop`), `bun run build` + full tracked-drift staging (`.omcustom.lock.json`, #1531), and the mandatory `verify-version-sync.sh` halt.
+The reordering preserves every prior guard: Pre-Branch Freshness Gate (`git pull develop`), `bun run build` + full tracked-drift staging (`.omcustom.lock.json`, #1531), and the mandatory `verify-version-sync.sh` halt. The sync scripts run from `.github/scripts/` with `CI=true`, so a check that could not run does not pass with a warning.
 
 Additionally, close keywords are now forbidden in commit messages — the `implement` step uses a `Refs #N` trailer, since a `Fixes #N` trailer on a develop-bound commit auto-closes the issue before tag/publish. The PR body remains the only place a close keyword belongs.
 
@@ -271,7 +274,7 @@ source 정정과 영향 재검증 뒤 mandatory source Sauron을 모든 티어�
 
 implement의 Early wiki result classification and handoff는 docs-only/lite/standard 및 code/test+text 혼합 범위 모두에 적용하십시오. QA가 raw log/exit·structured diagnostics·source/entity 목록으로 기존 link/hash/content drift만 pending-documentation으로 분류하고 dispatcher가 표를 읽게 하십시오. pending은 source-review handoff이며 CI green이 아닙니다. wrapper가 hash drift에서 먼저 중단하면 별도 checker의 실제 결과로 분류하십시오. 새 entity/page/count 누락, runtime/tool/dependency/parser/metadata/I/O/infra 및 미분류 오류는 즉시 HALT하십시오. 기존 template/count floor도 유지하십시오.
 
-wiki-curator 완료 표는 early pending의 각 행에 정정/잔존 근거를 대응하고 body·summary·changelog의 이전 주장까지 검색해야 합니다. 모든 페이지가 끝난 뒤 source hash만 reseed하십시오. Post-wiki QA는 실제 link/quote/residual/hash와 현재 유효한 CI 전체 대응 결과 및 모든 pending 행 해소를 확인하고, dispatcher는 PASS만 commit reader에 전달하십시오. 미해결 행·실패·표 누락은 commit/release를 HALT합니다. wiki-only 실패는 해당 deterministic gate로, source 변경은 Correction dispatcher의 invalidation으로 돌아가십시오. 같은 source의 full Sauron을 중복하지 마십시오. [[r022]]의 page update + reseed와 [[r017]]의 실제 scope expansion 조건을 함께 유지하십시오.
+wiki-curator 완료 표는 early pending의 각 행에 정정/잔존 근거를 대응하고 body·summary·changelog의 이전 주장까지 검색해야 합니다. 모든 페이지가 끝난 뒤 source hash만 `wiki` 스킬 Step 6대로, 소스를 읽기 전에 만든 스냅샷으로 기록하십시오([[skills/wiki|wiki]]). Post-wiki QA는 실제 link/quote/residual/hash와 현재 유효한 CI 전체 대응 결과 및 모든 pending 행 해소를 확인하고, dispatcher는 PASS만 commit reader에 전달하십시오. 미해결 행·실패·표 누락은 commit/release를 HALT합니다. wiki-only 실패는 해당 deterministic gate로, source 변경은 Correction dispatcher의 invalidation으로 돌아가십시오. 같은 source의 full Sauron을 중복하지 마십시오. [[r022]]의 page update + reseed와 [[r017]]의 실제 scope expansion 조건을 함께 유지하십시오.
 
 ### release step 3.a–3.c: `--admin` removed from the PR-merge instruction (#1591)
 
@@ -351,7 +354,7 @@ Two new standing implement-step bullets plus one flag correction:
 
 Four standing implement-step bullets, plus a deterministic guard for the flag fix above:
 
-- **Mirror order** — a text-edit delegation whose target has mirrors (templates copies, ko/en pairs, or the 4-copy workflow set) must fix the order "본문 편집 → 즉시 미러 복사 → 검사·보고" in the prompt, so an interrupted run cannot leave mirror drift behind. When the ≥1,000-line split is used, the body-edit delegation does no mirror copy and the second delegation starts with "미러 복사 → 검사·보고"; in a single delegation the full order applies. (v2.0.26: the inspection fixed-cost term in the turn arithmetic was removed.)
+- **Mirror order** — a text-edit delegation whose target has mirrors (templates copies, ko/en pairs, or the workflow file and its `templates/` mirror) must fix the order "본문 편집 → 즉시 미러 복사 → 검사·보고" in the prompt, so an interrupted run cannot leave mirror drift behind. When the ≥1,000-line split is used, the body-edit delegation does no mirror copy and the second delegation starts with "미러 복사 → 검사·보고"; in a single delegation the full order applies. (v2.0.26: the inspection fixed-cost term in the turn arithmetic was removed.)
 - **Per-cell source table** — a delegation that adds table rows must include, as a completion item, a table mapping every cell of each new row 1:1 to a source sentence; a cell without a source is written "—" and never copied from an adjacent row. Prose-only edits are excluded.
 - **`claude-code-release` quote verification** — the `grep -F` check must target a file cut to that version's CHANGELOG section only (`awk -v v="<X.Y.Z>" '/^## /{p=($2==v)} p' CHANGELOG.md > <section-file>`); an empty section file means the version is absent and the delegation must stop and report. For a bundled multi-version note, cut one section file per version and verify each quote against its own file.
 - **Deterministic guard for flags** — the new Tier-1 test `tests/unit/scripts/gh-flag-validity.test.ts` checks that every `gh <noun> <verb> --flag` written in skills, workflows and CI text (templates copies included) exists in the real `gh --help` FLAGS / INHERITED FLAGS. This is the static check behind the `--add-assignee` fix above: a nonexistent flag such as `gh issue edit --assignee` would otherwise surface only at runtime as "unknown flag" ([[r023]] shift-left).
@@ -465,6 +468,23 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - **Stale `release` branch (release step 0)**: the pre-check deletes a local `release` branch only when the count of its commits on no origin branch was determined and is 0, and only with `git branch -d`; every other case exits 3, keeps the branch and stops the step. `git branch -D` is never used.
 - **Commit and push**: run as background calls when a hook runs; see the commit section above.
 
+### v2.0.52: auto-dev changes (#2148)
+
+- **No project overrides**: `/pipeline` reads only the skill's `workflows/` folder.
+- **Follow-ups from Medium up**: `post-release-followup` registers only findings of Medium severity or higher; lower deferred items are recorded in the retrospective only ([[post-release-followup]]).
+- **Release plan scope**: the `plan` step calls `/release-plan` with the manifest issue numbers from scope-selection ([[release-plan]]).
+- **Visible GitHub write errors**: the `gh label create ... --force` calls no longer discard stderr ([[r005]]).
+- **Commit-hook diagnostics**: overlapping windows around `(fail)` lines print once and stop at 400 lines, with a summary line naming the omitted count.
+- **Release gates**: the version-sync check runs as `if`/`else`, so a failure is no longer reported as "script not found", and the milestone assignment gate fails on an empty issue list.
+
+### v2.0.52: corrections after review
+
+- **Order**: check first, change last. Scope-selection excludes issues that an open PR closes (GitHub's closing references) before any change on GitHub; mid-run additions pass the same checks first.
+- **Issue lists**: limit 1000; a failed trust filter or a list that may be cut halts and is not "no eligible issues" ([[fsd]] never converges on it).
+- **Skill arguments**: `triage` gets `{outputs.issues}`, `plan` gets `{outputs.issues} --release {outputs.version}` ([[release-plan]]). Only those two values of the manifest are saved; after a resume the trust filter and path pre-check run again on them.
+- **PR body**: a `closes-check` block requires the numbers behind close keywords to equal the issues the release resolves.
+- **First release** (non-auto-tag projects): `omcustom-release-notes` runs with `FIRST_RELEASE=1`.
+
 ## Relationships
 
 - **Used by agents**: orchestrator
@@ -539,3 +559,6 @@ Correction writer delegations carry, from the first pass, "deletion/reduction fi
 - Content-drift resync 2026-12-28 (#2137, #2139): `auto-dev.yaml` changes summarized in "v2.0.49" above; `SKILL.md` changed one Error Handling line (writes are delegated "to agents"), which this page does not state.
 - Content-drift resync 2026-12-30 (#2145): `auto-dev.yaml` 2.2.0 changes summarized in "v2.0.51" above.
 - Content-drift resync 2026-12-31 (v2.0.51): `auto-dev.yaml` resource rules, safe `release`-branch pre-check, merge without `--delete-branch` and background commit.
+- Content-drift resync 2026-12-31 (v2.0.52): state is saved at every step with resume by owner; workflows are read from the skill folder only; v2.0.52 auto-dev changes.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): one state file per run, gates repeat after a resume, GitHub changes moved after all scope checks.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): sync scripts run with `CI=true` from `.github/scripts/`; the wiki manifest records the start snapshot.

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
@@ -16,18 +17,18 @@
 	};
 </script>
 
-<div class="p-8 max-w-5xl">
+<div class="p-4 md:p-8 max-w-5xl">
 	<!-- Breadcrumb -->
 	<div class="text-sm text-zinc-600 mb-6">
-		<a href="/agents" class="hover:text-zinc-400">Agents</a>
+		<a href={projectLink('/agents', data.selectedProject)} class="hover:text-zinc-400">Agents</a>
 		<span class="mx-2">/</span>
 		<span class="text-zinc-300">{data.agent.name}</span>
 	</div>
 
 	<!-- Header -->
 	<div class="mb-8">
-		<div class="flex items-center gap-3 mb-2">
-			<h1 class="text-2xl font-bold text-zinc-50">{data.agent.name}</h1>
+		<div class="flex max-md:flex-wrap items-center gap-3 mb-2">
+			<h1 class="text-2xl font-bold text-zinc-50 max-md:min-w-0 max-md:break-words">{data.agent.name}</h1>
 			<span class="px-2 py-0.5 rounded border text-xs font-medium {modelColor[data.agent.model] ?? 'bg-zinc-800 text-zinc-400 border-zinc-700'}">
 				{data.agent.model}
 			</span>
@@ -64,11 +65,15 @@
 						Skills ({data.agent.skills.length})
 					</div>
 					<ul class="divide-y divide-zinc-800">
-						{#each data.agent.skills as skill}
+						{#each data.skills as skill}
 							<li class="px-4 py-2">
-								<a href="/skills/{skill}" class="text-sky-400 hover:text-sky-300 text-sm">
-									{skill}
-								</a>
+								{#if skill.folder}
+									<a href={projectLink(`/skills/${encodeURIComponent(skill.folder)}`, data.selectedProject)} class="text-sky-400 hover:text-sky-300 text-sm">
+										{skill.name}
+									</a>
+								{:else}
+									<span class="text-zinc-500 text-sm">{skill.name}</span>
+								{/if}
 							</li>
 						{/each}
 					</ul>
@@ -78,7 +83,7 @@
 
 		<!-- Body -->
 		<div class="lg:col-span-2">
-			<div class="border border-zinc-800 rounded-lg p-6 prose">
+			<div class="border border-zinc-800 rounded-lg p-4 md:p-6 prose">
 				{@html data.renderedBody}
 			</div>
 		</div>

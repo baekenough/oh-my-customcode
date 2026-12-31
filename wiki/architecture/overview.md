@@ -1,7 +1,7 @@
 ---
 title: System Architecture Overview
 type: architecture
-updated: 2026-12-28
+updated: 2026-12-31
 sources:
   - CLAUDE.md
   - .claude/rules/MUST-agent-design.md
@@ -36,7 +36,7 @@ Supporting this structure are `guides/` (56 reference topic directories) and `.c
 
 ## Component Roles
 
-**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection (`CLAUDE.md` and the always-loaded rules, which Claude Code reloads after compaction) and a small number of hard-blocking PreToolUse hooks. See [[rule-system]] for the enforcement model.
+**Rules** enforce system-wide behavior. They are classified MUST/SHOULD/MAY and enforced through a combination of prompt injection (`CLAUDE.md` and the always-loaded rules, which Claude Code reloads after compaction) and a small number of hard-blocking PreToolUse hooks. 14 rules are always loaded; the other 9 carry `paths:` frontmatter and load only when a matching file is read or written. See [[rule-system]] for the enforcement model.
 
 **Skills** are the "source code" of the system. A skill lives at `.claude/skills/{name}/SKILL.md` and contains reusable workflow instructions. Skills are stateless and domain-specific. Agents reference skills by name; the same skill can be used by multiple agents.
 
@@ -46,7 +46,7 @@ Supporting this structure are `guides/` (56 reference topic directories) and `.c
 
 ## Orchestration Layer
 
-The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents: subagents through the Agent tool, or herdr children through [[herdr-delegate]]. No subagent spawns other subagents. See [[orchestration]] for the full model.
+The main Claude Code conversation acts as the **sole orchestrator**. It uses four routing skills — `secretary-routing`, `dev-lead-routing`, `de-lead-routing`, and `qa-lead-routing` — to delegate tasks to specialist agents: subagents through the Agent tool, or herdr children through [[herdr-delegate]]. When no expert matches, `mgr-creator` creates one. No subagent spawns other subagents. See [[orchestration]] for the full model.
 
 ## File System Map
 

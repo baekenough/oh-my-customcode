@@ -1,7 +1,7 @@
 ---
 title: Analysis
 type: skill
-updated: 2026-04-12
+updated: 2026-12-31
 sources:
   - .claude/skills/analysis/SKILL.md
 related:
@@ -12,11 +12,11 @@ related:
 
 # Analysis
 
-Analyze project and auto-configure agents, skills, rules, and guides.
+Analyze a project and report which agents and skills it needs.
 
 ## Overview
 
-Scans a project's tech stack via indicator files and dependency manifests, compares against installed agents/skills, and auto-configures missing items. Four-step workflow: architecture interview (optional `--interview` flag), project scan (detects TypeScript, Python, Go, Rust, Docker, AWS, Airflow, dbt, etc.), gap analysis, and auto-configure. Reports additions and suggestions. Supports `--dry-run` and `--verbose` modes.
+Scans a project's tech stack via indicator files and dependency manifests (including Django, Alembic, Java and Flutter) and compares it with the installed agents and skills. Steps: architecture interview (optional `--interview`), project scan, gap analysis, and handling of missing items. The main conversation writes and copies none of these files ([[r010]]): a missing shipped agent or skill is installed by `omcustom update`, which the user is told to run, and any other missing agent is delegated to [[mgr-creator]]. It then offers the [[adaptive-harness]] recommendations, which switch no agent off. Supports `--dry-run` and `--verbose`.
 
 ## Key Details
 

@@ -1,7 +1,7 @@
 ---
 title: Scout
 type: skill
-updated: 2026-11-10
+updated: 2026-12-31
 sources:
   - .claude/skills/scout/SKILL.md
 related:
@@ -17,6 +17,8 @@ Analyze external URL to evaluate project fit and integration potential.
 ## Overview
 
 Fetches and analyzes an external URL (GitHub repo, npm package, article) to evaluate its fit for the current project. Assesses: technology alignment, maturity indicators (stars, activity, license), API surface compatibility, integration complexity, and potential conflicts with existing agents/skills. Produces a structured evaluation report with a recommended action (adopt, evaluate, skip).
+
+The pre-flight guard requires an HTTP(S) URL with a host. The duplicate check searches existing scout issues for the host and stops before Phase 1 if it fails or reaches 1000 issues; only missing scout labels are created (existing ones stay as they are), and a failure stops before the issue is created.
 
 ## Phase 4 문안과 제출
 
@@ -38,10 +40,11 @@ The skill's byte-dump snippet cleans up its `mktemp` file with `trap '[ -e "$byt
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[skills-sh-search]], [[update-external]], [[research]]
+- **Related skills**: [[skills-sh-search]], [[update-external]], [[research]], [[hada-scout]] (feeds hada.io articles into scout)
 - **See also**: [[R002]]
 
 ## Sources
 
 - `.claude/skills/scout/SKILL.md` — skill definition
 - Content-drift resync 2026-10-25 (v2.0.6, #1879): source edited (shell-block arg placeholders / USD n wording); no wiki-stated claim changed.
+- Content-drift resync 2026-12-31 (v2.0.52): stricter URL guard, fail-closed duplicate check and label setup.

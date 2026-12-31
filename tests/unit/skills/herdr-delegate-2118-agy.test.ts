@@ -16,6 +16,7 @@ import {
   newRepo,
   PYTHON3,
   pinnedAgy,
+  recordedAgy166,
   SCRIPTS,
   settings,
   spawn,
@@ -46,6 +47,40 @@ describe('agy: the folder-trust dialog is answered once, by default', () => {
     );
     expect(r.stdout + r.stderr).not.toContain('never-print-me');
     expect(labFile(lab, 'calls.log')).not.toContain('--force');
+  });
+
+  // hc counts a turn each time the status leaves `working`; agy 1.6.6 says `working` at its start.
+  test('agy 1.6.6 as recorded: the start itself was turn 1 (2026-12-31)', async () => {
+    const lab = newLab();
+    const recorded = recordedAgy166(lab.wt);
+    expect(JSON.parse(recorded.get).turn).toBe(1);
+    const starting = get(lab.wt, { status: { app: 'antigravity', state: 'working' } });
+    answers(lab, 'get', get(lab.wt, { status: null }), starting, recorded.get);
+    answers(lab, 'screen', recorded.screen);
+    const r = await launch(lab, { env: { HERDR_DELEGATE_IDLE_SECONDS: '10' } });
+    expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
+    expect(r.code).toBe(0);
+    expect(labFile(lab, 'sent.txt').match(/^send --json --if idle t9 Read "/gm)).toHaveLength(1);
+  });
+
+  test('a sign-in block before the dialog may count one more turn', async () => {
+    const lab = newLab();
+    const auth = { app: 'antigravity', state: 'blocked', kind: 'auth', msg: 'Sign in required' };
+    answers(lab, 'get', get(lab.wt, { status: auth, turn: 1 }), get(lab.wt, { turn: 2 }));
+    const r = await launch(lab, { env: { HERDR_DELEGATE_IDLE_SECONDS: '10' } });
+    expect({ code: r.code, keys: labFile(lab, 'keys.txt') }).toEqual({
+      code: 0,
+      keys: 'keys t9 enter\n',
+    });
+  });
+
+  test('a trust dialog after the task line was sent is left alone', async () => {
+    const lab = newLab();
+    const idle = get(lab.wt, { status: { app: 'antigravity', state: 'idle' }, turn: 1 });
+    answers(lab, 'get', idle, get(lab.wt, { turn: 1 }));
+    await launch(lab);
+    expect(labFile(lab, 'sent.txt')).toContain('send --json --if idle t9');
+    expect(labFile(lab, 'keys.txt')).toBe('');
   });
 
   const accepted: Array<[string, (l: Lab) => LaunchOpts & { screen?: string }]> = [

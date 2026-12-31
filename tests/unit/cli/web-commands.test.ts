@@ -4,9 +4,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import * as childProcess from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as openBrowser from '../../../src/cli/open-browser.js';
+import * as serveClient from '../../../src/cli/serve-client.js';
 import {
   webOpenCommand,
   webStartCommand,
@@ -15,10 +17,16 @@ import {
 } from '../../../src/cli/web-commands.js';
 import { i18n, initI18n } from '../../../src/i18n/index.js';
 
+/** The command that shows what a process is, on this platform. */
+const CHECK = process.platform === 'win32' ? 'tasklist' : 'ps -fp';
+
 describe('web-commands.ts', () => {
   let consoleLogSpy: ReturnType<typeof spyOn>;
   let consoleWarnSpy: ReturnType<typeof spyOn>;
   let consoleErrorSpy: ReturnType<typeof spyOn>;
+  let probeSpy: ReturnType<typeof spyOn<typeof serveClient, 'probeServer'>>;
+  /** No test may open a real browser. */
+  let openSpy: ReturnType<typeof spyOn<typeof openBrowser, 'openBrowser'>>;
   let emptyTempDir: string;
   let fakeHome: string;
   let pidFile: string;
@@ -33,12 +41,16 @@ describe('web-commands.ts', () => {
     pidFile = join(fakeHome, '.omcustom-serve.pid');
     originalHome = process.env.HOME;
     process.env.HOME = fakeHome;
+    probeSpy = spyOn(serveClient, 'probeServer').mockResolvedValue('ours');
+    openSpy = spyOn(openBrowser, 'openBrowser').mockResolvedValue(true);
     consoleLogSpy = spyOn(console, 'log').mockImplementation(() => {});
     consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
     consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(async () => {
+    probeSpy.mockRestore();
+    openSpy.mockRestore();
     consoleLogSpy.mockRestore();
     consoleWarnSpy.mockRestore();
     consoleErrorSpy.mockRestore();
@@ -55,65 +67,76 @@ describe('web-commands.ts', () => {
   // webStatusCommand
   // ---------------------------------------------------------------------------
 
+  const printed = (spy: { mock: { calls: unknown[][] } }): string =>
+    spy.mock.calls.map((call) => call.join(' ')).join('\n');
+
+  /** Records a server as a start does, long enough ago that it is not booting any more. */
+  async function record(content: string): Promise<void> {
+    await writeFile(pidFile, content, 'utf-8');
+    const past = new Date(Date.now() - 50_000);
+    await utimes(pidFile, past, past);
+  }
+  const server = (port: number): string =>
+    JSON.stringify({ pid: process.pid, port, id: 'id-1', secret: 'secret-1' });
+
   describe('webStatusCommand', () => {
-    it('should print "not running" message when no PID file exists', async () => {
+    it('should say that nothing runs, with the start hint, when nothing is recorded', async () => {
       await webStatusCommand();
-
-      const logOutput = consoleLogSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-      expect(logOutput).toContain('not running');
+      expect(printed(consoleLogSpy)).toBe(
+        `${i18n.t('cli.web.status.notRunning')}\n${i18n.t('cli.web.status.startHint')}`
+      );
     });
 
-    it('should print the start hint when server is not running', async () => {
-      await webStatusCommand();
-
-      const logOutput = consoleLogSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-      expect(logOutput).toContain('omcustom web start');
-    });
-
-    it('should print "running" message with URL when server is running', async () => {
-      // Write current process PID to fake a running server
-      await writeFile(pidFile, String(process.pid), 'utf-8');
-
-      await webStatusCommand();
-
-      const logOutput = consoleLogSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-      expect(logOutput).toContain('running');
-      expect(logOutput).toContain('localhost');
-    });
-
-    it('should use OMCUSTOM_PORT env var in the running URL when set', async () => {
-      const origPort = process.env.OMCUSTOM_PORT;
+    it('should show the address of the server, whatever OMCUSTOM_PORT says', async () => {
+      const saved = process.env.OMCUSTOM_PORT;
       process.env.OMCUSTOM_PORT = '9876';
-
       try {
-        await writeFile(pidFile, String(process.pid), 'utf-8');
+        await record(server(4999));
         await webStatusCommand();
-
-        const logOutput = consoleLogSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-        expect(logOutput).toContain('9876');
       } finally {
-        if (origPort === undefined) {
-          delete process.env.OMCUSTOM_PORT;
-        } else {
-          process.env.OMCUSTOM_PORT = origPort;
-        }
+        if (saved === undefined) delete process.env.OMCUSTOM_PORT;
+        else process.env.OMCUSTOM_PORT = saved;
       }
+      expect(printed(consoleLogSpy)).toBe(
+        i18n.t('cli.web.status.running', { url: 'http://127.0.0.1:4999' })
+      );
     });
 
-    it('should call console.log exactly twice when server is not running', async () => {
+    it('should show no address while a start is in progress', async () => {
+      await record(`starting:${process.pid}:fresh`);
       await webStatusCommand();
-
-      // One line for "not running", one line for the start hint
-      expect(consoleLogSpy.mock.calls.length).toBe(2);
+      expect(printed(consoleLogSpy)).toBe(i18n.t('cli.web.status.starting'));
     });
 
-    it('should call console.log exactly once when server is running', async () => {
-      await writeFile(pidFile, String(process.pid), 'utf-8');
-
+    it.each([
+      ['another program answers', () => server(4999), '4999'],
+      ['an older version wrote the record', () => String(process.pid), ''],
+    ])('should name the process, not an address, when %s', async (_, content, port) => {
+      probeSpy.mockResolvedValue('other');
+      await record(content());
       await webStatusCommand();
-
-      expect(consoleLogSpy.mock.calls.length).toBe(1);
+      for (const text of [String(process.pid), pidFile, CHECK, port]) {
+        expect(printed(consoleLogSpy)).toContain(text);
+      }
+      expect(printed(consoleLogSpy)).not.toContain('http://');
     });
+  });
+
+  it('should say that a damaged record tells nothing, and open nothing', async () => {
+    await record('{"pid":');
+    const text = i18n.t('cli.web.damaged', { path: pidFile });
+    await webStatusCommand();
+    expect(printed(consoleLogSpy)).toBe(text);
+    const exitSpy = spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`process.exit(${code})`);
+    });
+    try {
+      await expect(webOpenCommand({})).rejects.toThrow('process.exit(1)');
+    } finally {
+      exitSpy.mockRestore();
+    }
+    expect(printed(consoleErrorSpy)).toBe(text);
+    expect(openSpy).not.toHaveBeenCalled();
   });
 
   // ---------------------------------------------------------------------------
@@ -180,29 +203,60 @@ describe('web-commands.ts', () => {
       }
     });
 
-    it('should warn when server does not appear to be running', async () => {
-      // No PID file → not running
-      await webOpenCommand({ port: '4321' });
+    async function open(options: { port?: string }): Promise<{ failed: boolean }> {
+      const exitSpy = spyOn(process, 'exit').mockImplementation((code) => {
+        throw new Error(`process.exit(${code})`);
+      });
+      try {
+        await webOpenCommand(options);
+        return { failed: false };
+      } catch (error) {
+        expect((error as Error).message).toBe('process.exit(1)');
+        return { failed: true };
+      } finally {
+        exitSpy.mockRestore();
+      }
+    }
 
-      const warnOutput = consoleWarnSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-      expect(warnOutput).toContain('not');
+    it.each([
+      {},
+      { port: '4999' },
+    ])('should open the server that answers with %o', async (options) => {
+      await record(server(4999));
+      expect(await open(options)).toEqual({ failed: false });
+      expect(openSpy).toHaveBeenCalledWith('http://127.0.0.1:4999');
+      expect(printed(consoleLogSpy)).toContain('http://127.0.0.1:4999');
     });
 
-    it('should not warn when server is running', async () => {
-      await writeFile(pidFile, String(process.pid), 'utf-8');
-
-      await webOpenCommand({ port: '4321' });
-
-      expect(consoleWarnSpy.mock.calls.length).toBe(0);
+    it('should fail and name both ports when the server runs on another port', async () => {
+      await record(server(4999));
+      expect(await open({ port: '5000' })).toEqual({ failed: true });
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(printed(consoleErrorSpy)).toBe(
+        i18n.t('cli.web.open.otherPort', { port: 4999, requested: 5000 })
+      );
     });
 
-    it('should use DEFAULT_PORT (4321) when no port option is provided', async () => {
-      // Should not throw for a valid default port
-      await expect(webOpenCommand({})).resolves.toBeUndefined();
+    it.each([
+      ['nothing runs', null],
+      ['a start is in progress', () => `starting:${process.pid}:fresh`],
+      ['another program answers', () => server(4999)],
+      ['an older version wrote the record', () => String(process.pid)],
+    ])('should fail and open nothing when %s', async (_, content) => {
+      probeSpy.mockResolvedValue('other');
+      if (content) await record(content());
+      expect(await open({})).toEqual({ failed: true });
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(printed(consoleErrorSpy)).not.toBe('');
     });
 
-    it('should accept valid port in range (1–65535)', async () => {
-      await expect(webOpenCommand({ port: '8080' })).resolves.toBeUndefined();
+    it('should fail and print the address when no browser can be started', async () => {
+      openSpy.mockResolvedValue(false);
+      await record(server(4999));
+      expect(await open({})).toEqual({ failed: true });
+      expect(printed(consoleErrorSpy)).toBe(
+        i18n.t('cli.web.open.noBrowser', { url: 'http://127.0.0.1:4999' })
+      );
     });
   });
 
@@ -267,7 +321,7 @@ describe('web-commands.ts', () => {
       }
 
       const errorOutput = consoleErrorSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
-      expect(errorOutput).toContain('Failed');
+      expect(errorOutput).toBe(i18n.t('cli.web.start.buildMissing'));
     });
 
     it('should pass port option through to the underlying serveCommand', async () => {

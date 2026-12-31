@@ -1,7 +1,7 @@
 ---
 title: "Elements of Style Guide"
 type: guide
-updated: 2026-10-06
+updated: 2026-12-31
 sources:
   - guides/elements-of-style/elements-of-style.html
 related:
@@ -29,7 +29,7 @@ Applies Strunk & White's "Elements of Style" principles to technical writing and
 ## Relationships
 
 - **Used by agents**: [[arch-documenter]]
-- **Related skills**: [[elements-of-style:writing-clearly-and-concisely]]
+- **Related skills**: `elements-of-style:writing-clearly-and-concisely`
 - **See also**: [[guides/impeccable-design|impeccable-design]], [[web-design]]
 
 ## Sources

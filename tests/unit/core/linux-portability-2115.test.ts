@@ -35,7 +35,13 @@ interface Result {
 
 function bash(args: string[], input: string, env: Record<string, string> = {}): Result {
   const childEnv = envWithoutGit({
-    alsoDrop: ['BASH_ENV', 'ENV', 'CLAUDE_STUCK_THRESHOLD', 'CLAUDE_PROJECT_DIR', 'DAYS'],
+    alsoDrop: [
+      'BASH_ENV',
+      'ENV',
+      'CLAUDE_STUCK_THRESHOLD',
+      'CLAUDE_PROJECT_DIR',
+      'CLAUDE_CODE_SESSION_ID',
+    ],
     dropPrefixes: ['BASH_FUNC_', 'OMCUSTOM_'],
   });
   const r = spawnSync('bash', args, {
@@ -97,7 +103,13 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
     const text = readFileSync(join(REPO, root, 'skills', skill, 'SKILL.md'), 'utf8');
     return [...text.matchAll(/^[ \t]*```bash\n([\s\S]*?)^[ \t]*```/gm)]
       .map((m) => m[1] ?? '')
-      .filter((block) => block.includes('find ~/.claude/projects'));
+      .filter((block) => /find ~\/\.claude\/projects/.test(block) && !block.includes('SESSION='));
+  };
+
+  /** The block with the number of days written into its first line. */
+  const withDays = (block: string | undefined, days: number | string): string => {
+    expect(block).toMatch(/^DAYS='<.*>'$/m);
+    return (block ?? '').replace(/^DAYS='<.*>'$/m, `DAYS='${days}'`);
   };
 
   const uuid = (n: number): string => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -175,12 +187,7 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
   const BOUNDARY = { m1: -1, p1: 1, p7199: 7199, p7201: 7201, p43200: 43200 };
 
   /** Run `block` over transcripts placed around the local midnight `days` days ago. */
-  const aroundMidnight = (
-    tz: string,
-    days: number,
-    block: string,
-    env: Record<string, string>
-  ): string[] => {
+  const aroundMidnight = (tz: string, days: number, block: string): string[] => {
     const names = Object.keys(BOUNDARY);
     let date: string;
     let printed: string[];
@@ -189,7 +196,7 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
       for (const [index, offset] of Object.values(BOUNDARY).entries()) {
         transcript(main(index), midnight(tz, date, days) + offset * 1000);
       }
-      printed = run(block, { ...env, TZ: tz });
+      printed = run(withDays(block, days), { TZ: tz });
     } while (today(tz) !== date); // the calendar day turned while the block ran
     return printed.map((path) => names.find((_, i) => path === main(i)) ?? path).sort();
   };
@@ -201,44 +208,58 @@ describe('transcript search blocks in homework and instinct-extractor', () => {
   for (const root of ROOTS) {
     for (const tz of ['Asia/Seoul', 'UTC', 'America/New_York']) {
       test(`the cut-off is local midnight in ${tz} (${root})`, () => {
-        const [lastDay = '', lastDays = ''] = blocks(root, 'homework');
+        const [, lastDays = ''] = blocks(root, 'homework');
         const [instinct = ''] = blocks(root, 'instinct-extractor');
-        expect(aroundMidnight(tz, 1, lastDay, {})).toEqual(AFTER_MIDNIGHT);
         // 100 days back also crosses a daylight-saving change for most of the year.
-        for (const days of [4, 100]) {
-          const env = { DAYS: String(days) };
-          expect(aroundMidnight(tz, days, lastDays, env)).toEqual(AFTER_MIDNIGHT);
-          expect(aroundMidnight(tz, days, instinct, env)).toEqual(AFTER_MIDNIGHT);
+        for (const days of [1, 4, 100]) {
+          expect(aroundMidnight(tz, days, lastDays)).toEqual(AFTER_MIDNIGHT);
+          expect(aroundMidnight(tz, days, instinct)).toEqual(AFTER_MIDNIGHT);
         }
-        expect(aroundMidnight(tz, 14, instinct, {})).toEqual(AFTER_MIDNIGHT);
       });
     }
 
     test(`homework finds this project's main sessions only (${root})`, () => {
       transcripts();
-      const [lastDay, lastDays, ...rest] = blocks(root, 'homework');
+      const [, lastDays, ...rest] = blocks(root, 'homework');
       expect(rest).toEqual([]);
-      expect(found(lastDay ?? '')).toEqual([main(0)]);
-      expect(found(lastDays ?? '', { DAYS: '14' })).toEqual([main(0), main(10)]);
+      expect(found(withDays(lastDays, 14))).toEqual([main(0), main(10)]);
+      const fromPwd = `cd "${projectDir()}" || exit 1\n${withDays(lastDays, 14)}`;
+      expect(found(fromPwd, { CLAUDE_PROJECT_DIR: '' })).toEqual([main(0), main(10)]);
     });
 
-    test(`homework derives the project from PWD and keeps the five newest (${root})`, () => {
-      const now = Date.now();
-      // written oldest first, so directory order does not give the answer away
-      for (const n of [7, 6, 5, 4, 3, 2, 1]) {
-        transcript(main(n), now - n * 10_000);
+    test(`homework finds the current conversation by its session ID (${root})`, () => {
+      transcripts();
+      const [current = ''] = blocks(root, 'homework');
+      // main(0) is the newest file of the project, but it is another conversation.
+      expect(run(current, { CLAUDE_CODE_SESSION_ID: uuid(10) })).toEqual([main(10)]);
+      expect(run(current, { CLAUDE_CODE_SESSION_ID: uuid(99) })).toEqual([]);
+      const without = bash(['-c', current], '');
+      expect([without.status, without.stdout]).toEqual([1, '']);
+      expect(without.stderr).toContain('no session ID');
+    });
+
+    test(`the searches stop when the number of days or the date is wrong (${root})`, () => {
+      transcripts();
+      writeFileSync(join(box, 'bin', 'date'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      for (const block of [blocks(root, 'homework')[1], blocks(root, 'instinct-extractor')[0]]) {
+        for (const days of ['', 'x', '-1', '<n>']) {
+          const r = bash(['-c', withDays(block, days)], '');
+          expect([days, r.status, r.stdout]).toEqual([days, 1, '']);
+          expect(r.stderr).toContain('DAYS must be a whole number');
+        }
+        const PATH = `${join(box, 'bin')}:${process.env.PATH}`;
+        const r = bash(['-c', withDays(block, 7)], '', { PATH });
+        expect([r.status, r.stdout]).toEqual([1, '']);
+        expect(r.stderr).toContain('cannot calculate the start date');
       }
-      const [lastDay = ''] = blocks(root, 'homework');
-      const fromPwd = `cd "${projectDir()}" || exit 1\n${lastDay}`;
-      expect(run(fromPwd, { CLAUDE_PROJECT_DIR: '' })).toEqual([1, 2, 3, 4, 5].map(main));
     });
 
     test(`instinct-extractor finds main sessions of every project (${root})`, () => {
       transcripts();
       const [block, ...rest] = blocks(root, 'instinct-extractor');
       expect(rest).toEqual([]);
-      expect(found(block ?? '')).toEqual([otherProject, main(0), main(10)].sort());
-      expect(found(block ?? '', { DAYS: '5' })).toEqual([otherProject, main(0)].sort());
+      expect(found(withDays(block, 14))).toEqual([otherProject, main(0), main(10)].sort());
+      expect(found(withDays(block, 5))).toEqual([otherProject, main(0)].sort());
     });
   }
 });

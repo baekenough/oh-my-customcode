@@ -1,33 +1,46 @@
 import { Command } from 'commander';
 import { eq } from 'drizzle-orm';
-import { createDb } from '../db/client.js';
-import { runMigrations } from '../db/migrate.js';
+import type { EvalDb } from '../db/client.js';
 import { agentInvocations, sessions } from '../db/schema.js';
 import { getDefaultConfig } from '../types/config.js';
+import { formatOption } from './options.js';
+import { openReadOnlyDb } from './read-only-db.js';
 
 interface ShowCliOptions {
   dbPath?: string;
-  format?: string;
+  format: string;
+}
+
+/** The session with exactly this ID, else the only one that starts with it. */
+function findSession(db: EvalDb, id: string) {
+  const matches = db
+    .select()
+    .from(sessions)
+    .all()
+    .filter((s) => s.sessionId.startsWith(id));
+  const exact = matches.find((s) => s.sessionId === id);
+  if (exact) return { session: exact, candidates: [id] };
+  return { session: matches[0], candidates: matches.map((s) => s.sessionId) };
 }
 
 export const showCommand = new Command('show')
   .description('Show session detail by session ID (prefix match supported)')
   .argument('<session-id>', 'Session ID or prefix')
   .option('--db-path <path>', 'Database file path')
-  .option('--format <format>', 'Output format: text | json', 'text')
+  .addOption(formatOption('text', 'json'))
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: complexity 27 measured by biome 2.3.12; single commander action handler, splitting it is a behaviour-bearing refactor outside this lint-wiring change
   .action((sessionIdArg: string, options: ShowCliOptions) => {
     const config = getDefaultConfig();
     const dbPath = options.dbPath ?? config.sqlitePath;
-    runMigrations(dbPath);
-    const db = createDb(dbPath);
+    const db = openReadOnlyDb(dbPath);
 
-    // Prefix match: find a session whose ID starts with the provided prefix
-    const allSessions = db.select().from(sessions).all();
-    const session = allSessions.find(
-      (s) => s.sessionId === sessionIdArg || s.sessionId.startsWith(sessionIdArg)
-    );
-
+    const { session, candidates } = findSession(db, sessionIdArg);
+    if (candidates.length > 1) {
+      console.error(
+        `${candidates.length} sessions start with ${sessionIdArg}. Give a longer ID:\n${candidates.join('\n')}`
+      );
+      process.exit(1);
+    }
     if (!session) {
       console.error(
         `Session not found: ${sessionIdArg}. Sessions come from the hook outcome ledger: the Stop hook runs \`eval-core collect --ppid <PID>\`.`

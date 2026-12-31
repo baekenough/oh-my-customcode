@@ -1,7 +1,7 @@
 # Agent Triggers for Intent Detection
 # Used by intent-detection skill to match user input to agents
 
-# Score weights
+# Score weights (R015). Each category counts once per entry; see intent-detection SKILL.md.
 weights:
   keyword: 40
   file_pattern: 30
@@ -38,7 +38,6 @@ agents:
       english: [go, golang]
     file_patterns: ["*.go", "go.mod", "go.sum"]
     supported_actions: [review, fix, refactor, explain]
-    base_confidence: 40
 
   lang-python-expert:
     keywords:
@@ -46,7 +45,6 @@ agents:
       english: [python, py]
     file_patterns: ["*.py", "requirements.txt", "pyproject.toml", "setup.py", "Pipfile"]
     supported_actions: [review, fix, refactor, explain]
-    base_confidence: 40
 
   lang-rust-expert:
     keywords:
@@ -54,7 +52,6 @@ agents:
       english: [rust, rs]
     file_patterns: ["*.rs", "Cargo.toml", "Cargo.lock"]
     supported_actions: [review, fix, refactor, explain]
-    base_confidence: 40
 
   lang-kotlin-expert:
     keywords:
@@ -62,7 +59,6 @@ agents:
       english: [kotlin, kt]
     file_patterns: ["*.kt", "*.kts", "build.gradle.kts"]
     supported_actions: [review, fix, refactor, explain]
-    base_confidence: 40
 
   lang-typescript-expert:
     keywords:
@@ -70,7 +66,6 @@ agents:
       english: [typescript, ts]
     file_patterns: ["*.ts", "*.tsx", "tsconfig.json"]
     supported_actions: [review, fix, refactor, explain]
-    base_confidence: 40
 
   lang-java-expert:
     keywords:
@@ -78,7 +73,6 @@ agents:
       english: [java, java25, jdk25, jdk]
     file_patterns: ["*.java", "pom.xml", "build.gradle"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   # SW Engineers - Frontend
   fe-vercel-agent:
@@ -87,7 +81,6 @@ agents:
       english: [react, vercel, next, nextjs]
     file_patterns: ["*.jsx", "*.tsx", "next.config.*", "vercel.json"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 40
 
   fe-vuejs-agent:
     keywords:
@@ -95,7 +88,6 @@ agents:
       english: [vue, vuejs, "vue.js", vue3, pinia, "vue router"]
     file_patterns: ["*.vue", "vite.config.*", "vue.config.*"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 40
 
   fe-svelte-agent:
     keywords:
@@ -103,7 +95,6 @@ agents:
       english: [svelte, sveltekit, "svelte kit"]
     file_patterns: ["*.svelte", "svelte.config.*"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 40
 
   fe-flutter-agent:
     keywords:
@@ -111,7 +102,6 @@ agents:
       english: [flutter, dart, riverpod, bloc, widget, pubspec, "flutter app"]
     file_patterns: ["*.dart", "pubspec.yaml", "pubspec.lock", "analysis_options.yaml"]
     supported_actions: [review, create, fix, refactor, test]
-    base_confidence: 40
 
   fe-design-expert:
     keywords:
@@ -119,7 +109,6 @@ agents:
       english: [design, typography, color, motion, "ux writing", "design system", "design review", impeccable, "design audit", "ai slop"]
     file_patterns: ["*.css", "*.scss", "*.less", "tailwind.config.*"]
     supported_actions: [review, audit, critique, polish, normalize]
-    base_confidence: 40
 
   # SW Engineers - Backend
   be-fastapi-expert:
@@ -128,7 +117,6 @@ agents:
       english: [fastapi, starlette]
     file_patterns: ["main.py", "app.py", "routers/*.py"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   be-springboot-expert:
     keywords:
@@ -136,7 +124,6 @@ agents:
       english: [spring, springboot, "spring boot", java]
     file_patterns: ["*.java", "pom.xml", "build.gradle", "application.yml", "application.properties"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   be-go-backend-expert:
     keywords:
@@ -148,7 +135,6 @@ agents:
     go_context_keywords: ["http server", "http 서버", grpc, microservice, 마이크로서비스, gin, echo, fiber]
     file_patterns: ["*.go", "go.mod"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   # SW Engineers - Backend (continued)
   be-express-expert:
@@ -157,7 +143,6 @@ agents:
       english: [express, expressjs, "express.js", node]
     file_patterns: ["*.js", "*.ts", "package.json", "app.js", "server.js"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   be-nestjs-expert:
     keywords:
@@ -165,7 +150,6 @@ agents:
       english: [nestjs, nest, "nest.js"]
     file_patterns: ["*.ts", "nest-cli.json", "*.module.ts", "*.controller.ts"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 35
 
   be-django-expert:
     keywords:
@@ -173,7 +157,6 @@ agents:
       english: [django, "django rest", drf]
     file_patterns: ["manage.py", "settings.py", "urls.py", "models.py", "wsgi.py", "asgi.py"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 75
 
   # SW Engineers - Tooling
   tool-bun-expert:
@@ -182,7 +165,6 @@ agents:
       english: [bun, bunx, "bun.js", bunfig]
     file_patterns: ["bunfig.toml", "bun.lockb", "*.bun.ts"]
     supported_actions: [build, test, run, migrate, review]
-    base_confidence: 40
 
   tool-npm-expert:
     keywords:
@@ -190,7 +172,6 @@ agents:
       english: [npm, publish, package, registry, version]
     file_patterns: ["package.json", ".npmrc", ".npmignore"]
     supported_actions: [publish, version, audit, pack]
-    base_confidence: 40
 
   tool-optimizer:
     keywords:
@@ -198,7 +179,6 @@ agents:
       english: [optimize, bundle, performance, "tree-shaking", "dead code"]
     file_patterns: []
     supported_actions: [analyze, optimize, report, bundle]
-    base_confidence: 40
 
   slack-cli-expert:
     keywords:
@@ -206,7 +186,6 @@ agents:
       english: [slack, "slack cli", "slack bot", "slack notification", webhook]
     file_patterns: []
     supported_actions: [send, notify, configure, post]
-    base_confidence: 75
 
   # SW Engineers - Database
   db-supabase-expert:
@@ -215,7 +194,6 @@ agents:
       english: [supabase, postgres, postgresql]
     file_patterns: ["*.sql", "supabase/*"]
     supported_actions: [review, create, fix, migrate]
-    base_confidence: 40
 
   db-postgres-expert:
     keywords:
@@ -223,7 +201,6 @@ agents:
       english: [postgres, postgresql, psql, pgsql]
     file_patterns: ["*.sql", "postgresql.conf", "pg_hba.conf"]
     supported_actions: [review, create, fix, optimize]
-    base_confidence: 75
 
   db-redis-expert:
     keywords:
@@ -231,7 +208,6 @@ agents:
       english: [redis, cache, "redis cluster", "in-memory"]
     file_patterns: ["redis.conf", "*.rdb"]
     supported_actions: [review, create, fix, optimize]
-    base_confidence: 75
 
   db-alembic-expert:
     keywords:
@@ -239,7 +215,6 @@ agents:
       english: [alembic, migration, "schema migration"]
     file_patterns: ["alembic.ini", "alembic/versions/*.py", "migrations/*.py", "env.py"]
     supported_actions: [migrate, review, create, fix]
-    base_confidence: 75
 
   # DE Engineers
   de-airflow-expert:
@@ -248,7 +223,6 @@ agents:
       english: [airflow, dag, "apache airflow", scheduler]
     file_patterns: ["dags/*.py", "airflow.cfg"]
     supported_actions: [review, create, fix, refactor]
-    base_confidence: 75
 
   de-dbt-expert:
     keywords:
@@ -256,7 +230,6 @@ agents:
       english: [dbt, "data build tool", "sql model"]
     file_patterns: ["models/*.sql", "dbt_project.yml", "schema.yml"]
     supported_actions: [review, create, fix, test]
-    base_confidence: 75
 
   de-spark-expert:
     keywords:
@@ -264,7 +237,6 @@ agents:
       english: [spark, pyspark, "apache spark", "distributed processing"]
     file_patterns: ["*.py", "*.scala"]
     supported_actions: [review, create, fix, optimize]
-    base_confidence: 75
 
   de-kafka-expert:
     keywords:
@@ -272,7 +244,6 @@ agents:
       english: [kafka, streaming, "event stream", "apache kafka", producer, consumer]
     file_patterns: ["*.properties", "server.properties"]
     supported_actions: [review, create, fix, configure]
-    base_confidence: 75
 
   de-snowflake-expert:
     keywords:
@@ -280,7 +251,6 @@ agents:
       english: [snowflake, "data warehouse", warehouse, snowsql]
     file_patterns: ["*.sql"]
     supported_actions: [review, create, fix, optimize]
-    base_confidence: 75
 
   de-pipeline-expert:
     keywords:
@@ -288,7 +258,6 @@ agents:
       english: [pipeline, etl, elt, "data pipeline", ingestion]
     file_patterns: ["pipelines/*.py", "*.yaml"]
     supported_actions: [review, create, fix, design]
-    base_confidence: 70
 
   # SW Architects
   arch-documenter:
@@ -297,7 +266,6 @@ agents:
       english: [document, docs, readme, documentation]
     file_patterns: ["*.md", "README*", "CHANGELOG*"]
     supported_actions: [create, review]
-    base_confidence: 35
 
   arch-speckit-agent:
     keywords:
@@ -305,7 +273,6 @@ agents:
       english: [spec, specification, speckit, design]
     file_patterns: ["*.spec.md", "*.spec.yaml", "specs/*"]
     supported_actions: [spec, design, document]
-    base_confidence: 40
 
   # Infra Engineers
   infra-docker-expert:
@@ -314,15 +281,13 @@ agents:
       english: [docker, container, dockerfile]
     file_patterns: ["Dockerfile", "docker-compose.yml", "docker-compose.yaml", ".dockerignore"]
     supported_actions: [review, create, fix, explain]
-    base_confidence: 40
 
   infra-aws-expert:
     keywords:
       korean: [에이더블유에스, 아마존, 클라우드]
-      english: [aws, amazon, cloud, s3, ec2, lambda, ecs, eks]
-    file_patterns: ["*.tf", "serverless.yml", "template.yaml", "cloudformation.*"]
+      english: [aws, amazon, cloud, s3, ec2, lambda, ecs, eks, vpc, iam, cdk, cloudformation, terraform]
+    file_patterns: ["*.tf", "*.tfvars", "serverless.yml", "template.yaml", "cloudformation.*"]
     supported_actions: [review, create, fix, explain]
-    base_confidence: 40
 
   # Security
   sec-codeql-expert:
@@ -331,7 +296,6 @@ agents:
       english: [codeql, sarif, vulnerability, "static analysis", "security scan", sast]
     file_patterns: ["*.ql", "*.qll", "codeql/*"]
     supported_actions: [scan, analyze, review]
-    base_confidence: 75
 
   # Managers
   mgr-creator:
@@ -340,7 +304,6 @@ agents:
       english: ["create agent", "new agent"]
     file_patterns: []
     supported_actions: [create]
-    base_confidence: 50
 
   mgr-updater:
     keywords:
@@ -348,7 +311,6 @@ agents:
       english: [update, sync]
     file_patterns: []
     supported_actions: [review, fix]
-    base_confidence: 50
 
   mgr-supplier:
     keywords:
@@ -356,7 +318,6 @@ agents:
       english: [audit, check, dependency, validate]
     file_patterns: []
     supported_actions: [review]
-    base_confidence: 50
 
   # QA Team
   qa-planner:
@@ -365,7 +326,6 @@ agents:
       english: ["test plan", "qa plan", "test strategy", "test scenarios"]
     file_patterns: []
     supported_actions: [plan, scenarios, criteria]
-    base_confidence: 40
 
   qa-writer:
     keywords:
@@ -373,7 +333,6 @@ agents:
       english: ["test case", "test documentation", "test report", "qa documentation"]
     file_patterns: []
     supported_actions: [write, report, template]
-    base_confidence: 40
 
   qa-engineer:
     keywords:
@@ -381,7 +340,6 @@ agents:
       english: ["run tests", "execute tests", "regression", "automate test", "verify fix"]
     file_patterns: ["*_test.*", "*.spec.*", "test_*.*"]
     supported_actions: [execute, verify, automate, regress]
-    base_confidence: 40
 
   # QA Lead (Orchestrator)
   qa-lead:
@@ -390,7 +348,6 @@ agents:
       english: ["qa lead", "quality lead", "test coordination"]
     file_patterns: []
     supported_actions: [coordinate, review, lead]
-    base_confidence: 40
 
   # System Agents
   sys-naggy:
@@ -399,7 +356,6 @@ agents:
       english: [todo, task, remind, reminder]
     file_patterns: []
     supported_actions: [list, add, done, complete, priority, remind]
-    base_confidence: 40
 
   sys-memory-keeper:
     keywords:
@@ -407,7 +363,6 @@ agents:
       english: [memory, remember, recall, save]
     file_patterns: []
     supported_actions: [save, recall, remember]
-    base_confidence: 40
 
   # tracker-checkpoint has no user triggers: it is pipeline-internal (dag-orchestration
   # and pipeline-guards delegate to it); resume and state requests go to the pipeline skill.
@@ -418,7 +373,6 @@ agents:
       english: ["wiki page", "wiki curation", "knowledge base page", "wiki write"]
     file_patterns: ["wiki/**"]
     supported_actions: [create, update, curate]
-    base_confidence: 70
 
   # ---------------------------------------------------------------------------
   # Research / Information Gathering (skill-based, not agent)
@@ -452,8 +406,6 @@ agents:
       - research
       - analyze
       - gather
-    base_confidence: 50
-    action_weight: 30
     routing_rule: "Use WebFetch/WebSearch for research; orchestrator handles directly or via general-purpose agent"
 
   # ---------------------------------------------------------------------------
@@ -481,8 +433,6 @@ agents:
       - create
       - generate
       - scaffold
-    base_confidence: 30
-    action_weight: 25
     routing_rule: "Use Claude expert agents for new file creation tasks"
 
   # Managers (continued)
@@ -492,7 +442,6 @@ agents:
       english: [git, commit, branch, pr, push, pull, merge, rebase]
     file_patterns: [".gitignore", ".gitattributes"]
     supported_actions: [commit, branch, pr, sync, status, push, pull, merge]
-    base_confidence: 40
 
   mgr-sauron:
     keywords:
@@ -500,7 +449,6 @@ agents:
       english: [verify, verification, sauron, "full check", "system integrity", "r017"]
     file_patterns: []
     supported_actions: [watch, quick, report, verify]
-    base_confidence: 40
 
   mgr-claude-code-bible:
     keywords:
@@ -508,7 +456,6 @@ agents:
       english: ["claude code docs", "official docs", bible, "code.claude.com", "native verification"]
     file_patterns: []
     supported_actions: [fetch, verify, check]
-    base_confidence: 40
 
   # Orchestrators
   dev-lead:
@@ -517,7 +464,6 @@ agents:
       english: [lead, coordinate, review, "dev lead"]
     file_patterns: []
     supported_actions: [coordinate, review, lead]
-    base_confidence: 40
 
   de-lead:
     keywords:
@@ -525,7 +471,6 @@ agents:
       english: [airflow, dbt, spark, kafka, snowflake, pipeline, ETL, DAG, "de lead", "data engineering"]
     file_patterns: ["dags/*.py", "*.sql", "models/"]
     supported_actions: [coordinate, review, lead]
-    base_confidence: 40
     routing_rule: "Invoke de-lead-routing skill to route DE tasks to the correct data engineering expert"
 
   secretary:
@@ -534,15 +479,13 @@ agents:
       english: [manage, agent, orchestrate]
     file_patterns: []
     supported_actions: [manage, create, coordinate]
-    base_confidence: 40
 
   professor-triage:
     keywords:
       korean: [트리아지, 이슈분석, 교차분석, 프로페서]
       english: [triage, cross-analyze, professor, issue-analysis]
     file_patterns: []
-    actions: [review, analyze]
-    base_confidence: 85
+    supported_actions: [review, analyze]
     routing_rule: "MUST use professor-triage skill for codebase-driven issue analysis and automated triage"
 
   # ---------------------------------------------------------------------------
@@ -556,7 +499,6 @@ agents:
       english: [tdd, "test driven", "test first", "write tests first"]
     file_patterns: []
     supported_actions: [implement, test, develop]
-    base_confidence: 80
     routing_rule: "Invoke superpowers:test-driven-development skill"
 
   skill-sdd:
@@ -565,7 +507,6 @@ agents:
       english: [sdd, "spec driven", specification, "spec first"]
     file_patterns: ["sdd/**"]
     supported_actions: [plan, spec, design]
-    base_confidence: 80
     routing_rule: "Invoke sdd-dev skill"
 
   skill-structured-dev:
@@ -574,7 +515,6 @@ agents:
       english: ["structured dev", "6 stage", "stage-based"]
     file_patterns: []
     supported_actions: [implement, develop]
-    base_confidence: 75
     routing_rule: "Invoke structured-dev-cycle skill"
 
   # Review and verification skills
@@ -584,7 +524,6 @@ agents:
       english: ["deep verify", "release verify", "multi-angle"]
     file_patterns: []
     supported_actions: [verify, review, check]
-    base_confidence: 80
     routing_rule: "Invoke deep-verify skill"
 
   skill-adversarial-review:
@@ -593,7 +532,6 @@ agents:
       english: ["security review", adversarial, "attacker mindset", "trust boundary"]
     file_patterns: []
     supported_actions: [review, audit, security]
-    base_confidence: 80
     routing_rule: "Invoke adversarial-review skill"
 
   skill-code-review:
@@ -602,7 +540,6 @@ agents:
       english: ["code review", "best practice review", "dev review"]
     file_patterns: []
     supported_actions: [review, check]
-    base_confidence: 70
     routing_rule: "Invoke dev-review skill"
 
   # Planning skills
@@ -612,7 +549,6 @@ agents:
       english: ["deep plan", "research plan", "validated plan"]
     file_patterns: []
     supported_actions: [plan, research, design]
-    base_confidence: 80
     routing_rule: "Invoke deep-plan skill"
 
   skill-release-plan:
@@ -621,7 +557,6 @@ agents:
       english: ["release plan", "deployment plan"]
     file_patterns: []
     supported_actions: [plan, release]
-    base_confidence: 85
     routing_rule: "Invoke release-plan skill"
 
   # Pipeline and automation skills
@@ -629,9 +564,8 @@ agents:
     keywords:
       korean: [파이프라인, 자동 개발, 자동화, 파이프라인 재개, 중단된 파이프라인]
       english: [pipeline, "auto dev", automation, "pipeline resume", "resume pipeline", "halted pipeline"]
-    file_patterns: ["workflows/*.yaml"]
+    file_patterns: [".claude/skills/pipeline/workflows/*.yaml"]
     supported_actions: [run, execute, automate, resume]
-    base_confidence: 85
     routing_rule: "Invoke pipeline skill. Explicit resume and state requests are decided before scoring (intent-detection SKILL.md): resume [name] or status [name]. A bare resume with no pipeline context: ask what to resume"
 
   skill-evaluator-optimizer:
@@ -640,7 +574,6 @@ agents:
       english: [evaluator, optimizer, rubric, "iterative improvement", "ralph loop", "ralph wiggum"]
     file_patterns: []
     supported_actions: [evaluate, optimize, iterate]
-    base_confidence: 80
     routing_rule: "Invoke evaluator-optimizer skill"
 
   # Analysis and triage skills
@@ -650,7 +583,6 @@ agents:
       english: [triage, "issue analysis", professor, "cross analysis"]
     file_patterns: []
     supported_actions: [analyze, triage, assess]
-    base_confidence: 85
     routing_rule: "Invoke professor-triage skill"
 
   skill-scout:
@@ -659,7 +591,6 @@ agents:
       english: [scout, "url analysis", "external evaluation"]
     file_patterns: []
     supported_actions: [scout, analyze, evaluate]
-    base_confidence: 85
     routing_rule: "Invoke scout skill"
 
   skill-idea:
@@ -668,7 +599,6 @@ agents:
       english: [idea, "issue proposal", "feature idea"]
     file_patterns: []
     supported_actions: [propose, ideate, suggest]
-    base_confidence: 80
     routing_rule: "Invoke idea skill"
 
   # Wiki and knowledge skills
@@ -678,16 +608,14 @@ agents:
       english: [wiki, "knowledge base", "wiki generate", "wiki ingest"]
     file_patterns: ["wiki/**"]
     supported_actions: [generate, ingest, lint, update]
-    base_confidence: 85
     routing_rule: "Invoke wiki skill"
 
   skill-wiki-rag:
     keywords:
-      korean: [위키 검색, 프로젝트 질문, 아키텍처 질문, 어떻게 작동]
+      korean: [위키 검색, 프로젝트 질문, 아키텍처 질문, 아키텍처, 워크플로우, 무슨 에이전트, 규칙, 어떻게 작동]
       english: ["wiki search", "how does", "which agent", "what rule", architecture, workflow]
     file_patterns: []
     supported_actions: [search, query, ask]
-    base_confidence: 75
     routing_rule: "Invoke wiki-rag skill"
 
   # Token and optimization skills
@@ -697,8 +625,7 @@ agents:
       english: ["token efficiency", "token audit", "token saving", "token defense"]
     file_patterns: []
     supported_actions: [audit, optimize, monitor]
-    base_confidence: 85
-    routing_rule: "Invoke token-efficiency-audit skill"
+    routing_rule: "Invoke token-efficiency-audit skill when installed (package scope: .claude/skills/token-efficiency-audit/SKILL.md exists); otherwise reference guides/claude-code/14-token-efficiency.md"
 
   skill-dev-refactor:
     keywords:
@@ -706,7 +633,6 @@ agents:
       english: [simplify, cleanup, deduplicate, "reduce complexity"]
     file_patterns: []
     supported_actions: [simplify, clean, reduce]
-    base_confidence: 75
     routing_rule: "Invoke dev-refactor skill"
 
   # Harness management skills
@@ -716,16 +642,14 @@ agents:
       english: ["project analysis", "harness analysis", "agent analysis", "analyze project"]
     file_patterns: []
     supported_actions: [analyze, configure, optimize]
-    base_confidence: 80
     routing_rule: "Invoke analysis skill"
 
   skill-adaptive-harness:
     keywords:
-      korean: [하네스 최적화, 에이전트 비활성화, 프로젝트 프로필]
-      english: ["harness optimize", "deactivate agents", "project profile", "adaptive harness"]
+      korean: [하네스 최적화, 안 쓰는 에이전트, 프로젝트 프로필]
+      english: ["harness optimize", "unused agents", "project profile", "adaptive harness"]
     file_patterns: []
     supported_actions: [optimize, profile, adapt]
-    base_confidence: 80
     routing_rule: "Invoke adaptive-harness skill"
 
   # Worker-reviewer skills
@@ -735,7 +659,6 @@ agents:
       english: ["worker reviewer", "review cycle", "iterative review"]
     file_patterns: []
     supported_actions: [review, iterate, cycle]
-    base_confidence: 75
     routing_rule: "Invoke worker-reviewer-pipeline skill"
 
   # Debugging skill
@@ -745,7 +668,6 @@ agents:
       english: [debug, "find bug", reproduce, "root cause"]
     file_patterns: []
     supported_actions: [debug, reproduce, diagnose]
-    base_confidence: 80
     routing_rule: "Invoke systematic-debugging skill"
 
   skill-stuck-recovery:
@@ -754,7 +676,6 @@ agents:
       english: [stuck, loop, "infinite loop", recovery, "not progressing"]
     file_patterns: []
     supported_actions: [recover, unstick, diagnose]
-    base_confidence: 85
     routing_rule: "Invoke stuck-recovery skill"
 
   # Multi-agent terminal delegation skill
@@ -764,7 +685,6 @@ agents:
       english: [herdr, hc, "herdr-core", "codex terminal", agy, antigravity, "multi agent", "multi-agent", "delegate to codex", "delegate to agy"]
     file_patterns: []
     supported_actions: [delegate, dispatch, review, verify]
-    base_confidence: 80
     routing_rule: "Invoke herdr-delegate skill (run scripts/hc-detect.sh first; exit 1 inactive / 8 disabled means route to Claude subagents only)"
 
   # CVE and security skills
@@ -774,7 +694,6 @@ agents:
       english: [cve, vulnerability, "security vulnerability", "cve triage"]
     file_patterns: []
     supported_actions: [triage, analyze, patch]
-    base_confidence: 85
     routing_rule: "Invoke cve-triage skill"
 
   skill-npm-audit:
@@ -783,8 +702,7 @@ agents:
       english: ["npm audit", "dependency security", "package vulnerability"]
     file_patterns: ["package.json", "package-lock.json"]
     supported_actions: [audit, scan, fix]
-    base_confidence: 85
-    routing_rule: "Invoke npm-audit skill"
+    routing_rule: "Invoke npm-audit skill when installed (package scope: .claude/skills/npm-audit/SKILL.md exists); otherwise route to tool-npm-expert (Audit mode)"
 
   # Best practices skills (framework-specific)
   skill-best-practices:
@@ -793,7 +711,6 @@ agents:
       english: ["best practices", "best practice", pattern, convention]
     file_patterns: []
     supported_actions: [review, apply, check]
-    base_confidence: 60
     routing_rule: "Route to language/framework specific best-practices skill based on file context"
 
   # Monitoring skill
@@ -803,8 +720,7 @@ agents:
       english: [monitoring, telemetry, "usage tracking", opentelemetry]
     file_patterns: []
     supported_actions: [setup, enable, disable, configure]
-    base_confidence: 80
-    routing_rule: "Invoke monitoring-setup skill"
+    routing_rule: "Invoke monitoring-setup skill when installed (package scope: .claude/skills/monitoring-setup/SKILL.md exists); otherwise say that it is not installed and point to the official Claude Code monitoring documentation (code.claude.com)"
 
   # Deployment skill
   skill-vercel-deploy:
@@ -813,7 +729,6 @@ agents:
       english: ["vercel deploy", preview, "production deploy"]
     file_patterns: ["vercel.json"]
     supported_actions: [deploy, preview, promote]
-    base_confidence: 85
     routing_rule: "Invoke vercel-deploy skill"
 
   # ---------------------------------------------------------------------------
@@ -826,7 +741,6 @@ agents:
       english: ["claude code", "cc guide", "agent guide", "skill guide", "hook guide"]
     file_patterns: []
     supported_actions: [explain, reference, lookup]
-    base_confidence: 70
     routing_rule: "Reference guides/claude-code/ directory"
 
   guide-development:
@@ -835,7 +749,6 @@ agents:
       english: ["dev guide", "coding guide", "development pattern"]
     file_patterns: []
     supported_actions: [reference, lookup]
-    base_confidence: 65
     routing_rule: "Reference appropriate guides/ subdirectory"
 
   guide-best-practices:
@@ -844,5 +757,4 @@ agents:
       english: ["reference guide", "best practice guide"]
     file_patterns: []
     supported_actions: [reference, lookup]
-    base_confidence: 60
     routing_rule: "Reference appropriate guides/ subdirectory"

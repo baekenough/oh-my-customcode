@@ -64,13 +64,15 @@ Generate comprehensive optimization report with analysis, metrics, and recommend
 
 ## Examples
 
-```bash
+These are calls of this skill in Claude Code, not shell commands:
+
+```text
 # Generate current report
-optimize-report
+/optimize-report
 
 # Compare against previous report
-optimize-report --baseline ./previous-report.json
+/optimize-report --baseline ./previous-report.json
 
 # Generate markdown report
-optimize-report --format markdown
+/optimize-report --format markdown
 ```

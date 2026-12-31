@@ -5,7 +5,7 @@ Used by `scope-selection` to include/exclude issues and by `implement` for lifec
 
 ## Rename Verification
 
-After renaming a label, verify absence by checking that `gh label list` no longer contains the old
+After renaming a label, verify absence by checking that `gh label list --limit 1000` no longer contains the old
 name — do NOT use an issue count from `--label <old-name>` as evidence, since GitHub resolves an
 old label name to the renamed label and still returns matching issues (#1740 찐빠 #3).
 
@@ -55,6 +55,11 @@ An issue is eligible for `lite` (Tier 2) compression mode if its labels include 
 If ALL scoped issues carry at least one lite-eligible label AND scope size ≤ 7 AND no issue carries
 `breaking-change` or `decision-needed`, the pipeline MAY use `compression_mode=lite`
 (integrated analysis replaces heavy skill spawns for triage/plan/deep-plan/deep-verify; implement and verify-build execute normally).
+
+Exceptions: deep-plan always runs as a full skill spawn when a scoped issue concerns security or
+availability, or preserves, merges, replaces or migrates user-owned files. In both compression modes
+the `mgr-sauron:watch` delegation still runs. See `auto-dev.yaml`, compression-mode-eval,
+"Additional restriction — security/availability scope".
 
 ## Lifecycle Labels (set by `implement` step)
 

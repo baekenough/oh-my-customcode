@@ -1,7 +1,7 @@
 ---
 title: Semble Integration
 type: skill
-updated: 2026-06-26
+updated: 2026-12-31
 sources:
   - .claude/skills/semble-integration/SKILL.md
   - guides/token-efficiency/semble.md
@@ -21,7 +21,7 @@ related:
 
 ## Overview
 
-Semble은 자연어 쿼리로 코드베이스 내 의미적으로 관련된 청크만 반환한다. 전체 파일 읽기 없이 컨텍스트를 주입할 수 있어 [[r013]] ecomode(context ≥ 60%) 구간에서 파일 직접 읽기 대안으로 사용한다.
+Semble은 자연어 쿼리로 코드베이스 내 의미적으로 관련된 청크만 반환한다. 전체 파일 읽기 없이 컨텍스트를 주입할 수 있어 [[r013]] ecomode(context ≥ 80%) 구간에서 파일 직접 읽기 대안으로 사용한다.
 
 - **~98% 토큰 절감**: grep+Read 패턴 대비
 - **NDCG@10 = 0.854**: transformer 모델 수준 정확도를 CPU에서 달성
@@ -42,7 +42,7 @@ Semble은 자연어 쿼리로 코드베이스 내 의미적으로 관련된 청�
 | 기능 | 설명 |
 |------|------|
 | 의미 검색 | 자연어 쿼리로 코드베이스 내 관련 청크 반환 |
-| 인덱싱 | code-aware 청킹 + 정적 임베딩으로 코드베이스 인덱싱 (CPU ~250ms) |
+| 인덱싱 | 첫 검색 때 `repo` 저장소를 code-aware 청킹 + 정적 임베딩으로 인덱싱하고 캐시 (별도 명령 없음) |
 | 결과 ranking | BM25 + RRF + embedding fusion 최종 랭킹 |
 
 ## CRG와의 보완 관계
@@ -54,7 +54,7 @@ Semble은 자연어 쿼리로 코드베이스 내 의미적으로 관련된 청�
 | `semble-integration` | 의미 (임베딩) | 자연어 쿼리, 패턴 유사성 |
 | [[crg-integration]] | 구조 (AST) | 호출 그래프, 영향 분석 |
 
-**결합 패턴**: Semble로 관련 파일 식별 → CRG `get_impact_radius`로 영향 범위 확인
+**결합 패턴**: Semble로 관련 파일 식별 → CRG `get_impact_radius_tool`로 영향 범위 확인
 
 ## Workflow Integration
 
@@ -67,8 +67,8 @@ Semble은 자연어 쿼리로 코드베이스 내 의미적으로 관련된 청�
 [[r001]] 정책에 따라 auto-install 금지 — 사용자가 직접 실행:
 
 ```bash
-uv tool install semble
-claude mcp add semble -- semble mcp
+uv tool install semble   # 선택: 독립 CLI
+claude mcp add semble -s user -- uvx --from "semble[mcp]" semble
 ```
 
 상세 절차 및 트러블슈팅은 `guides/token-efficiency/semble.md` 참조.
@@ -78,7 +78,7 @@ claude mcp add semble -- semble mcp
 - **Complements**: [[crg-integration]], [[dev-review]], [[adversarial-review]]
 - **Ecomode integration**: [[r013]]
 - **Auto-install policy**: [[r001]]
-- **See also**: [[token-efficiency]], [[token-efficiency-crg]]
+- **See also**: [[token-efficiency]], [[token-efficiency-crg]], [[guides/token-efficiency-semble]] (install, benchmarks, CRG comparison)
 
 ## Sources
 

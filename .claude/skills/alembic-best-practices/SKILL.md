@@ -51,8 +51,6 @@ if db_url:
     config.set_main_option("sqlalchemy.url", db_url)
 ```
 
-For PostgreSQL + asyncpg, ensure the sync URL uses `postgresql+psycopg2` (or `postgresql`) for offline/sync contexts and `postgresql+asyncpg` only for async contexts.
-
 ## 3. Autogenerate Trust Matrix
 
 Autogenerate is a starting point, not a final answer. Always review generated scripts.
@@ -79,7 +77,7 @@ Review every generated migration against this checklist before committing:
 
 - [ ] `op.drop_column` + `op.add_column` on the same column name → likely unintended rename; confirm with user
 - [ ] `op.create_foreign_key(None, ...)` → anonymous FK; must have an explicit name
-- [ ] `op.add_column` with `nullable=False` and no `server_default` on a non-empty table → full-table rewrite, lock risk
+- [ ] `op.add_column` with `nullable=False` and no `server_default` on a non-empty PostgreSQL table → fails because existing rows get NULL. A non-null constant `server_default` lets PostgreSQL add the column without a table rewrite.
 - [ ] `op.create_index` without `postgresql_concurrently=True` on a large table → table-level lock
 - [ ] `op.drop_table` or `op.drop_column` → confirm there are no application references
 - [ ] Empty `def downgrade(): pass` → document justification or implement rollback
@@ -93,40 +91,81 @@ Review every generated migration against this checklist before committing:
 
 ## 5. Expand-Contract Pattern
 
-For zero-downtime schema changes on live tables, use three separate migration phases:
+For zero-downtime schema changes on live tables, use three separate migration phases. The examples are for PostgreSQL. On SQLite use `batch_alter_table`; on MySQL pass `existing_type` to `alter_column` and replace `IS DISTINCT FROM`.
 
-**Phase 1 — Expand** (deploy without application changes):
+**Phase 1 — Expand**
+
+Add a nullable column first. Keep reading `email` (initially `NOT NULL`) while rolling out writers that set both columns in the same transaction on every insert and email change. Old nodes can still write only `email`. Wait for all old writers, including jobs and in-flight transactions, to finish before phase 2: an `UPDATE` by an old-only writer after phase 2 succeeds without an error, leaves `email_new` out of date, and phase 3 then loses the new value. Once phase 2 adds its check, an old-only insert, or an update of a row not yet filled, fails with a check violation.
+
 ```python
 def upgrade():
     op.add_column("users", sa.Column("email_new", sa.String(255), nullable=True))
 
 def downgrade():
+    # First return all nodes to reading and writing only email.
     op.drop_column("users", "email_new")
 ```
 
-**Phase 2 — Migrate** (data backfill, can run during deploy):
-```python
-def upgrade():
-    op.execute("""
-        UPDATE users SET email_new = email WHERE email_new IS NULL
-    """)
+**Phase 2 — Migrate**
 
-def downgrade():
-    pass  # Data loss acceptable; backfill was additive
+Keep dual writes active. Backfill both missing and stale values because an old writer could have updated `email` after a dual write. Relax `email` before any writer stops supplying it, or new inserts will fail.
+
+On a large table, backfill before this revision, outside the migration's DDL transaction, in batches that each commit. Repeat until no row changes:
+
+```sql
+UPDATE users SET email_new = email
+WHERE id IN (SELECT id FROM users WHERE email_new IS DISTINCT FROM email LIMIT 1000);
 ```
 
-**Phase 3 — Contract** (after all application nodes use new column):
+`SET NOT NULL` normally scans the whole table under an `ACCESS EXCLUSIVE` lock. It skips the scan when a valid `CHECK` constraint already proves there are no nulls, and `VALIDATE CONSTRAINT` takes only a `SHARE UPDATE EXCLUSIVE` lock ([PostgreSQL ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html), checked 2026-12-31). [`autocommit_block()`](https://alembic.sqlalchemy.org/en/latest/api/runtime.html) commits the statements before it and commits each statement inside it on its own. Run a data `UPDATE` there: its row locks, held while the same transaction asks for `ACCESS EXCLUSIVE`, can deadlock with writers. Set `transaction_per_migration=True` in `env.py` when you use it.
+
 ```python
 def upgrade():
-    with op.batch_alter_table("users") as batch_op:
-        batch_op.alter_column("email_new", nullable=False)
+    op.alter_column("users", "email", nullable=True)
+    op.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_new_nn")
+    op.execute("ALTER TABLE users ADD CONSTRAINT users_email_new_nn CHECK (email_new IS NOT NULL) NOT VALID")
+    with op.get_context().autocommit_block():
+        # Catches the rows the batches missed. A small table needs no batches before this.
+        op.execute("UPDATE users SET email_new = email WHERE email_new IS DISTINCT FROM email")
+        op.execute("ALTER TABLE users VALIDATE CONSTRAINT users_email_new_nn")
+    op.alter_column("users", "email_new", nullable=False)
+    op.execute("ALTER TABLE users DROP CONSTRAINT users_email_new_nn")
+
+def downgrade():
+    # Restore dual writes on every node before running this revision in reverse.
+    # SET NOT NULL on `email` scans the table under the lock: on a large table,
+    # sync `email` in batches first and use the CHECK steps above.
+    with op.get_context().autocommit_block():
+        op.execute("UPDATE users SET email = email_new WHERE email IS DISTINCT FROM email_new")
+    op.alter_column("users", "email", nullable=False)
+    op.alter_column("users", "email_new", nullable=True)
+```
+
+Switch all readers to `email_new` while still writing both columns. Once no reader relies on `email`, roll out writers that use only `email_new`. For rollback, keep reading `email_new` until every writer writes both columns again and the phase 2 downgrade has synchronized `email`. Then switch back to `email` before undoing phase 1.
+
+**Phase 3 — Contract**
+
+In a later release, after all nodes and jobs read and write only `email_new`, drop the old column. Keep the name `email_new`. The downgrade restores a nullable `email` for phase 2 while new-only writers can still run.
+
+```python
+def upgrade():
     op.drop_column("users", "email")
-    op.alter_column("users", "email_new", new_column_name="email")
 
 def downgrade():
-    op.add_column("users", sa.Column("email", sa.String(255), nullable=True))
-    op.execute("UPDATE users SET email = email_new WHERE email IS NULL")
-    op.drop_column("users", "email_new")
+    # Needs a live connection, not `--sql`. if_not_exists (Alembic 1.16+) lets a failed run start again.
+    op.add_column("users", sa.Column("email", sa.String(255), nullable=True), if_not_exists=True)
+    with op.get_context().autocommit_block():
+        select = sa.text("SELECT id FROM users WHERE email IS DISTINCT FROM email_new LIMIT 1000")
+        update = sa.text("UPDATE users SET email = email_new WHERE id IN :ids").bindparams(
+            sa.bindparam("ids", expanding=True)
+        )
+        # Stop when fewer than 1000 rows were left to select; a concurrent delete cannot end the loop early.
+        while True:
+            ids = op.get_bind().execute(select).scalars().all()
+            if ids:
+                op.get_bind().execute(update, {"ids": ids})
+            if len(ids) < 1000:
+                break
 ```
 
 ## 6. Async env.py
@@ -290,6 +329,5 @@ register_entities([user_summary_view])
 | Empty `target_metadata` | Autogenerate produces empty migration | Import all models in `env.py` before `Base.metadata` is referenced |
 | Multiple heads | `alembic upgrade head` fails with merge conflict error | Run `alembic merge heads -m "merge"` |
 | SQLite constraint modification | `NotImplementedError` on `op.alter_column` | Use `op.batch_alter_table` context manager |
-| asyncpg URL in offline mode | `Can't load plugin: sqlalchemy.dialects:postgresql+asyncpg` | Use sync URL (`postgresql://`) for offline mode; override only for async online mode |
 | Missing model imports | Tables not detected by autogenerate | Add `from myapp import models` to `env.py` (not just `Base`) |
 | `server_default` vs `default` | `server_default` needed for NOT NULL on existing rows | Use `server_default=sa.text("''")`; remove it in the Contract phase |

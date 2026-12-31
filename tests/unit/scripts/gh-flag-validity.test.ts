@@ -25,7 +25,6 @@ const SCAN_PATHSPECS = [
   'workflows/*.yaml',
   '.github/workflows',
   'templates/.claude/skills',
-  'templates/workflows/*.yaml',
 ] as const;
 
 /** 검사 대상 gh 명사(noun). `gh api`는 verb 서브커맨드가 없으므로 포함하지 않는다. */

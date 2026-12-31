@@ -1,6 +1,8 @@
+import { createHash } from 'crypto';
 import { readFile } from 'fs/promises';
 import { homedir } from 'os';
 import { basename, join } from 'path';
+import { getProjectRoot } from './data.js';
 
 export interface ServeProjectInfo {
 	name: string;
@@ -33,6 +35,16 @@ function slugify(name: string): string {
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-|-$/g, '');
+}
+
+/**
+ * The part of an address that selects a project. The hash of the registered path is always there:
+ * the slug then never depends on other projects, so a bookmark cannot open another one, and a
+ * folder name without Latin letters or digits has a slug too.
+ */
+export function projectSlug(projectPath: string): string {
+	const hash = createHash('sha256').update(projectPath).digest('hex').slice(0, 8);
+	return `${slugify(basename(projectPath)) || 'project'}-${hash}`;
 }
 
 async function getTemplateVersion(): Promise<string> {
@@ -116,7 +128,7 @@ export async function findProjectsForServe(_extraPaths: string[] = []): Promise<
 			const name = basename(projectPath);
 			results.push({
 				name,
-				slug: slugify(name),
+				slug: projectSlug(projectPath),
 				path: projectPath,
 				version: entry.version || null,
 				status: computeStatus(entry.version || null, currentVersion),
@@ -137,6 +149,39 @@ export async function findProjectsForServe(_extraPaths: string[] = []): Promise<
 	_cacheTimestamp = now;
 
 	return results;
+}
+
+/**
+ * The project that `?project=` selects, for the pages and for what they save. Besides the slug the
+ * name of the folder is accepted, as in addresses from before the hash, when only one project has it.
+ */
+export async function selectProject(wanted: string | null): Promise<{
+	projects: ServeProjectInfo[];
+	root: string;
+	/** The slug of the project, or `wanted` when nobody knows it. */
+	selectedProject: string | null;
+	/** Set when several projects have the name: what to use instead. */
+	ambiguous?: string;
+	/** True when nobody knows the project; `root` is then the default one, to show, not to write. */
+	projectNotFound: boolean;
+}> {
+	const projects = await findProjectsForServe();
+	const bySlug = projects.filter((p) => p.slug === wanted);
+	const found =
+		bySlug.length > 0
+			? bySlug
+			: projects.filter((p) => wanted && (p.name === wanted || slugify(p.name) === wanted));
+	const match = found.length === 1 ? found[0] : undefined;
+	return {
+		projects,
+		root: match?.path ?? (await getProjectRoot()),
+		selectedProject: match?.slug ?? wanted,
+		ambiguous:
+			found.length > 1
+				? `Several projects are named "${wanted}". Use one of these:\n${found.map((p) => `?project=${p.slug} (${p.path})`).join('\n')}`
+				: undefined,
+		projectNotFound: Boolean(wanted) && !match
+	};
 }
 
 /** Invalidate the project cache (e.g., after a project update). */

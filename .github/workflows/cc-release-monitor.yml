@@ -86,6 +86,7 @@ jobs:
           # ── Step 3: dedup and create ─────────────────────────────────────────
           created = 0
           skipped = 0
+          failures = 0
 
           for release in candidates:
               version = release["tag"]          # e.g. "v2.1.151"
@@ -114,7 +115,7 @@ jobs:
                       f"WARNING: issue list failed for {version}: {check.stderr.strip()}",
                       file=sys.stderr,
                   )
-                  skipped += 1
+                  failures += 1
                   continue
 
               existing = json.loads(check.stdout or "[]")
@@ -170,7 +171,7 @@ jobs:
                       f"ERROR  {version} — create failed: {create.stderr.strip()}",
                       file=sys.stderr,
                   )
-                  skipped += 1
+                  failures += 1
                   continue
 
               issue_url = create.stdout.strip()
@@ -178,5 +179,6 @@ jobs:
               created += 1
 
           print()
-          print(f"=== Summary: {created} created, {skipped} skipped ===")
+          print(f"=== Summary: {created} created, {skipped} skipped, {failures} failure(s) ===")
+          sys.exit(1 if failures else 0)
           PYEOF

@@ -143,7 +143,7 @@ export function createProgram(): Command {
   web
     .command('start')
     .description(i18n.t('cli.web.start.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
     .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
     .action(async (options) => {
       await webStartCommand(options);
@@ -169,7 +169,7 @@ export function createProgram(): Command {
   web
     .command('open')
     .description(i18n.t('cli.web.open.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.open.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.open.portOption'))
     .action(async (options) => {
       await webOpenCommand(options);
     });
@@ -183,7 +183,7 @@ export function createProgram(): Command {
   program
     .command('serve')
     .description('(Deprecated) Start the Web UI server — use `omcustom web start` instead')
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'), '4321')
+    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
     .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
     .action(async (options) => {
       console.warn(i18n.t('cli.web.deprecated.serve'));

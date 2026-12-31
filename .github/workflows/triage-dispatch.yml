@@ -22,11 +22,21 @@ jobs:
       - name: Ensure triaged label exists
         run: |
           set -euo pipefail
-          gh label create triaged \
-            --color "C5DEF5" \
-            --description "Issue acknowledged by triage dispatch" \
-            --repo "${{ github.repository }}" \
-            2>/dev/null || true
+          # A failure here fails the job on purpose: without the label the next
+          # steps could comment but never mark the issue, and every later
+          # 'labeled' event would post the comment again.
+          names=$(gh label list --repo "${{ github.repository }}" --limit 1000 --json name --jq '.[].name') \
+            || { echo '::error::label query failed: nothing created' >&2; exit 1; }
+          if ! grep -qixF -- triaged <<<"$names"; then
+            gh label create triaged \
+              --color "C5DEF5" \
+              --description "Issue acknowledged by triage dispatch" \
+              --repo "${{ github.repository }}" || {
+              # A concurrent run for another issue may have created it meanwhile.
+              names=$(gh label list --repo "${{ github.repository }}" --limit 1000 --json name --jq '.[].name') || exit 1
+              grep -qixF -- triaged <<<"$names" || exit 1
+            }
+          fi
 
       - name: Record issue type
         run: |
@@ -43,11 +53,13 @@ jobs:
 
           # Check whether the issue is already triaged to avoid duplicate
           # comments on repeated 'labeled' events.
-          if gh issue view "$ISSUE_NUMBER" \
-               --repo "$REPO" \
-               --json labels \
-               --jq '.labels[].name' \
-             | grep -qx "triaged"; then
+          # A failed query must not read as "not triaged".
+          labels=$(gh issue view "$ISSUE_NUMBER" \
+              --repo "$REPO" \
+              --json labels \
+              --jq '.labels[].name') \
+            || { echo '::error::issue label query failed: no comment posted' >&2; exit 1; }
+          if grep -qixF -- triaged <<<"$labels"; then
             echo "Issue #${ISSUE_NUMBER} already triaged — skipping comment and label."
             exit 0
           fi

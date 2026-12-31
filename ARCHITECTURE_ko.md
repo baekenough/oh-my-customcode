@@ -28,7 +28,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
   <img src="assets/diagrams/01-system-architecture.svg" alt="System Architecture" width="800" />
 </p>
 
-다이어그램 01과 05는 SVG(`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`)로 참조하며, 해당 PNG 버전은 저장소에 그대로 남아 있습니다. 다이어그램 01, 03, 04, 07의 SVG 원본은 `assets/diagrams/src/`에 있으며, 03, 04, 07의 PNG는 이 원본으로 렌더링됩니다.
+다이어그램 01과 05는 SVG(`assets/diagrams/01-system-architecture.svg`, `assets/diagrams/05-compilation-metaphor.svg`)로 참조하며, 이 SVG 파일이 현재 버전입니다. 해당 PNG 버전은 저장소에 그대로 남아 있지만 예전 그림이며 갱신하지 않습니다. `assets/diagrams/src/01-system-architecture.svg`도 마찬가지로, 01의 PNG와 같은 예전 상태를 보여 줍니다. 다이어그램 03, 04, 07의 SVG 원본도 `assets/diagrams/src/`에 있으며, 해당 PNG는 이 원본으로 렌더링됩니다.
 
 ---
 
@@ -82,7 +82,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 
 ### 3.3 스킬 카탈로그 (115개)
 
-**라우팅 스킬 (4개, context: fork, 캡 12)**
+**라우팅 스킬 (4개)**
 
 | 스킬 | 라우팅 대상 |
 |------|------------|
@@ -91,11 +91,11 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | de-lead-routing | de-* 에이전트 |
 | qa-lead-routing | qa-* 에이전트 |
 
-**오케스트레이션 스킬 (6개, context: fork)**
+**오케스트레이션 스킬 (6개)**
 
 dag-orchestration, task-decomposition, worker-reviewer-pipeline, deep-plan, professor-triage, roundtable-debate
 
-위 라우팅 스킬 4개를 더하면 `context: fork` 스킬은 10개입니다.
+라우팅 스킬은 `context: fork`를 쓰지 않습니다. fork는 대화를 보지 못하고 위임도 할 수 없기 때문입니다(R010). 이 플래그를 쓰는 스킬은 최대 12개이며(R006), `.github/scripts/verify-fork-list.sh`가 해당 스킬을 보여 줍니다.
 
 **베스트 프랙티스 스킬 (26개)**
 
@@ -289,12 +289,12 @@ flowchart LR
   <img src="assets/diagrams/09-workflow-engine.png" alt="Pipeline Engine" width="800" />
 </p>
 
-`workflows/` 디렉토리에 정의된 YAML 기반 파이프라인입니다. 각 파이프라인은 스킬 또는 프롬프트를 호출하는 순차 단계를 정의합니다.
+`.claude/skills/pipeline/workflows/` 디렉토리에 정의된 YAML 기반 파이프라인입니다. 각 파이프라인은 스킬 또는 프롬프트를 호출하는 순차 단계를 정의합니다.
 
 사용 가능한 파이프라인:
 - `auto-dev` — 완전 자동 릴리즈 파이프라인: triage → plan → implement → verify → PR
 
-사용자는 `workflows/` 디렉토리에 `^[a-z0-9-]+$` 이름 규칙으로 커스텀 파이프라인을 정의할 수 있습니다.
+`/pipeline`은 이 디렉토리만 읽습니다. 프로젝트별 재정의는 지원하지 않으며, 프로젝트 루트의 `workflows/` 등 다른 폴더에 있는 파이프라인 파일은 무시됩니다.
 
 ### 5.7 Professor Triage (/professor-triage)
 
@@ -307,7 +307,7 @@ GitHub 이슈를 현재 코드베이스 기반으로 직접 분석합니다. 5�
 
 ### 5.8 Release Plan (/release-plan)
 
-triage-complete 이슈를 수집하고 우선순위와 크기에 따라 릴리즈 유닛으로 그룹화합니다. 구현 순서와 에이전트 추천이 포함된 구조화된 릴리즈 계획 문서를 생성합니다.
+이슈 번호를 받으면 그 이슈를 한 릴리즈로 계획합니다. 번호가 없으면 triage-complete 이슈를 수집하고 우선순위와 크기에 따라 릴리즈 유닛으로 그룹화합니다. 구현 순서와 에이전트 추천이 포함된 구조화된 릴리즈 계획 문서를 생성합니다.
 
 ### 5.9 자율 모드 (R010)
 
@@ -632,13 +632,13 @@ Claude Code v2.1.72 ~ v2.1.114+ 테스트 및 호환 확인 (규칙 레벨 버�
 |------|------|
 | 오케스트레이터 (Orchestrator) | 메인 Claude Code 대화; 유일한 조율자. 파일을 직접 작성하지 않음. |
 | 서브에이전트 (Subagent) | 오케스트레이터가 Agent 도구를 통해 스폰하는 격리된 에이전트 인스턴스. |
-| 라우팅 스킬 (Routing Skill) | 사용자 의도를 올바른 전문가 에이전트로 매핑하는 `context: fork` 스킬. |
+| 라우팅 스킬 (Routing Skill) | 사용자 의도를 올바른 전문가 에이전트로 매핑하는 스킬. `context: fork` 없이 메인 대화에서 실행됨. |
 | Agent Teams | 피어 투 피어 에이전트 메시징을 가능하게 하는 Claude Code 실험적 기능 (R018). TeamCreate/SendMessage 활용. |
 | 훅 (Hook) | hooks.json에서 Claude Code 라이프사이클 이벤트에 바인딩된 스크립트 (PreToolUse, PostToolUse 등). |
 | 네이티브 자동 메모리 | 에이전트 프론트매터의 `memory:` 필드로 MEMORY.md를 매 세션 컨텍스트에 주입하는 기능. |
 | 동적 생성 (Dynamic Creation) | 매칭되는 에이전트가 없을 때 mgr-creator가 자동으로 새 전문가를 생성하는 폴백 패턴. |
 | Ecomode | 컨텍스트 사용량이 작업 유형별 임계값을 초과할 때 자동 활성화되는 압축 출력 모드. |
-| context: fork | 라우팅 및 오케스트레이션 스킬에 사용되는 격리된 컨텍스트로 스킬을 실행하는 SKILL.md 프론트매터 플래그. |
+| context: fork | 대화를 보지 못하는 격리된 컨텍스트에서 스킬을 실행하는 SKILL.md 프론트매터 플래그. 라우팅·위임 스킬이 아니라 자체 완결형 스킬용이며 캡은 12. |
 | R017 (Sauron) | 변경 내용과 무관하게 모든 푸시 직전에 필요한 5라운드 매니저 + 3라운드 심층 리뷰 검증 사이클. |
 | R020 (완료 검증) | 작업 완료 선언 전 task-type-specific 기준을 검증하는 규칙. 거짓 완료 방지. |
 | 컴파일레이션 메타포 | 에이전트 사양을 소스 코드로, 실행 세션을 컴파일된 런타임으로 취급하는 설계 철학. |

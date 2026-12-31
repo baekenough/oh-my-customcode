@@ -27,7 +27,7 @@ Based on [Redis official documentation](https://redis.io/docs/) and community be
 | Object cache | Hash | HSET, HGET, HGETALL, HINCRBY |
 | Message queue | List | LPUSH, BRPOP, LRANGE |
 | Unique items | Set | SADD, SMEMBERS, SINTER |
-| Leaderboard | Sorted Set | ZADD, ZRANGE, ZRANGEBYSCORE |
+| Leaderboard | Sorted Set | ZADD, ZRANGE leaderboard 0 9 REV |
 | Event log | Stream | XADD, XREAD, XRANGE |
 | Count uniques | HyperLogLog | PFADD, PFCOUNT, PFMERGE |
 | Feature flags | Bitmap | SETBIT, GETBIT, BITCOUNT |

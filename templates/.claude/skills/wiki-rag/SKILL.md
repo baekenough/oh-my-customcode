@@ -20,7 +20,7 @@ Query the project wiki to answer questions about the codebase. The wiki is a pre
 /omcustom:wiki-rag "explain the compilation metaphor"
 ```
 
-Also triggered automatically by intent-detection when a user asks about project architecture, agent roles, skill purposes, or rule behavior.
+Also proposed by intent-detection when a user asks about project architecture, agent roles, skill purposes, or rule behavior (see [Integration with Intent Detection](#integration-with-intent-detection)).
 
 ## Workflow
 
@@ -114,15 +114,21 @@ jq -cn \
 
 ## Integration with Intent Detection
 
-The following trigger patterns route user questions to wiki-rag automatically:
+The following trigger patterns point to wiki-rag. The confidence decides what happens (R015):
 
-| Trigger Keywords | Language | Confidence | Action |
-|-----------------|----------|------------|--------|
-| "어떻게 작동", "how does X work" | KO/EN | 85% | wiki-rag |
-| "무슨 에이전트", "which agent" | KO/EN | 80% | wiki-rag |
-| "규칙", "rule R0XX" | KO/EN | 75% | wiki-rag |
-| "아키텍처", "architecture" | KO/EN | 90% | wiki-rag |
-| "워크플로우", "workflow" | KO/EN | 85% | wiki-rag |
+- >= 90%: invoke wiki-rag and display the routing
+- 70-89%: confirm with the user and show alternatives, then invoke wiki-rag
+- < 70%: list options for user selection
+
+| Trigger Keywords | Language |
+|-----------------|----------|
+| "어떻게 작동", "how does X work" | KO/EN |
+| "무슨 에이전트", "which agent" | KO/EN |
+| "규칙", "rule R0XX" | KO/EN |
+| "아키텍처", "architecture" | KO/EN |
+| "워크플로우", "workflow" | KO/EN |
+
+The confidence comes from the calculation in `intent-detection`; a keyword alone is 40 and lists options.
 
 Patterns should be registered in `.claude/skills/intent-detection/patterns/agent-triggers.yaml` when that file is updated.
 
@@ -170,6 +176,6 @@ wiki-rag is the read-path; wiki is the write-path. They share `wiki/index.yaml` 
 | R010 | Log writes and wiki page creation delegated to `wiki-curator` |
 | R000 | Korean user responses; English wiki content and paths |
 | R013 | Ecomode: suppress extended "See also" section; summary answer only |
-| R015 | Intent detection routes architecture/agent/rule questions here at 75–90% confidence |
+| R015 | Intent detection invokes this skill at >= 90% confidence, confirms with the user at 70-89%, and lists options below 70% |
 | wiki | Counterpart write-path skill; wiki-rag triggers ingest offers to wiki when gaps found |
 | intent-detection | Registers trigger patterns for auto-routing user questions to wiki-rag |

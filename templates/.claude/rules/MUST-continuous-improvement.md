@@ -90,6 +90,8 @@ Origin: #1533 (v1.1.35에서 R017 (b) 조항 추가했으나 auto-dev.yaml versi
 Cross-reference: R021(Enforcement Policy — advisory 규칙의 발동 지점), R017(구조 검증).
 
 **적용 범위 확장 (Origin: #1698 #1 — v1.1.72)**: 이 self-check는 서브에이전트에 **요구하는** 규율뿐 아니라 오케스트레이터가 **스스로 작성하는 산문(룰 문안·요약·수치)**에도 대칭 적용됩니다. 상세·인용은 R010 「출처 인용과 인접 문구 점검도 같은 규율」 보강 항목 참조.
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 
@@ -106,7 +108,7 @@ Cross-reference: R021(Enforcement Policy — advisory 규칙의 발동 지점), 
 
 ## Defect Response Matrix
 
-결함 조치: 규칙 위반=규칙; CI/인프라=메모리+이슈; 프로세스 갭=규칙+메모리+이슈; 반복 버그=메모리+이슈; 에이전트 선택 실패=메모리+라우팅 스킬; 외부 컨벤션 미준수=규칙+메모리. Skill 승격: candidacy ≥2회, 확정 ≥3회. 프로세스 갭·외부 컨벤션 미준수는 3회+, 반복 버그는 구조적일 때 승격을 검토합니다. CI/process/repeatable은 memory+issue 둘 다 필수. 릴리즈 결함은 자동 이슈 등록, 반복 실패는 feedback + `/omcustom:adaptive-harness --learn`.
+결함 조치: 규칙 위반=규칙; CI/인프라=메모리+이슈; 프로세스 갭=규칙+메모리+이슈; 반복 버그=메모리+이슈; 에이전트 선택 실패=메모리+라우팅 스킬; 외부 컨벤션 미준수=규칙+메모리. Skill 승격: candidacy ≥2회, 확정 ≥3회. 프로세스 갭·외부 컨벤션 미준수는 3회+, 반복 버그는 구조적일 때 승격을 검토합니다. CI/process/repeatable은 memory+issue 둘 다 필수. 예외로, 릴리즈에서 찾아 그 릴리즈에서 고치지 않은 결함(프로세스 갭 포함)은 Medium 이상만 자동 이슈 등록하고 그 미만은 회고 아티팩트에 남깁니다. 반복 실패는 feedback + `/omcustom:adaptive-harness --learn`.
 
 <!-- DETAIL: Defect Response Matrix, original wording
 ## Defect Response Matrix
@@ -121,6 +123,8 @@ Cross-reference: R021(Enforcement Policy — advisory 규칙의 발동 지점), 
 | Ext. convention miss | ✅ | ✅ | — | ⚠️3회+ |
 
 Skill 승격: candidacy ≥2회, 확정 ≥3회. CI/process/repeatable은 memory+issue 둘 다 필수. 릴리즈 결함은 자동 이슈 등록. 반복 실패는 feedback + `/omcustom:adaptive-harness --learn`.
+
+(주: 위는 당시 원문입니다. v2.0.52부터 릴리즈 결함은 Medium 이상만 자동 등록합니다, #2148.)
 -->
 
 <!-- DETAIL: Defect Response Matrix, original table
@@ -154,6 +158,8 @@ When repeating agent failures or suboptimal routing is detected:
 3. Profile updates improve future agent selection and harness optimization
 
 This connects R016's continuous improvement loop with the adaptive-harness skill's learning capability.
+
+(Note: the text above is the original. Since v2.0.52 the auto-register directive covers only defects of Medium severity or higher that are not fixed in the same release; lower ones stay in the retrospective artifact, #2148.)
 -->
 
 ## Rule Clause Retirement (조항 은퇴 메커니즘)
@@ -209,12 +215,14 @@ R016의 승격 루프(위반 지적 → 규칙 조항 추가)는 코퍼스의 **
 
 ### 버전노트 보존정책 (v1.1.77 개정 — 서사는 가이드, 룰은 1줄만)
 
-CC 릴리즈 지식은 `guides/claude-code/15-version-compatibility.md`에 규칙별 절로 기록합니다. 룰 본문에는 **현재 행동을 바꾸는 규범일 때만** 최대 1줄 — 버전 나열·서사는 가이드로 보냅니다(`claude-native` 이슈 포함, auto-dev.yaml `implement` 스텝 4사본 배선).
+CC 릴리즈 지식은 `guides/claude-code/15-version-compatibility.md`에 규칙별 절로 기록합니다. 룰 본문에는 **현재 행동을 바꾸는 규범일 때만** 최대 1줄 — 버전 나열·서사는 가이드로 보냅니다(`claude-native` 이슈 포함, auto-dev.yaml `implement` 스텝 2사본 배선).
 
 <!-- DETAIL: 버전노트 보존정책 (v1.1.77 개정 — 서사는 가이드, 룰은 1줄만), original wording
 ### 버전노트 보존정책 (v1.1.77 개정 — 서사는 가이드, 룰은 1줄만)
 
 CC 릴리즈 지식은 `guides/claude-code/15-version-compatibility.md`에 규칙별 절로 기록한다. 룰 본문에는 **현재 행동을 바꾸는 규범일 때만** 최대 1줄 — 버전 나열·근거 서사는 가이드로, 룰에 쌓지 않는다. `claude-native` 버전 추적 이슈의 액션 아이템도 이 목적지를 따른다. auto-dev.yaml `implement` 스텝의 규칙 목록(4사본)에 이 목적지 규범을 배선했다.
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 <!-- DETAIL: 구 정책(v1.1.50, 상대폭 기준선) — 원 헤딩 "### 버전노트 보존정책" — v1.1.77에서 위 정책으로 대체(RETIRED, #1717)

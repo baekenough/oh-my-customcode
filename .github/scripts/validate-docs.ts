@@ -146,33 +146,254 @@ export function validateDocFileCounts(
   return mismatches;
 }
 
+/** Documents whose counts are found with DOC_COUNT_PATTERNS, besides README.md. */
+export const ADDITIONAL_DOC_FILES: readonly string[] = [
+  'README_ko.md',
+  'templates/CLAUDE.md.en',
+  'templates/CLAUDE.md.ko',
+  'templates/README.md',
+];
+
+/** Documents that a check of this script reads but that do not exist: their check did not run. */
+export function findMissingDocuments(baseDir: string = '.'): string[] {
+  const files = new Set([
+    ...ADDITIONAL_DOC_FILES,
+    ...COMMAND_TABLE_FILES,
+    ...INVENTORY_CLAIMS.map(({ file }) => file),
+  ]);
+  return [...files].filter((file) => !fs.existsSync(path.join(baseDir, file))).sort();
+}
+
 /**
  * Reads and validates the secondary doc files that `programmaticValidation` does
  * NOT cover (it only checks the primary README.md). Extends coverage to
- * README_ko.md and the templates/ mirrors, closing the CI blind spot where a
- * count regression in these files could pass validation silently.
- * Missing files are skipped (not an error) — see step 2 requirement.
+ * README_ko.md, the templates/ mirrors and the documents of INVENTORY_CLAIMS, closing the
+ * CI blind spot where a count regression in these files could pass validation silently.
+ * Missing files are skipped here; findMissingDocuments reports them.
  */
 export async function validateAdditionalDocFiles(
   stats: ImplementationStats,
 ): Promise<DocCountMismatch[]> {
-  const files = [
-    'README_ko.md',
-    path.join('templates', 'CLAUDE.md.en'),
-    path.join('templates', 'CLAUDE.md.ko'),
-    path.join('templates', 'README.md'),
-  ];
-
   const mismatches: DocCountMismatch[] = [];
-  for (const file of files) {
-    if (!fs.existsSync(file)) {
-      continue;
-    }
-    const content = await extractReadmeClaims(file);
-    mismatches.push(...validateDocFileCounts(file, content, stats));
+  for (const file of ADDITIONAL_DOC_FILES.filter((name) => fs.existsSync(name))) {
+    mismatches.push(...validateDocFileCounts(file, fs.readFileSync(file, 'utf8'), stats));
+  }
+  for (const claims of INVENTORY_CLAIMS.filter(({ file }) => fs.existsSync(file))) {
+    const content = fs.readFileSync(claims.file, 'utf8');
+    mismatches.push(...validateInventoryClaims(claims, content, stats));
   }
 
   return mismatches;
+}
+
+/** Inventory sentences of one document. A named group (agents, skills, …) captures the count. */
+export interface InventoryClaims {
+  file: string;
+  patterns: RegExp[];
+}
+
+/**
+ * Documents that state the inventory and that no other check reads (#2148). DOC_COUNT_PATTERNS does
+ * not fit them: these texts also contain other numbers, such as "2 agents" in an example, so each
+ * inventory sentence is listed on its own. A sentence that is absent is skipped here; the test
+ * "every inventory sentence is found" fails when one was reworded, so that no check gets lost.
+ */
+export const INVENTORY_CLAIMS: readonly InventoryClaims[] = [
+  {
+    file: 'ARCHITECTURE.md',
+    patterns: [
+      /(?<agents>\d+) pre-built subagents, (?<skills>\d+) skills, (?<rules>\d+) governing rules/,
+      /ships (?<guides>\d+) guide documents/,
+      /^#+ .*Agent Taxonomy \((?<agents>\d+) agents\)/m,
+      /^#+ .*Skill Catalog \((?<skills>\d+) skills\)/m,
+      /^#+ .*Guide Library \((?<guides>\d+) topics\)/m,
+    ],
+  },
+  {
+    file: 'ARCHITECTURE_ko.md',
+    patterns: [
+      /(?<agents>\d+)개의 사전 구축된 서브에이전트, (?<skills>\d+)개의 스킬, (?<rules>\d+)개의 거버넌스 규칙/,
+      /(?<guides>\d+)개의 가이드 문서/,
+      /^#+ .*에이전트 분류 \((?<agents>\d+)개\)/m,
+      /^#+ .*스킬 카탈로그 \((?<skills>\d+)개\)/m,
+      /^#+ .*가이드 라이브러리 \((?<guides>\d+)개 토픽\)/m,
+    ],
+  },
+  {
+    file: 'docs/index.md',
+    patterns: [
+      /title: (?<agents>\d+) Pre-built Agents/,
+      /title: (?<skills>\d+) Skills/,
+      /title: (?<rules>\d+) Rules/,
+    ],
+  },
+  { file: 'docs/reference/agents.md', patterns: [/includes (?<agents>\d+) pre-built agents/] },
+  { file: 'docs/reference/rules.md', patterns: [/includes (?<rules>\d+) pre-built rules/] },
+  { file: 'docs/reference/skills.md', patterns: [/includes (?<skills>\d+) pre-built skills/] },
+  {
+    file: '.claude/skills/hada-scout/SKILL.md',
+    patterns: [/with (?<agents>\d+) agents, (?<skills>\d+) skills/],
+  },
+  {
+    file: 'guides/agent-eval/README.md',
+    patterns: [/(?<agents>\d+)개 전문 에이전트와 (?<skills>\d+)개 스킬/],
+  },
+  {
+    file: 'wiki/Home.md',
+    patterns: [/(?<agents>\d+) agents, (?<skills>\d+) skills, (?<guides>\d+) guides/],
+  },
+  { file: 'wiki/Skills.md', patterns: [/includes \*\*(?<skills>\d+) skills\*\*/] },
+  {
+    file: 'wiki/architecture/overview.md',
+    patterns: [
+      /\*\*(?<agents>\d+) agents\*\*, \*\*(?<skills>\d+) skills\*\*, \*\*(?<rules>\d+) rules\*\*, and \*\*(?<guides>\d+) guides\*\*/,
+      /\| (?<rules>\d+) files, IDs through/,
+      /\| (?<skills>\d+) skill definitions/,
+      /\| (?<agents>\d+) specialist definitions/,
+      /# (?<agents>\d+) agent definitions/,
+      /# (?<skills>\d+) skill directories/,
+    ],
+  },
+  {
+    file: 'wiki/architecture/skill-taxonomy.md',
+    patterns: [/^(?<skills>\d+) skills are the "source code"/m],
+  },
+  { file: 'wiki/index.yaml', patterns: [/"(?<skills>\d+) skills are the source code/] },
+  { file: 'wiki/rules/r006.md', patterns: [/All (?<agents>\d+) agents, (?<skills>\d+) skill/] },
+];
+
+/** Compares the inventory sentences of one document with the actual counts. */
+export function validateInventoryClaims(
+  { file, patterns }: InventoryClaims,
+  content: string,
+  stats: ImplementationStats,
+): DocCountMismatch[] {
+  const mismatches: DocCountMismatch[] = [];
+  for (const pattern of patterns) {
+    const groups = content.match(pattern)?.groups ?? {};
+    for (const field of Object.keys(DOC_COUNT_FIELD_TO_STATS_KEY) as DocCountField[]) {
+      if (groups[field] === undefined) {
+        continue;
+      }
+      const documented = Number.parseInt(groups[field], 10);
+      const actual = stats[DOC_COUNT_FIELD_TO_STATS_KEY[field]] as number;
+      if (documented !== actual) {
+        mismatches.push({ file, field, documented, actual });
+      }
+    }
+  }
+  return mismatches;
+}
+
+/** A command table row whose command a user cannot call. */
+export interface StaleCommand {
+  file: string;
+  line: number;
+  command: string;
+}
+
+/** Documents with a table of slash commands: `| \`/name\` | … |` (#2148). */
+export const COMMAND_TABLE_FILES: readonly string[] = [
+  'README.md',
+  'README_ko.md',
+  'templates/CLAUDE.md.en',
+  'templates/CLAUDE.md.ko',
+];
+
+/**
+ * Stale rows that are known and have a planned fix (#2148). They do not fail the run. The package
+ * that removes the row also removes its entry: the test "the known stale commands still exist"
+ * fails while an entry has no matching row.
+ */
+export const KNOWN_STALE_COMMANDS: ReadonlyArray<
+  Omit<StaleCommand, 'line'> & { defect: string; fixedBy: string }
+> = [
+  { file: 'templates/CLAUDE.md.en', command: 'codex-exec', defect: 'D8', fixedBy: 'A14' },
+  { file: 'templates/CLAUDE.md.ko', command: 'codex-exec', defect: 'D8', fixedBy: 'A14' },
+];
+
+/**
+ * The commands that users can call: the folder and the frontmatter `name` of every skill, without
+ * the skills that set `user-invocable: false`.
+ */
+export function listUserCommands(skillsDir: string): Set<string> {
+  const commands = new Set<string>();
+  if (!fs.existsSync(skillsDir)) {
+    return commands;
+  }
+  for (const folder of fs.readdirSync(skillsDir)) {
+    const file = path.join(skillsDir, folder, 'SKILL.md');
+    if (!fs.existsSync(file)) {
+      continue;
+    }
+    const { yaml } = splitFrontmatter(fs.readFileSync(file, 'utf8'));
+    const meta = (parseYaml(yaml) ?? {}) as Record<string, unknown>;
+    if (String(meta['user-invocable']) === 'false') {
+      continue;
+    }
+    commands.add(folder);
+    if (typeof meta.name === 'string') {
+      commands.add(meta.name);
+    }
+  }
+  return commands;
+}
+
+/**
+ * Finds command table rows that name none of `commands`. Unlike extractSlashCommandsFromReadme it
+ * also reads indented rows, rows with a prefix (`/omcustom:web`) and rows with arguments
+ * (`/pipeline resume [name]`).
+ */
+export function findStaleCommands(
+  file: string,
+  content: string,
+  commands: ReadonlySet<string>,
+): StaleCommand[] {
+  const stale: StaleCommand[] = [];
+  content.split('\n').forEach((text, index) => {
+    const command = text.match(/^\s*\|\s*`\/([a-z][a-z0-9:-]*)[`\s]/)?.[1];
+    if (command !== undefined && !commands.has(command)) {
+      stale.push({ file, line: index + 1, command });
+    }
+  });
+  return stale;
+}
+
+/** Runs findStaleCommands on every existing document of COMMAND_TABLE_FILES. */
+export function validateCommandTables(baseDir: string = '.'): StaleCommand[] {
+  const skillsDir = path.join(baseDir, 'templates', '.claude', 'skills');
+  const commands = listUserCommands(skillsDir);
+  return COMMAND_TABLE_FILES.flatMap((file) => {
+    const target = path.join(baseDir, file);
+    return fs.existsSync(target)
+      ? findStaleCommands(file, fs.readFileSync(target, 'utf8'), commands)
+      : [];
+  });
+}
+
+/** True when the row is listed in KNOWN_STALE_COMMANDS. */
+export function isKnownStaleCommand(hit: StaleCommand): boolean {
+  return KNOWN_STALE_COMMANDS.some((k) => k.file === hit.file && k.command === hit.command);
+}
+
+/**
+ * Prints the command table result and the documents that are missing. Returns false when a document
+ * is missing or a stale row is not a known one.
+ */
+function printStaleCommands(staleCommands: StaleCommand[], missingDocuments: string[]): boolean {
+  for (const file of missingDocuments) {
+    console.log(`❌ ${file}: document is missing, so its counts and commands were not checked`);
+  }
+  const unlisted = staleCommands.filter((hit) => !isKnownStaleCommand(hit));
+  for (const hit of staleCommands) {
+    const known = isKnownStaleCommand(hit);
+    const note = known ? ' (known, see KNOWN_STALE_COMMANDS)' : '';
+    console.log(`${known ? '⚠️' : '❌'} ${hit.file}:${hit.line}: /${hit.command} is no command of a skill that users can call${note}`);
+  }
+  if (unlisted.length === 0) {
+    console.log(`✅ Command tables: no new stale command in ${COMMAND_TABLE_FILES.length} documents`);
+  }
+  return unlisted.length === 0 && missingDocuments.length === 0;
 }
 
 /** A hook-script count claim found on one line of a README (#1903 B). */
@@ -1515,6 +1736,8 @@ function printProgrammaticResults(
   svgCountMismatches: SvgCountMismatch[] = [],
   developerPathHits: DeveloperPathHit[] = [],
   descriptionBudget?: DescriptionBudgetResult,
+  staleCommands: StaleCommand[] = [],
+  missingDocuments: string[] = [],
 ): boolean {
   console.log('📋 Programmatic Validation Results');
 
@@ -1622,8 +1845,12 @@ function printProgrammaticResults(
       console.log(`❌ ${m.file}: ${m.field} count=${m.documented}, actual=${m.actual}`);
     }
   } else {
-    console.log('✅ Secondary docs (README_ko.md, templates/CLAUDE.md.*, templates/README.md): counts matched');
+    console.log(
+      `✅ Secondary docs (README_ko.md, templates/CLAUDE.md.*, templates/README.md and ${INVENTORY_CLAIMS.length} more): counts matched`,
+    );
   }
+
+  const commandTablesPassed = printStaleCommands(staleCommands, missingDocuments);
 
   // README hook-script count claims (#1903 B)
   if (hookCountMismatches.length > 0) {
@@ -1674,7 +1901,7 @@ function printProgrammaticResults(
     printDescriptionBudget(descriptionBudget);
   }
 
-  return !hasProgrammaticIssues;
+  return !hasProgrammaticIssues && commandTablesPassed;
 }
 
 async function main() {
@@ -1699,6 +1926,8 @@ async function main() {
     const developerPathHits = validateDeployedDeveloperPaths();
     const instructionBudget = await measureRepositoryInstructions();
     const descriptionBudget = measureDescriptionBudget(collectDescriptionFiles());
+    const staleCommands = validateCommandTables();
+    const missingDocuments = findMissingDocuments();
 
     if (programmaticOnly) {
       const passed = printProgrammaticResults(
@@ -1711,6 +1940,8 @@ async function main() {
         svgCountMismatches,
         developerPathHits,
         descriptionBudget,
+        staleCommands,
+        missingDocuments,
       );
       const status = passed ? 'PASS' : 'FAIL';
       console.log(`\n<!-- VALIDATION_STATUS: ${status} -->`);
@@ -1776,6 +2007,7 @@ async function main() {
       console.log(`❌ ${error}`);
     }
     printDescriptionBudget(descriptionBudget);
+    const commandTablesPassed = printStaleCommands(staleCommands, missingDocuments);
 
     // Determine pass/fail from programmatic validation and LLM output
     const hasProgrammaticIssues =
@@ -1790,7 +2022,8 @@ async function main() {
       svgCountMismatches.length > 0 ||
       developerPathHits.length > 0 ||
       instructionBudget.errors.length > 0 ||
-      descriptionBudget.errors.length > 0;
+      descriptionBudget.errors.length > 0 ||
+      !commandTablesPassed;
     // Check for explicit LLM verdict first, fall back to marker detection
     const hasExplicitFail = /최종 판정[\s\S]*?\*\*(❌\s*)?FAIL\*\*/i.test(result);
     const hasExplicitPass = /최종 판정[\s\S]*?\*\*(✅\s*)?PASS\*\*/i.test(result);

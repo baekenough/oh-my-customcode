@@ -1,9 +1,11 @@
 ---
 name: springboot-best-practices
-description: Spring Boot 4.0 patterns for enterprise Java 25 applications
+description: Spring Boot 4.2 patterns for enterprise Java 25 applications
 scope: core
 user-invocable: false
 ---
+
+Version: Spring Boot 4.2 (checked 2026-12-31, https://spring.io/projects/spring-boot/).
 
 ## Rules
 
@@ -65,7 +67,8 @@ Spring Security with SecurityFilterChain. Externalize secrets. Proper authentica
 See `examples/security-config-example.java` for reference implementation.
 
 ### 9. Testing
-@WebMvcTest (controller), @DataJpaTest (repository), @SpringBootTest (integration), @MockBean for mocking.
+@WebMvcTest (controller), @DataJpaTest (repository), @SpringBootTest (integration), @MockitoBean for mocking (import `org.springframework.test.context.bean.override.mockito.MockitoBean`).
+Use `spring-boot-starter-webmvc-test` for MVC tests and `spring-boot-starter-data-jpa-test` for JPA tests.
 
 See `examples/controller-test-example.java` and `examples/repository-test-example.java` for reference implementations.
 

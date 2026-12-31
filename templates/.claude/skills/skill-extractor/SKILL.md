@@ -3,7 +3,7 @@ name: skill-extractor
 description: Analyze task trajectories to propose reusable SKILL.md candidates from successful patterns
 scope: core
 user-invocable: true
-argument-hint: "[--threshold <n>] [--dry-run]"
+argument-hint: "[--mode success|failure] [--threshold <n>] [--all] [--dry-run]"
 version: 1.1.0
 ---
 
@@ -24,16 +24,21 @@ Runtime traces (task outcomes) → Pattern analysis → SKILL.md proposal → Us
 ```
 /skill-extractor                    # Analyze current session outcomes
 /skill-extractor --threshold 2      # Lower success threshold (default: 3)
+/skill-extractor --mode failure     # Analyze feedback memories instead (see the last section)
+/skill-extractor --all              # All recorded sessions of this project
 /skill-extractor --dry-run          # Preview proposals without writing
 ```
 
 ## Options
 
 ```
+--mode            success (default) or failure
 --threshold, -t   Minimum success count for pattern qualification (default: 3)
 --dry-run, -d     Preview proposals to stdout only, no file writes
 --all             Include all sessions (not just current, requires task outcome history)
 ```
+
+`--dry-run` wins over every other instruction in this skill, in both modes: no artifact, no delegation to mgr-creator. `--all` belongs to `--mode success`; the failure mode always reads all feedback memories.
 
 ## Workflow
 
@@ -42,16 +47,28 @@ Runtime traces (task outcomes) → Pattern analysis → SKILL.md proposal → Us
 Read task outcome data from the session:
 
 ```bash
-# Current session outcomes (from task-outcome-recorder hook)
-d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") && OUTCOMES_FILE="$d/.claude-task-outcomes-${PPID}"
+SESSIONS='<current | all, only with --all>'
+d=$(bash "$(git rev-parse --show-toplevel)/.claude/hooks/scripts/omcustom-state-dir.sh") || exit 1
+case "$SESSIONS" in
+  current) name=".claude-task-outcomes-$PPID" ;;
+  all) name='.claude-task-outcomes-*' ;;
+  *) echo 'SESSIONS must be current or all' >&2; exit 1 ;;
+esac
+find "$d" -maxdepth 1 -type f -name "$name" -size +0
 ```
 
-If the helper fails: report the failure and stop. If file doesn't exist or is empty: report "No task outcomes recorded in this session." and stop.
+If the command fails: report the failure and stop. If it prints no path: report "No task outcomes recorded in this session." (with `--all`: "in any session") and stop. Read every printed file.
+
+With `--all` the files hold the sessions of every project of this user: use only the entries whose `cwd` is in this project, and tell the user how many sessions remain. The state directory is temporary, so older sessions may be missing.
 
 Parse JSONL entries. Each entry has:
 ```json
-{"agent_type": "lang-typescript-expert", "skill": "typescript-best-practices", "description": "Fix type error in auth module", "outcome": "success", "model": "sonnet", "timestamp": "2026-04-05T09:30:00Z", "duration_ms": 15000}
+{"timestamp": "2026-04-05T09:30:00Z", "agent_type": "lang-typescript-expert", "model": "inherit", "outcome": "success", "pattern_used": "unknown", "skill": "typescript-best-practices", "description": "Fixed the type error in the auth module", "error_summary": "", "duration_seconds": 15, "session_id": "…", "cwd": "…"}
 ```
+
+`outcome` does not tell success from failure: the hook runs on SubagentStop, which carries no error signal, so every record says `success`. A record only proves that an agent finished. `description` is the start of the agent's last message, and `skill` is empty when that message names none.
+
+**Confirm each run**: count it as a success only when the session shows it, for example passing tests, an accepted review, a commit, or a result that you checked. Every other run, failed or without such evidence, counts against the rate.
 
 ### Phase 2: Pattern Detection
 
@@ -59,14 +76,14 @@ Group outcomes by `(agent_type, skill)` tuple:
 
 ```
 Pattern: (lang-typescript-expert, typescript-best-practices)
-  → success: 5, failure: 1, total: 6
+  → success (confirmed): 5, not confirmed: 1, total records: 6
   → success_rate: 0.83
   → descriptions: ["Fix type error...", "Refactor module...", ...]
 ```
 
 Filter qualifying patterns:
-- `success_count >= threshold` (default: 3)
-- `success_rate >= 0.8`
+- `success_count >= threshold` (default: 3), confirmed runs only
+- `success_rate >= 0.8`, confirmed runs divided by all records of the pattern
 - Not already an existing skill (check `.claude/skills/*/SKILL.md`)
 
 ### Phase 3: Generate Proposals
@@ -94,11 +111,13 @@ user-invocable: false
 ```
 
 **Confidence scoring**:
+Take the first row that fits, from the top:
+
 | Successes | Rate | Confidence |
 |-----------|------|------------|
-| 3-5 | >= 0.8 | low |
-| 6-10 | >= 0.85 | medium |
-| 10+ | >= 0.9 | high |
+| >= 10 | >= 0.9 | high |
+| >= 6 | >= 0.85 | medium |
+| every other pattern that qualified in Phase 2 | | low |
 
 ### Phase 4: Present to User
 
@@ -184,21 +203,40 @@ feedback memory에 누적된 실패 패턴을 분석하여 영구 구조(스킬 
 
 ### 입력
 
-- `.claude/agent-memory*/feedback_*.md` (누적된 실패 메모리)
+- `.claude/agent-memory*/<agent>/feedback_*.md` (누적된 실패 메모리)
+- `~/.claude/projects/<slug>/memory/feedback_*.md` (프로젝트 auto memory)
 - MEMORY.md의 Feedback Memories 섹션
 
 ### 처리
 
 1. 각 feedback memory의 **Why/How to apply** 필드에서 공통 패턴 추출
-2. 3회 이상 반복되는 패턴을 "failure candidate"로 격상
+2. 2회 이상 관찰된 패턴은 후보로 제안하고, 3회 이상 반복된 패턴만 "failure pattern"으로 격상해 신규 스킬 생성 대상으로 삼음 (R016 Quantitative threshold)
 3. 후보 각각에 대해:
    - 기존 스킬 확장으로 해결 가능? → 스킬 업데이트 제안
    - 규칙 명문화가 더 적합? → R016 Matrix "Skill Promotion" 열에 등록
-   - 신규 스킬이 필요? → context fork cap (12/12) 여부 확인 후 제안
+   - 신규 스킬이 필요? → context fork cap(R006, 최대 12개) 여유 확인 후 제안
 
 ### 출력
 
-`.claude/outputs/sessions/{date}/skill-extractor-failure-{HH}.md` 아티팩트 (R006 Artifact Channel Protocol)
+`.claude/outputs/sessions/{YYYY-MM-DD}/skill-extractor-failure-{HHmmss}.md` 아티팩트 (R006 Artifact Channel Protocol). `--dry-run`이면 만들지 않고 결과를 대화에만 출력합니다.
+
+아티팩트를 쓰는 에이전트가 먼저 아래 명령을 실행합니다. 명령은 파일을 만들고 경로를 출력하며, 이미 있는 파일은 쓰지 않습니다(같은 초의 두 번째 실행은 이름 끝에 `-1`이 붙습니다). 출력된 경로에만 씁니다 (빈 파일을 Read한 뒤 Write).
+
+```bash
+base="${CLAUDE_PROJECT_DIR:-$PWD}/.claude/outputs/sessions/$(date +%Y-%m-%d/skill-extractor-failure-%H%M%S)"
+ext=md
+mkdir -p "${base%/*}" || exit 1
+# BEGIN new-file
+file="$base.$ext"
+n=0
+until ( set -C; : > "$file" ) 2>/dev/null; do
+  n=$((n + 1))
+  [ "$n" -lt 100 ] || { printf 'cannot create %s\n' "$file" >&2; exit 1; }
+  file="$base-$n.$ext"
+done
+# END new-file
+printf '%s\n' "$file"
+```
 
 ### Tool: Writing artifacts under .claude/outputs/
 

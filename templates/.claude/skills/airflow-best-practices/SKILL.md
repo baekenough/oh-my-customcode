@@ -5,7 +5,9 @@ scope: core
 user-invocable: false
 ---
 
-# Apache Airflow Best Practices (3.2.0)
+# Apache Airflow Best Practices (3.x)
+
+Latest stable release **3.4.1** ([Airflow documentation](https://airflow.apache.org/docs/apache-airflow/stable/), checked 2026-12-31).
 
 ## DAG Authoring
 
@@ -34,7 +36,7 @@ user-invocable: false
 - Use cron expressions or timetables for `schedule` parameter
 - Set `catchup=False` for most DAGs
 - Use data-aware scheduling with `Asset` (replaces `Dataset`) for dependencies
-- Configure SLA monitoring
+- Configure Deadline Alerts
 
 ### Task Dependencies
 - Use `>>` / `<<` operators for clarity
@@ -68,7 +70,7 @@ user-invocable: false
 
 ### Reliability
 - Set appropriate `retries` and `retry_delay`
-- Use SLA callbacks for monitoring
+- Use callbacks with Deadline Alerts for monitoring
 - Implement proper error handling with `on_failure_callback`
 - Log important events
 
@@ -85,10 +87,10 @@ user-invocable: false
 
 ### Architecture Changes
 - **AIP-72**: Task Execution Interface — tasks run in isolated subprocesses via Execution API Server
-- **AIP-44**: Internal API — components communicate via API, not direct DB access
+- Task code cannot access the metadata database directly
 - **New UI**: React-based web interface (replaces Flask-based UI)
 
 ## References
-- [Airflow 3.2.0 Best Practices](https://airflow.apache.org/docs/apache-airflow/3.2.0/best-practices.html)
-- [Airflow SDK (Task SDK)](https://airflow.apache.org/docs/apache-airflow/3.2.0/authoring-and-scheduling/index.html)
-- [Migration Guide 2.x → 3.x](https://airflow.apache.org/docs/apache-airflow/3.2.0/migration-guide.html)
+- [Airflow 3.x Best Practices](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html)
+- [Airflow SDK (Task SDK)](https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/index.html)
+- [Migration Guide 2.x → 3.x](https://airflow.apache.org/docs/apache-airflow/stable/installation/upgrading_to_airflow3.html)

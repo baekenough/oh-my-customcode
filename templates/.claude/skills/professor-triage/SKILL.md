@@ -5,7 +5,6 @@ scope: harness
 version: 2.3.0
 user-invocable: true
 effort: high
-context: fork
 argument-hint: "[issue-numbers...] [--label <label>] [--state <state>] [--since <date>]"
 ---
 
@@ -47,6 +46,8 @@ Independent of the auto-dev compression tier selected, this skill's Phase 1-4 ma
 When lightweight mode is used, the triage output (Phase 4E artifact and/or Phase 4D comment) MUST state which mode produced it: `mode: full` or `mode: lightweight`.
 
 ## Delegation Contract
+
+The main conversation is the orchestrator: it runs phases 1 and 3 itself and starts the agents below (R010).
 
 | Phase | Agent | Mode |
 |-------|-------|------|

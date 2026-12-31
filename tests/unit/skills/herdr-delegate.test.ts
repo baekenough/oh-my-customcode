@@ -452,6 +452,70 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(notExec).toEqual([]);
     });
 
+    // Compaction keeps the first 20,000 characters of a skill in a 200K context window (#2148 X3).
+    // [part, words that carry a rule]: "front" is the kept part of SKILL.md, "agy" the opt-in file.
+    const AGY_RULES = [
+      ['front', 'before every agy launch, dispatch or watch, also after a compaction'],
+      ['front', "Read `antigravity-permissions.md` in this skill's folder first"],
+      ['front', "Each of these needs the user's own explicit choice: the opt-in,"],
+      ['front', '(its grants are permanent), and the tools `search_web` and `invoke_subagent`'],
+      ['front', 'or cannot read the file, start the script with `OMCUSTOM_HERDR_AGY_AUTOALLOW=0`'],
+      ['front', 'Never launch an agent with approval- or sandbox-disabling flags'],
+      ['agy', '**Command dialogs are never auto-answered**'],
+      ['agy', 'It never writes a `command(...)` grant'],
+      ['agy', '`invoke_subagent` (spawns agents) need a separate explicit choice'],
+      ['agy', 'Persisting tool grants additionally needs `OMCUSTOM_HERDR_AGY_PERSIST=1`'],
+      ['agy', 'Both ways to a permanent grant check the two switches'],
+      ['agy', 'run it only after an explicit yes'],
+      ['agy', 'Every agy auto-answer requires `--cwd`'],
+      ['agy', '`--cwd` must also be the folder the terminal really works in'],
+      ['agy', 'boxed or unboxed, requires that the terminal runs the pinned agy'],
+      ['agy', 'only the unboxed layout is also version-gated'],
+    ] as const;
+    const skillText = (f: string) => readFileSync(join(REPO_ROOT, SKILL_TREES[0], f), 'utf8');
+
+    function agyRuleDefects(skill: string, agy: string): string[] {
+      const text = { front: skill.slice(0, 20_000), agy };
+      const missing = AGY_RULES.filter(([part, words]) => !text[part].includes(words));
+      const titles = [...skill.matchAll(/^## (.*)$/gm)].map((m) => ({ at: m.index, title: m[1] }));
+      const late = ['Safety', 'Exit codes'].filter((wanted) => {
+        const k = titles.findIndex((t) => t.title === wanted);
+        return k === -1 || (titles[k + 1]?.at ?? skill.length) > 20_000;
+      });
+      return [...missing.map(([, words]) => words), ...late];
+    }
+
+    test('the kept part and the agy file hold every permission rule', () => {
+      expect(
+        agyRuleDefects(skillText('SKILL.md'), skillText('antigravity-permissions.md'))
+      ).toEqual([]);
+    });
+
+    test.each(AGY_RULES)('a removed or reversed rule is found (%s): %s', (part, words) => {
+      const reversed = words
+        .replace(/\bnever\b/i, 'always')
+        .replace(/\bonly\b|\bevery\b|\bboth\b/i, 'not')
+        .replace(/\b(needs?|requires|must|first|and the tools|start the script)\b/, 'not $1');
+      expect(reversed).not.toBe(words);
+      for (const other of ['', reversed]) {
+        const change = (p: string, s: string) => (p === part ? s.replaceAll(words, other) : s);
+        const defects = agyRuleDefects(
+          change('front', skillText('SKILL.md')),
+          change('agy', skillText('antigravity-permissions.md'))
+        );
+        expect(defects).toEqual([words]);
+      }
+    });
+
+    test('a rule or section behind the first 20,000 characters is found', () => {
+      const skill = skillText('SKILL.md').replace('## Activation', `${'x'.repeat(20_000)}\n$&`);
+      expect(agyRuleDefects(skill, skillText('antigravity-permissions.md'))).toEqual([
+        ...AGY_RULES.filter(([part]) => part === 'front').map(([, words]) => words),
+        'Safety',
+        'Exit codes',
+      ]);
+    });
+
     test('no file in the skill contains a --dangerously flag', () => {
       const hits = SKILL_TREES.flatMap((tree) =>
         skillFiles(tree).filter((f) =>
@@ -1042,6 +1106,8 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       expect(labFile(lab, 'sent.txt')).toContain(`Report with: ${REPORT_SCRIPT} --token `);
       expect(labFile(lab, 'sent.txt')).not.toContain('herdr-core');
       expect(r.stderr).toContain('agy grants are missing');
+      expect(r.stderr).toContain('Grants that agy-allow.sh writes are permanent');
+      expect(r.stderr).toContain('OMCUSTOM_HERDR_AGY_PERSIST=1');
       expect(readFileSync(settings, 'utf8')).toBe('{"permissions":{"allow":[]}}\n');
     });
 
@@ -2292,6 +2358,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       );
       const r = run(lab, 'agy-allow.sh', [], {
         OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        OMCUSTOM_HERDR_AGY_PERSIST: '1',
         AGY_LOG: join(lab.dir, 'cli.log'),
       });
       expect(r.code).toBe(0);
@@ -2423,7 +2490,11 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
     ])('R8 L3: agy-allow warns about every command grant: %p', (entry) => {
       const lab = newLab();
       agySettings(lab, JSON.stringify({ permissions: { allow: [entry] } }));
-      const env = { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1', AGY_LOG: join(lab.dir, 'cli.log') };
+      const env = {
+        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        OMCUSTOM_HERDR_AGY_PERSIST: '1',
+        AGY_LOG: join(lab.dir, 'cli.log'),
+      };
       expect(run(lab, 'agy-allow.sh', ['--check'], env).stdout).toContain(
         `WARNING command grant ${entry}`
       );
@@ -2573,6 +2644,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       const settings = agySettings(lab, ORIGINAL);
       return { lab, settings, env: { AGY_LOG: join(lab.dir, 'cli.log') } };
     }
+    const BOTH = { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1', OMCUSTOM_HERDR_AGY_PERSIST: '1' };
     const allowList = (p: string): string[] =>
       (JSON.parse(readFileSync(p, 'utf8')) as { permissions: { allow: string[] } }).permissions
         .allow;
@@ -2592,16 +2664,52 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       const { lab, settings, env } = allowLab();
       expect(run(lab, 'agy-allow.sh', [], env).code).toBe(2);
       writeFileSync(join(lab.dir, 'pgrep.rc'), '0');
-      const busy = run(lab, 'agy-allow.sh', [], { ...env, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
+      const busy = run(lab, 'agy-allow.sh', [], { ...env, ...BOTH });
       expect(busy.code).toBe(3);
       expect(busy.stderr).toContain('agy is running');
       expect(readFileSync(settings, 'utf8')).toBe(ORIGINAL);
       expect(existsSync(`${settings}.bak-herdr-delegate`)).toBe(false);
     });
 
+    // Every grant this script writes is permanent (#2148 B-05).
+    test.each([
+      ['no switch', {}],
+      ['the first switch alone', { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' }],
+      ['the second switch alone', { OMCUSTOM_HERDR_AGY_PERSIST: '1' }],
+      ['the second switch off', { ...BOTH, OMCUSTOM_HERDR_AGY_PERSIST: '0' }],
+      ['the first switch off', { ...BOTH, OMCUSTOM_HERDR_AGY_AUTOALLOW: '0' }],
+    ])('writes nothing with %s: exit 2, both switches named', (_name, switches) => {
+      const { lab, settings, env } = allowLab();
+      const before = readFileSync(settings);
+      const names = readdirSync(dirname(settings));
+      for (const args of [[], ['search_web']]) {
+        const r = run(lab, 'agy-allow.sh', args, { ...env, ...switches });
+        expect(r.code).toBe(2);
+        expect(r.stdout).toBe('');
+        expect(r.stderr).toContain('these grants are permanent');
+        expect(r.stderr).toContain(
+          'OMCUSTOM_HERDR_AGY_AUTOALLOW=1 and OMCUSTOM_HERDR_AGY_PERSIST=1'
+        );
+      }
+      expect(readFileSync(settings).equals(before)).toBe(true);
+      expect(readdirSync(dirname(settings))).toEqual(names);
+      // Reading needs neither switch and writes nothing.
+      expect(run(lab, 'agy-allow.sh', ['--check'], { ...env, ...switches }).code).toBe(1);
+      expect(run(lab, 'agy-allow.sh', ['--list-tools'], { ...env, ...switches }).code).toBe(0);
+      expect(readFileSync(settings).equals(before)).toBe(true);
+      expect(readdirSync(dirname(settings))).toEqual(names);
+    });
+
+    test('--help prints the whole header and no code', () => {
+      const { lab } = allowLab();
+      const r = run(lab, 'agy-allow.sh', ['--help']);
+      expect(r.stdout).toContain('OMCUSTOM_HERDR_AGY_PERSIST=1 (else exit 2, nothing written)');
+      expect(r.stdout.trimEnd()).toEndWith('(process name for pgrep -x, default agy).');
+    });
+
     test('R6 M-B: grants only exact tool entries (never command(...)), keeps entries, backs up once', () => {
       const { lab, settings, env } = allowLab();
-      const on = { ...env, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1', HERDR_CORE: '/bin/bash' };
+      const on = { ...env, ...BOTH, HERDR_CORE: '/bin/bash' };
       expect(run(lab, 'agy-allow.sh', ['--check'], env).code).toBe(1);
       const first = run(lab, 'agy-allow.sh', [], on);
       expect(first.code).toBe(0);
@@ -2640,7 +2748,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       writeFileSync(outside, ORIGINAL);
       const r = run(lab, 'agy-allow.sh', [], {
         ...env,
-        OMCUSTOM_HERDR_AGY_AUTOALLOW: '1',
+        ...BOTH,
         AGY_SETTINGS: outside,
       });
       expect(r.code).toBe(2);
@@ -2655,7 +2763,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       writeFileSync(real, ORIGINAL);
       rmSync(settings);
       symlinkSync(real, settings);
-      const r = run(lab, 'agy-allow.sh', [], { ...env, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
+      const r = run(lab, 'agy-allow.sh', [], { ...env, ...BOTH });
       expect(r.code).toBe(2);
       expect(r.stderr).toContain('symbolic link');
       expect(readFileSync(real, 'utf8')).toBe(ORIGINAL);
@@ -2665,7 +2773,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate', () => {
       const { lab, settings, env } = allowLab();
       const victim = join(lab.dir, 'victim.txt');
       symlinkSync(victim, `${settings}.bak-herdr-delegate`);
-      run(lab, 'agy-allow.sh', [], { ...env, OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' });
+      run(lab, 'agy-allow.sh', [], { ...env, ...BOTH });
       expect(existsSync(victim)).toBe(false);
       expect(lstatSync(`${settings}.bak-herdr-delegate`).isSymbolicLink()).toBe(true);
     });

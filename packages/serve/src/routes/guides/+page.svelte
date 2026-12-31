@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 
@@ -20,14 +21,14 @@
 	}
 </script>
 
-<div class="p-8">
+<div class="p-4 md:p-8">
 	<div class="mb-6 flex items-start justify-between">
 		<div>
 			<h1 class="text-2xl font-bold text-zinc-50">Guides</h1>
 			<p class="text-zinc-500 text-sm mt-1">{data.guides.length} guides total</p>
 		</div>
 		<a
-			href="/guides/create"
+			href={projectLink('/guides/create', data.selectedProject)}
 			class="flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-sm rounded font-medium transition-colors"
 		>
 			<span class="text-base leading-none">+</span> New Guide
@@ -52,11 +53,11 @@
 	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
 		{#each sorted as guide}
 			<a
-				href="/guides/{guide.name}"
+				href={projectLink(`/guides/${encodeURIComponent(guide.name)}`, data.selectedProject)}
 				class="border border-zinc-800 rounded-lg px-5 py-4 hover:bg-zinc-900 hover:border-zinc-700 transition-colors"
 			>
-				<div class="text-violet-400 font-medium">{guide.name}</div>
-				<div class="text-zinc-600 text-xs mt-1">guides/{guide.name}/README.md</div>
+				<div class="text-violet-400 font-medium max-md:break-words">{guide.name}</div>
+				<div class="text-zinc-600 text-xs mt-1 max-md:break-words">guides/{guide.name}/{guide.file}</div>
 			</a>
 		{:else}
 			<div class="col-span-3 text-center text-zinc-600 py-8">No guides found</div>

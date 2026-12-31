@@ -3,14 +3,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // The "Standard delegation-prompt block" of auto-dev.yaml carries the resource
-// release duty (R009) into every delegation of the pipeline, in all four copies.
+// release duty (R009) into every delegation of the pipeline, in both copies.
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const COPIES = [
   '.claude/skills/pipeline/workflows/auto-dev.yaml',
   'templates/.claude/skills/pipeline/workflows/auto-dev.yaml',
-  'workflows/auto-dev.yaml',
-  'templates/workflows/auto-dev.yaml',
 ];
 
 describe('standard delegation-prompt block: resource release', () => {

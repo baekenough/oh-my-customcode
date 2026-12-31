@@ -72,7 +72,7 @@ Policy caching reduces redundant LLM calls for well-understood workflows. Polici
 
 ## Capability Hints (Opus 4.8+)
 
-When agents target Opus 4.8 (`opus48` model alias), tool capability hints improve batched tool-call planning. Declare per-tool metadata in policy cache entries:
+When agents target Opus 4.8 (`claude-opus-4-8` in agent frontmatter), tool capability hints improve batched tool-call planning. Declare per-tool metadata in policy cache entries:
 
 | Field | Values | Effect |
 |-------|--------|--------|

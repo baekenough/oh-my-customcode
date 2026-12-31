@@ -32,7 +32,7 @@ Round 5 also checks that `.omcustom.lock.json` matches the tree (`bun run script
 
 Two Round 5 criteria were tightened. Memory checks follow R006: `memory` is an optional frontmatter field, its value (project|user|local) is validated only when present, and a missing field is not a finding. A new `[script]` item checks for template orphans in installed projects by consuming the `Orphans` result of `omcustom doctor`; "lock N/N match" alone is not evidence of no leftovers, since owned leftovers show up as matching lock entries. In the source repo this item is covered by `verify-template-sync.sh` mirror parity.
 
-Phase 2 also runs four structural lints — Routing Coverage, Orphan Skill Detection, Circular Dependency Check, and Context Fork Cap Verification (ERROR at >12, WARN at ≥8) — plus an advisory Spec Density Check (agent body LOC vs referenced skill LOC ratio; WARN above 0.5). Lints are advisory except circular-dependency and fork-cap-exceeded, which are ERROR-level and should block commit.
+Phase 2 also runs four structural lints — Routing Coverage, Orphan Skill Detection, Circular Dependency Check, and Context Fork Cap Verification (ERROR at >12, WARN at ≥8; the count comes from the "Actual fork skill count" line of `.github/scripts/verify-fork-list.sh`, or, where the script does not exist, from the frontmatter only by the same rules; a failed count is reported as unknown) — plus an advisory Spec Density Check (agent body LOC vs referenced skill LOC ratio; WARN above 0.5). Lints are advisory except circular-dependency and fork-cap-exceeded, which are ERROR-level and should block commit. A cycle counts only when delegation really returns to its start. Wrong references in agent and skill files are reported for `mgr-creator`, not auto-fixed, and the three `verify-*.sh` sync scripts run with `CI=true`.
 
 ## Key Details
 
@@ -56,3 +56,5 @@ Phase 2 also runs four structural lints — Routing Coverage, Orphan Skill Detec
 - Content-drift resync 2026-12-22 (v2.0.43): added the lockfile `--check` item and the fixed "CI jobs whose local equivalent was not run" report line (#2082).
 - Content-drift resync 2026-12-30 (#2146): added the Round 5 dependency security audit item and the required-check verdict rule.
 - Content-drift resync 2026-12-31 (v2.0.51): the maker removes a named verdict directory after the citing push has read it.
+- Content-drift resync 2026-12-31 (v2.0.52): the fork count comes from `verify-fork-list.sh`.
+- Content-drift resync 2026-12-31 (v2.0.52, after review): frontmatter-only fork count; wrong references go to `mgr-creator`.

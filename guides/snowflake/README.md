@@ -27,6 +27,6 @@ This guide is referenced by:
 ## External Resources
 
 - [Snowflake Docs](https://docs.snowflake.com/)
-- [Snowflake Best Practices](https://docs.snowflake.com/en/user-guide/performance-query)
+- [Optimizing query performance](https://docs.snowflake.com/en/user-guide/performance-query-options)
 - [Snowflake University](https://learn.snowflake.com/)
 - [Snowflake Community](https://community.snowflake.com/)

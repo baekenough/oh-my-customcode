@@ -1,7 +1,7 @@
 ---
 title: Token Efficiency Audit
 type: skill
-updated: 2026-12-08
+updated: 2026-12-31
 sources:
   - .claude/skills/token-efficiency-audit/SKILL.md
 related:
@@ -12,11 +12,11 @@ related:
 
 # Token Efficiency Audit
 
-Layer 3 of the three-layer token defense stack — audit Claude Code settings against the lever reference table, apply safe levers interactively or for CI, and report combined stack status.
+Layer 3 of the five-layer token defense stack — audit three recommended Claude Code settings, apply them interactively or for CI, and report combined stack status.
 
 ## Overview
 
-Operates at config time to prevent token overhead before it enters the context window. Works alongside cc-token-saver (Layer 1, cache defense) and R013 Ecomode (Layer 2, runtime compression). Each layer is independently deployable and non-overlapping.
+Operates at config time to prevent token overhead before it enters the context window. Works alongside cc-token-saver (Layer 1, cache defense) and R013 Ecomode (Layer 2, runtime compression). Layer 4 is playwright-compress (MCP output compression) and Layer 5 caveman (English output style compression). Each layer is independently deployable and non-overlapping.
 
 ## Key Details
 
@@ -30,10 +30,10 @@ Operates at config time to prevent token overhead before it enters the context w
 
 | Mode | Purpose |
 |------|---------|
-| `audit` (default) | Report current vs recommended for 7 levers across `settings.json` and `settings.local.json` |
-| `apply-interactive` | Apply safe interactive levers (git instructions, IDE connect, attribution, output caps) |
+| `audit` (default) | Score three settings (`includeGitInstructions`, `attribution.commit`, `attribution.pr`) as N/3 and show the three output limits separately, unscored |
+| `apply-interactive` | Apply the three recommended settings; an output limit is written only when the user names it |
 | `apply-ci` | Apply CI/worker-only levers — **HIGH risk**, requires explicit confirmation; see "apply-ci levers" below for what each one turns off |
-| `status` | Show all three stack layers: cc-token-saver installed?, Ecomode configured?, N/7 levers at recommended |
+| `status` | Report layers 1 to 3 of the five (cc-token-saver installed?, Ecomode configured?, N/3 recommended settings at target); layers 4 and 5 are not reported |
 
 ## apply-ci levers
 
@@ -48,7 +48,7 @@ The earlier wording claimed all rules and routing went offline, all 50 agents be
 
 ## Guardrails
 
-Output caps have a minimum floor to avoid the re-call trap (setting limits too low forces repeated chunked re-reads costing more tokens). Recommended floors: `BASH_MAX_OUTPUT_LENGTH` 15000, `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` 8000, `MAX_MCP_OUTPUT_TOKENS` 8000. Values below floor trigger a warning before applying.
+Low output limits can cause repeated calls (`tail`, chunked re-reads). Unmeasured warning thresholds are 10000 characters for `BASH_MAX_OUTPUT_LENGTH` and 4000 tokens for `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` and `MAX_MCP_OUTPUT_TOKENS`; a lower requested value triggers a warning. The documented defaults are 30,000 characters, at least 25,000 tokens and 25,000 tokens. `autoConnectIde` is no longer a lever.
 
 ## Relationships
 
@@ -60,3 +60,4 @@ Output caps have a minimum floor to avoid the re-call trap (setting limits too l
 
 - `.claude/skills/token-efficiency-audit/SKILL.md` — skill definition
 - Content-drift resync 2026-12-08 (v2.0.35): the `apply-ci` warning lines for `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS` and `ENABLE_CLAUDEAI_MCP_SERVERS` were narrowed to the documented effects, marking undocumented effects as such (added "apply-ci levers"). The Modes row's "disables rules/agents/MCP/memory" was replaced.
+- Content-drift resync 2026-12-31 (v2.0.52): three scored settings; output limits are optional and written only on request.

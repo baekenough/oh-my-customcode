@@ -34,6 +34,7 @@ user-invocable: false
 ### Rebalancing
 - Cooperative sticky assignor: minimal rebalancing disruption
 - `session.timeout.ms` and `heartbeat.interval.ms` tuning
+- The tuning above applies to the default `group.protocol=classic`. With `group.protocol=consumer`, you cannot set `session.timeout.ms`, `heartbeat.interval.ms`, or `partition.assignment.strategy` on the consumer.
 
 ### At-Least-Once vs Exactly-Once
 - At-least-once: default, idempotent processing required

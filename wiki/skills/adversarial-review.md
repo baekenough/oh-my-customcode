@@ -1,7 +1,7 @@
 ---
 title: Adversarial Review
 type: skill
-updated: 2026-10-05
+updated: 2026-12-31
 sources:
   - .claude/skills/adversarial-review/SKILL.md
 related:
@@ -40,12 +40,12 @@ Reviews code from an attacker's perspective using STRIDE + OWASP frameworks acro
 
 | Phase | CRG Tool | Purpose |
 |-------|----------|---------|
-| Attack surface | `get_impact_radius` | 보안 변경의 영향 추적 (recall-우선) |
-| Caller analysis | `query_graph` | 신뢰 boundary 함수의 모든 caller 추적 |
-| Diff focus | `get_minimal_context` | 보안 변경의 최소 review unit |
-| Regression | `detect_changes` | 보안 의미 변경 감지 |
+| Attack surface | `get_impact_radius_tool` | 보안 변경의 영향 추적 (recall-우선) |
+| Caller analysis | `query_graph_tool` | 신뢰 boundary 함수의 모든 caller 추적 |
+| Diff focus | `get_minimal_context_tool` | 보안 변경의 최소 review unit |
+| Regression | `detect_changes_tool` | 보안 의미 변경 감지 |
 
-CRG 미연결 시 `sec-codeql-expert` + grep 조합으로 fallback. CRG의 recall-우선 특성을 sec-codeql-expert(precision-우선)로 보완하는 병행 전략 권장. 대규모 변경 PR (>50 lines) 또는 context >= 60% 시 CRG 우선 호출 (R013). Refs: #1171, #1180.
+CRG 미연결 시 `sec-codeql-expert` + grep 조합으로 fallback. CRG의 recall-우선 특성을 sec-codeql-expert(precision-우선)로 보완하는 병행 전략 권장. 대규모 변경 PR (>50 lines) 또는 context >= 80% 시 CRG 우선 호출 (R013). Refs: #1171, #1180.
 
 - [[crg-integration]] — wrapper 스킬 상세
 - [[token-efficiency-crg]] — 설치·설정·워크플로우 통합 가이드

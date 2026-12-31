@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData, ActionData } from './$types';
 	import { enhance } from '$app/forms';
+	import { cleanName, fileText, projectAction, skillFrontmatter } from '#lib/definition.js';
+	import { projectLink } from '#lib/project-link.js';
 
 	export let data: PageData;
 	export let form: ActionData;
@@ -33,18 +35,15 @@
 	}
 
 	// Live markdown preview
-	$: frontmatter = buildFrontmatter(skillName, skillDescription, skillScope, skillContextFork);
-	$: preview = frontmatter + '\n\n' + skillBody;
-
-	function buildFrontmatter(
-		name: string,
-		desc: string,
-		scope: string,
-		contextFork: boolean
-	): string {
-		const contextLine = contextFork ? '\ncontext: fork' : '';
-		return `---\nname: ${name}\ndescription: ${desc}\nscope: ${scope}${contextLine}\n---`;
-	}
+	$: savedName = cleanName(skillName);
+	// The save step refuses a place outside the project that this page has not shown.
+	$: outside = (form && 'outside' in form && form.outside) || data.outside;
+	$: preview = fileText(skillFrontmatter({
+		name: savedName,
+		description: skillDescription,
+		scope: skillScope,
+		contextFork: skillContextFork
+	}) + '\n\n' + skillBody);
 
 	const scopeColor: Record<string, string> = {
 		core: 'text-emerald-400',
@@ -59,10 +58,10 @@
 	};
 </script>
 
-<div class="p-8 max-w-5xl">
+<div class="p-4 md:p-8 max-w-5xl">
 	<div class="mb-6">
-		<a href="/skills" class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Skills</a>
-		<div class="flex items-center gap-3">
+		<a href={projectLink('/skills', data.selectedProject)} class="text-zinc-500 hover:text-zinc-300 text-sm mb-3 inline-block">← Skills</a>
+		<div class="flex flex-wrap items-center gap-3">
 			<h1 class="text-2xl font-bold text-zinc-50">New Skill</h1>
 			<!-- Claude availability badge -->
 			{#if data.claudeAvailable}
@@ -76,6 +75,7 @@
 			{/if}
 		</div>
 		<p class="text-zinc-500 text-sm mt-1">Describe your skill in natural language, then refine the generated spec.</p>
+		<p class="text-zinc-500 text-xs mt-1">Project: <code class="font-mono text-zinc-300 break-all">{data.root}</code></p>
 	</div>
 
 	<!-- Natural language input section -->
@@ -95,7 +95,7 @@
 
 		<form
 			method="POST"
-			action="?/analyze"
+			action={projectAction('analyze', data.selectedProject)}
 			use:enhance={() => {
 				analyzing = true;
 				return async ({ update }) => {
@@ -105,7 +105,7 @@
 			}}
 		>
 			<input type="hidden" name="input" value={nlInput} />
-			<div class="mt-3 flex items-center gap-3">
+			<div class="mt-3 flex flex-wrap items-center gap-3">
 				<button
 					type="submit"
 					disabled={analyzing || !nlInput.trim()}
@@ -134,9 +134,9 @@
 	</div>
 
 	{#if analyzed}
-		<div class="grid grid-cols-2 gap-6">
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 			<!-- Left: editable form -->
-			<div class="space-y-4">
+			<div class="space-y-4 min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide">Skill Spec</h2>
 
 				<!-- Name -->
@@ -149,6 +149,14 @@
 						placeholder="react-best-practices"
 						class="w-full bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-zinc-500 font-mono"
 					/>
+					{#if skillName.trim() && savedName !== skillName}
+						<p class="text-amber-400 text-xs mt-1">
+							{savedName ? `Name changed: it is saved as "${savedName}".` : 'Use letters a-z and digits, separated by hyphens.'}
+						</p>
+					{/if}
+					{#if data.skillFolders.includes(savedName)}
+						<p class="text-amber-400 text-xs mt-1">A skill with this name already exists.</p>
+					{/if}
 				</div>
 
 				<!-- Description -->
@@ -165,7 +173,7 @@
 				<!-- Scope -->
 				<div>
 					<p class="text-xs text-zinc-500 mb-2">Scope</p>
-					<div class="flex gap-2">
+					<div class="flex flex-wrap gap-2">
 						{#each SCOPES as s}
 							<button
 								onclick={() => (skillScope = s)}
@@ -194,15 +202,15 @@
 							tabindex="0"
 							onclick={() => (skillContextFork = !skillContextFork)}
 							onkeydown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); skillContextFork = !skillContextFork; } }}
-							class="relative w-10 h-5 rounded-full transition-colors {skillContextFork ? 'bg-emerald-600' : 'bg-zinc-700'}"
+							class="relative shrink-0 w-10 h-5 rounded-full transition-colors {skillContextFork ? 'bg-emerald-600' : 'bg-zinc-700'}"
 						>
 							<span class="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform {skillContextFork ? 'translate-x-5' : 'translate-x-0'}"></span>
 						</div>
 						<span id="skill-context-fork-state" class="text-xs {skillContextFork ? 'text-emerald-400' : 'text-zinc-500'}">
-							{skillContextFork ? 'Enabled — for routing / orchestration skills' : 'Disabled — standard skill'}
+							{skillContextFork ? 'Enabled — self-contained skill, runs in its own context' : 'Disabled — standard skill'}
 						</span>
 					</div>
-					<p class="text-xs text-zinc-700 mt-1">Enable only for skills that spawn multiple agents (cap: 12)</p>
+					<p class="text-xs text-zinc-700 mt-1">Enable only for self-contained skills that need no conversation and start no agents (cap: 12)</p>
 				</div>
 
 				<!-- Body -->
@@ -218,29 +226,29 @@
 			</div>
 
 			<!-- Right: live preview -->
-			<div>
+			<div class="min-w-0">
 				<h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-wide mb-3">Preview</h2>
 				<pre class="bg-zinc-900 border border-zinc-800 rounded-lg p-4 text-xs text-zinc-300 font-mono overflow-auto max-h-[600px] whitespace-pre-wrap break-words">{preview}</pre>
-
-				<!-- Scope info panel -->
-				<div class="mt-4 p-3 bg-zinc-900/50 border border-zinc-800 rounded-lg">
-					<p class="text-xs text-zinc-500 font-medium mb-1">Save location</p>
-					<code class="text-xs text-zinc-400 font-mono">
-						.claude/skills/{skillName || '{name}'}/SKILL.md
-					</code>
-				</div>
 			</div>
 		</div>
 
 		<!-- Save form -->
 		<div class="mt-6 pt-5 border-t border-zinc-800">
+			<p class="text-zinc-500 text-xs mb-3">
+				Saved to: <code class="font-mono text-zinc-300 break-all">{outside || data.folder}/{savedName || '…'}/SKILL.md</code>
+			</p>
+			{#if outside}
+				<p class="text-amber-400 text-xs mb-3">
+					A folder of this project is a link. The file is saved outside the project, in <code class="font-mono break-all">{outside}</code>.
+				</p>
+			{/if}
 			{#if form?.error}
 				<p class="text-red-400 text-sm mb-3">{form.error}</p>
 			{/if}
 
 			<form
 				method="POST"
-				action="?/save"
+				action={projectAction('save', data.selectedProject)}
 				use:enhance={() => {
 					saving = true;
 					return async ({ update }) => {
@@ -249,19 +257,21 @@
 					};
 				}}
 			>
-				<input type="hidden" name="name" value={skillName} />
+				<input type="hidden" name="name" value={savedName} />
+				<input type="hidden" name="outside" value={outside} />
+				<input type="hidden" name="root" value={data.root} />
 				<input type="hidden" name="content" value={preview} />
 
-				<div class="flex gap-3">
+				<div class="flex flex-wrap gap-3">
 					<button
 						type="submit"
-						disabled={saving || !skillName.trim()}
+						disabled={saving || !savedName}
 						class="px-5 py-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm rounded font-medium transition-colors"
 					>
 						{saving ? 'Saving...' : 'Save Skill'}
 					</button>
 					<a
-						href="/skills"
+						href={projectLink('/skills', data.selectedProject)}
 						class="px-4 py-2 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-sm rounded transition-colors"
 					>
 						Cancel

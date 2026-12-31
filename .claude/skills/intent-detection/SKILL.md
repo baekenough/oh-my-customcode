@@ -38,28 +38,29 @@ A bare "resume" or "재개" with no pipeline context: ask what to resume.
 Match extracted tokens against agent triggers:
 
 ```yaml
-# For each agent in agent-triggers.yaml
+# For each entry in agent-triggers.yaml. The weights are those of R015 (`weights` in that file).
+# Each category counts once, however many words or files match.
 match_score = 0
 
-# Keyword match
-for keyword in user_keywords:
-  if keyword in agent.keywords:
-    match_score += agent.keyword_weight (default: 40)
-
-# Action match
-for action in user_actions:
-  if action in agent.actions:
-    match_score += agent.action_weight (default: 20)
+# Keyword match: `keywords` holds one list per language. Join all of them; upper and lower case alike
+all_keywords = entry.keywords.korean + entry.keywords.english
+if any(keyword in all_keywords for keyword in user_keywords):
+  match_score += 40
 
 # File pattern match
-for pattern in user_file_refs:
-  if matches(pattern, agent.file_patterns):
-    match_score += agent.file_weight (default: 30)
+if any(matches(file, entry.file_patterns) for file in user_file_refs):
+  match_score += 30
+
+# Action match: the verb itself, or its group in `action_verbs` ("검토" → review)
+if any(action in entry.supported_actions for action in user_actions):
+  match_score += 20
 
 # Context bonus
-if agent == recent_agent:
-  match_score += context_bonus (default: 10)
+if entry == recent_agent:
+  match_score += 10
 ```
+
+"Go" and "golang" in one request are one keyword match, and two Go files are one file match. One word can count in two categories: "리뷰" is a keyword of `dev-lead` and an action. Every confidence in this skill comes from this calculation; there is no other start value.
 
 ### 3. Confidence Calculation
 
@@ -181,8 +182,9 @@ Load triggers from:
 Each agent defines:
 - keywords (language names, tech terms)
 - file_patterns (extensions, config files)
-- actions (supported actions)
-- weights (scoring factors)
+- supported_actions (English action names)
+
+The weights are the same for every entry: `weights` at the top of the file.
 ```
 
 ### With Skill Triggers
@@ -191,10 +193,16 @@ Each agent defines:
 Skill triggers are defined in agent-triggers.yaml alongside agent triggers.
 Each skill trigger has a `routing_rule` field that specifies which skill to invoke.
 
-When a skill trigger matches with confidence >= 70%:
-1. Display the intent detection output with skill name
-2. Invoke the skill via Skill tool instead of spawning an agent
-3. If confidence < 70%, list skill options for user selection
+When a skill trigger matches:
+1. Settle the candidate first. If the `routing_rule` says "when installed", check that
+   `.claude/skills/<skill>/SKILL.md` exists. If it does not, the alternative that the rule names
+   is the candidate from here on. Never show, offer or invoke the missing skill. The same goes
+   for every skill in a list of alternatives.
+2. Display the intent detection output with the name of the candidate
+3. Act on the confidence (R015):
+   - >= 90%: invoke the candidate, a skill via Skill tool instead of spawning an agent
+   - 70-89%: confirm with the user and show alternatives, then invoke the candidate
+   - < 70%: list the candidates for user selection
 
 Skill triggers use the `skill-` prefix in their YAML key to distinguish
 from agent triggers.
@@ -220,15 +228,15 @@ How can I help? Please be more specific:
 **Specialized task with identifiable domain** (keywords/files detected but no matching agent):
 ```
 [No Matching Agent]
-├── Input: "Terraform 모듈 리뷰해줘"
-├── Domain: terraform (detected from keywords)
+├── Input: "Ruby 모듈 리뷰해줘"
+├── Domain: ruby (detected from keywords)
 ├── Matching Agent: none
 └── Action: Trigger dynamic agent creation
 
 → Delegating to mgr-creator with context:
-  domain: terraform
-  keywords: ["terraform", "모듈"]
-  file_patterns: ["*.tf"]
+  domain: ruby
+  keywords: ["ruby", "모듈"]
+  file_patterns: ["*.rb"]
 ```
 
 ### Ambiguous Match
@@ -286,9 +294,10 @@ english:
 ### Routing Logic
 
 ```
-Research intent detected (confidence >= 70%)
-    ↓
-Use Claude's WebFetch/WebSearch
+Research intent detected → act on the confidence (R015)
+   - >= 90%: use Claude's WebFetch/WebSearch
+   - 70-89%: confirm with the user and show alternatives, then use WebFetch/WebSearch
+   - < 70%: list options
 → Orchestrator handles directly or via general-purpose agent
 ```
 
@@ -297,8 +306,8 @@ Use Claude's WebFetch/WebSearch
 | Factor | Weight | Example |
 |--------|--------|---------|
 | Research keyword match | +40 | "조사해줘", "research" |
-| Action verb match | +30 | "찾아", "investigate" |
-| URL/topic present | +20 | specific URL or topic mentioned |
+| Action verb match | +20 | "찾아", "investigate" |
+| URL/topic present (in place of the file pattern) | +30 | specific URL or topic mentioned |
 | Context (previous research) | +10 | follow-up research request |
 
 ### Output Format

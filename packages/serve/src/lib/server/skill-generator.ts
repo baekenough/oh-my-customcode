@@ -1,11 +1,14 @@
 // Keyword-based natural language parser for skill generation.
 // No external API dependencies — pure keyword inference.
+import { cleanName, skillFrontmatter } from '../definition.js';
 
 export interface GeneratedSkill {
 	name: string;        // kebab-case
 	description: string; // one-line English description
 	scope: string;       // core | harness | package
-	contextFork: boolean; // true for routing/orchestration skills
+	// Never a fork: a fork does not see the conversation and may not start agents (R006, R010), and
+	// a description does not tell whether a skill needs either. The author can choose one on the page.
+	contextFork: false;
 	body: string;        // skill instructions markdown
 }
 
@@ -25,10 +28,10 @@ const PACKAGE_KEYWORDS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Context fork inference (routing / orchestration skills)
+// Routing inference (skills that route, delegate or coordinate): name and "When to Use" text
 // ---------------------------------------------------------------------------
 
-const CONTEXT_FORK_KEYWORDS = [
+const ROUTING_KEYWORDS = [
 	'routing', 'orchestration', 'pipeline', 'workflow', 'coordination',
 	'multi-agent', 'multiagent', 'delegate', 'dispatch', 'route',
 	'라우팅', '오케스트레이션', '파이프라인', '워크플로우', '위임', '분배'
@@ -126,8 +129,8 @@ export function parseSkillNaturalLanguage(input: string): GeneratedSkill {
 		scope = 'package';
 	}
 
-	// --- Context fork inference ---
-	const contextFork = CONTEXT_FORK_KEYWORDS.some((kw) => lower.includes(kw));
+	// --- Routing inference ---
+	const routes = ROUTING_KEYWORDS.some((kw) => lower.includes(kw));
 
 	// --- Name generation ---
 	// Try tech slug first → {tech}-best-practices
@@ -170,7 +173,7 @@ export function parseSkillNaturalLanguage(input: string): GeneratedSkill {
 			name = `${actionSlug}-skill`;
 		} else if (words.length > 0) {
 			// routing/orchestration pattern
-			if (contextFork) {
+			if (routes) {
 				name = `${words[0]}-routing`;
 			} else {
 				name = `${words[0]}-best-practices`;
@@ -181,7 +184,7 @@ export function parseSkillNaturalLanguage(input: string): GeneratedSkill {
 	}
 
 	// Ensure kebab-case
-	name = sanitizeSkillName(name);
+	name = cleanName(name);
 
 	// --- Description ---
 	const firstSentence = input.split(/[.!?。\n]/)[0].trim();
@@ -189,18 +192,18 @@ export function parseSkillNaturalLanguage(input: string): GeneratedSkill {
 		firstSentence.length > 80 ? firstSentence.slice(0, 77) + '...' : firstSentence;
 
 	// --- Body generation ---
-	const body = buildSkillBody(input, scope, contextFork);
+	const body = buildSkillBody(input, scope, routes);
 
 	return {
 		name,
 		description,
 		scope,
-		contextFork,
+		contextFork: false,
 		body
 	};
 }
 
-function buildSkillBody(input: string, scope: string, contextFork: boolean): string {
+function buildSkillBody(input: string, scope: string, routes: boolean): string {
 	// Extract bullet points from input if present
 	const bulletLines = input
 		.split('\n')
@@ -212,7 +215,7 @@ function buildSkillBody(input: string, scope: string, contextFork: boolean): str
 	const whenSection =
 		bulletLines.length > 0
 			? bulletLines.join('\n')
-			: defaultWhenToUse(scope, contextFork);
+			: defaultWhenToUse(scope, routes);
 
 	return `## When to Use
 
@@ -234,8 +237,8 @@ ${whenSection}
 `;
 }
 
-function defaultWhenToUse(scope: string, contextFork: boolean): string {
-	if (contextFork) {
+function defaultWhenToUse(scope: string, routes: boolean): string {
+	if (routes) {
 		return `- When routing tasks to specialized agents
 - When coordinating multi-agent workflows
 - When orchestrating complex pipelines`;
@@ -261,24 +264,7 @@ function defaultWhenToUse(scope: string, contextFork: boolean): string {
 // ---------------------------------------------------------------------------
 
 export function buildSkillMarkdown(skill: GeneratedSkill): string {
-	const contextLine = skill.contextFork ? '\ncontext: fork' : '';
-	return `---
-name: ${skill.name}
-description: ${skill.description}
-scope: ${skill.scope}${contextLine}
----
+	return `${skillFrontmatter(skill)}
 
 ${skill.body}`;
-}
-
-// ---------------------------------------------------------------------------
-// Name sanitization (kebab-case only)
-// ---------------------------------------------------------------------------
-
-export function sanitizeSkillName(name: string): string {
-	return name
-		.toLowerCase()
-		.replace(/[^a-z0-9-]/g, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-|-$/g, '');
 }

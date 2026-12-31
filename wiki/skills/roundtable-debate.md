@@ -1,7 +1,7 @@
 ---
 title: roundtable-debate
 type: skill
-updated: 2026-11-14
+updated: 2026-12-31
 sources:
   - .claude/skills/roundtable-debate/SKILL.md
 related:
@@ -22,7 +22,7 @@ Designed for situations where diverse perspectives matter more than a single ans
 ## Key Details
 
 - **Scope**: core
-- **Context**: fork
+- **Run by**: the main conversation, which dispatches the personas ([[r010]]); no `context: fork`
 - **Version**: 1.0.0
 - **Source**: cc-roundtable pattern (github.com/gaebalai/cc-roundtable)
 
@@ -41,6 +41,8 @@ Designed for situations where diverse perspectives matter more than a single ans
 2. **Phase 1** — Round 1 discussion via SendMessage (if a member's tool set lacks SendMessage, opinions go to artifact files whose paths the orchestrator relays — [[R018]] "멤버 도구 부재 시 대체 규약", #1817); minority opinions tracked separately
 3. **Phase 2** — Round 2 convergence attempt; terminates regardless of consensus
 4. **Phase 3** — Orchestrator synthesizes 3-part report; unresolved areas marked "합의 없음 — 사용자 결정 필요"
+
+When Agent Teams is inactive (R018 Detection), `TeamCreate` is skipped and the same four personas run in parallel through the Agent tool; each later round runs them again with the other personas' artifact paths.
 
 ## Default Personas
 

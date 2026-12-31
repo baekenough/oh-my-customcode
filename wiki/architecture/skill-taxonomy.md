@@ -42,7 +42,7 @@ These orchestrate agent selection and are invoked by the main conversation:
 - `qa-lead-routing` — QA workflow coordination
 - `intent-detection` — pre-routing ambiguity analysis
 
-The four routing skills declare `context: fork`; `intent-detection` does not. Ten skills in total declare forked context, within the R006 cap of 12. The other six are `dag-orchestration`, `task-decomposition`, `worker-reviewer-pipeline`, `deep-plan`, `professor-triage`, and `roundtable-debate`.
+Skills that route or delegate, including the four routing skills, do not declare `context: fork`: a fork does not see the conversation, and it may not delegate. R006 caps forked skills at 12; `.github/scripts/verify-fork-list.sh` checks the number and prints the names.
 
 ### Best-Practice Skills
 Domain knowledge encoded as instructions. Named `{language/framework}-best-practices`:
@@ -96,7 +96,7 @@ This triad is the unit of "compilation." When `mgr-creator` builds a new agent, 
 
 Skills support optional fields that control behavior:
 - `scope` — `core` | `harness` | `package`
-- `context: fork` — isolated context for orchestration skills
+- `context: fork` — isolated context for self-contained work that starts no agent
 - `effort` — overrides agent effort level when invoked
 - `model` — override spawned model
 - `agent` — preferred agent to execute the skill
@@ -113,5 +113,5 @@ Skills support optional fields that control behavior:
 - `.claude/rules/MUST-agent-design.md` — R006 skill frontmatter, scope table, context fork criteria
 - `CLAUDE.md` — slash command list reflects available skills
 
-- `.claude/skills/*/SKILL.md` — current scope declarations and ten fork declarations, counted 2026-10-06
+- `.claude/skills/*/SKILL.md` — current scope and fork declarations
 - Content-drift resync 2026-12-24 (v2.0.44): removed the `ecomode` contexts entry; that context file no longer exists, and ecomode is defined by rule R013.

@@ -1,7 +1,7 @@
 ---
-title: "Token Efficiency — Three-Layer Defense Stack"
+title: "Token Efficiency — Five-Layer Defense Stack"
 type: guide
-updated: 2026-12-08
+updated: 2026-12-31
 sources:
   - guides/claude-code/14-token-efficiency.md
   - guides/cc-token-saver/README.md
@@ -15,9 +15,9 @@ related:
   - [[guides/claude-code]]
 ---
 
-# Token Efficiency — Three-Layer Defense Stack
+# Token Efficiency — Five-Layer Defense Stack
 
-Three complementary, non-overlapping layers that address token waste at different points in the session lifecycle. Each layer is independently deployable.
+Five complementary, non-overlapping layers that address token waste at different points in the session lifecycle. Each layer is independently deployable.
 
 ## The Stack
 
@@ -25,6 +25,8 @@ Three complementary, non-overlapping layers that address token waste at differen
 Layer 1: cc-token-saver  — before session  (cache TTL defense)
 Layer 2: R013 Ecomode    — during session  (runtime compression)
 Layer 3: Settings Gates  — config time     (pre-session prevention)
+Layer 4: playwright-compress — after MCP calls (browser output compression)
+Layer 5: caveman         — output style    (English only, external plugin)
 ```
 
 ## Layer 1: cc-token-saver (Prompt Cache TTL Guard)
@@ -45,13 +47,16 @@ See [[R013]] for activation config and full behavior spec.
 
 Disables token-consuming injections before sessions start. Key levers:
 
-| Setting | Default | Recommended | Impact |
-|---------|---------|-------------|--------|
+| Setting | Default | Recommendation or option | Impact |
+|---------|---------|--------------------------|--------|
 | `includeGitInstructions` | `true` | `false` | Medium — removes git context injection |
-| `autoConnectIde` | `true` | `false` | Low — removes IDE file list injection |
-| `BASH_MAX_OUTPUT_LENGTH` | unlimited | `15000` | High — caps bash output |
-| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | unlimited | `8000` | Medium |
-| `MAX_MCP_OUTPUT_TOKENS` | unlimited | `8000` | Medium |
+| `attribution.commit` / `attribution.pr` | auto text | `""` | Low — removes attribution boilerplate |
+| `autoConnectIde` (`~/.claude.json`, global) | `false` | set by hand if needed | Controls automatic IDE connection from an external terminal |
+| `BASH_MAX_OUTPUT_LENGTH` | 30,000 characters (max 150,000) | `15000` (optional, not measured) | Long results may need another call |
+| `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` | at least 25,000 tokens | `8000` (optional, not measured) | Large files may need multiple reads |
+| `MAX_MCP_OUTPUT_TOKENS` | 25,000 tokens | `8000` (optional, not measured) | Long results may be incomplete |
+
+`bashOutputMaxChars` takes precedence over `BASH_MAX_OUTPUT_LENGTH`. The `token-efficiency-audit` skill scores only `includeGitInstructions`, `attribution.commit` and `attribution.pr` (N/3); it writes an optional limit only when the user requests that variable by name, and leaves `autoConnectIde` to the user.
 
 CI-only (destructive — disables oh-my-customcode; never apply to interactive sessions):
 
@@ -59,9 +64,14 @@ CI-only (destructive — disables oh-my-customcode; never apply to interactive s
 - `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1` removes built-in subagent types (e.g. Explore, Plan, `general-purpose`) in non-interactive `-p` mode only, so Agent calls without `subagent_type` fail. Project agents in `.claude/agents/` are not documented as affected.
 - `ENABLE_CLAUDEAI_MCP_SERVERS=false` stops fetching claude.ai MCP servers (connectors); the settings-file equivalent is `disableClaudeAiConnectors`. Locally configured MCP servers are not documented as affected.
 
+## Layers 4 and 5
+
+- **Layer 4, playwright-compress**: a PostToolUse hook that summarizes large Playwright and Chrome MCP output with Haiku, keeps `ref=` values, skips output under 3000 characters and falls back to the original on failure.
+- **Layer 5, caveman**: an external plugin that compresses response style. For English-only output; Korean-first sessions use Layer 2.
+
 ## Re-call Trap Guardrail
 
-Setting output limits too low forces repeated re-call loops that cost more than the original uncapped output. Safe minimums: `BASH_MAX_OUTPUT_LENGTH` 10000, file/MCP read tokens 4000.
+Low limits can force repeated calls that cost more than the original output. Warning thresholds (not measured): `BASH_MAX_OUTPUT_LENGTH` 10000 characters, file/MCP read tokens 4000.
 
 ## Cross-References
 

@@ -12,8 +12,8 @@ oh-my-customcode는 두 개의 보완적인 skill 채굴 도구를 제공한다.
 | 속성 | `skill-extractor --mode failure` | `instinct-extractor` |
 |------|----------------------------------|----------------------|
 | **scope** | 단일 세션 | 다중 세션 시계열 (N일) |
-| **trigger** | 명시 호출 | 자동 / R016 3회 반복 트리거 |
-| **input** | `.claude/agent-memory*/feedback_*.md` | `~/.claude/projects/*/<uuid>.jsonl` (보조: feedback memory) |
+| **trigger** | 명시 호출 | 명시 호출 (R016 반복 조건이 보일 때) |
+| **input** | `.claude/agent-memory*/<agent>/feedback_*.md`, 프로젝트 auto memory | `~/.claude/projects/*/<uuid>.jsonl` (보조: feedback memory) |
 | **clustering** | feedback memory의 Why/How to apply 필드 | (domain, action_verb, error_class) 튜플 |
 | **output** | 기존 skill 확장 / rule 강화 / 신규 SKILL.md | failure pattern 클러스터 + instinct 후보 → SKILL.md candidate |
 | **사용자 승인** | 필수 | 필수 |
@@ -42,14 +42,14 @@ oh-my-customcode는 두 개의 보완적인 skill 채굴 도구를 제공한다.
 /instinct-extractor --dry-run      # 후보 목록만 확인
 ```
 
-- R016 트리거: 동일 패턴이 여러 세션에 걸쳐 3회 이상 반복된다고 판단될 때
+- R016 조건: 동일 패턴이 여러 세션에 걸쳐 2회 이상 관찰될 때 (2회인 패턴도 보려면 `--min-repeat 2`)
 - 주기적 시스템 점검 (예: 릴리즈 전, 스프린트 종료 시)
 - `skill-extractor`가 탐지하지 못한 cross-session 패턴이 의심될 때
 
-## R016 자동화 패턴
+## R016 연계 패턴
 
 R016 Defect Response Matrix에서 **Skill Promotion** 조건:
-> feedback memory가 동일 패턴으로 **3회 이상 반복** → skill candidate 분석
+> 동일 패턴이 **2회** 관찰되면 후보 분석을 제안합니다. **3회 이상** 반복되면 실패 패턴으로 승격하고 실제 스킬 생성을 검토합니다.
 
 ### 권장 실행 순서
 
@@ -62,14 +62,15 @@ R016 Defect Response Matrix에서 **Skill Promotion** 조건:
    → cross-session 시계열 검증
    → skill-extractor 결과와 교차 검증
 
-3. 교차 검증: 두 스킬이 동일 패턴 발견 시 → high confidence → mgr-creator 위임
+3. 교차 검증: 두 스킬이 동일 패턴 발견 시 → high confidence → 3회 이상 반복이면 사용자 승인 뒤 mgr-creator 위임
 4. 한쪽만 발견 시 → medium confidence → 추가 관찰 권장
 ```
 
-### 자동 트리거 조건
+### 호출 조건
 
-오케스트레이터는 다음 조건에서 `instinct-extractor` 자동 실행을 고려한다:
-- R016 Defect Response Matrix 기록 시 동일 domain의 feedback memory가 3개 이상일 때
+`instinct-extractor`는 호출할 때만 실행됩니다. 이 스킬을 실행하는 훅이나 스케줄은 없습니다. 오케스트레이터는 다음 조건에서 호출을 고려합니다.
+
+- R016 Defect Response Matrix 기록 시 동일 domain의 feedback memory가 2개 이상일 때
 - 릴리즈 준비 단계 (`/release-plan` 실행 전)
 - 스프린트 회고 (수동 트리거: `/instinct-extractor`)
 
@@ -77,7 +78,7 @@ R016 Defect Response Matrix에서 **Skill Promotion** 조건:
 
 | 시나리오 | 권장 스킬 | 주기 |
 |----------|----------|------|
-| 일상 개발 세션 종료 | `skill-extractor` | 세션마다 (Stop hook 알림 시) |
+| 일상 개발 세션 종료 | `skill-extractor` | 필요 시 (알림 훅 없음) |
 | 주간 점검 | `instinct-extractor --days 7` | 주 1회 |
 | 릴리즈 전 | `instinct-extractor --days 30` | 릴리즈마다 |
 | R016 트리거 감지 | 두 스킬 순차 실행 | 즉시 |
@@ -87,7 +88,7 @@ R016 Defect Response Matrix에서 **Skill Promotion** 조건:
 
 | skill-extractor 결과 | instinct-extractor 결과 | 종합 Confidence | 권장 행동 |
 |---------------------|------------------------|----------------|----------|
-| 후보 있음 | 동일 패턴 발견 | **high** | mgr-creator 즉시 위임 |
+| 후보 있음 | 동일 패턴 발견 | **high** | 3회 이상 반복이면 사용자 승인 뒤 mgr-creator 위임 |
 | 후보 있음 | 패턴 없음 | medium | 추가 세션 관찰 후 재분석 |
 | 후보 없음 | 패턴 발견 | medium | skill-extractor --mode failure 재실행 |
 | 후보 없음 | 패턴 없음 | low | 현재 구조 유지, 다음 주기에 재검토 |
@@ -96,7 +97,7 @@ R016 Defect Response Matrix에서 **Skill Promotion** 조건:
 
 ```
 # skill-extractor 출력
-.claude/outputs/sessions/{date}/skill-extractor-failure-{HH}.md
+.claude/outputs/sessions/{date}/skill-extractor-failure-{HHmmss}.md
 
 # instinct-extractor 출력
 .claude/outputs/sessions/{date}/instinct-extractor-{HHmmss}.md
@@ -110,7 +111,7 @@ R016 Defect Response Matrix에서 **Skill Promotion** 조건:
 - `.claude/skills/skill-extractor/SKILL.md` — 명시 호출 skill 채굴
 - `.claude/skills/instinct-extractor/SKILL.md` — cross-session instinct 채굴
 - `.claude/rules/MUST-continuous-improvement.md` — R016 Defect Response Matrix
-- `.claude/rules/MUST-agent-design.md` — context fork cap (12/12)
+- `.claude/rules/MUST-agent-design.md` — context fork cap (12개)
 - `guides/skill-bundle-design/README.md` — skill 설계 패턴
 - Issue #1175 — instinct-extractor 흡수 결정 맥락
 - (Issue #1169 AgentMemory 마이그레이션 항목은 #1253에 의해 제거됨)

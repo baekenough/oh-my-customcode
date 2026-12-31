@@ -1,7 +1,7 @@
 ---
 title: Status
 type: skill
-updated: 2026-11-24
+updated: 2026-12-31
 sources:
   - .claude/skills/status/SKILL.md
 related:
@@ -29,7 +29,7 @@ Displays a comprehensive system status: rules loaded, agent counts by category, 
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[lists]], [[help]]
+- **Related skills**: [[lists]], [[help]], [[omcustom-web]] (Web UI server status and control)
 - **See also**: [[R017]]
 
 ## Sources

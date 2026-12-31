@@ -1,7 +1,7 @@
 ---
 title: Omcustom Auto-Improve
 type: skill
-updated: 2026-12-25
+updated: 2026-12-31
 sources:
   - .claude/skills/omcustom-auto-improve/SKILL.md
 related:
@@ -20,7 +20,7 @@ related:
 
 ## Overview
 
-A 7-step workflow: (1) run eval-core `analyze --format json --save` and parse suggestions; (2) display a numbered list and let the user select `[1,2,3]` / `all` / `cancel`, filtering out any item that targets the auto-improve skill itself (self-reference guard, since a self-modifying suggestion could disable its own safety net); (3) transition selected items `proposed` → `approved` via the eval-core API; (4) enter an isolated worktree (`EnterWorktree`, branch `auto-improve-{YYYYMMDD}`) so failed attempts never touch the working tree; (5) fan out approved items to specialist subagents by `targetType` (`agent`/`skill`/`routing` → mgr-creator per [[r010]] Protected Paths, `model-escalation` → general-purpose), spawned in parallel per [[r009]] (default 4, hard cap 5); (6) delegate a full [[r017]] verification to `mgr-sauron` — PASS proceeds, FAIL offers `fix` (max 2 retry cycles), `reject` (transition to `rejected`, discard worktree), or `manual` (keep worktree for inspection); (7) delegate commit + PR creation to `mgr-gitnerd`, transition applied items to `applied` with a PR URL, and keep the branch. Design intent: every applied change is human-reviewable via PR before merge, and self-targeting suggestions are structurally excluded to prevent the improvement loop from disabling its own guardrails.
+It runs only in the oh-my-customcode repository (eval-core is a workspace package; the CLI is called by the main checkout's absolute path, also inside the worktree). Nothing is saved until the worktree exists. A 7-step workflow: (1) read current suggestions with `analyze --format json` (no `--save`) and leftovers with `actions list` (`approved`, `proposed`); (2) show one list and let the user select `[1,2,3]` / `all` / `cancel`, excluding items that target this skill; (3) isolated worktree (`auto-improve-{YYYYMMDD}`); (4) record the approval (`actions approve <key>...`, or `set-status approved` for proposed leftovers); (5) fan out by `targetType` (`agent`/`skill`/`routing` and model escalation to mgr-creator, `rule` to arch-documenter), per [[r009]] (default 4, hard cap 5); an item that cannot be applied is taken back and set `rejected`; (6) `mgr-sauron` full verification before the commit (PASS, or `fix` up to 2 cycles, `reject`, `manual`); (7) commit without push, a second sauron run on the clean committed tree ([[r017]]), then push and PR by `mgr-gitnerd`, and `set-status applied` for the applied items. A run that stops after step 4 leaves them `approved` for the next run.
 
 ## Key Details
 
@@ -33,8 +33,8 @@ A 7-step workflow: (1) run eval-core `analyze --format json --save` and parse su
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[omcustom-improve-report]] (upstream — supplies the analysis data this skill consumes), [[sauron-watch]] (verification pattern reused in Step 6), [[pr-auto-improve]]
-- **See also**: [[r009]] (parallel limit: default 4, hard cap 5), [[r010]] (Protected Paths delegation to mgr-creator), [[r017]] (Step 6 full verification), [[r020]] (completion verification before PR)
+- **Related skills**: [[omcustom-improve-report]] (upstream — supplies the analysis data this skill consumes), [[sauron-watch]] (verification pattern reused in Steps 6 and 7), [[pr-auto-improve]]
+- **See also**: [[r009]] (parallel limit: default 4, hard cap 5), [[r010]] (Protected Paths delegation to mgr-creator), [[r017]] (full verification before the commit and before the push), [[r020]] (completion verification before PR)
 
 ## Sources
 

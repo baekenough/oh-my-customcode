@@ -22,7 +22,7 @@ Semble은 [MinishLab](https://github.com/MinishLab)이 개발한 MCP(Model Conte
 
 ### R013 Ecomode 정합성
 
-Semble의 ~98% 토큰 절감은 R013 ecomode의 목표와 직접 정합한다. ecomode가 context 사용량 ≥ 60%에서 자동 활성화될 때, Semble 호출로 광범위한 grep+Read 비용을 대폭 줄일 수 있다.
+Semble의 ~98% 토큰 절감은 R013 ecomode의 목표와 직접 정합한다. ecomode가 context 사용량 ≥ 80%에서 자동 활성화될 때, Semble 호출로 광범위한 grep+Read 비용을 대폭 줄일 수 있다.
 
 ## 벤치마크 요약
 
@@ -51,10 +51,12 @@ Semble의 ~98% 토큰 절감은 R013 ecomode의 목표와 직접 정합한다. e
 
 > **R001 정책**: auto-install 스크립트 또는 hook 작성 금지. 아래 명령어는 개발자가 직접 실행한다.
 
-### 패키지 설치
+### uv 준비 및 선택적 CLI 설치
+
+[MCP 수동 등록](https://github.com/MinishLab/semble/blob/main/docs/installation.md#mcp-server)에는 uv가 필요하다. 아래 명령은 독립 CLI를 사용할 때만 실행한다. 기본 CLI 설치에는 MCP 의존성이 포함되지 않으므로 서버 등록 시 `uvx`에 `semble[mcp]`를 지정한다.
 
 ```bash
-# uv 기반 설치 (권장)
+# Optional standalone CLI
 uv tool install semble
 ```
 
@@ -66,21 +68,21 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ### MCP 서버 등록
 
-```bash
-# 방법 A: claude mcp 명령어 (권장)
-claude mcp add semble -- semble mcp
+[사용자 범위](https://code.claude.com/docs/en/mcp)는 `claude mcp add --scope user`(단축형 `-s user`)로 등록하면 `~/.claude.json`에 저장된다.
 
-# 방법 B: .mcp.json 수동 편집
+```bash
+# Register for the current user
+claude mcp add semble -s user -- uvx --from "semble[mcp]" semble
 ```
 
-`.mcp.json` 수동 설정 (프로젝트 루트 또는 `~/.claude/.mcp.json`):
+프로젝트에서만 공유하려면 프로젝트 루트의 `.mcp.json`을 직접 편집한다.
 
 ```json
 {
   "mcpServers": {
     "semble": {
-      "command": "semble",
-      "args": ["mcp"]
+      "command": "uvx",
+      "args": ["--from", "semble[mcp]", "semble"]
     }
   }
 }
@@ -92,27 +94,19 @@ claude mcp add semble -- semble mcp
 
 ### 설치 확인
 
-```bash
-# 바이너리 확인
-which semble
+MCP 등록에 필요한 `uvx` 경로를 확인한다. `which semble`과 [`semble --version`](https://github.com/MinishLab/semble/blob/main/src/semble/cli.py)은 독립 CLI를 설치한 경우에만 사용한다.
 
-# 버전 확인
+```bash
+which uvx
+
+# Only for the optional standalone CLI
+which semble
 semble --version
 ```
 
 ## 인덱싱
 
-Semble은 첫 MCP 호출 시 lazy 인덱싱을 수행하지만, 대용량 코드베이스의 경우 명시적 인덱싱을 권장한다:
-
-```bash
-# 프로젝트 루트에서 실행
-semble index
-
-# 특정 경로만 인덱싱
-semble index --path src/
-```
-
-인덱싱은 로컬 캐시에 저장된다. `.gitignore`에 추가를 권장한다.
+[Semble MCP](https://github.com/MinishLab/semble/blob/main/src/semble/mcp.py)는 처음 검색할 때 `repo`로 지정한 저장소의 인덱스를 만들고 캐시한다. [CLI](https://github.com/MinishLab/semble/blob/main/src/semble/cli.py)에 별도 인덱싱 명령은 없다(2026-12-31 확인).
 
 ## 사용 시나리오
 
@@ -133,9 +127,9 @@ semble index --path src/
 
 | 작업 | 도구 | 이유 |
 |------|------|------|
-| "이 함수의 caller는?" | CRG (`query_graph`) | AST 기반 호출 그래프 |
-| "변경 영향 범위 파악" | CRG (`get_impact_radius`) | 의존성 트리 분석 |
-| "PR 리뷰 전 변경 폭 파악" | CRG (`detect_changes`) | 의미적 diff |
+| "이 함수의 caller는?" | CRG (`query_graph_tool`) | AST 기반 호출 그래프 |
+| "변경 영향 범위 파악" | CRG (`get_impact_radius_tool`) | 변경 파일과 심볼의 영향 분석 |
+| "PR 리뷰 전 변경 폭 파악" | CRG (`detect_changes_tool`) | 변경 함수와 위험 점수 확인 |
 
 ### 결합 사용 예시
 
@@ -143,14 +137,14 @@ semble index --path src/
 
 ```
 1. Semble "authentication middleware" → 관련 파일 목록 식별
-2. CRG get_impact_radius(identified_files) → 영향 범위 확인
+2. CRG get_impact_radius_tool(changed_files=identified_files) → 영향 범위 확인
 3. Semble "auth error handling" → 에러 처리 패턴 수집
 4. /dev-review {focused_files} → 좁혀진 범위의 상세 리뷰
 ```
 
 ## R013 Ecomode 통합
 
-context ≥ 60%에서 광범위한 파일 읽기 대신 Semble을 우선 사용한다:
+context ≥ 80%에서 광범위한 파일 읽기 대신 Semble을 우선 사용한다:
 
 | 기존 방식 | Semble 대체 |
 |----------|-----------|
@@ -169,12 +163,12 @@ Explore 에이전트가 Semble MCP를 사용 가능한 환경에서는, 코드�
 | 증상 | 원인 | 해결 방법 |
 |------|------|---------|
 | MCP 도구가 Claude Code에 보이지 않음 | `.mcp.json` 미설정 또는 `claude mcp add` 미실행 | MCP 등록 확인 후 Claude Code 재시작 |
-| `command not found: semble` | 패키지 미설치 또는 PATH 누락 | `uv tool install semble`, `which semble` 확인 |
+| `command not found: semble` | 독립 CLI 미설치 또는 PATH 누락 | CLI가 필요하면 `uv tool install semble` 실행 후 `which semble` 확인 |
 | uv 명령어 없음 | uv 미설치 | `curl -LsSf https://astral.sh/uv/install.sh \| sh` 실행 |
-| 첫 호출이 느림 | lazy 인덱싱 진행 중 | 정상 동작. `semble index`로 사전 인덱싱 권장 |
-| 검색 결과 없음 | 인덱싱 범위 외 또는 쿼리 불명확 | `semble index` 재실행, 쿼리 구체화 |
-| MCP 연결 실패 | Semble MCP 서버 미실행 | MCP 서버 로그 확인, `semble --version`으로 바이너리 확인 |
-| 인덱싱 실패 | 권한 문제 또는 코드베이스 경로 오류 | 실행 경로 확인, `semble index --path .` 시도 |
+| 첫 호출이 느림 | 최초 검색 시 인덱싱 진행 중 | 인덱싱이 끝날 때까지 기다린 후 같은 저장소에서 캐시 재사용 |
+| 검색 결과 없음 | 검색 범위 외 또는 쿼리 불명확 | `repo` 확인, 쿼리 구체화 |
+| MCP 연결 실패 | uvx 경로 또는 MCP 의존성 문제 | MCP 서버 로그와 `uvx --from "semble[mcp]" semble` 등록 내용 확인 |
+| 인덱싱 실패 | 권한 문제 또는 코드베이스 경로 오류 | `repo` 경로와 읽기 권한 확인 후 검색 재시도 |
 
 ## 참고 자료
 

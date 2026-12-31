@@ -1,7 +1,7 @@
 ---
 title: "Java Guide"
 type: guide
-updated: 2026-04-20
+updated: 2026-12-31
 sources:
   - guides/java/index.yaml
   - guides/java/modern-java.md
@@ -26,9 +26,9 @@ Covers Java 25 LTS features including Virtual Threads (Project Loom, JEP 444), R
 - Java 25 LTS: Virtual Threads, Records, Sealed Classes, Pattern Matching for switch
 - Google Java Style Guide: 2-space indentation, import ordering, naming conventions
 - Naming: `UpperCamelCase` classes, `lowerCamelCase` methods/vars, `UPPER_SNAKE_CASE` constants
-- Structured concurrency with `StructuredTaskScope`
+- Structured concurrency with `StructuredTaskScope` (JEP 505, preview: JDK 25 needs `--enable-preview`)
 - `SequencedCollection` with `getFirst()`/`getLast()`/`reversed()`
-- Anti-patterns: pooling Virtual Threads, `synchronized` blocks in Virtual Thread code
+- Anti-patterns: pooling Virtual Threads. Pinning: on JDK 21–23, blocking inside `synchronized` can pin a virtual thread (consider `ReentrantLock` for frequent, long blocking); from JDK 24 `synchronized` avoids pinning in nearly all cases, while native methods and foreign functions can still pin
 
 ## Relationships
 

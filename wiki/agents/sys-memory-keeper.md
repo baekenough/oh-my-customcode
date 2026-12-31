@@ -1,7 +1,7 @@
 ---
 title: sys-memory-keeper
 type: agent
-updated: 2026-12-22
+updated: 2026-12-31
 sources:
   - .claude/agents/sys-memory-keeper.md
 related:
@@ -39,7 +39,7 @@ Native auto-memory (MEMORY.md) is the single persistence backend. The claude-mem
 
 - **Depends on**: `.claude/agent-memory-local/sys-memory-keeper/MEMORY.md` (native auto-memory, `local` scope per [[r006]] Memory Scopes — git-untracked, unlike `project`-scope agents)
 - **Used by**: Orchestrator (session-end signal and mid-session feedback-memory writes, [[r010]] delegation), [[r011]] session-end workflow, [[omcustom-feedback]] (model-drafted retrospective at session end)
-- **See also**: [[sys-naggy]] (task tracking), [[mgr-sauron]] (structural verification, distinct memory concern), [[r016]] (correction-pattern → rule-ID matching feeds R016's continuous-improvement loop)
+- **See also**: [[sys-naggy]] (task tracking), [[mgr-sauron]] (structural verification, distinct memory concern), [[r016]] (correction-pattern → rule-ID matching feeds R016's continuous-improvement loop), [[guides/agent-design]] (session persistence and memory patterns)
 
 ## Sources
 

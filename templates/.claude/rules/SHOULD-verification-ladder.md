@@ -237,7 +237,7 @@ staleness/audit 검증은 model ID·placeholder·TBD뿐 아니라 **폐기된 �
 
 **리서치 위임의 결론 수치는 표에서 재계산해 병기**: 완료 조건에 jq/awk 재계산·병기를 명시합니다.
 
-**오케스트레이터가 전달하는 보고 수치도 재계산 의무**: 다음 위임서로 옮기기 전 `git diff --stat`/`grep -c`로 1회 재계산합니다. 배선: auto-dev.yaml deep-plan·implement 스텝(4사본).
+**오케스트레이터가 전달하는 보고 수치도 재계산 의무**: 다음 위임서로 옮기기 전 `git diff --stat`/`grep -c`로 1회 재계산합니다. 배선: auto-dev.yaml deep-plan·implement 스텝(2사본).
 
 <!-- DETAIL: Sample-Value Assembly Local Verification (Origin: #1455 #1), original wording
 ## Sample-Value Assembly Local Verification (Origin: #1455 #1)
@@ -270,6 +270,8 @@ staleness/audit 검증은 model ID·placeholder·TBD뿐 아니라 **폐기된 �
 | 에이전트 보고 수치를 재계산 없이 다음 위임서에 그대로 전달 | 옮겨 적기 전 `git diff --stat`/`grep -c` 등으로 1회 재계산 후 기재 |
 
 배선: auto-dev.yaml implement 스텝 (4사본).
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 <!-- DETAIL: Sample-Value Assembly main paragraph, original wording
@@ -298,6 +300,8 @@ Origin: #1455 #1 (Session 127 회고 찐빠 #1) — cc-release-monitor PR #1449 
 
 <!-- DETAIL: 배선 note, original wording
 배선: auto-dev.yaml deep-plan 스텝 description (4사본) — 「Delegated Verification Floor」 상한선 조항과 같은 방식입니다.
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 <!-- DETAIL: 오케스트레이터 재계산 의무 paragraph, original wording
@@ -306,6 +310,8 @@ Origin: #1455 #1 (Session 127 회고 찐빠 #1) — cc-release-monitor PR #1449 
 
 <!-- DETAIL: 배선 note 2, original wording
 배선: auto-dev.yaml implement 스텝 표준 제약 블록 (4사본).
+
+(주: 위는 당시 원문입니다. v2.0.52부터 auto-dev.yaml은 2사본입니다.)
 -->
 
 ## Delegated Verification Floor — CI 잡 목록에서 도출 (Origin: #1574)

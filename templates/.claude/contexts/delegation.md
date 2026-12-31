@@ -46,7 +46,7 @@
 - 병렬 스폰은 각 Agent `description`이 `[N]`(1-indexed, Running display와 일치)로 시작하고 단일 스폰에는 `[N]`을 쓰지 않습니다. announce는 `[secretary][opus] → Spawning:` 다음에 줄 시작 `[1] lang-golang-expert:sonnet → Go code review`. 금지: 번호 앞 리스트 마커·백틱, `Spawning` 뒤 콜론 생략, 화살표 대신 콜론 연결. (R008 「Parallel Spawn Prefix Rule」 외)
 - 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다.
 - SendMessage로 에이전트를 재개할 때 announce에는 실측한 에이전트 타입을 쓰고, 타입을 실측하지 못했으면 「(타입 미확인)」으로 표기합니다 — 추정 타입을 쓰고 사후 정정하지 않습니다. (#1968 찐빠 #4, R008·R015)
-- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 라우팅 없음 `claude (default)`, 라우팅 `claude ({routing-skill})`, 스킬 호출 `claude → {skill-name}`. (R008 「Multi-Turn Self-Check (MANDATORY)」 외)
+- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 호출 없음 `claude (default)`, 호출한 라우팅 `claude ({routing-skill})`, 스킬 `claude → {skill-name}`. (R008 「Multi-Turn Self-Check (MANDATORY)」 외)
 - 결과 집계는 `[Summary] {succeeded}/{total} tasks completed`. 완료 알림에 보고 본문이 없으면 한 턴 기다리고, 그래도 없으면 산출물을 실측한 뒤 SendMessage로 재요청합니다. (R009 「Result Aggregation」)
 
 ## 6. 위임 전 능력 사전 점검
@@ -172,7 +172,7 @@ Single agent spawns do NOT use the `[N]` prefix.
 - Spawn announce literal: forbidden are a list marker or backtick before the number, omitting the colon after `Spawning`, and joining description with a colon instead of an arrow — all three fail to match the advisor regex. (R008 「Spawn Announce 리터럴 — advisor 정규식 정합」)
 - Agent tool format: `subagent_type:model → description`; `subagent_type` MUST match the actual Agent tool parameter; custom names are not allowed. Models: `opus` (reasoning) / `sonnet` (default) / `haiku` (fast). (R008 「Agent Tool Format」)
 - Tier-3 interaction tools (AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode) require the prefix; only Skill is exempt (identified by the R007 integrated header `claude → {skill-name}`). (R008 「Tier-3 Interaction Tool Prefix (MANDATORY)」)
-- Routing identification contexts: no routing = `claude (default)`; secretary/dev-lead/de-lead/qa-lead-routing = `claude ({routing-skill})`; skill invocation = `claude → {skill-name}`, integrated in the header, not a separate tool call. (R007 「Routing & Skill Context」)
+- Routing identification contexts: no routing skill called = `claude (default)`; a called secretary/dev-lead/de-lead/qa-lead-routing = `claude ({routing-skill})`; skill invocation = `claude → {skill-name}`, integrated in the header, not a separate tool call. (R007 「Routing & Skill Context」)
 
 ### moved-r010.md
 - prod/특권 자원을 건드리는 위임: Anti-pattern "Delegate a prod/privileged-touching task with no scope or forbidden-line in the prompt" → Required: State in the prompt: the approved action(s), explicit forbidden actions (e.g. "do NOT delete files, do NOT query prod DB, do NOT read SMS/messages"), and the authorization scope tied back to the user request. (R010 「Pre-Delegation Privileged-Scope Boundary (proactive)」)
@@ -331,7 +331,7 @@ git branch --list
 - 병렬 스폰은 각 Agent `description`이 `[N]`(1-indexed, Running display와 일치)로 시작하고 단일 스폰에는 `[N]`을 쓰지 않습니다. 예: `Agent(description: "[1] Go code review", subagent_type: "lang-golang-expert")`. announce는 `[secretary][opus] → Spawning:` 다음에 줄 시작 `[1] lang-golang-expert:sonnet → Go code review`. 금지: 번호 앞 리스트 마커·백틱, `Spawning` 뒤 콜론 생략, 화살표 대신 콜론 연결. (R008 「Parallel Spawn Prefix Rule」, 「Spawn Announce 리터럴」, R009 「Display Format」)
 - 단일 스폰도 호출 직전에 `[claude][opus] → Tool: Agent` / `[claude][opus] → Target: mgr-updater:sonnet → R008 clause update`를 씁니다. 형식은 `subagent_type:model → description`이며 `subagent_type`은 실제 파라미터와 일치해야 하고 임의 이름은 불가합니다. (R008 「Agent Tool Format」)
 - SendMessage로 에이전트를 재개할 때 announce에는 실측한 에이전트 타입을 쓰고, 타입을 실측하지 못했으면 「(타입 미확인)」으로 표기합니다 — 추정 타입을 쓰고 사후 정정하지 않습니다. (#1968 찐빠 #4, R008·R015)
-- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 라우팅 없음 `claude (default)`, 라우팅 `claude ({routing-skill})`, 스킬 호출 `claude → {skill-name}`. (R008 「Tier-3 Interaction Tool Prefix」, R007 「Routing & Skill Context」)
+- Tier-3 도구(AskUserQuestion, TodoWrite, EnterPlanMode, ExitPlanMode)도 접두사가 필요하고 Skill만 예외입니다. 식별: 호출 없음 `claude (default)`, 호출한 라우팅 `claude ({routing-skill})`, 스킬 `claude → {skill-name}`. (R008 「Tier-3 Interaction Tool Prefix」, R007 「Routing & Skill Context」)
 - 결과 집계는 `[Summary] {succeeded}/{total} tasks completed`. 완료 알림에 보고 본문이 없으면 한 턴 기다리고, 그래도 없으면 산출물을 실측한 뒤 SendMessage로 재요청합니다. (R009 「Result Aggregation」)
 
 ## 6. 위임 전 능력 사전 점검

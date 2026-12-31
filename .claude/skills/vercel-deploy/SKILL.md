@@ -68,4 +68,3 @@ Claim: https://vercel.com/claim/xxx
 - Claimable deploys are anonymous
 - Preview URLs are temporary
 - Full features require Vercel account
-```

@@ -28,5 +28,5 @@ This guide is referenced by:
 
 - [dbt Docs](https://docs.getdbt.com/)
 - [dbt Best Practices](https://docs.getdbt.com/best-practices)
-- [dbt Style Guide](https://github.com/dbt-labs/corp/blob/main/dbt_style_guide.md)
+- [dbt Style Guide](https://docs.getdbt.com/best-practices/how-we-style/0-how-we-style-our-dbt-projects)
 - [dbt Learn](https://courses.getdbt.com/)

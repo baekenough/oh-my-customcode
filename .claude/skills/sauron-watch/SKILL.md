@@ -39,7 +39,7 @@ Ensure complete synchronization of agents, skills, documentation, and project st
 
 #### Round 5: Final Count Verification
 
-**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (each item names its own). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
+**Deterministic-script substitution (R023 shift-left, no loss)**: The items below marked `[script]` are already covered by existing deterministic scripts (each item names its own). For those items, RUN the script and consume its PASS/FAIL result instead of re-deriving the same check via an LLM re-spawn. Run `verify-template-sync.sh`, `verify-wiki-sync.sh` and `verify-version-sync.sh` with `CI=true` in front: without it, a check that could not run is only a warning and the script can still exit 0. Items without `[script]` have no deterministic equivalent (semantic/philosophy checks) and MUST still be verified directly.
 
 ```
 □ [script] Agent count matches: CLAUDE.md vs actual .md files (pre-commit coverage / validate-docs.ts)
@@ -110,18 +110,28 @@ For each skill in .claude/skills/*/SKILL.md:
 ```
 Build dependency graph:
   For each agent → extract skills: [] references
-  For each skill → extract agent references in body
+  For each skill → extract only agents that the skill really starts or delegates work to.
+    A name is no edge when the text only introduces an owner, forbids or returns work, or
+    gives an example.
 
   Detect cycles: agent-A → skill-X → agent-A
-  If cycle found:
+  If a cycle is found, read both texts: it is an ERROR only when the delegation really comes
+  back to its start.
     ERROR: "Circular dependency: {cycle path}"
 ```
 
 **Lint 4: Context Fork Cap Verification**
 ```
-Count skills with context: fork in frontmatter:
-  grep "context: fork" .claude/skills/*/SKILL.md
+Run `bash .github/scripts/verify-fork-list.sh` and take the count from its line
+"Actual fork skill count: N". Do not search the skill texts for the words: several
+skills mention them in the body without being fork skills.
+  If the script does not exist (projects other than the oh-my-customcode source repo):
+    awk '{ sub(/\r$/, "") } FNR == 1 { inside = ($(0) == "---"); next } inside && /^---[ \t]*$/ { inside = 0 } inside && /^context:[ \t]*["\047]?fork["\047]?[ \t]*(#.*)?$/ { inside = 0; n++ } END { print n + 0 }' .claude/skills/*/SKILL.md
+    It reads the frontmatter only, by the same rules as the script. If it prints an error, the
+    count is unknown: report that, not 0.
 
+  Exit 1 of the script with the count line means that R006 states another count (Round 5 item
+  above). Without that line the script itself failed: report its error, the count is unknown.
   If count > 12:
     ERROR: "Context fork cap exceeded: {count}/12"
   If count >= 8:
@@ -188,7 +198,8 @@ This check is **advisory only** — it does not block commits.
 
 ### Phase 3: Fix Issues
 ```
-□ Auto-fix: count mismatches, missing fields, outdated refs
+□ Auto-fix: count mismatches, missing fields
+□ Report for mgr-creator (R010 Protected Paths): wrong references in agent and skill files
 □ Report: missing files, invalid scopes, philosophy violations
 □ Re-run verification whenever a fix changed files (see the Workflow paragraph)
 ```

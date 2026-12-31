@@ -1,7 +1,7 @@
 ---
 title: Agent Eval Guide
 type: guide
-updated: 2026-12-02
+updated: 2026-12-31
 sources:
   - guides/agent-eval/README.md
 related:
@@ -52,11 +52,11 @@ Six capabilities classify tasks — `file_operations`, `retrieval`, `tool_use`, 
 
 ## Tracing (LangSmith Alternative)
 
-Step traces live under `.claude/outputs/evals/` (JSONL + YAML); `MEMORY.md` `## Metrics` lines double as a lightweight trace log. `/monitoring-setup trajectory-otel on` (#1035) exports the 4 metrics as [[monitoring-setup]] OTEL spans/events to any OTLP collector — independent of console monitoring, both can run together.
+Step traces live under `.claude/outputs/evals/` (JSONL + YAML); `MEMORY.md` `## Metrics` lines double as a lightweight trace log. The 4 metrics cannot be exported through OpenTelemetry: the `trajectory-otel` mode of [[monitoring-setup]] (#1035) was removed in v2.0.52, because its `CLAUDE_TRAJECTORY_OTEL` variable is not in the Claude Code 2.1.358 executable. `monitoring-setup enable` turns on only Claude Code's own usage metrics (cost, tokens, sessions).
 
 ## Related
 
 - Skill: [[agent-eval-framework]] — executes this methodology
 - Rule: [[R020]] — correctness check is R020's quantitative implementation
-- Issues: #1025 (origin), #1035 (OTEL export)
+- Issues: #1025 (origin), #1035 (OTEL export, removed in v2.0.52)
 - Content-drift resync 2026-12-02 (v2.0.32): the guide README's opening sentence now counts 115 skills (was 114) alongside 50 agents; no methodology change.

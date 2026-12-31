@@ -165,7 +165,7 @@ now; an agy upgraded on disk while it runs reports the new version (not
 checked).
 
 Folder-trust dialogs (--trust, issue #2118). Recorded 2026-12-24, hc 0.1.23:
-agy 1.6.2 and 1.6.4, codex 0.180.0 (its text is the same in the source of
+agy 1.6.2 and 1.6.4 (1.6.6, 2026-12-31: the same), codex 0.180.0 (its text is the same in the source of
 0.178.0 to 0.180.0, codex-rs/tui/src/onboarding/trust_directory.rs). The WHOLE
 screen must be the dialog, block by block in the recorded order (a block: the
 rows between two blank rows):
