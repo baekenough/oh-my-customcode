@@ -18,6 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -790,6 +791,7 @@ describe('hooks wiring: no registered hook repeats its input (v2.0.52)', () => {
     )(`${jq}: %s`, (_label, hook) => {
       const input = join(lab, 'input.json');
       writeFileSync(input, payload(hook));
+      const writer = openSync(join(lab, 'writer'), 'w');
       const child = Bun.spawnSync(
         // The first exit code is that of the writer: not 0 when the hook left before the end.
         [
@@ -813,9 +815,10 @@ describe('hooks wiring: no registered hook repeats its input (v2.0.52)', () => {
             OMCUSTOM_TRANSCRIPT_BASE: join(lab, 'transcripts'),
             OMCUSTOM_AUDIT_LOG: '1',
           },
-          stdio: ['ignore', 'pipe', 'pipe', openSync(join(lab, 'writer'), 'w')],
+          stdio: ['ignore', 'pipe', 'pipe', writer],
         }
       );
+      closeSync(writer);
       expect(child.stdout.toString()).not.toContain(TEXT);
       const wrote = readFileSync(join(lab, 'writer'), 'utf-8') === '0\n';
       expect(wrote).toBe(true);

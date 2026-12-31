@@ -41,7 +41,7 @@ const SLOW_TEST_MS = 120_000;
 
 /** Run `run` while an editor has `path` open and saves into it right before it is replaced */
 async function whileOpen(path: string, run: () => Promise<unknown>): Promise<string> {
-  const editor = await open(path, 'r+');
+  await using editor = await open(path, 'r+');
   const original = fsp.rename;
   let isDone = false;
   const spy = spyOn(fsp, 'rename').mockImplementation((async (from: string, to: string) => {
@@ -57,7 +57,6 @@ async function whileOpen(path: string, run: () => Promise<unknown>): Promise<str
     (err: Error) => err.message
   );
   spy.mockRestore();
-  await editor.close();
   expect(isDone).toBe(true);
   return said;
 }

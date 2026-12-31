@@ -92,8 +92,11 @@ async function relink(project: string, path: string, target: string): Promise<vo
 }
 
 const spies: { mockRestore(): void }[] = [];
-afterEach(() => {
+const editors: fsp.FileHandle[] = [];
+afterEach(async () => {
   for (const spy of spies.splice(0).reverse()) spy.mockRestore();
+  // One that a failed test left open would fail a later test when it is collected
+  for (const editor of editors.splice(0)) await editor.close().catch(() => undefined);
 });
 
 type Operation = 'rename' | 'unlink' | 'mkdir' | 'readFile';
@@ -137,6 +140,7 @@ const isInode = (path: string, ino: number): boolean => {
 /** An editor that opened `path` before the run and still has it open when that is over */
 async function openEditor(path: string) {
   const editor = await open(path, 'r+');
+  editors.push(editor);
   const { ino } = await stat(path);
   const write = async (): Promise<void> => {
     await editor.truncate(0);

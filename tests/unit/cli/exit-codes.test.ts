@@ -5,7 +5,6 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { existsSync, readlinkSync } from 'node:fs';
 import {
   appendFile,
   chmod,
@@ -24,6 +23,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { INIT_MARKER, LOCK_FILE } from '../../../src/core/project-lock.js';
 import { contentsBelow } from '../../helpers/loss-lab.js';
+import { pidSpace } from '../../helpers/pid-space.js';
 
 const CLI = resolve(import.meta.dir, '../../../src/cli/index.ts');
 const AGENT = '.claude/agents/lang-python-expert.md';
@@ -122,7 +122,7 @@ const otherRun = (project: string): Promise<void> =>
       runId: '11111111-1111-4111-8111-111111111111',
       pid: 1,
       host: hostname(),
-      space: existsSync('/proc/self/ns/pid') ? readlinkSync('/proc/self/ns/pid') : '',
+      space: pidSpace(),
       startedAt: '2026-01-02T03:04:05.678Z',
       command: 'sync --export',
     })

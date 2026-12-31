@@ -639,7 +639,8 @@ async function heldResult(pidFile: string, raw: string): Promise<ServeStartResul
  *    claim cannot be created or the existing file cannot be read, throw
  *    {@link ServePidFileError} `pid-not-writable` without spawning.
  * 6. Spawn. When the spawn itself fails (`child.pid` is `undefined`), remove
- *    the claim and return `spawn-failed`: no process exists.
+ *    the claim and return `spawn-failed`: no process exists. When it throws, remove
+ *    the claim and throw the same error.
  * 7. Record the server (see {@link recordServer}): where the path
  *    is empty — a remover may have taken the claim away for a moment — the
  *    record is created exclusively, so a claim put back later cannot replace
@@ -736,12 +737,19 @@ async function launch(
   const log = await createServerLog(logPath);
   const id = randomUUID();
   const secret = randomUUID();
-  const child = spawnServer(buildDir, log?.fd ?? 'ignore', {
-    ...serverEnv(projectRoot, port),
-    [SERVER_ID_VARIABLE]: id,
-    [SERVER_SECRET_VARIABLE]: secret,
-  });
-  await log?.close(); // the server has its own descriptor
+  let child: ChildProcess;
+  try {
+    child = spawnServer(buildDir, log?.fd ?? 'ignore', {
+      ...serverEnv(projectRoot, port),
+      [SERVER_ID_VARIABLE]: id,
+      [SERVER_SECRET_VARIABLE]: secret,
+    });
+  } catch (error: unknown) {
+    await removePidFileIf(pidFile, claim); // this process may live on, and the claim with it
+    throw error;
+  } finally {
+    await log?.close(); // the server has its own descriptor
+  }
 
   if (child.pid === undefined) {
     // spawn failed — no process exists that would need tracking

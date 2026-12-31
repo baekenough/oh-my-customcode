@@ -35,6 +35,7 @@ import { i18n } from '../../../src/i18n/index.js';
 import { envWithoutGit } from '../../helpers/git-env.js';
 import { type Access, watchedChild, watchLocks } from '../../helpers/lock-watch.js';
 import { contentsBelow, lab, useLossLab } from '../../helpers/loss-lab.js';
+import { pidSpace } from '../../helpers/pid-space.js';
 
 useLossLab();
 
@@ -114,7 +115,7 @@ const lockOf = (changes: object = {}): string =>
     runId: '11111111-1111-4111-8111-111111111111',
     pid: 1,
     host: hostname(),
-    space: '',
+    space: pidSpace(),
     startedAt: '2026-01-02T03:04:05.678Z',
     command: 'doctor --fix',
     ...changes,
@@ -147,7 +148,7 @@ describe('another command is running', () => {
 
       const said = await entry(project);
 
-      expect(said).toMatch(/is running in|the project is locked/);
+      expect(said).toMatch(/is running in|the project is locked \(running\)/);
       expect(said).toContain('Nothing was written');
       expect(await contentsBelow(project)).toEqual(before);
       expect(existsSync(`${project}-export`)).toBe(false);
@@ -474,10 +475,7 @@ describe('two projects at once', () => {
     await mkdir(target);
     const dead = Bun.spawn(['true']);
     await dead.exited;
-    const space = await withProjectLock(project, 'test', async () => {
-      return JSON.parse(await fsp.readFile(join(project, LOCK_FILE), 'utf-8')).space;
-    });
-    await writeFile(join(target, LOCK_FILE), lockOf({ pid: dead.pid, space }));
+    await writeFile(join(target, LOCK_FILE), lockOf({ pid: dead.pid }));
 
     expect((await exportSnapshot(project, target)).success).toBe(true);
     expect(await readdir(target)).not.toContain(LOCK_FILE);

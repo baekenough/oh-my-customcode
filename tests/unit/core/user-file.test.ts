@@ -358,7 +358,7 @@ describe('without hard links', () => {
   /** Replace the file while an editor that has it open writes before the rename `at`, or at the end */
   async function replaceDuringEdit(at: number, late: string) {
     await writeFile(file, OLD);
-    const editor = await fsp.open(file, 'r+');
+    await using editor = await fsp.open(file, 'r+');
     const links = noLinks('ENOTSUP');
     const renames = beforeRenames(async (n) => n === at && editor.write(late, 0));
     const run = new RunBackup(project, `.omcustom-backup-${at}-`);
@@ -370,7 +370,6 @@ describe('without hard links', () => {
     if (isAfter) await editor.write(late, 0);
     renames.mockRestore();
     links.mockRestore();
-    await editor.close();
     return { result, isAfter };
   }
 
@@ -747,7 +746,7 @@ describe('ReplaceGuard.replaceText', () => {
     let isPlaced = false;
     const writes = [OLD, NEW, 'third'];
     for (let n = 1; n <= at; n++) {
-      const editor = await fsp.open(file, 'r+');
+      await using editor = await fsp.open(file, 'r+');
       const read = Buffer.from(writes[n - 1] ?? '');
       const spies: { mockRestore(): void }[] = [];
       if (n === at) {
@@ -766,7 +765,6 @@ describe('ReplaceGuard.replaceText', () => {
       }
       await guard.replaceText(file, { read, next: writes[n] ?? '' });
       for (const spy of spies) spy.mockRestore();
-      await editor.close();
     }
     const [entry] = guard.replaced?.unread ?? [];
     expect(entry?.path).toBe(NAME);

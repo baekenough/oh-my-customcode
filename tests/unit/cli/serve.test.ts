@@ -1494,6 +1494,34 @@ fs.renameSync(${JSON.stringify(`${dumpFile}.tmp`)}, ${JSON.stringify(dumpFile)})
         expect(await pidFiles()).toEqual([PID_FILE_NAME]);
       });
 
+      it.each<[string, (() => ChildProcess) | null]>([
+        ['throws', null],
+        ['gives no process', () => stubChild(undefined) as unknown as ChildProcess],
+      ])('should close its log and drop its claim when spawn %s', async (_, spawned) => {
+        await createExitingBuild();
+        const opened: fsp.FileHandle[] = [];
+        const realOpen = fsp.open;
+        const openSpy = spyOn(fsp, 'open').mockImplementation(async (...args) => {
+          const handle = await realOpen(...args);
+          opened.push(handle);
+          return handle;
+        });
+        const spawnSpy = spyOn(childProcess, 'spawn').mockImplementation((() => {
+          if (spawned === null) throw new Error('spawn exploded');
+          return spawned();
+        }) as unknown as typeof childProcess.spawn);
+        try {
+          const result = await start().catch((error: Error) => error.message);
+          expect(result).toEqual(spawned === null ? 'spawn exploded' : { status: 'spawn-failed' });
+          expect(opened.map(({ fd }) => fd)).toEqual([-1]); // closed
+          expect(await pidFiles()).toEqual([]);
+        } finally {
+          spawnSpy.mockRestore();
+          openSpy.mockRestore();
+          for (const handle of opened) await handle.close().catch(() => {});
+        }
+      });
+
       it('should never write the PID file in place, so no reader sees a partial record', async () => {
         await createExitingBuild();
         const writeSpy = spyOn(fsp, 'writeFile'); // call-through

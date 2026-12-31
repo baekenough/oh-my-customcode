@@ -47,6 +47,8 @@ describe('serve-commands.ts', () => {
   let fakeHome: string;
   let pidFile: string;
   let originalHome: string | undefined;
+  /** The last command. It goes on when an error from elsewhere interrupts its test. */
+  let running: Promise<void> = Promise.resolve();
 
   beforeEach(async () => {
     await initI18n('en');
@@ -67,6 +69,7 @@ describe('serve-commands.ts', () => {
   });
 
   afterEach(async () => {
+    await running.catch(() => {}); // or its output reaches the next test
     portSpy.mockRestore();
     probeSpy.mockRestore();
     stopSpy.mockRestore();
@@ -372,7 +375,8 @@ describe('serve-commands.ts', () => {
       });
       let failed = false;
       try {
-        await serveCommand({ port: '4555', _projectRoot: emptyTempDir });
+        running = serveCommand({ port: '4555', _projectRoot: emptyTempDir });
+        await running;
       } catch (error) {
         expect((error as Error).message).toBe('process.exit(1)');
         failed = true;

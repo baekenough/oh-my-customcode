@@ -10,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -23,18 +22,10 @@ import { dirname, join } from 'node:path';
 import { withProjectLock } from '../../../src/core/project-lock.js';
 import { lockErrorText } from '../../../src/core/project-lock-message.js';
 import { initI18n } from '../../../src/i18n/index.js';
+import { pidSpace } from '../../helpers/pid-space.js';
 
 const LOCK = '.omcustom-lock';
 const MARKER = '.omcustom-init-unfinished.json';
-
-/** As the lock records it on Linux; other systems have none. */
-const pidSpace = (): string => {
-  try {
-    return readlinkSync('/proc/self/ns/pid');
-  } catch {
-    return '';
-  }
-};
 
 /** Lets a write fail with `error`, but not the one of the project lock. */
 function failingWrite(error: Error, before: () => void = () => undefined) {
