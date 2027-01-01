@@ -1612,19 +1612,22 @@ describe('confirmation before orphan removal (#1941)', () => {
   describe('log messages', () => {
     const DEPRECATED = '.claude/rules/SHOULD-agent-teams.md';
     let infoSpy: ReturnType<typeof spyOn>;
+    let debugSpy: ReturnType<typeof spyOn>;
 
     beforeEach(() => {
       infoSpy = spyOn(logger, 'info').mockImplementation(() => {});
+      debugSpy = spyOn(logger, 'debug').mockImplementation(() => {});
     });
 
     afterEach(() => {
       infoSpy.mockRestore();
+      debugSpy.mockRestore();
     });
 
-    const callsFor = (key: string): unknown[] =>
-      infoSpy.mock.calls
-        .filter((call: unknown[]) => call[0] === key)
-        .map((call: unknown[]) => call[1]);
+    const valuesOf = (spy: ReturnType<typeof spyOn>, key: string): unknown[] =>
+      spy.mock.calls.filter((call: unknown[]) => call[0] === key).map((call: unknown[]) => call[1]);
+    const callsFor = (key: string): unknown[] => valuesOf(infoSpy, key);
+    const debugged = (key: string): unknown[] => valuesOf(debugSpy, key);
 
     it('orphans and deprecated-files.json have their own move log keys', async () => {
       await seedOldInstall();
@@ -1639,7 +1642,9 @@ describe('confirmation before orphan removal (#1941)', () => {
       expect(result.success).toBe(true);
       expect(await exists(DEPRECATED)).toBe(false);
       const backupDir = result.orphanRetirement?.backupDir ?? '';
-      expect(callsFor('update.retired_file_moved_to_backup')).toEqual(
+      // Whether a copy stays is known at the end, so only the summary says it
+      expect(callsFor('update.retired_file_moved_to_backup')).toEqual([]);
+      expect(debugged('update.retired_file_moved_to_backup')).toEqual(
         expect.arrayContaining(
           UNITS.map((path) => ({
             path,
@@ -1647,14 +1652,10 @@ describe('confirmation before orphan removal (#1941)', () => {
           }))
         )
       );
-      expect(callsFor('update.retired_file_moved_to_backup')).toHaveLength(UNITS.length);
+      expect(debugged('update.retired_file_moved_to_backup')).toHaveLength(UNITS.length);
       expect(callsFor('update.retired_file_removed')).toEqual([]);
-      expect(callsFor('update.deprecated_file_moved_to_backup')).toEqual([
-        {
-          path: DEPRECATED,
-          reason: 'Renamed',
-          backup: join(backupDir, 'claude/rules/SHOULD-agent-teams.md'),
-        },
+      expect(callsFor('update.deprecated_file_retired')).toEqual([
+        { path: DEPRECATED, reason: 'Renamed' },
       ]);
       expect(callsFor('update.deprecated_file_removed')).toEqual([]);
     });
@@ -1675,11 +1676,7 @@ describe('confirmation before orphan removal (#1941)', () => {
             prefix: undefined,
           });
           logger.error('update.retired_file_moved_to_backup', { path: 'a.md', backup: 'b/a.md' });
-          logger.error('update.deprecated_file_moved_to_backup', {
-            path: 'b.md',
-            reason: 'r',
-            backup: 'x/b.md',
-          });
+          logger.error('update.deprecated_file_retired', { path: 'b.md', reason: 'r' });
         }
       } finally {
         sink.mockRestore();
@@ -1689,11 +1686,11 @@ describe('confirmation before orphan removal (#1941)', () => {
       expect(joined).toContain(
         'Moved retired template file (identical to a shipped version) to the backup: a.md -> b/a.md'
       );
-      expect(joined).toContain('Moved deprecated file to the backup: b.md -> x/b.md (r)');
+      expect(joined).toContain('Deprecated file removed from the project: b.md (r)');
       expect(joined).toContain(
         '더 이상 배포하지 않는 템플릿 파일(배포본과 동일)을 백업으로 옮겼습니다: a.md -> b/a.md'
       );
-      expect(joined).toContain('지원 중단 파일을 백업으로 이동했습니다: b.md -> x/b.md (r)');
+      expect(joined).toContain('지원 중단 파일을 프로젝트에서 제거했습니다: b.md (r)');
       expect(joined).not.toContain('update.retired_file_moved_to_backup');
     });
   });

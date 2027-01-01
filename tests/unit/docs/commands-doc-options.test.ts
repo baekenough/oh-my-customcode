@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -14,10 +15,14 @@ const DOC = readFileSync(
   'utf-8'
 );
 
+// The CLI's HOME, not the one of whoever runs the tests
+const HOME = mkdtempSync(join(tmpdir(), 'omcustom-commands-doc-home-'));
+afterAll(() => rmSync(HOME, { recursive: true, force: true }));
+
 /** `src/cli/index.ts` runs main() on import, so the definitions are read from `--help` output. */
 async function help(commandPath: string[]): Promise<string> {
   const { stdout } = await execFileAsync('bun', ['run', CLI, ...commandPath, '--help'], {
-    env: { ...process.env, OMCUSTOM_SKIP_SELF_UPDATE: 'true', NO_COLOR: '1' },
+    env: { ...process.env, HOME, OMCUSTOM_SKIP_SELF_UPDATE: 'true', NO_COLOR: '1' },
     timeout: 30_000,
   });
   return stdout;

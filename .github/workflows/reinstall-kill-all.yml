@@ -1,0 +1,61 @@
+name: Reinstall Kill Points
+
+# CI stops a re-install at a selection of its file operations. This takes every one of them
+# (OMCUSTOM_KILL_ALL in tests/unit/core/reinstall-kill.test.ts). Not a required check.
+
+on:
+  # Mondays 03:17 KST
+  schedule:
+    - cron: '17 18 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: reinstall-kill-all-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  all-points:
+    name: All kill points (${{ matrix.kind }})
+    runs-on: ubuntu-latest
+    # Two tests with a limit of 15 minutes each, and the setup
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        # `kind` is the name in the "kill points:" line of the test, `title` a part of its titles
+        include:
+          - kind: killed
+            title: 'killed anywhere:'
+          - kind: error
+            title: 'with an error anywhere:'
+          - kind: rollback
+            title: 'the way back killed anywhere,'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Stop at every point
+        shell: bash
+        env:
+          OMCUSTOM_KILL_ALL: '1'
+          KIND: ${{ matrix.kind }}
+          TITLE: ${{ matrix.title }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/kill-points.txt"
+          env -u FORCE_COLOR NO_COLOR=1 bun test -t "$TITLE" ./tests/unit/core/reinstall-kill.test.ts 2>&1 | tee "$log"
+          # One test per start state, and as many stops ended as there are
+          grep -Eq '^ *2 pass$' "$log" || { echo "::error::Expected 2 passing tests for '$TITLE'"; exit 1; }
+          grep -Eq "^kill points: ([1-9][0-9]*) of \\1 \\($KIND \\1/\\1\\)\$" "$log" ||
+            { echo "::error::Not every kill point of '$KIND' was taken"; exit 1; }

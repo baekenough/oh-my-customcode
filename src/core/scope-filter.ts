@@ -104,6 +104,14 @@ export const withoutCounts = (content: string): string =>
     .replace(new RegExp(SKILL_COUNT, 'gm'), '$1$2')
     .replace(new RegExp(AGENT_COUNT, 'gm'), '$1$2');
 
+/** Whether the counts are written as {@link withCounts} writes them: plain numbers, without a zero in front. */
+export const hasPlainCounts = (content: string): boolean =>
+  [SKILL_COUNT, AGENT_COUNT].every((count) =>
+    [...content.matchAll(new RegExp(count, 'gm'))].every(([line, before = '', after = '']) =>
+      /^(?:0|[1-9]\d{0,5})$/.test(line.slice(before.length, line.length - after.length))
+    )
+  );
+
 /** The domains that a user can choose. */
 export const KNOWN_DOMAINS = ['backend', 'frontend', 'data-engineering', 'devops'] as const;
 

@@ -65,7 +65,8 @@ export const COST_CAP_SCRIPT = '.claude/hooks/scripts/cost-cap-advisor.sh';
 /** Their plain calls go even when the user edited or pinned the script. */
 const NEVER_KEPT: ReadonlySet<string> = new Set([COST_CAP_SCRIPT, ...RETIRED_RTK_PATHS]);
 
-function sortKeys(value: unknown): unknown {
+/** The same value, with the keys of every object in order. */
+export function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (typeof value !== 'object' || value === null) return value;
   const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

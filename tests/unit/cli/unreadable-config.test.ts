@@ -43,6 +43,8 @@ beforeEach(async () => {
   spies = [
     spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(true),
     spyOn(codexInstaller, 'installCodex').mockReturnValue(false),
+    // The real codex writes into ~/.codex
+    spyOn(codexInstaller, 'getCodexVersion').mockReturnValue(null),
     spyOn(console, 'log').mockImplementation(record),
     spyOn(console, 'warn').mockImplementation(record),
     spyOn(console, 'error').mockImplementation(record),

@@ -19,7 +19,8 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     # Bounds a hung run (#2115: bun 1.4.2 test workers could spin forever on Linux; the per-test timeout did not end them).
-    timeout-minutes: 20
+    # The full suite alone took 18 minutes there (2026-12-31); all other steps together take about one.
+    timeout-minutes: 30
     # Job-level permissions REPLACE the workflow-level block for this job (unlisted scopes = none), so the
     # three existing scopes are repeated unchanged; checks + actions: read serve "Detect tree already verified by PR CI".
     permissions:
@@ -64,8 +65,9 @@ jobs:
         run: bun run typecheck
 
       # Skip the duplicate suite ONLY with proof that this exact tree already passed PR CI; any doubt => full suite.
-      # Needs: Checkout fetch-depth: 0 (second parent + ancestry), the checks/actions read scopes above.
-      # Couples to ci.yml: workflow "CI", job "Test", step "Run tests with coverage and check threshold".
+      # Needs: Checkout fetch-depth: 0 (second parent, ancestry, first-parent line of develop), the checks/actions read scopes above.
+      # Couples to ci.yml: workflow "CI", job "Test", step "Run tests with coverage and check threshold", and
+      # the jobs listed in the script, item 7, each with a step that must have succeeded.
       - name: Detect tree already verified by PR CI
         id: prverified
         continue-on-error: true
@@ -98,15 +100,53 @@ jobs:
           # 3) PR head already contained the base (strict up-to-date), so CI's test-merge tree == PR-head tree
           git merge-base --is-ancestor "$P1" "$P2" 2>/dev/null || run_suite "base parent is not an ancestor of the PR head (PR was not up to date)"
 
-          # 4) exactly one completed GitHub Actions (app 15368) check run named Test on the PR head, concluded success
+          # ... but only a merge that is in develop had the base that CI tested against. Read from the remote now: a merge made by hand on an old develop is not on its first-parent line, and a branch ref of the checkout can be stale
+          GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin refs/heads/develop 2>/dev/null || run_suite "cannot fetch develop"
+          DEVELOP="$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" || run_suite "fetched develop unavailable"
+          ON_DEVELOP="$(git rev-list --first-parent --parents "$DEVELOP" 2>/dev/null | grep -cxF "$SHA $P1 $P2")"
+          [ "$ON_DEVELOP" = "1" ] || run_suite "merge $SHA is not on the first-parent line of develop ($DEVELOP)"
+
+          # 4) the proof comes from the PR's own copy of ci.yml and of what it runs, so it counts only if the PR changed none of that
+          git diff-tree -r --quiet "$P1" "$P2" -- .github/workflows .github/scripts .github/tests-without-coverage.txt bunfig.toml 2>/dev/null || run_suite "the PR changed workflows, CI scripts, the test list or bunfig.toml (or the comparison failed)"
+          SCRIPTS1="$(git show "${P1}:package.json" 2>/dev/null | jq -cS '.scripts' 2>/dev/null)" || run_suite "cannot read package.json of the base parent"
+          SCRIPTS2="$(git show "${P2}:package.json" 2>/dev/null | jq -cS '.scripts' 2>/dev/null)" || run_suite "cannot read package.json of the PR head"
+          [ -n "$SCRIPTS1" ] && [ "$SCRIPTS1" = "$SCRIPTS2" ] || run_suite "the PR changed the scripts of package.json"
+
+          # 5) exactly one GitHub Actions (app 15368) check run named Test on the PR head, completed with success; a queued or running one beside it makes the proof unclear
           RUNS="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${P2}/check-runs?check_name=Test&app_id=15368&filter=latest&per_page=100")" || run_suite "check-runs lookup failed for PR head $P2"
-          JOB_ID="$(printf '%s' "$RUNS" | jq -r --arg sha "$P2" '[.check_runs[] | select(.name == "Test" and .app.id == 15368 and .head_sha == $sha and .status == "completed")] | if length == 1 and .[0].conclusion == "success" then .[0].id else empty end')"
+          JOB_ID="$(printf '%s' "$RUNS" | jq -r --arg sha "$P2" 'select(.total_count == 1 and (.check_runs | length) == 1) | .check_runs[0] | select(.name == "Test" and .app.id == 15368 and .head_sha == $sha and .status == "completed" and .conclusion == "success") | .id')"
           case "$JOB_ID" in ''|*[!0-9]*) run_suite "no single completed successful Test check run on PR head $P2" ;; esac
 
-          # 5) the Test job can report success without running any test (ci.yml gates every Test step on merge_commit != 'true', leaving only a skip notice; a renamed or removed step also leaves none to run), so require the real test step itself to have succeeded
+          # 6) the Test job can report success without running any test (ci.yml gates every Test step on merge_commit != 'true', leaving only a skip notice; a renamed or removed step also leaves none to run), so require the real test step itself to have succeeded
           JOB="$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${JOB_ID}")" || run_suite "job lookup failed for check run $JOB_ID"
           STEP_OK="$(printf '%s' "$JOB" | jq -r --arg sha "$P2" 'select(.workflow_name == "CI" and .name == "Test" and .head_sha == $sha and .conclusion == "success") | [.steps[] | select(.name == "Run tests with coverage and check threshold" and .conclusion == "success")] | length')"
           [ "$STEP_OK" = "1" ] || run_suite "PR-head Test job $JOB_ID did not run the real test step to success (step skipped by the merge_commit gate, or renamed in ci.yml)"
+
+          # 7) that job only judges; the tests run in two others, and a step of Detect Changes names the base branch. In the same run and attempt, each of the four jobs must exist once and must have succeeded, and so must its step. After a re-run of failed jobs, GitHub lists the kept jobs under the new attempt too.
+          RUN_ID="$(printf '%s' "$JOB" | jq -r '.run_id')"
+          ATTEMPT="$(printf '%s' "$JOB" | jq -r '.run_attempt')"
+          case "$RUN_ID" in ''|*[!0-9]*) run_suite "no run id for Test job $JOB_ID" ;; esac
+          case "$ATTEMPT" in ''|*[!0-9]*) run_suite "no run attempt for Test job $JOB_ID" ;; esac
+          # The only CI run of this commit: another one may be a PR into another branch, or still running without a Test check run yet
+          CI_RUNS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${P2}&per_page=100")" || run_suite "CI runs lookup failed for PR head $P2"
+          RUN_OK="$(printf '%s' "$CI_RUNS" | jq -r --arg sha "$P2" --argjson run "$RUN_ID" --argjson attempt "$ATTEMPT" '
+            .total_count == 1 and (.workflow_runs | length) == 1 and (.workflow_runs[0]
+              | .id == $run and .run_attempt == $attempt and .head_sha == $sha and .event == "pull_request"
+                and .path == ".github/workflows/ci.yml" and .status == "completed")')"
+          [ "$RUN_OK" = "true" ] || run_suite "run $RUN_ID attempt $ATTEMPT is not the only CI run of PR head $P2, completed and for a pull request"
+          JOBS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100")" || run_suite "jobs lookup failed for run $RUN_ID attempt $ATTEMPT"
+          BOTH_RAN="$(printf '%s' "$JOBS" | jq -r --arg sha "$P2" --argjson judge "$JOB_ID" --argjson run "$RUN_ID" --argjson attempt "$ATTEMPT" '
+            .total_count as $total | .jobs as $jobs
+            | [["Detect Changes", "Pull request into develop"], ["Test", "Run tests with coverage and check threshold"], ["Test coverage", "Run covered tests"], ["Test without coverage", "Run remaining tests"]]
+            | all(.[]; . as [$job, $step]
+                | [$jobs[] | select(.name == $job)]
+                | length == 1 and (.[0]
+                    | .workflow_name == "CI" and .head_sha == $sha and .run_id == $run and .run_attempt == $attempt
+                      and .status == "completed" and .conclusion == "success"
+                      and ([.steps[] | select(.name == $step)] | length == 1 and .[0].conclusion == "success")))
+              and $total == ($jobs | length)
+              and ([$jobs[] | select(.id == $judge)] | length == 1 and .[0].name == "Test")')"
+          [ "$BOTH_RAN" = "true" ] || run_suite "run $RUN_ID attempt $ATTEMPT has no proof that both test jobs ran to success for a pull request into develop"
 
           echo "::notice::tree $TREE already passed PR CI (PR head $P2, Test job $JOB_ID) — skipping duplicate test run"
           echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -120,8 +160,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 zsh
 
       - name: Run tests with coverage
+        id: suite
         if: steps.prverified.outputs.skip != 'true'
-        run: bun test --coverage --parallel
+        run: bash .github/scripts/ci-test.sh all
+
+      # The same limit as in the job "Test" of ci.yml.
+      - name: Check coverage threshold
+        if: steps.prverified.outputs.skip != 'true'
+        shell: bash
+        env:
+          FUNC_COV: ${{ steps.suite.outputs.func }}
+          LINE_COV: ${{ steps.suite.outputs.line }}
+        run: |
+          set -euo pipefail
+          THRESHOLD=98
+          for value in "$FUNC_COV" "$LINE_COV"; do
+            if ! [[ "$value" =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+              ! awk -v v="$value" -v t="$THRESHOLD" 'BEGIN { exit !(v + 0 >= t + 0 && v + 0 <= 100) }'; then
+              echo "::error::Coverage is not between $THRESHOLD% and 100%: '$value'"
+              exit 1
+            fi
+          done
 
       - name: Build
         run: bun run build

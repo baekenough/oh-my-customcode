@@ -44,7 +44,7 @@ case "${HOME:-}" in
   *) CACHE_ENABLED=false ;;
 esac
 CACHE_MAX_AGE=3600  # 1 hour in seconds
-NPM_TIMEOUT=3       # seconds for npm view
+NPM_TIMEOUT=3       # seconds for each question to npm
 INPUT_TIMEOUT=10     # seconds for user prompt
 PACKAGE_NAME="oh-my-customcode"
 
@@ -70,6 +70,24 @@ claim_dir() {
 }
 # END omcustom-claim-dir
 
+# --- Helper: time limit ---
+# limited SECONDS COMMAND... -> runs COMMAND, and kills it after SECONDS. It gets a process group of its
+# own (`set -m`), and what is left of the group is killed also when it ends by itself. macOS 26 has
+# no `timeout`; that of uutils leaves children alone, and without -k a program that ignores SIGTERM
+# is never stopped. Call it only as $(limited ... 2>/dev/null): bash reports killed jobs on stderr.
+limited() {
+  local seconds=$1 command watch
+  shift
+  set -m
+  "$@" </dev/null &
+  command=$!
+  { sleep "$seconds"; kill -KILL -- "-$command"; } >/dev/null &
+  watch=$!
+  set +m
+  wait "$command"
+  kill -KILL -- "-$watch" "-$command"
+}
+
 # --- Helpers: read only what is certain ---
 # json_text FILTER FILE -> the text that FILTER finds in FILE, which must hold exactly one JSON object
 json_text() {
@@ -88,7 +106,8 @@ CURRENT_VERSION=""
 if [ -f ".omcustomrc.json" ]; then
   CURRENT_VERSION=$(json_text .version .omcustomrc.json)
 else
-  CURRENT_VERSION=$(npm list -g "$PACKAGE_NAME" --depth=0 2>/dev/null | grep -o "${PACKAGE_NAME}@[^ ]*" | cut -d'@' -f2)
+  CURRENT_VERSION=$(limited "$NPM_TIMEOUT" npm list -g "$PACKAGE_NAME" --depth=0 2>/dev/null)
+  CURRENT_VERSION=$(printf '%s\n' "$CURRENT_VERSION" | grep -o "${PACKAGE_NAME}@[^ ]*" | cut -d'@' -f2)
 fi
 
 # Cannot determine current version — skip
@@ -117,7 +136,7 @@ fi
 # Cache miss or stale — fetch from npm registry
 if [ "$CACHE_HIT" = false ]; then
   if command -v npm >/dev/null 2>&1; then
-    LATEST_VERSION=$(timeout "$NPM_TIMEOUT" npm view "$PACKAGE_NAME" version 2>/dev/null || echo "")
+    LATEST_VERSION=$(limited "$NPM_TIMEOUT" npm view "$PACKAGE_NAME" version 2>/dev/null)
 
     # Update cache on successful fetch
     if is_version "$LATEST_VERSION" && [ "$CACHE_ENABLED" = true ]; then

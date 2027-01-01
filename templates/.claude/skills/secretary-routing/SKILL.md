@@ -1,6 +1,6 @@
 ---
 name: secretary-routing
-description: Routes agent management tasks to the correct manager agent. Use when user requests agent creation, updates, audits, git operations, or verification.
+description: Use to route harness chores such as creating agents or skills, reference audits, git work and the full R017 check before a commit.
 scope: core
 user-invocable: false
 ---

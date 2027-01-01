@@ -1,23 +1,32 @@
 ---
 title: Go Best Practices
 type: skill
-updated: 2026-11-10
+updated: 2027-01-01
 sources:
   - .claude/skills/go-best-practices/SKILL.md
 related:
   - [[lang-golang-expert]]
   - [[go-backend-best-practices]]
+  - [[guides/golang]]
 ---
 
 # Go Best Practices
 
-Idiomatic Go patterns drawn from the official Go documentation (Effective Go), with version-tagged modern features.
+Idiomatic Go patterns from Effective Go: project decisions and version facts.
 
 ## Overview
 
-Reference patterns for idiomatic Go, organized as 14 numbered sections: formatting, naming conventions, control structures, functions, data, methods, interfaces, concurrency, error handling (`fmt.Errorf` with `%w`, and `errors.Join` (Go 1.20) to combine several errors: nil errors are discarded, the result is nil if all are nil, and `errors.Is`/`errors.As` inspect each joined error), and project structure, followed by four newer sections. Section 11 covers generics (when to use them, constraints, type inference), section 12 covers range-over-func iterators and `iter.Pull`, section 13 covers the `slices` and `maps` packages with Go version tags, and section 14 covers table-driven testing and `go vet` (including the Go 1.25 waitgroup analyzer, which catches only the simple form of `wg.Add` inside the goroutine). The skill opens with a version baseline: Go 1.26 and 1.27 are the supported releases as of 2026-11, and the baseline should be re-measured before relying on it. Feature headings carry the Go version that introduced the feature, so check the `go` directive in `go.mod` first. Used by `lang-golang-expert`.
+The skill records decisions and version facts only; the project's own settings, linters and code win where they differ, and longer examples are in `guides/golang/`.
 
-Not covered by this skill: the Uber style guide (see [[go-backend-best-practices]]) and sentinel-error patterns.
+- **Baseline** (checked 2027-01-01, go.dev release history): Go 1.26 and 1.27 are supported, latest 1.27.5; re-measure before relying on it. Check the `go` directive in `go.mod` before using a versioned feature.
+- **Tools**: `gofmt`/`goimports` and `go vet ./...` locally and in CI; `go test -race ./...` for concurrent code.
+- **Design**: small interfaces, accept interfaces and return structs, composition, little global state.
+- **Errors**: handle at once, wrap with `%w`, combine with `errors.Join` (1.20), no panic in libraries.
+- **Concurrency**: share memory by communicating, use `context` for cancellation, leak no goroutines.
+- **Modern features**: generics (1.18), `slices` and `maps` (1.21), iterators (1.23).
+- **Tests**: table-driven with `t.Run`, `errors.Is`/`errors.As`, `t.Helper()`, `t.TempDir()`.
+
+The version facts cover per-iteration loop variables (1.22) and `wg.Go` (1.25). Used by `lang-golang-expert`. Service structure is in [[go-backend-best-practices]].
 
 ## Key Details
 
@@ -29,8 +38,9 @@ Not covered by this skill: the Uber style guide (see [[go-backend-best-practices
 
 - **Used by agents**: [[lang-golang-expert]]
 - **Related skills**: [[go-backend-best-practices]]
-- **See also**: guides/golang/
+- **See also**: [[guides/golang]]
 
 ## Sources
 
 - `.claude/skills/go-best-practices/SKILL.md` — skill definition
+- Content-drift resync 2027-01-01 (v2.0.53): the skill body was shortened to decisions and version facts.

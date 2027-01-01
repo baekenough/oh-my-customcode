@@ -1,6 +1,6 @@
 /**
- * Regenerate templates/retired-template-paths.json (#1935), templates/retired-hooks.json (#2143) and
- * the hashes in templates/deprecated-files.json from git history.
+ * Regenerate templates/retired-template-paths.json (#1935), templates/retired-hooks.json (#2143), the
+ * hashes in templates/deprecated-files.json and templates/shipped-content.json from git history.
  *
  *   bun run scripts/generate-retired-template-paths.ts           # write the file
  *   bun run scripts/generate-retired-template-paths.ts --check   # exit 1 when it is stale
@@ -14,6 +14,9 @@
  * A hook registration is retired when a release (a `v*` tag that has the converter, so v1.1.53 and
  * later: older ones wrote no hooks into settings) wrote it and the working tree no longer does. Only
  * what a release really wrote is recorded, in the exact form it wrote.
+ *
+ * The shipped content is what the releases before the version in package.json shipped, by their tags:
+ * it changes only when that version does, and has to be generated again then.
  *
  * Runs without installed packages in CI: it and what it imports use Node's own modules only.
  *
@@ -53,6 +56,14 @@ import {
   RETIRED_TEMPLATE_PATHS_SCHEMA_VERSION,
   type RetiredTemplatePathsFile,
 } from '../src/core/retired-template-paths.js';
+import {
+  entryDocHash,
+  parseShippedContent,
+  registrationHashes,
+  SHIPPED_CONTENT_FILE,
+  SHIPPED_CONTENT_SCHEMA_VERSION,
+  type ShippedContentFile,
+} from '../src/core/shipped-content.js';
 
 const TEMPLATES_PREFIX = 'templates/';
 
@@ -113,14 +124,17 @@ export function parseRawLog(
   return blobs;
 }
 
+const sha256 = (content: Buffer): string => createHash('sha256').update(content).digest('hex');
+
 /**
- * Parse `git cat-file --batch` output into blob id → SHA-256 of the blob content.
+ * Parse `git cat-file --batch` output into blob id → `digest` (SHA-256) of the blob content.
  * @throws when git reports an object as missing, the output is truncated, or an id of
  *   `expectedIds` has no entry
  */
 export function parseCatFileBatch(
   output: Buffer,
-  expectedIds: readonly string[]
+  expectedIds: readonly string[],
+  digest: (content: Buffer) => string = sha256
 ): Map<string, string> {
   const hashes = new Map<string, string>();
   let offset = 0;
@@ -139,7 +153,7 @@ export function parseCatFileBatch(
     if (end > output.length) {
       throw new Error('truncated git cat-file output');
     }
-    hashes.set(match[1], createHash('sha256').update(output.subarray(start, end)).digest('hex'));
+    hashes.set(match[1], digest(output.subarray(start, end)));
     offset = end + 1;
   }
   const absent = expectedIds.filter((id) => !hashes.has(id));
@@ -162,14 +176,8 @@ function sortCodeUnits(values: Iterable<string>): string[] {
   return [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/**
- * The hashes of every version that the history has of the wanted paths, sorted.
- * @throws when git fails or the checkout is shallow
- */
-function readShippedVersions(
-  repoRoot: string,
-  isWanted: (path: string) => boolean
-): Map<string, string[]> {
+/** @throws in a shallow clone, which lacks versions without saying so */
+function assertFullHistory(repoRoot: string): void {
   const shallow = runGit(repoRoot, ['rev-parse', '--is-shallow-repository'])
     .toString('utf-8')
     .trim();
@@ -179,7 +187,29 @@ function readShippedVersions(
         '(git fetch --unshallow)'
     );
   }
+}
 
+/** The digests of blobs, by id. */
+function readBlobs(
+  repoRoot: string,
+  ids: Iterable<string>,
+  digest?: (content: Buffer) => string
+): Map<string, string> {
+  const blobIds = sortCodeUnits(new Set(ids));
+  if (blobIds.length === 0) return new Map();
+  const output = runGit(repoRoot, ['cat-file', '--batch'], `${blobIds.join('\n')}\n`);
+  return parseCatFileBatch(output, blobIds, digest);
+}
+
+/**
+ * The hashes of every version that the history has of the wanted paths, sorted.
+ * @throws when git fails or the checkout is shallow
+ */
+function readShippedVersions(
+  repoRoot: string,
+  isWanted: (path: string) => boolean
+): Map<string, string[]> {
+  assertFullHistory(repoRoot);
   // --full-history: history simplification would prune a side branch whose changes a merge
   // discarded (the merge is TREESAME to its first parent), and with it shipped blob versions.
   // With git 2.52, `-m` already lists those commits (measured); the flag states the requirement
@@ -197,14 +227,10 @@ function readShippedVersions(
     TEMPLATES_PREFIX,
   ]).toString('utf-8');
   const blobs = parseRawLog(log, isWanted);
-  const blobIds = sortCodeUnits(new Set([...blobs.values()].flatMap((ids) => [...ids])));
-  const hashes =
-    blobIds.length === 0
-      ? new Map<string, string>()
-      : parseCatFileBatch(
-          runGit(repoRoot, ['cat-file', '--batch'], `${blobIds.join('\n')}\n`),
-          blobIds
-        );
+  const hashes = readBlobs(
+    repoRoot,
+    [...blobs.values()].flatMap((ids) => [...ids])
+  );
   return new Map(
     sortCodeUnits(blobs.keys()).map((path) => [
       path,
@@ -252,6 +278,12 @@ const HOOKS_JSON = 'templates/.claude/hooks/hooks.json';
 const CONVERTER = 'src/core/hooks-settings.ts';
 /** The first release that wrote hooks into settings; without this tag the tags are not there. */
 const FIRST_RELEASE_WITH_HOOKS = 'v1.1.53';
+const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+/**
+ * Tags that are no release: made in one clone and never pushed. There is no GitHub release 0.46.0, and npm
+ * goes from 0.45.3 to 0.46.1. A list that counts such a tag is stale in every other clone, as in CI.
+ */
+const UNRELEASED_TAGS: ReadonlySet<string> = new Set(['v0.46.0']);
 
 const RETIRED_HOOKS_DESCRIPTION =
   'Hook registrations that a release of oh-my-customcode (v1.1.53 and later) wrote into project ' +
@@ -325,19 +357,33 @@ export function parseClassification(source: string): ClassificationEntry[] {
   return entries;
 }
 
-/** Every distinct pair of hooks.json and converter that a release shipped, oldest first. */
-function readReleases(repoRoot: string): Array<{ hooksJson: string; converter: string }> {
+/** The tags of all releases, oldest first. */
+function listReleaseTags(repoRoot: string): string[] {
   const tags = runGit(repoRoot, ['tag', '-l', 'v*', '--sort=version:refname'])
     .toString('utf-8')
     .split('\n')
-    .filter(Boolean);
+    .filter((tag) => RELEASE_TAG.test(tag) && !UNRELEASED_TAGS.has(tag));
   if (!tags.includes(FIRST_RELEASE_WITH_HOOKS)) {
     throw new Error(`${repoRoot} lacks the release tags (git fetch --tags)`);
   }
-  const names = tags.flatMap((tag) => [`${tag}:${HOOKS_JSON}`, `${tag}:${CONVERTER}`]);
-  const ids = runGit(repoRoot, ['cat-file', '--batch-check=%(objectname)'], `${names.join('\n')}\n`)
+  return tags;
+}
+
+/** The ids of objects by name; what does not exist has the name in place of an id. */
+function resolveIds(repoRoot: string, names: readonly string[]): string[] {
+  const format = '--batch-check=%(objectname)';
+  return runGit(repoRoot, ['cat-file', format], `${names.join('\n')}\n`)
     .toString('utf-8')
     .split('\n');
+}
+
+/** Every distinct pair of hooks.json and converter that a release shipped, oldest first. */
+function readReleases(
+  repoRoot: string,
+  tags = listReleaseTags(repoRoot)
+): Array<{ hooksJson: string; converter: string }> {
+  const names = tags.flatMap((tag) => [`${tag}:${HOOKS_JSON}`, `${tag}:${CONVERTER}`]);
+  const ids = resolveIds(repoRoot, names);
   const pairs = new Set<string>();
   for (let index = 0; index < names.length; index += 2) {
     const pair = ids.slice(index, index + 2);
@@ -420,6 +466,106 @@ export function generateRetiredHooks(repoRoot: string): RetiredHooksFile {
   return file;
 }
 
+const SHIPPED_CONTENT_DESCRIPTION =
+  'SHA-256 of everything that the releases of oh-my-customcode before this version shipped, from ' +
+  'their tags: files by project path, entry documents without counts, and hook registrations. ' +
+  'Generated by scripts/generate-retired-template-paths.ts; do not edit by hand.';
+
+/** What a release puts at the same path of a project. */
+const PROJECT_FILE = /^(?:\.claude|guides)\//;
+/** What a release makes the CLAUDE.md of a project from. */
+const ENTRY_DOC = /^CLAUDE\.md\.(?:en|ko)$/;
+
+/** The tags of the releases before the version in package.json, oldest first. */
+function listEarlierTags(repoRoot: string): string[] {
+  const { version } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as {
+    version: string;
+  };
+  const numbersOf = (text: string): number[] =>
+    text
+      .replace(/^v|-.*$/g, '')
+      .split('.')
+      .map(Number);
+  const own = numbersOf(version);
+  return listReleaseTags(repoRoot).filter((tag) => {
+    const numbers = numbersOf(tag);
+    const index = numbers.findIndex((number, at) => number !== own[at]);
+    return index !== -1 && numbers[index] < own[index];
+  });
+}
+
+/** The regular files in the templates of these releases: blob ids by path. */
+function readTemplateTrees(repoRoot: string, tags: readonly string[]): Map<string, Set<string>> {
+  const blobs = new Map<string, Set<string>>();
+  const trees = resolveIds(
+    repoRoot,
+    tags.map((tag) => `${tag}:templates`)
+  ).filter((id) => /^[0-9a-f]+$/.test(id));
+  for (const tree of new Set(trees)) {
+    const entries = runGit(repoRoot, ['ls-tree', '-r', '-z', tree]).toString('utf-8').split('\0');
+    for (const entry of entries) {
+      const [, blob, path] = /^100\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(entry) ?? [];
+      if (blob === undefined || path === undefined) continue;
+      blobs.set(path, (blobs.get(path) ?? new Set()).add(blob));
+    }
+  }
+  return blobs;
+}
+
+/**
+ * Compute `templates/shipped-content.json` of the checkout at `repoRoot`.
+ * @throws when git fails, the checkout is shallow or lacks the release tags
+ */
+export function generateShippedContent(repoRoot: string): ShippedContentFile {
+  assertFullHistory(repoRoot);
+  const tags = listEarlierTags(repoRoot);
+  const blobs = readTemplateTrees(repoRoot, tags);
+  const paths = sortCodeUnits(blobs.keys()).filter((path) => PROJECT_FILE.test(path));
+  const idsOf = (path: string): string[] => [...(blobs.get(path) ?? [])];
+  const hashes = readBlobs(repoRoot, paths.flatMap(idsOf));
+  const entryDocs = readBlobs(
+    repoRoot,
+    [...blobs.keys()].filter((path) => ENTRY_DOC.test(path)).flatMap(idsOf),
+    (content) => entryDocHash(content.toString('utf-8'))
+  );
+  // Some releases had templates with a version of their own, which projects recorded
+  const manifests = resolveIds(
+    repoRoot,
+    tags.map((tag) => `${tag}:templates/manifest.json`)
+  ).filter((id) => /^[0-9a-f]+$/.test(id));
+  const versions = readBlobs(repoRoot, manifests, (content) =>
+    String((JSON.parse(content.toString('utf-8')) as { version?: unknown }).version)
+  );
+  const registrations = readReleases(repoRoot, tags).flatMap(({ hooksJson, converter }) => {
+    const { hooks } = convertHooksJson(
+      JSON.parse(hooksJson) as RawHooksJson,
+      parseClassification(converter)
+    );
+    return Object.entries(hooks).flatMap(([event, groups]) =>
+      groups.flatMap((group) => registrationHashes(event, { ...group }))
+    );
+  });
+  return parseShippedContent({
+    description: SHIPPED_CONTENT_DESCRIPTION,
+    schemaVersion: SHIPPED_CONTENT_SCHEMA_VERSION,
+    versions: sortCodeUnits(
+      new Set([...tags.map((tag) => tag.slice(1)), ...versions.values()])
+    ).filter((version) => /^\d+\.\d+\.\d+$/.test(version)),
+    files: Object.fromEntries(
+      paths.map((path) => [
+        path,
+        sortCodeUnits(new Set(idsOf(path).map((id) => hashes.get(id) ?? ''))),
+      ])
+    ),
+    entryDocs: sortCodeUnits(new Set(entryDocs.values())),
+    registrations: sortCodeUnits(new Set(registrations)),
+  });
+}
+
+/** One line for each list of hashes, so that a diff shows what changed. */
+export const serializeShippedContent = (file: ShippedContentFile): string =>
+  `${JSON.stringify(file, null, 2).replace(/\[[^\]]*\]/g, (list) => list.replace(/\s+/g, ' '))}\n`;
+
 /** Serialize exactly as committed: 2-space JSON with a trailing newline. */
 export function serializeRetiredTemplatePaths(
   file: RetiredTemplatePathsFile | RetiredHooksFile | DeprecatedFilesFile
@@ -437,6 +583,7 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
     const paths = generateRetiredTemplatePaths(repoRoot);
     const hooks = generateRetiredHooks(repoRoot);
     const deprecated = generateDeprecatedFiles(repoRoot);
+    const shipped = generateShippedContent(repoRoot);
     files = [
       {
         name: RETIRED_TEMPLATE_PATHS_FILE,
@@ -452,6 +599,11 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
         name: DEPRECATED_FILES_FILE,
         expected: serializeRetiredTemplatePaths(deprecated),
         count: `${deprecated.files.flatMap(({ sha256 }) => sha256).length} hashes`,
+      },
+      {
+        name: SHIPPED_CONTENT_FILE,
+        expected: serializeShippedContent(shipped),
+        count: `${Object.keys(shipped.files).length} paths`,
       },
     ];
   } catch (err) {
@@ -479,7 +631,9 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
     }
     console.error(
       `generate-retired-template-paths: templates/${name} is stale; ` +
-        'run bun run scripts/generate-retired-template-paths.ts'
+        'run bun run scripts/generate-retired-template-paths.ts. If it is up to date in another ' +
+        'clone, compare the tags: one that was never pushed changes the list ' +
+        '(git tag -l "v*", git ls-remote --tags origin)'
     );
     status = 1;
   }

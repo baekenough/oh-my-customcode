@@ -133,18 +133,22 @@ export async function askLine(
 
 /**
  * The confirmation passed to `update()` (#1941): prints the project, the backup directory and the
- * files, then asks a y/N question. Only 'y' or 'yes' moves them to the backup; anything else,
+ * files, then asks a y/N question. Only 'y' or 'yes' removes them; anything else,
  * including an empty answer, keeps them. Ctrl+C keeps them too and says so (the update goes on:
  * the components are already updated, and stopping now would leave a stale lock); any other
  * failure of `ask` is passed on, and update() keeps the files with a warning.
  */
 export function createOrphanRemovalPrompt(
   targetDir: string,
-  ask: AskLine = askLine
+  ask: AskLine = askLine,
+  /** `--backup`: they move to the backup and stay there */
+  keepsCopies = false
 ): OrphanRemovalConfirmation {
+  const header = keepsCopies ? 'orphanConfirmHeaderBackup' : 'orphanConfirmHeader';
+  const question = keepsCopies ? 'orphanConfirmPromptBackup' : 'orphanConfirmPrompt';
   return async (paths, { backupDir }) => {
     console.log(
-      i18n.t('cli.update.orphanConfirmHeader', {
+      i18n.t(`cli.update.${header}`, {
         count: String(paths.length),
         path: targetDir,
         backup: backupDir,
@@ -155,7 +159,7 @@ export function createOrphanRemovalPrompt(
     }
     let answer: string;
     try {
-      answer = await ask(i18n.t('cli.update.orphanConfirmPrompt'));
+      answer = await ask(i18n.t(`cli.update.${question}`));
     } catch (err) {
       if (!(err instanceof InputInterruptedError)) throw err;
       console.log(i18n.t('cli.update.orphanConfirmInterrupted'));
@@ -277,7 +281,7 @@ async function updateSingleProject(
     backup: options.backup,
     hard: options.hard,
     confirmOrphanRemoval: shouldConfirmOrphanRemoval(options)
-      ? createOrphanRemovalPrompt(targetDir)
+      ? createOrphanRemovalPrompt(targetDir, askLine, options.backup)
       : undefined,
   };
 
@@ -388,6 +392,7 @@ export function reportProjectUpdateResult(
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
   printReplacedFiles(result.replacedFiles, result.dryRun);
+  printSweep(result);
   printRuleIndexAdvice(result);
   if (project.path) {
     printUnclearEntryDoc(result, project.path, true);
@@ -629,21 +634,60 @@ function printRetiredFiles(result: UpdateResult): void {
   const rtk = result.rtkRetirement;
   const others = new Set([...(result.orphanRetirement?.removed ?? []), ...(rtk?.removed ?? [])]);
   const deprecated = (result.removedDeprecatedFiles ?? []).filter((path) => !others.has(path));
-  printPathGroup(
-    i18n.t(result.dryRun ? 'cli.update.deprecatedWouldMove' : 'cli.update.deprecatedMoved', {
-      count: String(deprecated.length),
-      path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
-    }),
-    deprecated
-  );
-  const moved = (result.dryRun ? rtk?.wouldRemove : rtk?.removed) ?? [];
-  printPathGroup(
-    i18n.t(result.dryRun ? 'cli.update.rtkWouldMove' : 'cli.update.rtkMoved', {
-      count: String(moved.length),
-      path: result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN,
-    }),
-    moved
-  );
+  printMoved(result, deprecated, {
+    gone: 'cli.update.deprecatedRemoved',
+    kept: result.dryRun ? 'cli.update.deprecatedWouldMove' : 'cli.update.deprecatedMoved',
+  });
+  printMoved(result, (result.dryRun ? rtk?.wouldRemove : rtk?.removed) ?? [], {
+    gone: 'cli.update.rtkRemoved',
+    kept: result.dryRun ? 'cli.update.rtkWouldMove' : 'cli.update.rtkMoved',
+  });
+}
+
+/** Why the copies of a run stayed; null when {@link printSweep} says it. */
+function whyCopiesStay(result: UpdateResult): string | null {
+  if (result.keepsCopies) return 'cli.update.copiesStayBackup';
+  if (!result.success || describeFailures(result) !== null) return 'cli.update.copiesStayUnchecked';
+  return result.sweepProblem === undefined ? 'cli.update.copiesStayUnproven' : null;
+}
+
+/**
+ * Print files that left the project: those without a copy, which were as shipped, and those that are in
+ * the backup, with the reason. Returns how many are there.
+ */
+function printMoved(
+  result: UpdateResult,
+  paths: readonly string[],
+  keys: { gone: string; kept: string }
+): number {
+  const { sweptFiles, retiredBackupDir } = result;
+  const swept = new Set(sweptFiles);
+  const gone = paths.filter((path) => swept.has(path));
+  const kept = paths.filter((path) => !swept.has(path));
+  printPathGroup(i18n.t(keys.gone, { count: String(gone.length) }), gone);
+  const path = retiredBackupDir ?? RETIRED_BACKUP_PATTERN;
+  printPathGroup(i18n.t(keys.kept, { count: String(kept.length), path }), kept);
+  const reason = whyCopiesStay(result);
+  if (kept.length > 0 && !result.dryRun && reason !== null) console.log(i18n.t(reason));
+  return kept.length;
+}
+
+/** Say what becomes of the copies on a dry run, and when the real one could not look through them. */
+function printSweep(result: UpdateResult): void {
+  if (result.sweepProblem !== undefined) {
+    const path = result.retiredBackupDir ?? RETIRED_BACKUP_PATTERN;
+    console.warn(i18n.t('cli.update.sweepFailed', { path, reason: result.sweepProblem }));
+  }
+  const saves = [
+    result.removedDeprecatedFiles,
+    result.orphanRetirement?.wouldRemove,
+    result.rtkRetirement?.wouldRemove,
+    result.replacedFiles?.files,
+    result.protectedFiles?.backedUp,
+  ];
+  if (!result.dryRun || result.keepsCopies || !saves.some((files) => (files?.length ?? 0) > 0))
+    return;
+  console.log(i18n.t('cli.update.sweepPreview'));
 }
 
 /**
@@ -659,14 +703,9 @@ function printOrphanRetirement(result: UpdateResult, withReasons = false): void 
   const orphans = result.orphanRetirement;
   if (!orphans) return;
   const count = (items: readonly unknown[]): string => String(items.length);
-  printPathGroup(
-    i18n.t('cli.update.orphansMoved', {
-      count: count(orphans.removed),
-      path: orphans.backupDir ?? RETIRED_BACKUP_PATTERN,
-    }),
-    orphans.removed
-  );
-  if (orphans.removed.length > 0) {
+  const keys = { gone: 'cli.update.orphansRemoved', kept: 'cli.update.orphansMoved' };
+  const inBackup = { ...result, retiredBackupDir: orphans.backupDir ?? result.retiredBackupDir };
+  if (printMoved(inBackup, orphans.removed, keys) > 0) {
     console.log(i18n.t('cli.update.orphansRestoreHint'));
   }
   printPathGroup(
@@ -931,6 +970,7 @@ export function printUpdateResults(result: UpdateResult, targetDir = process.cwd
   printOntologyRagRetirement(result);
   printProtectedFiles(result);
   printReplacedFiles(result.replacedFiles, result.dryRun);
+  printSweep(result);
   printRuleIndexAdvice(result);
   printUnclearEntryDoc(result, targetDir);
   printAgentAdvice(result, targetDir);

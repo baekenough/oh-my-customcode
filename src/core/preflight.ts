@@ -3,9 +3,9 @@
  * Checks if claude-code CLI tool needs upgrading via Homebrew
  */
 
-import { execSync } from 'node:child_process';
 import { isCiEnvironment } from '../utils/ci.js';
 import { parseJson } from '../utils/parse.js';
+import { askProgram } from '../utils/run-program.js';
 
 /**
  * CLI tool information
@@ -49,7 +49,7 @@ export interface PreflightOptions {
   skip?: boolean;
   /** Specific tools to check (default: all) */
   tools?: string[];
-  /** Timeout in milliseconds (default: 5000) */
+  /** Timeout in milliseconds of all steps together (default: 5000) */
   timeout?: number;
   /**
    * Override the internal tool collection function (for testing only).
@@ -103,12 +103,32 @@ export function isCI(): boolean {
   return isCiEnvironment() || process.env.OMCUSTOM_SKIP_PREFLIGHT === 'true';
 }
 
+/** The most that all steps of a check may take together, and one of them alone. */
+const DEFAULT_TIMEOUT_MS = 5000;
+const STEP_TIMEOUT_MS = 3000;
+
+/** Runs one step of a check and returns its output; throws when it fails or there is no time left. */
+type RunStep = (command: string, args: string[]) => string;
+
+/**
+ * Steps that share the time until `deadline` (of `performance.now()`). They block this process, so
+ * no timer can end them: each one gets what is left, see {@link askProgram}.
+ */
+function stepsUntil(deadline: number): RunStep {
+  return (command, args) => {
+    // Whole milliseconds, and never 0, which means no limit
+    const left = Math.ceil(deadline - performance.now());
+    if (left <= 0) throw new Error('no time left for the version check');
+    return askProgram(command, args, Math.min(left, STEP_TIMEOUT_MS));
+  };
+}
+
 /**
  * Check if Homebrew is available
  */
-function hasHomebrew(): boolean {
+function hasHomebrew(run: RunStep): boolean {
   try {
-    execSync('which brew', { encoding: 'utf-8', stdio: 'pipe' });
+    run('which', ['brew']);
     return true;
   } catch {
     return false;
@@ -118,7 +138,7 @@ function hasHomebrew(): boolean {
 /**
  * Get tool information from Homebrew
  */
-function getToolInfoFromBrew(toolName: string): CliTool {
+function getToolInfoFromBrew(toolName: string, run: RunStep): CliTool {
   const tool: CliTool = {
     name: toolName,
     installed: false,
@@ -130,11 +150,7 @@ function getToolInfoFromBrew(toolName: string): CliTool {
 
   try {
     // Check brew info for installed version and latest version
-    const infoOutput = execSync(`brew info --json=v2 ${toolName}`, {
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      timeout: 3000,
-    });
+    const infoOutput = run('brew', ['info', '--json=v2', toolName]);
 
     const info = parseJson(infoOutput, 'the output of brew info') as BrewInfo;
 
@@ -179,7 +195,7 @@ function binaryNameFor(toolName: string): string {
  * Never uses `npx`: off a TTY it assumes yes and would download and run an unrelated npm package
  * named after the tool (`claude-code` is not Anthropic's package).
  */
-function getToolInfoFromNpm(toolName: string): CliTool {
+function getToolInfoFromNpm(toolName: string, run: RunStep): CliTool {
   const tool: CliTool = {
     name: toolName,
     installed: false,
@@ -190,11 +206,7 @@ function getToolInfoFromNpm(toolName: string): CliTool {
   };
 
   try {
-    const versionOutput = execSync(`${binaryNameFor(toolName)} --version`, {
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      timeout: 3000,
-    });
+    const versionOutput = run(binaryNameFor(toolName), ['--version']);
 
     // e.g. "2.1.296 (Claude Code)" -> "2.1.296"
     const trimmed = versionOutput.trim();
@@ -213,17 +225,17 @@ function getToolInfoFromNpm(toolName: string): CliTool {
 /**
  * Get tool information (tries multiple methods)
  */
-function getToolInfo(toolName: string): CliTool {
+function getToolInfo(toolName: string, run: RunStep): CliTool {
   // Try Homebrew first
-  if (hasHomebrew()) {
-    const brewTool = getToolInfoFromBrew(toolName);
+  if (hasHomebrew(run)) {
+    const brewTool = getToolInfoFromBrew(toolName, run);
     if (brewTool.installed) {
       return brewTool;
     }
   }
 
   // Fallback to npm
-  const npmTool = getToolInfoFromNpm(toolName);
+  const npmTool = getToolInfoFromNpm(toolName, run);
   if (npmTool.installed) {
     return npmTool;
   }
@@ -242,16 +254,12 @@ function getToolInfo(toolName: string): CliTool {
 /**
  * Check for outdated tools via Homebrew
  */
-function checkOutdated(tools: CliTool[]): void {
-  if (!hasHomebrew()) return;
+function checkOutdated(tools: CliTool[], run: RunStep): void {
+  if (!hasHomebrew(run)) return;
 
   try {
-    const toolNames = tools.map((t) => t.name).join(' ');
-    const outdatedOutput = execSync(`brew outdated --json=v2 ${toolNames}`, {
-      encoding: 'utf-8',
-      stdio: 'pipe',
-      timeout: 3000,
-    });
+    const toolNames = tools.map((t) => t.name);
+    const outdatedOutput = run('brew', ['outdated', '--json=v2', ...toolNames]);
 
     const outdated = parseJson(outdatedOutput, 'the output of brew outdated') as BrewOutdated;
 
@@ -277,20 +285,18 @@ function checkOutdated(tools: CliTool[]): void {
 }
 
 /**
- * Perform the actual tool collection and outdated check.
- * Exported for testing purposes.
- *
- * @internal
+ * Perform the actual tool collection and outdated check. A step that is out of time counts as
+ * failed: the result holds what the steps before it found.
  */
-export function collectToolResults(toolNames: string[]): PreflightResult {
+function collectToolResults(toolNames: string[], run: RunStep): PreflightResult {
   const tools: CliTool[] = [];
 
   for (const toolName of toolNames) {
-    const tool = getToolInfo(toolName);
+    const tool = getToolInfo(toolName, run);
     tools.push(tool);
   }
 
-  checkOutdated(tools);
+  checkOutdated(tools, run);
 
   const hasUpdates = tools.some((t) => t.updateAvailable);
   return {
@@ -301,6 +307,14 @@ export function collectToolResults(toolNames: string[]): PreflightResult {
   };
 }
 
+const TIMED_OUT: PreflightResult = {
+  tools: [],
+  hasUpdates: false,
+  warnings: ['Version check timed out'],
+  skipped: true,
+  skipReason: 'Timeout',
+};
+
 /**
  * Run pre-flight check
  */
@@ -308,9 +322,11 @@ export async function runPreflightCheck(options: PreflightOptions = {}): Promise
   const {
     skip = false,
     tools: toolNames = ['claude-code'],
-    timeout = 5000,
-    _collectFn = collectToolResults,
+    timeout = DEFAULT_TIMEOUT_MS,
   } = options;
+  const deadline = performance.now() + timeout;
+  const run = stepsUntil(deadline);
+  const { _collectFn = (names: string[]) => collectToolResults(names, run) } = options;
 
   // Check if should skip
   if (skip) {
@@ -334,7 +350,8 @@ export async function runPreflightCheck(options: PreflightOptions = {}): Promise
   }
 
   // Check if Homebrew is available
-  if (!hasHomebrew()) {
+  if (!hasHomebrew(run)) {
+    if (performance.now() >= deadline) return TIMED_OUT;
     return {
       tools: [],
       hasUpdates: false,
@@ -344,18 +361,13 @@ export async function runPreflightCheck(options: PreflightOptions = {}): Promise
     };
   }
 
-  // Build a timeout promise. The timer would keep the process alive after the check
+  // Build a timeout promise, for a collector that waits; the steps above keep the deadline
+  // themselves. The timer would keep the process alive after the check
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise: Promise<PreflightResult> = new Promise((resolve) => {
     timer = setTimeout(() => {
-      resolve({
-        tools: [],
-        hasUpdates: false,
-        warnings: ['Version check timed out'],
-        skipped: true,
-        skipReason: 'Timeout',
-      });
-    }, timeout);
+      resolve(TIMED_OUT);
+    }, deadline - performance.now());
   });
 
   // Build the collection promise

@@ -4,13 +4,13 @@
  * way back. Copying the packaged files is a few hundred equal operations, of which some are taken.
  *
  * Every stop needs a project of its own and several processes, so that all of them take minutes. By
- * default only a selection runs, see `chosen`. Run all of them, alone, after a change of `init`, the
- * rollback, the backup or the project lock:
+ * default only a selection runs, see `chosen`, and a line at the end says how many. Run all of them,
+ * alone, after a change of `init`, the rollback, the backup or the project lock:
  *
  *   OMCUSTOM_KILL_ALL=1 bun test tests/unit/core/reinstall-kill.test.ts
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { type FileOpPlan, runWithPlan } from '../../helpers/kill-at.js';
@@ -73,6 +73,19 @@ const titleOf = (run: Run): string => {
 
 type End = 'first' | 'last';
 
+/** How many stops ended, and how many there are, of the tests that ran */
+const taken = new Map<Run, { ended: number; of: number }>();
+
+// The titles say it too, but bun leaves out those of passing tests when an agent runs it (CLAUDECODE)
+afterAll(() => {
+  if (taken.size === 0) return;
+  const counts = [...taken.values()];
+  const sum = (key: 'ended' | 'of'): number => counts.reduce((all, count) => all + count[key], 0);
+  const parts = [...taken].map(([run, { ended, of }]) => `${run} ${ended}/${of}`).join(', ');
+  const hint = ALL ? '' : '; OMCUSTOM_KILL_ALL=1 takes all';
+  process.stderr.write(`kill points: ${sum('ended')} of ${sum('of')} (${parts})${hint}\n`);
+});
+
 /**
  * The stops of one test: the ones never left out, the first or the last one of each step, and an even
  * stride over the rest. The two start states take different ends of the steps.
@@ -81,19 +94,21 @@ function chosen(run: Run, points: Point[], end: End): Point[] {
   const { some, all, always } = RUNS[run];
   // Or the title is wrong
   expect(Math.abs(points.length - all)).toBeLessThan(10);
+  const count = taken.get(run) ?? { ended: 0, of: 0 };
+  taken.set(run, { ...count, of: count.of + points.length });
   if (ALL) return points;
   const ordered = end === 'first' ? points : [...points].reverse();
   // Of equal keys, a map keeps the last value
   const ofSteps = new Map([...ordered].reverse().map((point) => [point.step, point])).values();
-  const taken = new Set([...always(points), ...ofSteps]);
-  const rest = points.filter((point) => !taken.has(point));
-  const missing = some - taken.size;
+  const picked = new Set([...always(points), ...ofSteps]);
+  const rest = points.filter((point) => !picked.has(point));
+  const missing = some - picked.size;
   expect(missing).toBeGreaterThanOrEqual(0);
   for (let i = 0; i < missing; i++) {
     const point = rest[Math.floor(((i + 0.5) * rest.length) / missing)];
-    if (point !== undefined) taken.add(point);
+    if (point !== undefined) picked.add(point);
   }
-  return points.filter((point) => taken.has(point));
+  return points.filter((point) => picked.has(point));
 }
 
 interface Bench {
@@ -140,9 +155,12 @@ async function pointsOf(bench: Bench, project: string, command: string): Promise
   return lines.map(pointAt).filter(({ step }) => step !== 'copy' || copies++ % COPY_STEP === 0);
 }
 
-async function eachPoint(points: readonly Point[], check: (n: number) => Promise<void>) {
+async function eachPoint(run: Run, points: readonly Point[], check: (n: number) => Promise<void>) {
   for (let first = 0; first < points.length; first += AT_ONCE) {
-    await Promise.all(points.slice(first, first + AT_ONCE).map(({ n }) => check(n)));
+    const group = points.slice(first, first + AT_ONCE);
+    await Promise.all(group.map(({ n }) => check(n)));
+    const count = taken.get(run);
+    if (count) count.ended += group.length;
   }
 }
 
@@ -301,7 +319,7 @@ describe.each(BENCHES)('init over an installation with %s', (_name, end, prepare
       expect(after).not.toEqual(before);
 
       const seen = { marker: 0, none: 0 };
-      await eachPoint(points, async (n) => {
+      await eachPoint('killed', points, async (n) => {
         const project = await copyOf(bench, `${n}`);
         expect((await run(bench, project, 'init', { at: n })).killed).toBe(true);
         await expectAllTexts(n, project);
@@ -329,7 +347,7 @@ describe.each(BENCHES)('init over an installation with %s', (_name, end, prepare
       const other = end === 'first' ? 'last' : 'first';
       const points = chosen('error', await pointsOf(bench, whole, 'init'), other);
       const codes = ['ENOSPC', 'EBUSY', 'EPERM'];
-      await eachPoint(points, async (n) => {
+      await eachPoint('error', points, async (n) => {
         const project = await copyOf(bench, `${n}`);
         const error = codes[n % codes.length] ?? '';
         const { exitCode, output } = await run(bench, project, 'init', { at: n, error });
@@ -373,7 +391,7 @@ describe.each(BENCHES)('init over an installation with %s', (_name, end, prepare
       const stops = chosen('rollback', plain, end);
       const seen = { edited: 0, setAside: 0 };
 
-      await eachPoint(stops, async (n) => {
+      await eachPoint('rollback', stops, async (n) => {
         const project = await stopped(`back-${n}`);
         await put(project, 'guides/new.md', `NEW GUIDE ${n}\n`).catch(() => undefined);
         const outputs = [(await run(bench, project, 'rollback', { at: n })).output];

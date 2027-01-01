@@ -34,7 +34,14 @@ Analyzes a pull request and suggests targeted improvements.
 ## Workflow
 
 ```
-1. Fetch PR diff (gh pr diff <number>, via mgr-gitnerd)
+1. Look at the value of --pr before the first command. Use it only when it consists of
+   digits alone. Write anything else (spaces, several lines, options) into no command,
+   here-documents included: stop and report it.
+   Then read the size: gh pr view <number> --json changedFiles. Above the file limit (see
+   "Limits"): warn and stop. Then fetch the PR diff (via mgr-gitnerd) with the block for
+   a pull request that is not checked out, in Round 1 of
+   .claude/skills/deep-verify/SKILL.md. Not with gh pr diff: GitHub refuses large
+   diffs (HTTP 406)
 2. Run the pre-flight guards of SKILL.md. If the PR is not checked out, judge them on
    the diff: the files on disk are another state
 3. Categorize changes by type:

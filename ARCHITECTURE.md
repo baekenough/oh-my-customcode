@@ -494,7 +494,9 @@ The task-outcome-recorder hook (wired to SubagentStop only) records each subagen
 | Job | Workflow | Purpose |
 |-----|----------|---------|
 | Lint | ci.yml | biome check on source files |
-| Test | ci.yml | bun test with coverage threshold |
+| Test coverage | ci.yml | Runs every test file that is not in `.github/tests-without-coverage.txt`, with coverage |
+| Test without coverage | ci.yml | Runs the files in `.github/tests-without-coverage.txt` |
+| Test | ci.yml | Required check: passes only when both test jobs ran and passed, with coverage of at least 98% |
 | Version Sync | ci.yml | manifest.json matches package.json (+ lockfile 3-way check) |
 | Template Sync | ci.yml | Verify template files match source, skill script file parity |
 | Dependency Security Audit | security-audit.yml | Automated vulnerability scanning (`bun audit`, fails on high or critical) |
@@ -502,6 +504,7 @@ The task-outcome-recorder hook (wired to SubagentStop only) records each subagen
 | Docs Sync | docs-sync.yml | Doc drift checks (validate-docs.ts programmatic mode) |
 | Issue Triage Dispatch | triage-dispatch.yml | Idempotent label/comment automation on `issues` events |
 | CC Release Monitor | cc-release-monitor.yml | Auto-creates Claude Code version-tracking issues (repo-internal cron; replaced an external Airflow DAG in v0.156.0) |
+| Reinstall Kill Points | reinstall-kill-all.yml | Weekly and on manual start: stops a re-install at every file operation (not a required check) |
 | Deploy Test | deploy-test.yml | Verdaccio-backed publish smoke test |
 | Auto Tag | auto-tag.yml | Extracts version from `package.json` and tags the merge commit when a `release/*` PR merges to `develop`; also handles milestone auto-close |
 | Release | release.yml | Publishes to npm and creates the GitHub Release once `auto-tag.yml` has tagged the merge commit |

@@ -25,6 +25,8 @@ import { copyPackage } from '../helpers/package-copy.js';
 // under a 50ms describe-level value). Tests here run under the default per-test timeout.
 describe('E2E: omcustom doctor', () => {
   let tempDir: string;
+  // The CLI's HOME, not the one of whoever runs the tests; outside tempDir, which is the project
+  let homeDir: string;
   let cliPath: string;
   // #1795: doctor's Codex check runs `codex --version`; the user's real codex
   // writes under ~/.codex. A stub `codex` placed first on the CLI's PATH answers
@@ -51,6 +53,7 @@ describe('E2E: omcustom doctor', () => {
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'omcustom-e2e-doctor-'));
+    homeDir = await mkdtemp(join(tmpdir(), 'omcustom-e2e-doctor-home-'));
     // Change to temp directory for the test
     process.chdir(tempDir);
   });
@@ -59,6 +62,7 @@ describe('E2E: omcustom doctor', () => {
     // Reset to a safe directory before cleanup
     process.chdir(tmpdir());
     await rm(tempDir, { recursive: true, force: true });
+    await rm(homeDir, { recursive: true, force: true });
     // Restore the original working directory so downstream coverage/tests
     // (and any later test file) don't inherit a leaked cwd.
     process.chdir(originalCwd);
@@ -77,6 +81,7 @@ describe('E2E: omcustom doctor', () => {
       stderr: 'pipe',
       env: {
         ...process.env,
+        HOME: homeDir,
         PATH: `${codexStubDir}${delimiter}${process.env.PATH ?? ''}`,
         OMCUSTOM_REGISTRY_DIR: join(tempDir, '.omcustom-registry'),
       },

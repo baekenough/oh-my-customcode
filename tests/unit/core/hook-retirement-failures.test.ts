@@ -509,7 +509,7 @@ describe('what doctor says about a leftover script is what update does', () => {
         const line = details.find((text) => text.includes(path));
         const reason = staying[name as keyof typeof SCRIPT];
         if (reason === '') expect(line).toBeUndefined();
-        else expect(line).toContain(reason ?? "'omcustom update' moves it to a backup");
+        else expect(line).toContain(reason ?? "'omcustom update' removes it");
         expect(await lab.has(path)).toBe(reason !== undefined);
       }
     });

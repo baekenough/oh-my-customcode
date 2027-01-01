@@ -11,7 +11,7 @@
 
 import { createHash, type Hash } from 'node:crypto';
 import { createReadStream, type Dirent } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readFile as readBytes, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { SettingsContent } from './hook-group-merge.js';
@@ -64,7 +64,7 @@ const isFolderUnit = (unit: string): boolean =>
   unit.startsWith(SKILLS) || (unit.startsWith(GUIDES) && unit !== GUIDES);
 
 /** File systems ignore case and compose letters differently; so do names here. */
-const keyOf = (path: string): string => path.normalize('NFC').toLowerCase();
+export const keyOf = (path: string): string => path.normalize('NFC').toLowerCase();
 
 /** Folders of `.claude` that hold no code of a hook, and can be huge. */
 const NOT_LISTED = new Set(['agent-memory', 'agent-memory-local', 'worktrees', 'node_modules']);
@@ -190,11 +190,17 @@ class FileIndex {
   }
 }
 
+/** Up to this size a file is read as a whole, and its words are looked for only when it is not shipped. */
+const WHOLE_FILE_BYTES = 1024 * 1024;
+
 /** The lines of a file, block by block; `hash` gets all of its bytes. */
-async function* linesIn(path: string, hash: Hash): AsyncGenerator<string> {
+async function* linesIn(
+  blocks: AsyncIterable<Buffer> | Iterable<Buffer>,
+  hash: Hash
+): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let rest = '';
-  for await (const block of createReadStream(path) as AsyncIterable<Buffer>) {
+  for await (const block of blocks) {
     hash.update(block);
     const lines = (rest + decoder.decode(block, { stream: true })).split('\n');
     rest = lines.pop() ?? '';
@@ -338,15 +344,19 @@ class CallFinder {
     const place = join(this.root, path);
     const said = nothingSaid();
     try {
-      if (!(await stat(place)).isFile()) return nothing;
+      const found = await stat(place);
+      if (!found.isFile()) return nothing;
+      const whole = found.size <= WHOLE_FILE_BYTES ? await readBytes(place) : null;
+      const isShipped = (hash: Hash) => this.view.isShipped(path, hash.digest('hex'));
+      // Asked first: the words of every shipped script, and a look at the disk for each, take seconds
+      if (whole !== null && (await isShipped(createHash('sha256').update(whole)))) return nothing;
       const hash = createHash('sha256');
       let isProgram = false;
-      for await (const line of linesIn(place, hash)) {
+      for await (const line of linesIn(whole === null ? createReadStream(place) : [whole], hash)) {
         isProgram ||= line.includes('\0');
         if (!isProgram) this.read(line, said);
       }
-      // Asked first: a look at the disk for each word of every shipped script takes seconds
-      if (await this.view.isShipped(path, hash.digest('hex'))) return nothing;
+      if (whole === null && (await isShipped(hash))) return nothing;
       return await this.resolve(said);
     } catch (err) {
       // A broken link has nothing to read; the call itself is known
@@ -392,6 +402,14 @@ export class Calls {
       .filter(({ scope }) => scope === 'all' || path.startsWith(HOOKS))
       .map((file) => file.path);
     return [...new Set([...known, ...unknown])];
+  }
+
+  /**
+   * {@link callersOf}, and every called file or folder that cannot be read: it may call this path as
+   * well. For a move that nobody undoes.
+   */
+  possibleCallersOf(path: string): string[] {
+    return [...new Set([...this.callersOf(path), ...this.unclear.map((call) => call.path)])];
   }
 }
 

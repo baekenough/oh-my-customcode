@@ -36,7 +36,7 @@ FSD expands into:
 1. **`/goal` completion condition** — Claude Code's built-in command (CHANGELOG 2.1.139: "Added `/goal` command: set a completion condition and Claude keeps working across turns until it's met."), here with the objective "모든 이슈가 처리될 때까지"
    - The `omcustom:goal` skill (`/omcustom:goal`) is a separate planning workflow, renamed in v0.130.0 (commit 6e57404b) so that bare `/goal` reaches the built-in; the expression above does not invoke it
    - Completion verification is owned by R020 and this skill's own loop contract (see 「인라인 실행 허용」 below)
-   - [가설 — 2026-05-12 이름 변경 이후 세션이라 내장 `/goal`로 추정, 세션 기록 미확인] Session 114's bare `/goal` (see 「Session 114 Precedent」)
+   - [가설 — 2026-05-12 이름 변경 이후 세션이라 내장 `/goal`로 추정, 세션 기록 미확인] Session 114's bare `/goal` (see 「Session 114 Precedent」 in `background.md`)
 2. **`/loop` recurrence** — self-paced loop (model decides cadence), each iteration runs:
    1. `/pipeline auto-dev` — one full release (a scope of up to 7 eligible issues)
    2. `/homework` — retrospective 찐빠 audit gate
@@ -232,44 +232,9 @@ Pass a numeric argument to cap at N releases:
 
 This corresponds to the `-max` parameter used in the manual pattern. Default is unlimited (run until eligible issues exhausted). The cap is an upper limit: the run may stop earlier if the eligible set runs out, but it never starts another release after the cap is reached.
 
-## Session 114 Precedent
+## Background
 
-This skill was extracted from the manual pattern used in Session 114 (2026-06-09):
-
-```
-/goal "모든 이슈가 처리될 때까지" /loop "/pipeline auto-dev -> /homework"
-```
-
-That session ran 2 iterations (v0.177.0 and v0.178.0) before converging with 0 eligible issues remaining. FSD codifies this pattern as a first-class invocable command.
-
-## Cross-References
-
-| Skill / Rule | Role |
-|--------------|------|
-| `omcustom:goal` | Separate planning workflow skill (`/omcustom:goal`); not invoked by the `/goal` in the expression above (built-in command) |
-| the SubagentStop hook (`guides/hook-data-flow/README.md`) | It only records the outcome (`task-outcome-recorder.sh`) — no orchestrator-workflow continuation; it does not wake an idle model (no `asyncRewake` configured in `.claude/hooks/hooks.json` or `.claude/settings.json`) |
-| `pipeline` | `/pipeline auto-dev` — the core release pipeline per iteration |
-| `homework` | Retrospective 찐빠 audit gate per iteration |
-| `mgr-gitnerd` | PR merge operations — all open PR merges delegated here (R010) |
-| R001 (safety) | Destructive ops require approval; credential guardrails; risky PR merges require explicit approval |
-| R009 (parallel execution) | Parallel subtasks within each pipeline iteration |
-| R010 (orchestrator coordination) | All file writes delegated; mgr-gitnerd for git including PR merges |
-| R015 (intent persistence) | User PR deferral decisions honored for the session |
-| R017 (sync verification) | mgr-sauron required before structural commits and right before every push (#1993) |
-| R020 (completion verification) | Actual outcome verified before declaring each release or PR merge done |
-
-## Design Notes
-
-This skill is intentionally a **thin alias**. It does NOT duplicate:
-- Issue polling logic (owned by `pipeline`)
-- Loop cadence (no SubagentStop-hook-driven continuation of the orchestrator loop — the orchestrator drives each next step; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records outcomes)
-- Release pipeline steps (owned by `pipeline auto-dev`)
-- Retrospective analysis (owned by `homework`)
-- PR merge execution (owned by `mgr-gitnerd`)
-- Completion verification (owned by R020 + this skill's loop contract)
-- Loop driving itself — the main conversation may run the iteration inline (see 「인라인 실행 허용」); `/goal`/`/loop` are optional expressions of the same contract; the SubagentStop hook (`guides/hook-data-flow/README.md`) only records
-
-If any of those underlying skills evolve, FSD automatically benefits — its only responsibility is declaring the intent and forwarding to the right components.
+`background.md` in this skill's folder holds the origin (Session 114), the table of related skills and rules, and the design notes. No step of the loop needs it; read it before you change this skill, or when the user asks about its origin or which component owns what. No hook continues the loop: the main conversation starts every next step.
 
 ## Permission Mode Note
 

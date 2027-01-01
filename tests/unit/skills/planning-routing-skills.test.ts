@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -273,9 +274,20 @@ describe('stage marker of structured-dev-cycle (K20)', () => {
   const commands = (skill('structured-dev-cycle').match(PATTERN) ?? []).map((c) => c.trim());
   const clears = commands.filter((command) => /\brm\b/.test(command));
   let base: string;
+  let project: string;
+  // A git variable of the caller (a commit hook) would point the command at another tree.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
+  );
 
   beforeAll(() => {
     base = mkdtempSync(join(tmpdir(), 'dev-stage-'));
+    // A project of its own, so that the test does not need the checkout to be a git repository.
+    project = join(base, 'project');
+    const helper = '.claude/hooks/scripts/omcustom-state-dir.sh';
+    mkdirSync(join(project, '.claude/hooks/scripts'), { recursive: true });
+    copyFileSync(join(REPO, helper), join(project, helper));
+    expect(spawnSync('git', ['init', '-q'], { cwd: project, env }).status).toBe(0);
     mkdirSync(join(base, 'bin'));
     mkdirSync(join(base, 'state'), { mode: 0o700 });
     // Like macOS /usr/bin/trash: an option it does not know is an error and nothing is removed.
@@ -290,9 +302,9 @@ describe('stage marker of structured-dev-cycle (K20)', () => {
 
   const run = (command: string): number | null =>
     spawnSync('bash', ['-c', command], {
-      cwd: REPO,
+      cwd: project,
       env: {
-        ...process.env,
+        ...env,
         PATH: `${join(base, 'bin')}:${process.env.PATH}`,
         OMCUSTOM_STATE_DIR: join(base, 'state'),
       },

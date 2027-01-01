@@ -243,7 +243,8 @@ describe('IT-01: the last name of an original that may hold a text of the user s
     const folders = await backupFolders(project);
     const kept = await Promise.all(folders.map((folder) => filesBelow(join(project, folder))));
     const isAsked = (path: string): boolean => /lock\.json|agents\/|skills\//.test(path);
-    expect(kept.flat().filter(isAsked)).toEqual(['retired/omcustom.lock.json']);
+    // The old lockfile goes too: it holds only what omcustom wrote
+    expect(kept.flat().filter(isAsked)).toEqual([]);
     // Nothing changes any more
     const after = await contentsBelow(project);
     expect((await lab.update()(project)).failure).toBeNull();

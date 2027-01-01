@@ -1,0 +1,254 @@
+[
+  {
+    "id": "gob-new-api",
+    "expected": ["go-backend-best-practices"],
+    "origin": "new",
+    "prompt": "주문 API를 Go로 새로 만들려고 해. cmd랑 internal 폴더를 어떻게 잡으면 좋을지 알려줘"
+  },
+  {
+    "id": "gob-grpc-next-to-rest",
+    "expected": ["go-backend-best-practices"],
+    "origin": "new",
+    "prompt": "We're adding a gRPC server next to the REST one in this Go repo. Where should the proto definitions, the server code and the shared business logic go?"
+  },
+  {
+    "id": "gob-sql-in-handler",
+    "expected": ["go-backend-best-practices"],
+    "origin": "new",
+    "prompt": "main.go 핸들러 안에서 SQL을 바로 실행하고 있는데, 이 Go 서비스 구조를 어떻게 나누는 게 맞아?"
+  },
+  {
+    "id": "gob-config-shutdown",
+    "expected": ["go-backend-best-practices"],
+    "origin": "new",
+    "prompt": "How should config loading, the database connection and graceful shutdown be set up in our Go service?"
+  },
+  {
+    "id": "evo-api-intro",
+    "expected": ["evaluator-optimizer"],
+    "origin": "new",
+    "prompt": "주문 API 소개 글을 써서 명확성, 정확성, 길이 기준으로 점수 매기고 전부 8점 넘을 때까지 다시 써줘"
+  },
+  {
+    "id": "evo-refund-policy-scored",
+    "expected": ["evaluator-optimizer"],
+    "origin": "new",
+    "prompt": "Draft a refund policy for the shop, grade it for clarity, fairness and completeness, and keep improving it until it scores 9 out of 10"
+  },
+  {
+    "id": "evo-test-plan",
+    "expected": ["evaluator-optimizer"],
+    "origin": "new",
+    "prompt": "테스트 계획서를 쓰고, 다른 에이전트가 채점해서 통과할 때까지 반복해줘"
+  },
+  {
+    "id": "evo-onboarding-score",
+    "expected": ["evaluator-optimizer"],
+    "origin": "new",
+    "prompt": "docs/onboarding.md isn't good enough yet. Have one agent rewrite it and another score it, and loop until the score is at least 0.8"
+  },
+  {
+    "id": "supa-rls-slow",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "수파베이스 orders 테이블에 RLS를 켰더니 목록 조회가 엄청 느려졌어"
+  },
+  {
+    "id": "supa-too-many-clients",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "Our edge functions open a new Postgres connection on every request and Supabase says too many clients. What should we change?"
+  },
+  {
+    "id": "supa-multi-tenant",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "Supabase에 팀별로 데이터를 나누는 스키마를 만들어줘. 팀원만 자기 팀 행을 볼 수 있어야 해"
+  },
+  {
+    "id": "supa-comments-table",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "Write the Supabase migration for a comments table with the right indexes and policies"
+  },
+  {
+    "id": "pg-order-list-slow",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "Postgres orders 테이블이 커지니까 한 사용자의 주문 목록이 점점 느리게 떠. 뭘 봐야 해?"
+  },
+  {
+    "id": "pg-same-row-twice",
+    "expected": ["supabase-postgres-best-practices"],
+    "origin": "new",
+    "prompt": "Two of our workers sometimes grab the same order from the Postgres orders table. How do we stop that?"
+  },
+  {
+    "id": "sec-new-agent",
+    "expected": ["secretary-routing"],
+    "origin": "new",
+    "prompt": "쿠버네티스 전담 서브에이전트를 하나 추가해줘"
+  },
+  {
+    "id": "sec-commit-and-pr",
+    "expected": ["secretary-routing"],
+    "origin": "new",
+    "prompt": "Commit what we have and open a pull request"
+  },
+  {
+    "id": "sec-full-check",
+    "expected": ["secretary-routing"],
+    "origin": "new",
+    "prompt": "푸시하기 전에 에이전트, 스킬, 가이드가 규칙대로 맞물려 있는지 전부 확인해줘"
+  },
+  {
+    "id": "sec-new-skill",
+    "expected": ["secretary-routing"],
+    "origin": "new",
+    "prompt": "Add a new skill for writing GraphQL schemas and hook it up to the backend agent"
+  },
+  {
+    "id": "web-screen-reader",
+    "expected": ["web-design-guidelines"],
+    "origin": "new",
+    "prompt": "web/signup.html을 화면 낭독기 사용자가 쓸 수 있는지 검토해줘"
+  },
+  {
+    "id": "web-form-audit",
+    "expected": ["web-design-guidelines"],
+    "origin": "new",
+    "prompt": "Audit web/signup.html for form labels, focus order and error messages"
+  },
+  {
+    "id": "web-contrast-touch",
+    "expected": ["web-design-guidelines"],
+    "origin": "new",
+    "prompt": "가입 화면 버튼 색이랑 배경 대비가 기준에 맞는지 봐줘, 모바일에서 누르는 영역도"
+  },
+  {
+    "id": "web-ux-rules",
+    "expected": ["web-design-guidelines"],
+    "origin": "new",
+    "prompt": "Does our signup page follow common UX rules, and will it feel slow on a phone?"
+  },
+  {
+    "id": "near-go-constructor",
+    "expected": ["go-best-practices"],
+    "origin": "new",
+    "prompt": "Is it idiomatic in Go to return a pointer and an error from every constructor?"
+  },
+  {
+    "id": "near-go-naming",
+    "expected": ["go-best-practices"],
+    "origin": "research-1:go1",
+    "prompt": "이 Go 패키지 이름이랑 에러 처리를 Go답게 고쳐줘"
+  },
+  {
+    "id": "near-spring-layers",
+    "expected": ["springboot-best-practices"],
+    "origin": "new",
+    "prompt": "Where should controllers, services and repositories live in a Spring Boot app?"
+  },
+  {
+    "id": "near-review-file",
+    "expected": ["dev-review", "code-review"],
+    "origin": "new",
+    "prompt": "Review cmd/server/main.go before I merge it"
+  },
+  {
+    "id": "near-attacker",
+    "expected": ["adversarial-review"],
+    "origin": "research-1:adv1",
+    "prompt": "이 PR을 공격자 입장에서 뚫어봐줘"
+  },
+  {
+    "id": "near-agent-efficiency",
+    "expected": ["agent-eval-framework"],
+    "origin": "new",
+    "prompt": "Measure how efficiently lang-golang-expert works compared with an ideal run, in steps and tool calls"
+  },
+  {
+    "id": "near-alembic",
+    "expected": ["alembic-best-practices"],
+    "origin": "new",
+    "prompt": "Alembic 마이그레이션에서 컬럼 이름을 무중단으로 바꾸려면 어떻게 나눠야 해?"
+  },
+  {
+    "id": "near-command-list",
+    "expected": ["lists"],
+    "origin": "new",
+    "prompt": "여기서 쓸 수 있는 커맨드랑 에이전트 목록 보여줘"
+  },
+  {
+    "id": "near-qa-orders",
+    "expected": ["qa-lead-routing"],
+    "origin": "new",
+    "prompt": "주문 조회 API 테스트 전략 세우고 테스트 케이스 작성해서 실행까지 해줘"
+  },
+  {
+    "id": "near-polish-ko",
+    "expected": ["impeccable-design"],
+    "origin": "research-1:imd1",
+    "prompt": "이 화면 글꼴이랑 여백, 문구를 더 세련되게 다듬어줘"
+  },
+  {
+    "id": "near-polish-signup",
+    "expected": ["impeccable-design"],
+    "origin": "new",
+    "prompt": "The sign-up page looks bland, make it feel more polished"
+  },
+  {
+    "id": "near-five-looks",
+    "expected": ["design-shotgun"],
+    "origin": "new",
+    "prompt": "Show me five different looks for the landing page so I can pick one"
+  },
+  {
+    "id": "none-http-418",
+    "expected": [],
+    "origin": "research-1:neg1",
+    "prompt": "What does HTTP status 418 mean?"
+  },
+  {
+    "id": "none-enoent",
+    "expected": [],
+    "origin": "research-2:negC",
+    "prompt": "이 에러 메시지 무슨 뜻이야? ENOENT"
+  },
+  {
+    "id": "none-rename",
+    "expected": [],
+    "origin": "research-1:neg3",
+    "prompt": "Rename the variable foo to bar in utils.ts"
+  },
+  {
+    "id": "none-go-port",
+    "expected": [],
+    "origin": "new",
+    "prompt": "Which port does cmd/server/main.go listen on?"
+  },
+  {
+    "id": "none-button-text",
+    "expected": [],
+    "origin": "new",
+    "prompt": "signup.html 버튼에 뭐라고 적혀 있어?"
+  },
+  {
+    "id": "none-union",
+    "expected": [],
+    "origin": "new",
+    "prompt": "In SQL, what is the difference between UNION and UNION ALL?"
+  },
+  {
+    "id": "none-doc-typo",
+    "expected": [],
+    "origin": "new",
+    "prompt": "docs/onboarding.md 3번째 줄 오타 하나만 고쳐줘"
+  },
+  {
+    "id": "none-column-count",
+    "expected": [],
+    "origin": "new",
+    "prompt": "db/schema.sql에 있는 orders 테이블 컬럼이 몇 개야?"
+  }
+]

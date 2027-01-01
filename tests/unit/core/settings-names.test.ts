@@ -176,7 +176,9 @@ describe('two names of one file by a hard link', () => {
     false,
     true,
   ])('update writes once and both are the new file (names mixed up: %p)', async (isMixed) => {
-    const project = await oneFile('a hard link', JSON.stringify({ ...RTK_HOOK, mine: 1 }));
+    // `1.0` cannot be written the same again, so the copy of this file stays and can be counted
+    const old = JSON.stringify({ ...RTK_HOOK, mine: 1 }).replace('"mine":1', '"mine":1.0');
+    const project = await oneFile('a hard link', old);
     await put(project, '.claude/hooks/scripts/rtk-intercept.sh', 'exit 0\n');
     const spy = isMixed ? otherNames(project) : null;
     const { failure } = await lab

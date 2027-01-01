@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2118: which screens `agy-dialog.py --trust` accepts as the folder-trust
 // dialog. Screens are rendered as recorded on 2026-12-24 (agy 1.6.2/1.6.4 at 200, 60, 40 and
-// 20 columns; codex 0.180.0 at 200; the first test pins the renderer to the recorded rows),
+// 20 columns; codex 0.180.0 at 200) and on 2027-01-01 (agy 1.6.7 at the same four widths); the
+// first two tests pin the renderer to the recorded rows. They are rendered
 // for folders of several shapes, and then changed by one random edit. The original must be
 // accepted; a screen that shows another folder, cursor or text must not.
 // Only the check of the running program is replaced; the rest is the real entry point.
@@ -67,7 +68,15 @@ function wrap(text: string, width: number, indent = ''): string[] {
   return rows.map((r) => indent + r);
 }
 
-function agyScreen(cwd: string, width: number): Screen {
+/** The key hints of agy's dialog: up to 1.6.6, and of 1.6.7. */
+const HINTS_166 = ['↑/↓ Navigate', 'enter Confirm'] as const;
+const HINTS_167 = ['↑/↓ navigate', 'enter confirm'] as const;
+
+function agyScreen(
+  cwd: string,
+  width: number,
+  hints: typeof HINTS_166 | typeof HINTS_167 = HINTS_166
+): Screen {
   const path = wrap(cwd, width);
   const status = 'auto · Gemini Neon · high';
   const rows = [
@@ -83,8 +92,8 @@ function agyScreen(cwd: string, width: number): Screen {
     '  No, exit',
     '',
     ...(width === 20
-      ? ['  ↑/↓ Navigate', '  enter Confirm']
-      : ['  ↑/↓ Navigate · enter Confirm', status.padStart(width)]),
+      ? hints.map((hint) => `  ${hint}`)
+      : [`  ${hints.join(' · ')}`, status.padStart(width)]),
     '',
   ];
   return { program: 'agy', cwd, root: cwd, rows, path: path.map((_, i) => 2 + i) };
@@ -300,6 +309,7 @@ const allScreens = (): Screen[] =>
   folders
     .flatMap((f) => [
       ...[200, 60, 40, 20].map((w) => agyScreen(f, w)),
+      ...[200, 60, 40, 20].map((w) => agyScreen(f, w, HINTS_167)),
       ...[200, 60, 40].map((w) => codexScreen(f, f, w)),
       codexScreen(f, main, 200),
       codexScreen(f, main, 40),
@@ -395,6 +405,15 @@ test('the renderer gives the recorded rows', () => {
   ]);
 });
 
+test('the renderer gives the recorded rows of agy 1.6.7', () => {
+  const file = '../../fixtures/herdr/agy-1.6.7-trust-dialog.json';
+  const recorded = JSON.parse(readFileSync(join(import.meta.dir, file), 'utf8'));
+  const wide = { cols: 200, cwd: '@CWD@', screen: recorded.screen };
+  for (const { cols, cwd, screen } of [wide, ...recorded.narrow]) {
+    expect(agyScreen(cwd, cols, HINTS_167).rows).toEqual([...screen, '']);
+  }
+});
+
 describe('screens a person would tell apart', () => {
   const edit = (s: Screen, from: string, to: string): Case => {
     const text = s.rows.join('\n');
@@ -416,6 +435,7 @@ describe('screens a person would tell apart', () => {
   const [ab, aSpaceB, long] = [0, 1, 4].map((i) => () => folders[i] ?? '') as [Path, Path, Path];
   type Path = () => string;
   const agy = (cwd = ab()) => agyScreen(cwd, 200);
+  const agy167 = (cwd = ab()) => agyScreen(cwd, 200, HINTS_167);
   const codex = (cwd = ab(), trusts = cwd) => codexScreen(cwd, trusts, 200);
   const plain = (s: Screen): Case => ({ s, rows: s.rows });
 
@@ -426,6 +446,23 @@ describe('screens a person would tell apart', () => {
     ['agy: a wrapped folder with blanks (N-5)', () => plain(agyScreen(long(), 35)), YES],
     ['agy: another status line', () => status(agy(), '   plan · Gemini 5 (Low)'), YES],
     ['agy: no status line yet', () => ({ s: agy(), rows: agy().rows.slice(0, -2) }), YES],
+    ['agy 1.6.7: 200 columns', () => plain(agy167()), YES],
+    ['agy 1.6.7: 20 columns', () => plain(agyScreen(long(), 20, HINTS_167)), YES],
+    ['agy 1.6.7: no mode yet', () => status(agy167(), '        Gemini Neon · high'), YES],
+    ['agy 1.6.7: another folder', () => naming(agy167(), main), NOT_AGY],
+    [
+      'agy 1.6.7: the cursor on No',
+      () => edit(agy167(), '> Yes, I trust this folder\n  No', '  Yes, I trust this folder\n> No'),
+      NOT_AGY,
+    ],
+    [
+      'agy 1.6.7: two lines below',
+      () => ({ s: agy167(), rows: [...agy167().rows.slice(0, -1), 'another line', ''] }),
+      HINTS,
+    ],
+    ['agy 1.6.7: one more key hint', () => edit(agy167(), 'confirm', 'confirm · esc back'), HINTS],
+    ['agy: hints of two versions', () => edit(agy167(), 'confirm', 'Confirm'), HINTS],
+    ['agy: hints in capitals', () => edit(agy167(), 'enter confirm', 'ENTER CONFIRM'), HINTS],
     ['agy: ~ for $HOME', () => naming(agy(join(home, 'below')), '~/below'), YES],
     ['codex: narrow', () => plain(codexScreen(ab(), ab(), 40)), YES],
     [

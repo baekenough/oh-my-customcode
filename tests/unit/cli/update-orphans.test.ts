@@ -261,6 +261,7 @@ describe('reportProjectUpdateResult (--all) orphan retirement output', () => {
       i18n.t('cli.update.allProjectUpdated', { from: '0.148.0', to: '2.0.20' }),
       i18n.t('cli.update.orphansMoved', { count: '1', path: BACKUP }),
       '  - .claude/skills/memory-save/SKILL.md',
+      i18n.t('cli.update.copiesStayUnproven'),
       i18n.t('cli.update.orphansRestoreHint'),
       'Kept .claude/skills/old: it is a link',
     ]);

@@ -172,29 +172,44 @@ describe('taking the lock', () => {
     expect(await attempt()).toBe('held');
   });
 
-  it('gives it to one of many calls in one process, also when it was abandoned', async () => {
-    for (let round = 0; round < 20; round++) {
-      if (round % 2 === 1) await putLock();
-      const end = Promise.withResolvers<void>();
-      let holders = 0;
-      const calls = Array.from({ length: 20 }, () =>
-        withProjectLock(project, 'test', async () => {
-          holders++;
-          await end.promise;
-        }).then(
-          () => 'held',
-          (err: ProjectBusyError) => err.reason
-        )
-      );
-      // All but the holder have ended
-      await Promise.race([Promise.all(calls), Bun.sleep(50)]);
-      expect(holders).toBe(1);
-      end.resolve();
-      const ends = await Promise.all(calls);
-      expect(ends.filter((reason) => reason === 'held')).toHaveLength(1);
-      expect(await names()).toEqual([]);
-    }
-  });
+  it(
+    'gives it to one of many calls in one process, also when it was abandoned',
+    async () => {
+      for (let round = 0; round < 20; round++) {
+        if (round % 2 === 1) await putLock();
+        const end = Promise.withResolvers<void>();
+        // No time says when all have tried: each call reports that it has the lock, or has ended
+        const tried = Promise.withResolvers<void>();
+        let holders = 0;
+        let ended = 0;
+        const report = (): void => {
+          if (holders + ended === 20) tried.resolve();
+        };
+        const calls = Array.from({ length: 20 }, () =>
+          withProjectLock(project, 'test', async () => {
+            holders++;
+            report();
+            await end.promise;
+          })
+            .then(
+              () => 'held',
+              (err: ProjectBusyError) => err.reason
+            )
+            .finally(() => {
+              ended++;
+              report();
+            })
+        );
+        await tried.promise;
+        expect(holders).toBe(1);
+        end.resolve();
+        const ends = await Promise.all(calls);
+        expect(ends.filter((reason) => reason === 'held')).toHaveLength(1);
+        expect(await names()).toEqual([]);
+      }
+    },
+    SLOW_TEST_MS
+  );
 });
 
 describe('a lock that is there', () => {
@@ -484,8 +499,8 @@ describe('between processes', () => {
         outputs.push((await runWithPlan([CHILD, project, signals], {})).output.trim());
       });
       await writeFile(join(signals, 'go'), '');
-      const deadline = Date.now() + 15_000;
-      while (outputs.length < AT_ONCE - 1 && Date.now() < deadline) await Bun.sleep(5);
+      // All but the holder end. The limit of the test bounds the wait, and every child ends itself
+      while (outputs.length < AT_ONCE - 1) await Bun.sleep(5);
       expect(outputs).toHaveLength(AT_ONCE - 1);
       expect(outputs.filter((output) => output === 'held')).toEqual([]);
       expect((await lstat(lockPath())).isFile()).toBe(true);

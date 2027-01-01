@@ -193,6 +193,9 @@ esac
 `
     );
     await chmod(join(binDir, 'npm'), 0o755);
+    // macOS checks a new program at its first start. Under load that can take longer than the limit of
+    // the lookup, which then ends it before it says that it started
+    Bun.spawnSync([join(binDir, 'npm'), 'first-start']);
 
     const env: Record<string, string | undefined> = {
       ...process.env,

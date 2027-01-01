@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import * as childProcess from 'node:child_process';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
+import * as fsp from 'node:fs/promises';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import * as http from 'node:http';
 import {
@@ -254,6 +255,27 @@ describe('server log', () => {
   it('should be optional', async () => {
     expect(await createServerLog(join(dir, 'missing', 'log'))).toBeNull();
     expect(await readLogTail(join(dir, 'missing', 'log'))).toBe('');
+  });
+
+  it('should be optional when neither its mode can be set nor the file be closed', async () => {
+    const realOpen = fsp.open;
+    const openSpy = spyOn(fsp, 'open').mockImplementation(async (...args) => {
+      const handle = await realOpen(...args);
+      const close = handle.close.bind(handle);
+      handle.chmod = async () => {
+        throw new Error('no modes here');
+      };
+      handle.close = async () => {
+        await close();
+        throw new Error('close failed');
+      };
+      return handle;
+    });
+    try {
+      expect(await createServerLog(join(dir, 'log'))).toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 
   it('should give the last twenty lines', async () => {

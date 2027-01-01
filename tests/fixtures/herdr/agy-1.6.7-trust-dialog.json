@@ -1,0 +1,141 @@
+{
+  "recorded": "2027-01-01 09:24-09:25 KST, macOS 27.2.0, new terminals with nothing typed into them, 15 s after the dialog appeared",
+  "versions": {
+    "agy": "1.6.7",
+    "hc": "0.1.23"
+  },
+  "how": "`hc read --lines 0` and `hc get --json`; 200x120 started with `hc run --bg`, the narrow ones (40 rows) with the size of `terminal.run` over `hc connect`",
+  "seen": "the status line came up to 3.2 s after the dialog, first as `Gemini Neon · high`, then as recorded",
+  "replaced": "get and screen: address, parent, name, labels; @CWD@ and @PID@ stand for the launch folder and the process. narrow: the digits of the session folder",
+  "get": {
+    "address": "t9",
+    "argv": ["agy"],
+    "cols": 200,
+    "created_ms": 1798763054000,
+    "cwd": "@CWD@",
+    "die_with_parent": true,
+    "exit_code": null,
+    "finished_ms": null,
+    "foreground": {
+      "argv": ["agy"],
+      "cwd": "@CWD@",
+      "name": "agy",
+      "pid": "@PID@"
+    },
+    "identity": "ghostty 1.3.2-dev",
+    "keep": false,
+    "labels": {},
+    "name": "a1",
+    "notify": false,
+    "parent": "tSELF",
+    "pid": "@PID@",
+    "reason": null,
+    "reported": true,
+    "rm": false,
+    "rows": 120,
+    "screen": "exact",
+    "signal": null,
+    "state": "live",
+    "status": {
+      "app": "antigravity",
+      "kind": "permission",
+      "msg": "Trust this folder?",
+      "state": "blocked"
+    },
+    "status_ms": 1798763056007,
+    "template": null,
+    "title": "",
+    "turn": 1
+  },
+  "screen": [
+    "Accessing workspace:",
+    "",
+    "@CWD@",
+    "",
+    "Do you trust the contents of this project?",
+    "",
+    "Antigravity CLI requires permission to read, edit, and execute files here.",
+    "",
+    "> Yes, I trust this folder",
+    "  No, exit",
+    "",
+    "  ↑/↓ navigate · enter confirm",
+    "                                                                                                                                                                               auto · Gemini Neon · high"
+  ],
+  "narrow": [
+    {
+      "cols": 60,
+      "cwd": "/private/tmp/claude-501/s/000000000000/scratchpad/herdr-trust-probe/dirs/agy60.QF5NNh",
+      "screen": [
+        "Accessing workspace:",
+        "",
+        "/private/tmp/claude-501/s/000000000000/scratchpad/herdr-",
+        "trust-probe/dirs/agy60.QF5NNh",
+        "",
+        "Do you trust the contents of this project?",
+        "",
+        "Antigravity CLI requires permission to read, edit, and",
+        "execute files here.",
+        "",
+        "> Yes, I trust this folder",
+        "  No, exit",
+        "",
+        "  ↑/↓ navigate · enter confirm",
+        "                                   auto · Gemini Neon · high"
+      ]
+    },
+    {
+      "cols": 40,
+      "cwd": "/private/tmp/claude-501/s/000000000000/scratchpad/herdr-trust-probe/dirs/agy40.H04pS7",
+      "screen": [
+        "Accessing workspace:",
+        "",
+        "/private/tmp/claude-",
+        "501/s/000000000000/scratchpad/herdr-",
+        "trust-probe/dirs/agy40.H04pS7",
+        "",
+        "Do you trust the contents of this",
+        "project?",
+        "",
+        "Antigravity CLI requires permission to",
+        "read, edit, and execute files here.",
+        "",
+        "> Yes, I trust this folder",
+        "  No, exit",
+        "",
+        "  ↑/↓ navigate · enter confirm",
+        "               auto · Gemini Neon · high"
+      ]
+    },
+    {
+      "cols": 20,
+      "cwd": "/private/tmp/claude-501/s/000000000000/scratchpad/herdr-trust-probe/dirs/agy20.fbTIHg",
+      "screen": [
+        "Accessing workspace:",
+        "",
+        "/private/tmp/claude-",
+        "501/s/000000000000/s",
+        "cratchpad/herdr-",
+        "trust-",
+        "probe/dirs/agy20.fbT",
+        "IHg",
+        "",
+        "Do you trust the",
+        "contents of this",
+        "project?",
+        "",
+        "Antigravity CLI",
+        "requires permission",
+        "to read, edit, and",
+        "execute files here.",
+        "",
+        "> Yes, I trust this",
+        "folder",
+        "  No, exit",
+        "",
+        "  ↑/↓ navigate",
+        "  enter confirm"
+      ]
+    }
+  ]
+}

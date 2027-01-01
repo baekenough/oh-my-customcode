@@ -1,5 +1,5 @@
 /**
- * `omcustom update` asks before moving retired template files to a backup (#1941, #1938).
+ * `omcustom update` asks before it removes retired template files (#1941, #1938).
  *
  * The question is asked only on a terminal (stdin and stdout), outside CI, and not for `--all`,
  * `--dry-run` or `--yes`. Each case runs the real update on a temp project whose old lock owns one
@@ -213,14 +213,26 @@ describe('createOrphanRemovalPrompt', () => {
         i18n.t('cli.update.orphanConfirmHeader', {
           count: '2',
           path: '/work/project',
-          backup: BACKUP,
         })
       );
-      expect(lines[0]).toContain(BACKUP);
+      expect(lines[0]).toContain('without a copy');
       expect(lines).toContain('  - a.md');
       expect(lines).toContain('  - b.md');
       expect(lines.includes(i18n.t('cli.update.orphanConfirmDeclined'))).toBe(!expected);
     }
+  });
+
+  it('with --backup they move to the backup, and the question says so', async () => {
+    const asked: string[] = [];
+    const ask = async (question: string): Promise<string> => {
+      asked.push(question);
+      return 'y';
+    };
+    const confirm = createOrphanRemovalPrompt('/work/project', ask, true);
+    expect(await confirm(['a.md'], { backupDir: BACKUP })).toBe(true);
+    expect(printed()[0]).toContain(`a backup folder at the project root (${BACKUP})`);
+    expect(asked).toEqual(['Move these files to the backup? [y/N] ']);
+    expect([...printed(), ...asked].join()).not.toMatch(/without a copy|remove/i);
   });
 
   it('Ctrl+C keeps the files and says the input was interrupted (review L1)', async () => {
@@ -244,7 +256,7 @@ describe('createOrphanRemovalPrompt', () => {
     expect(printed()).not.toContain(i18n.t('cli.update.orphanConfirmInterrupted'));
   });
 
-  it('has English and Korean texts that say "move to a backup", never "delete"; the prompt defaults to N', async () => {
+  it('has English and Korean texts that say "remove", and that no copy stays; the prompt defaults to N', async () => {
     const keys = [
       'cli.update.orphanConfirmHeader',
       'cli.update.orphanConfirmPrompt',
@@ -252,7 +264,7 @@ describe('createOrphanRemovalPrompt', () => {
       'cli.update.orphanConfirmInterrupted',
       'cli.update.yesOption',
     ];
-    const params = { count: '1', path: '/p', backup: BACKUP };
+    const params = { count: '1', path: '/p' };
     const english = keys.map((key) => i18n.t(key, params));
     let korean: string[] = [];
     try {
@@ -262,16 +274,13 @@ describe('createOrphanRemovalPrompt', () => {
       await initI18n('en');
     }
     expect(english[0]).toContain('/p');
-    expect(english[0]).toContain(BACKUP);
+    expect(english[0]).toContain('without a copy');
+    expect(english[1]).toContain('without a copy');
     expect(english[1]).toContain('[y/N]');
     expect(english[2]).toContain('--yes');
     expect(english[3]).toContain('--yes');
-    expect(korean[0]).toContain(BACKUP);
-    // The backup is inside the project root, not outside it.
-    expect(english[0]).toContain('a backup folder at the project root');
-    expect(english[0]).not.toMatch(/out of the project|outside the project/i);
-    expect(korean[0]).toContain('프로젝트 루트의 백업 폴더');
-    expect(korean[0]).not.toMatch(/프로젝트 밖|프로젝트 외부/);
+    expect(korean[0]).toContain('사본 없이');
+    expect(korean[1]).toContain('사본 없이');
     expect(korean[1]).toContain('[y/N]');
     expect(korean[1]).toContain('하세요');
     expect(korean[2]).toContain('--yes');
@@ -284,10 +293,11 @@ describe('createOrphanRemovalPrompt', () => {
     for (const [index, key] of keys.entries()) {
       expect(korean[index]).not.toBe(key);
       expect(korean[index]).not.toBe(english[index]);
-      expect(english[index]).not.toMatch(/remov|delet/i);
-      expect(english[index]).toMatch(/backup/);
-      expect(korean[index]).not.toMatch(/삭제|제거/);
-      expect(korean[index]).toContain('백업');
+      // Since 2.0.53 a copy of a shipped file does not stay: nobody may look for it
+      expect(english[index]).toMatch(/remove/i);
+      expect(english[index]).not.toMatch(/backup/);
+      expect(korean[index]).toContain('제거');
+      expect(korean[index]).not.toContain('백업');
     }
   });
 });
@@ -423,7 +433,7 @@ describe('updateCommand orphan confirmation (real update)', () => {
     await rm(project, { recursive: true, force: true });
   });
 
-  it("asks on a terminal; 'y' moves the leftover to the backup and says how to restore", async () => {
+  it("asks on a terminal; after 'y', one that no release shipped stays in the backup, and how to restore is said", async () => {
     answer = 'y';
     await run({});
 
@@ -432,9 +442,18 @@ describe('updateCommand orphan confirmation (real update)', () => {
     expect(await backedUpLeftover()).toBe(SHIPPED);
     expect(await lockOwnsLeftover()).toBe(false);
     const header = logged().find((line) => line.startsWith(`${project}: 1 file(s)`)) ?? '';
-    expect(header).toMatch(/\.omcustom-backup-[^/]+\/retired\)/);
+    expect(header).toContain('without a copy');
     expect(logged()).toContain(i18n.t('cli.update.orphansRestoreHint'));
     expect(logged().some((line) => line.startsWith('Moved 1 file(s)'))).toBe(true);
+  });
+
+  it('update --backup asks about a move to the backup', async () => {
+    answer = 'y';
+    await run({ backup: true });
+    expect(questionSpy).toHaveBeenCalledTimes(1);
+    const header = logged().find((line) => line.startsWith(`${project}: 1 file(s)`)) ?? '';
+    expect(header).toMatch(/\.omcustom-backup-[^/]+\/retired\)/);
+    expect(logged()).toContain(i18n.t('cli.update.copiesStayBackup'));
   });
 
   for (const declined of ['', 'n']) {

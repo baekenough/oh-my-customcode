@@ -31,7 +31,7 @@ COPY . .
 RUN go build -o myapp
 
 # Runtime stage
-FROM alpine:3.24
+FROM alpine:3.25
 COPY --from=builder /app/myapp /usr/local/bin/
 CMD ["myapp"]
 ```
@@ -202,8 +202,8 @@ FROM nginx:1.28
 FROM postgres:16
 
 # Minimal images
-FROM gcr.io/distroless/static
-FROM alpine:3.24
+FROM gcr.io/distroless/static:nonroot
+FROM alpine:3.25
 ```
 
 ## Example Dockerfiles

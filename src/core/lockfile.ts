@@ -76,6 +76,12 @@ export interface Lockfile {
    * it also recorded edited files as they were on disk (#2128).
    */
   recordsShipped?: true;
+  /**
+   * {@link managedEntryHash} of the region that `init` or `update` last rendered for the entry document.
+   * Never made from the file on the disk, which can hold edits. Written since 2.0.53; older versions drop
+   * it with every field that they do not know.
+   */
+  managedEntryHash?: string;
   /** Written by `init`, and kept by `update`: the installed version, and since when */
   version?: string;
   installedAt?: string;
@@ -110,7 +116,7 @@ export interface LockfileDiff {
  * Derived from layout.ts to maintain a single source of truth.
  * Excludes 'entry-md' which is handled separately (project root docs).
  */
-const LOCKFILE_COMPONENTS: readonly InstallComponent[] = [
+export const LOCKFILE_COMPONENTS: readonly InstallComponent[] = [
   'rules',
   'agents',
   'skills',
@@ -248,6 +254,11 @@ export interface LockfileWriteOptions extends LockfileGenerationOptions {
    * entry is the hash of a template file, or of what an earlier run recorded.
    */
   rulesIndex?: Buffer;
+  /**
+   * With `shippedBaseline`: {@link managedEntryHash} of the region that this run rendered. Without it, the
+   * one that `shippedBaseline` has stays.
+   */
+  entryHash?: string;
   /** False when a carried entry is not known to be shipped content: the lockfile then proves nothing */
   carriedAreShipped?: boolean;
   /** The guard of the run, which saves a file that is not a lockfile of ours */
@@ -403,6 +414,7 @@ const OWN_KEYS: ReadonlySet<string> = new Set([
   'generatedAt',
   'templateVersion',
   'recordsShipped',
+  'managedEntryHash',
   'files',
   'version',
   'installedAt',
@@ -517,6 +529,7 @@ async function assertLockfileReplaceable(targetDir: string): Promise<boolean> {
 const isSameRecord = (next: Lockfile, previous: Lockfile | null): boolean =>
   previous !== null &&
   next.recordsShipped === previous.recordsShipped &&
+  next.managedEntryHash === previous.managedEntryHash &&
   hasSameLockfileContent(next, previous);
 
 /** What a new lockfile replaces, and how. */
@@ -969,6 +982,9 @@ export function isTrustedLockfile(lockfile: Lockfile | null): lockfile is Lockfi
 
 const hashOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
+/** The hash of the text between the markers of an entry document, with LF. */
+export const managedEntryHash = (region: string): string => hashOf(Buffer.from(region));
+
 /** Whether the lockfile proves that `bytes` at exactly this `path` are what we wrote there. */
 export function provesShipped(lockfile: Lockfile | null, path: string, bytes: Buffer): boolean {
   if (!isTrustedLockfile(lockfile) || !Object.hasOwn(lockfile.files, path)) return false;
@@ -1074,6 +1090,7 @@ export async function generateLockfileForDir(
     shippedBaseline,
     rulesIndex,
     carriedAreShipped,
+    entryHash = shippedBaseline?.managedEntryHash,
     guard: _guard,
     asInstalled: _asInstalled,
     ...generationOptions
@@ -1104,6 +1121,7 @@ export async function generateLockfileForDir(
   if (shippedBaseline !== undefined) {
     await recordShippedOnly(walked, shippedBaseline, join(packageRoot, 'templates'), rulesIndex);
     if (carriedAreShipped !== false) walked.recordsShipped = true;
+    if (typeof entryHash === 'string') walked.managedEntryHash = entryHash;
   }
   return addCarriedEntries(walked, carriedEntries, retiredPaths);
 }

@@ -36,6 +36,12 @@ const realChildProcess = { ...(await import('node:child_process')) };
 
 mock.module('node:child_process', () => ({
   execSync: mockExecSync,
+  // Programs that are only asked something: the same stand-in gets the whole command line
+  execFileSync: (file: string, args: string[], options?: unknown) =>
+    (mockExecSync as (command: string, options?: unknown) => string)(
+      [file, ...args].join(' '),
+      options
+    ),
   spawnSync: mockSpawnSync,
 }));
 
@@ -58,14 +64,20 @@ import {
 
 describe('self-update integration tests', () => {
   let tempDir: string;
+  let originalHome: string | undefined;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'omcustom-test-integration-'));
+    // The self-update cache is below HOME: never the one of whoever runs the tests
+    originalHome = process.env.HOME;
+    process.env.HOME = tempDir;
     mockExecSync.mockClear();
     mockSpawnSync.mockClear();
   });
 
   afterEach(() => {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
     if (tempDir) {
       rmSync(tempDir, { recursive: true, force: true });
     }

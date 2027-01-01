@@ -26,7 +26,9 @@ import {
   logBackupRestoreHint,
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
-import { type CallSource, resolveCalls } from './called-files.js';
+import { identityOf, provesOurs } from './backup-proofs.js';
+import { type SweepRecord, sweepBackup } from './backup-sweep.js';
+import { type CallSource, keyOf, resolveCalls } from './called-files.js';
 import { installCodex, isCodexInstalled } from './codex-installer.js';
 import {
   assertConfigWritable,
@@ -80,6 +82,7 @@ import {
   LOCKFILE_VERSION,
   type Lockfile,
   type LockfileEntry,
+  managedEntryHash,
   provesShipped,
   readLockfile,
   readLockfileFile,
@@ -154,6 +157,7 @@ import {
 } from './scope-filter.js';
 import { openSettings, type SettingsFile, type SettingsSession } from './settings-file.js';
 import { backfillRefreshInterval, reanchorCommands } from './settings-steps.js';
+import { loadShippedContent } from './shipped-content.js';
 import { findBrokenSkillReferences, type SkillReference } from './skill-references.js';
 import { type FileRead, readUserFile } from './user-file.js';
 
@@ -312,9 +316,18 @@ export interface UpdateResult {
    * `deprecated-files.json` entries are moved here, never deleted, and the original `.mcp.json`
    * is copied here when its `ontology-rag` server is removed, as is a protected file of unknown
    * origin before it is updated. Created on the first move or copy;
-   * present only when at least one file was moved or copied.
+   * present only when at least one file is there at the end.
    */
   retiredBackupDir?: string;
+  /**
+   * The files among the moved ones that have no copy any more: they held nothing of the user's. The
+   * others are in `retiredBackupDir`.
+   */
+  sweptFiles?: string[];
+  /** `--backup`: every copy stays (dry run: would), also of what was as shipped */
+  keepsCopies?: true;
+  /** Why the backup folder was not looked through at the end, so that all of it stayed */
+  sweepProblem?: string;
   /**
    * Protected files (`MUST-*.md` rules) that differ from the template and are not covered by
    * preserve settings. `keptEdited`: the lockfile proves the user edited them, so they stay on
@@ -391,7 +404,7 @@ export interface UpdateResult {
   /**
    * Leftovers that oh-my-customcode no longer ships (templates/retired-template-paths.json,
    * #1935). `removed` were moved into `backupDir`, the backup folder at the project root
-   * (`.omcustom-backup-<timestamp>/retired/`, #1938); dry-run lists them
+   * (`.omcustom-backup-<timestamp>/retired/`, #1938), where those in `sweptFiles` are gone again; dry-run lists them
    * in `wouldRemove` instead and creates nothing. `preserved` were kept, with the reason; those
    * without `keptBy` are also in `preservedFiles` and `warnings`, deliberate keeps (`keptBy`) are
    * only here. Present when the retired list was evaluated.
@@ -404,7 +417,7 @@ export interface UpdateResult {
      * Where `removed` went: `<targetDir>/.omcustom-backup-<timestamp>/retired`, keeping each
      * project-relative path except that a leading dot folder loses its dot (`.claude/skills/x`
      * is at `<backupDir>/claude/skills/x`), so Claude Code does not discover the backed-up files
-     * as live skills or agents. Present when at least one file was moved.
+     * as live skills or agents. Present when at least one file is there.
      */
     backupDir?: string;
   };
@@ -597,18 +610,22 @@ export async function loadDeletionCustomizations(
 
 /**
  * Whether a preserve setting names `path`, something in it, or something above it. For an entry with
- * a pattern the fixed part before it counts; one without a fixed part names everything.
+ * a pattern the fixed part before it counts; one without a fixed part names everything. Upper and lower
+ * case are the same here: where the file system thinks so too, the entry names this very file, and
+ * elsewhere a file that stays for nothing does no harm.
  */
 function isUnitPreserved(
   path: string,
   config: OmccConfig,
   customizations: CustomizationManifest | null
 ): boolean {
-  return listPreserveEntries(config, customizations).some((entry) => {
+  const unit = keyOf(path);
+  return listPreserveEntries(config, customizations).some((named) => {
+    const entry = keyOf(named);
     const pattern = entry.search(/[*?[{]/);
     const fixed = pattern === -1 ? entry : entry.slice(0, pattern).replace(/[^/]*$/, '');
     const dir = fixed.replace(/\/$/, '');
-    return dir === '' || `${path}/`.startsWith(`${dir}/`) || dir.startsWith(`${path}/`);
+    return dir === '' || `${unit}/`.startsWith(`${dir}/`) || dir.startsWith(`${unit}/`);
   });
 }
 
@@ -705,6 +722,14 @@ interface RunWriter {
   unknownRules: Set<string>;
   /** Settings and other merged files that this run changed (dry run: would), besides the guard's */
   touched: Set<string>;
+  /** The lockfile from before the run, also when it copies nothing; for the sweep */
+  before: Lockfile | null;
+  /** The files of the units that moved into the backup */
+  moved: SweepRecord[];
+  /** The units without any file, and where they are now */
+  emptyUnits: SweepRecord[];
+  /** For the lockfile, when this run rendered the region that the entry document has now */
+  entryHash?: string;
 }
 
 const runWriters = new WeakMap<UpdateResult, RunWriter>();
@@ -721,6 +746,9 @@ function writerOf(targetDir: string, result: UpdateResult): RunWriter {
     lockfile: null,
     unknownRules: new Set(),
     touched: new Set(),
+    before: null,
+    moved: [],
+    emptyUnits: [],
     guard: new ReplaceGuard(targetDir, backup, {
       writesToo: isLeftToOther,
       isPackaged: () => true,
@@ -1029,7 +1057,7 @@ async function reasonToKeep(
   const { path } = unit;
   const { ownership, lockfile } = await readOwnership(targetDir);
   const view = callViewOf(targetDir, lockfile, isCopied);
-  const callers = (await resolveCalls(await sourcesNow(), view)).callersOf(path);
+  const callers = (await resolveCalls(await sourcesNow(), view)).possibleCallersOf(path);
   if (callers.length > 0) return { why: 'called', reason: namedIn(callers) };
   if (!isProven(unit, ownership)) return { why: 'unproven', reason: UNPROVEN };
   try {
@@ -1068,8 +1096,11 @@ async function retireUnit(
       if (kept !== null) throw new UnitStaysError(kept.why, kept.reason);
       await assertMovable(targetDir, unit);
     } else {
-      const { backup } = writerOf(targetDir, result).guard;
-      const destination = await moveUnit(targetDir, unit, backup, lastLook);
+      const { guard, moved, emptyUnits } = writerOf(targetDir, result);
+      const { backup } = guard;
+      const { destination, files } = await moveUnit(targetDir, unit, backup, lastLook);
+      moved.push(...files);
+      if (unit.files.length === 0 && !unit.isLink) emptyUnits.push({ path, place: destination });
       result.retiredBackupDir = backup.dir;
       if (unit.kind === 'retired') getOrphanRetirement(result).backupDir = backup.dir;
       logMove(unit, destination, lists.deprecated);
@@ -1092,9 +1123,10 @@ function logMove(
 ): void {
   const reason = deprecated.find((entry) => entry.path === path)?.reason;
   if (kind === 'deprecated' && reason !== undefined) {
-    info('update.deprecated_file_moved_to_backup', { path, reason, backup });
-  } else if (kind === 'rtk') info('update.rtk_moved_to_backup', { path, backup });
-  else info('update.retired_file_moved_to_backup', { path, backup });
+    // The one place that says why; whether a copy stays is known at the end
+    info('update.deprecated_file_retired', { path, reason });
+  } else if (kind === 'rtk') debug('update.rtk_moved_to_backup', { path, backup });
+  else debug('update.retired_file_moved_to_backup', { path, backup });
 }
 
 /** The folder below which emptied folders of a retired file go; null outside the components. */
@@ -1298,6 +1330,9 @@ async function dropRetiredLockEntries(
       generatedAt: new Date().toISOString(),
       templateVersion: lockfile.templateVersion,
       ...(lockfile.recordsShipped === true ? { recordsShipped: true } : {}),
+      ...(typeof lockfile.managedEntryHash === 'string'
+        ? { managedEntryHash: lockfile.managedEntryHash }
+        : {}),
       ...(lockfile.installedAt === undefined
         ? {}
         : {
@@ -1757,12 +1792,20 @@ async function updateEntryDoc(
     read = found.bytes;
     const existing = read?.toString('utf-8') ?? null;
     const next = nextEntryDoc(existing, template, options, result);
-    if (next === null || next.content === existing) return;
-    const { changed } = await writerOf(targetDir, result).guard.replaceText(entryPath, {
+    if (next === null) return;
+    const { guard } = writerOf(targetDir, result);
+    // The markers get a line end behind the text
+    const entryHash = managedEntryHash(`${template}\n`);
+    if (next.content === existing) {
+      writerOf(targetDir, result).entryHash = entryHash;
+      return;
+    }
+    const { changed } = await guard.replaceText(entryPath, {
       read,
       place: found.place,
       next: next.content,
     });
+    if (changed) writerOf(targetDir, result).entryHash = entryHash;
     // One that differs only in its counts was no reason for the run
     if (changed && !result.rewrittenRootFiles?.includes(path)) {
       result.rewrittenRootFiles = [...(result.rewrittenRootFiles ?? []), path];
@@ -2125,6 +2168,7 @@ async function regenerateLockfile(
   const lockfileResult = await generateAndWriteLockfileForDir(options.targetDir, {
     // On a dry run its guard writes nothing
     guard: writerOf(options.targetDir, result).guard,
+    entryHash: writerOf(options.targetDir, result).entryHash,
     carriedEntries: carried.entries,
     carriedAreShipped: carried.areShipped,
     shippedBaseline: previousLockfile,
@@ -2202,6 +2246,7 @@ function checkAndInstallCodexAfterUpdate(): void {
  */
 export async function update(options: UpdateOptions): Promise<UpdateResult> {
   const result = createUpdateResult(options);
+  if (options.backup) result.keepsCopies = true;
   try {
     await withProjectOf(options, result, async () => {
       await runUpdate(options, result);
@@ -2211,6 +2256,8 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
       // Also after a failure: the user has to know where the previous versions are
       const hasBackup = runWriters.get(result)?.guard.replaced !== undefined;
       if (!result.success && hasBackup) await ignoreBackups(options, result);
+      // After the folder is ignored by git: a kill in the sweep leaves one that can hold settings
+      await sweepOwnBackup(options, result);
     });
   } catch (err) {
     if (isLockError(err)) result.error = err.message;
@@ -2218,6 +2265,62 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
   }
   reportReplacedFiles(result);
   return result;
+}
+
+/**
+ * After a run without any failure: take out of its backup folder what is proven to come from omcustom.
+ * Nothing that goes wrong here changes how the run ended.
+ */
+async function sweepOwnBackup(options: UpdateOptions, result: UpdateResult): Promise<void> {
+  const writer = runWriters.get(result);
+  const hasFailed =
+    !result.success ||
+    result.error !== undefined ||
+    result.failedComponents !== undefined ||
+    countFailures(result) > 0;
+  if (writer === undefined || hasFailed || options.dryRun || options.backup) return;
+  const { guard, before, moved, emptyUnits } = writer;
+  const records = [...guard.keptOriginals, ...moved];
+  if (records.length + emptyUnits.length === 0) return;
+  try {
+    const list = await loadShippedContent();
+    const identities = await Promise.all(records.map(({ place }) => identityOf(place)));
+    const candidates = new Set(identities.flatMap((identity) => identity ?? []));
+    const version = packageJson.version as string;
+    const context = { targetDir: options.targetDir, list, version, before, candidates };
+    const { gone, stayed } = await sweepBackup(guard.backup.root, records, (path, bytes) =>
+      provesOurs(path, bytes, context)
+    );
+    for (const { place } of gone) guard.originalMoved(place, null);
+    // A program that took the name meanwhile keeps it
+    for (const { from, place } of stayed) if (from !== place) guard.originalMoved(from, place);
+    for (const unit of emptyUnits) {
+      if ((await lstatOrNull(unit.place)) === null) gone.push(unit);
+    }
+    await reportSweep(result, guard.backup.root, [...moved, ...emptyUnits], gone);
+    debug('update.backup_swept', { gone: String(gone.length), stayed: String(stayed.length) });
+  } catch (err) {
+    result.sweepProblem = errorMessage(err, String(err));
+  }
+}
+
+/** Let nothing in `result` point to what is gone. */
+async function reportSweep(
+  result: UpdateResult,
+  root: string,
+  moved: readonly SweepRecord[],
+  gone: readonly SweepRecord[]
+): Promise<void> {
+  const places = new Set(gone.map(({ place }) => place));
+  // How to restore the previous rules index was said when it was written
+  result.warnings = result.warnings.filter(
+    (warning) => ![...places].some((place) => warning.includes(`${place} `))
+  );
+  const swept = moved.filter(({ place }) => places.has(place)).map(({ path }) => path);
+  if (swept.length > 0) result.sweptFiles = swept;
+  const orphans = result.orphanRetirement;
+  if (orphans?.removed.every((path) => swept.includes(path))) delete orphans.backupDir;
+  if ((await lstatOrNull(root)) === null) delete result.retiredBackupDir;
 }
 
 /** Name the skills that agents ask for in vain. Only said: it changes neither files nor exit code. */
@@ -2419,6 +2522,7 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
       lockfileRead,
       lockfileAbsent,
     };
+    writerOf(options.targetDir, result).before = lockfile;
     const upToDate = await findUpToDateComponents(options, updateCheck, context);
     const components = componentsToUpdate(options);
     if (isFullUpdate(options)) {
@@ -3201,6 +3305,9 @@ async function listRootDrift(
   // Missing or unreadable counts as differing; the write itself reports what is wrong
   const current = await readTextFile(join(options.targetDir, entryFile)).catch(() => null);
   const next = nextEntryDoc(current, rendered, options, result);
+  if (next !== null && next.content === current) {
+    writerOf(options.targetDir, result).entryHash = managedEntryHash(`${rendered}\n`);
+  }
   // Other counts alone are no reason for a run
   if (next !== null && withoutCounts(next.content) !== withoutCounts(current ?? '')) {
     drift.push(entryFile);
@@ -3252,6 +3359,23 @@ async function hasPendingRepairs(
   return changedAnything(found) || countFailures(found) > 0;
 }
 
+/**
+ * Whether the lockfile has the record of another region than the one that is there, as after a kill
+ * between the two files. Then the next change of the region could not be told from an edit.
+ */
+function isEntryRecordOld(
+  { targetDir }: UpdateOptions,
+  result: UpdateResult,
+  { lockfile }: UpdateContext
+): boolean {
+  const { entryHash } = writerOf(targetDir, result);
+  return (
+    entryHash !== undefined &&
+    isTrustedLockfile(lockfile) &&
+    lockfile.managedEntryHash !== entryHash
+  );
+}
+
 /** A lockfile without a usable version is written again, though nothing is copied (#2127). */
 async function rewriteStaleLockfile(
   options: UpdateOptions,
@@ -3289,7 +3413,11 @@ async function runWithoutCopies(
     reportKeptPaths(result, await listKeptRootFiles(options.targetDir, isKept));
   }
   const staleLockfile = await lockfileNeedsRewrite(options.targetDir);
-  const pending = migrated || staleLockfile || (await hasPendingRepairs(options, context, plan));
+  const pending =
+    migrated ||
+    staleLockfile ||
+    isEntryRecordOld(options, result, context) ||
+    (await hasPendingRepairs(options, context, plan));
   if (!pending) {
     result.unchanged = true;
     info('update.no_updates');
@@ -3298,7 +3426,10 @@ async function runWithoutCopies(
   const pendingOptions = { ...options, backup: options.backup && pending };
   if (await isBlockedByBackup(pendingOptions, result)) return;
   await finishUpToDateRun(options, result, context, plan);
-  if (staleLockfile) await rewriteStaleLockfile(options, result, context, plan);
+  // The entry document can have got other counts just now
+  if (staleLockfile || isEntryRecordOld(options, result, context)) {
+    await rewriteStaleLockfile(options, result, context, plan);
+  }
   if (migrated) await writeConfig(options, result, context);
   await ignoreBackups(pendingOptions, result);
   result.success = true;

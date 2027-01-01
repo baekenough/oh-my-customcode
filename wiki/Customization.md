@@ -26,9 +26,9 @@ Claude Code's routing system analyzes your request, routes it to the appropriate
 
 ## Preserving Customizations
 
-`omcustom update` keeps what you list in `preserveFiles` in `.omcustomrc.json` (a file, or a directory with everything below it, relative to the project root; not a glob) and the customization manifest's preserve rules. Edited `MUST-*.md` rules are also kept when the lockfile proves the edit; a `MUST` rule of unknown origin is backed up into `.omcustom-backup-<timestamp>/` and updated. If `.omcustomrc.json` cannot be read, or holds a setting or preserve entry of the wrong kind, `update` stops before writing anything. `update` also never writes a project that is newer than the CLI.
+`omcustom update` keeps what you list in `preserveFiles` in `.omcustomrc.json` (a file, or a directory with everything below it, relative to the project root; not a glob) and the customization manifest's preserve rules. Edited `MUST-*.md` rules are also kept when the lockfile proves the edit; a `MUST` rule of unknown origin is copied into `.omcustom-backup-<timestamp>/` and updated. If `.omcustomrc.json` cannot be read, or holds a setting or preserve entry of the wrong kind, `update` stops before writing anything. `update` also never writes a project that is newer than the CLI.
 
-A file that `update` replaces is saved in the run's backup folder first, unless the lockfile proves it unedited. In `CLAUDE.md`, `update` replaces the text between the `omcustom:start` and `omcustom:end` markers and saves the previous document, so keep your own text outside them. See [[CLI Reference]].
+A file that `update` replaces is saved in the run's backup folder first, unless the lockfile proves it unedited. After a run without any failure (and without `--backup`), `update` deletes the copies that it can prove oh-my-customcode shipped or generated, so a folder stays only when it holds something of yours or something that cannot be proven. In `CLAUDE.md`, `update` replaces the text between the `omcustom:start` and `omcustom:end` markers and saves the previous document while doing so, so keep your own text outside them. See [[CLI Reference]].
 
 ---
 

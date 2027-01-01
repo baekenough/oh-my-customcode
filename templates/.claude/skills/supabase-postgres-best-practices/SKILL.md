@@ -1,6 +1,6 @@
 ---
 name: supabase-postgres-best-practices
-description: PostgreSQL performance guidelines from Supabase. Apply when writing SQL, designing schemas, configuring RLS, or optimizing database performance.
+description: Use when working with PostgreSQL or Supabase, for SQL queries, indexes, schemas, row-level security and connection pooling.
 scope: core
 user-invocable: false
 ---

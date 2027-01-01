@@ -3,7 +3,7 @@
  */
 
 import { afterAll, describe, expect, it } from 'bun:test';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,29 +20,46 @@ import {
 
 function createMockDeps(overrides: Partial<InstallerDeps> = {}): InstallerDeps {
   return {
+    ask: () => '',
     exec: () => Buffer.from(''),
     getPlatform: () => 'darwin',
     ...overrides,
   };
 }
 
-/** Deps whose exec records every command and never runs anything. */
+/** Deps whose ask answers that codex is not there. */
+const notInstalled: InstallerDeps['ask'] = () => {
+  throw new Error('not found');
+};
+
+/** Deps whose ask answers that codex is not there before the install, and is there after it. */
+function installedAfter(): InstallerDeps['ask'] {
+  let asked = 0;
+  return () => {
+    asked++;
+    if (asked === 1) {
+      throw new Error('not found');
+    }
+    return '/usr/local/bin/codex';
+  };
+}
+
+/** Deps that record every command and question and never run anything. */
 function createRecordingDeps(): { deps: InstallerDeps; commands: string[] } {
   const commands: string[] = [];
-  const deps = createMockDeps({
-    exec: (cmd) => {
-      commands.push(cmd);
-      throw new Error(`exec must not run in this test: ${cmd}`);
-    },
-  });
+  const refuse = (cmd: string): never => {
+    commands.push(cmd);
+    throw new Error(`exec must not run in this test: ${cmd}`);
+  };
+  const deps = createMockDeps({ ask: refuse, exec: refuse });
   return { deps, commands };
 }
 
-// #1795: running the real `codex` binary writes under ~/.codex. The shell
-// integration tests below still use the real execSync, but with an explicit
-// PATH holding either a stub `codex` or none (plus the system dirs for `which`),
-// so the user's codex never runs. The PATH must be passed via `env`: Bun's
-// execSync ignores runtime changes to process.env.PATH.
+// #1795: running the real `codex` binary writes under ~/.codex. The integration
+// tests below start real programs, but with an explicit PATH holding either a
+// stub `codex` or none (plus the system dirs for `which`), so the user's codex
+// never runs. The PATH is passed via `env`, whatever a runtime does with later
+// changes to process.env.
 const STUB_ROOT = mkdtempSync(join(tmpdir(), 'omcc-codex-stub-'));
 const WITH_CODEX_BIN = join(STUB_ROOT, 'with-codex');
 const WITHOUT_CODEX_BIN = join(STUB_ROOT, 'without-codex');
@@ -59,12 +76,14 @@ afterAll(() => {
   rmSync(STUB_ROOT, { recursive: true, force: true });
 });
 
-/** Deps that run commands through the real execSync with PATH limited to `binDir`. */
-function createShellDeps(binDir: string): InstallerDeps {
+/** Deps that start real programs with PATH limited to `binDir`. */
+function createProgramDeps(binDir: string): InstallerDeps {
   return createMockDeps({
-    exec: (cmd, opts) =>
-      execSync(cmd, {
-        ...opts,
+    ask: (command, args, timeout) =>
+      execFileSync(command, args, {
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        timeout,
         env: { ...process.env, PATH: `${binDir}:${SYSTEM_PATH}`, HOME: STUB_ROOT },
       }),
   });
@@ -108,27 +127,23 @@ function clearEnvGuards(): () => void {
 
 describe('codex-installer', () => {
   describe('isCodexInstalled', () => {
-    it('should return true when a codex executable is on PATH (real shell)', () => {
-      expect(isCodexInstalled(createShellDeps(WITH_CODEX_BIN))).toBe(true);
+    it('should return true when a codex executable is on PATH (real program)', () => {
+      expect(isCodexInstalled(createProgramDeps(WITH_CODEX_BIN))).toBe(true);
     });
 
-    it('should return false when codex is not on PATH (real shell)', () => {
-      expect(isCodexInstalled(createShellDeps(WITHOUT_CODEX_BIN))).toBe(false);
+    it('should return false when codex is not on PATH (real program)', () => {
+      expect(isCodexInstalled(createProgramDeps(WITHOUT_CODEX_BIN))).toBe(false);
     });
 
-    it('should return true when exec succeeds', () => {
+    it('should return true when which answers', () => {
       const deps = createMockDeps({
-        exec: () => Buffer.from('/usr/local/bin/codex'),
+        ask: () => '/usr/local/bin/codex',
       });
       expect(isCodexInstalled(deps)).toBe(true);
     });
 
-    it('should return false when exec throws', () => {
-      const deps = createMockDeps({
-        exec: () => {
-          throw new Error('not found');
-        },
-      });
+    it('should return false when which fails', () => {
+      const deps = createMockDeps({ ask: notInstalled });
       expect(isCodexInstalled(deps)).toBe(false);
     });
   });
@@ -138,24 +153,24 @@ describe('codex-installer', () => {
   // ---------------------------------------------------------------------------
 
   describe('getCodexVersion', () => {
-    it('should return null when codex is not on PATH (real shell)', () => {
-      expect(getCodexVersion(createShellDeps(WITHOUT_CODEX_BIN))).toBeNull();
+    it('should return null when codex is not on PATH (real program)', () => {
+      expect(getCodexVersion(createProgramDeps(WITHOUT_CODEX_BIN))).toBeNull();
     });
 
-    it('should return the trimmed version output of codex --version (real shell)', () => {
-      expect(getCodexVersion(createShellDeps(WITH_CODEX_BIN))).toBe(STUB_VERSION);
+    it('should return the trimmed version output of codex --version (real program)', () => {
+      expect(getCodexVersion(createProgramDeps(WITH_CODEX_BIN))).toBe(STUB_VERSION);
     });
 
-    it('should return trimmed version string when exec succeeds', () => {
+    it('should return trimmed version string when codex answers', () => {
       const deps = createMockDeps({
-        exec: () => '0.117.0\n' as unknown as Buffer,
+        ask: () => '0.117.0\n',
       });
       expect(getCodexVersion(deps)).toBe('0.117.0');
     });
 
-    it('should return null when exec throws', () => {
+    it('should return null when codex fails', () => {
       const deps = createMockDeps({
-        exec: () => {
+        ask: () => {
           throw new Error('command not found');
         },
       });
@@ -258,7 +273,7 @@ describe('codex-installer', () => {
     });
 
     it('should not run any command under the ambient test environment', () => {
-      // bun test sets NODE_ENV=test, so the env guard returns before any exec
+      // bun test sets NODE_ENV=test, so the env guard returns before any command
       const { deps, commands } = createRecordingDeps();
       expect(installCodex(deps)).toBe(false);
       expect(commands).toEqual([]);
@@ -273,19 +288,22 @@ describe('codex-installer', () => {
     it('should return true immediately when codex is already installed', () => {
       const restore = clearEnvGuards();
       try {
-        let callCount = 0;
+        const questions: string[] = [];
+        const commands: string[] = [];
         const deps = createMockDeps({
-          // First call = isCodexInstalled check → succeeds
-          exec: () => {
-            callCount++;
-            return Buffer.from('/usr/local/bin/codex');
+          ask: (command, args) => {
+            questions.push([command, ...args].join(' '));
+            return '/usr/local/bin/codex';
+          },
+          exec: (cmd) => {
+            commands.push(cmd);
+            return Buffer.from('');
           },
           getPlatform: () => 'darwin',
         });
-        const result = installCodex(deps);
-        expect(result).toBe(true);
-        // exec called exactly once (for which codex)
-        expect(callCount).toBe(1);
+        expect(installCodex(deps)).toBe(true);
+        expect(questions).toEqual(['which codex']);
+        expect(commands).toEqual([]);
       } finally {
         restore();
       }
@@ -295,24 +313,16 @@ describe('codex-installer', () => {
       const restore = clearEnvGuards();
       try {
         const commands: string[] = [];
-        // Call sequence:
-        //   1. isCodexInstalled() before install → throws (not installed)
-        //   2. brew install → succeeds
-        //   3. isCodexInstalled() after brew → succeeds
-        let call = 0;
         const deps = createMockDeps({
+          ask: installedAfter(),
           exec: (cmd) => {
-            call++;
             commands.push(cmd);
-            if (call === 1) {
-              throw new Error('not found');
-            }
             return Buffer.from('ok');
           },
           getPlatform: () => 'darwin',
         });
         expect(installCodex(deps)).toBe(true);
-        expect(commands[1]).toBe('brew install openai-codex');
+        expect(commands).toEqual(['brew install openai-codex']);
       } finally {
         restore();
       }
@@ -322,19 +332,10 @@ describe('codex-installer', () => {
       const restore = clearEnvGuards();
       try {
         const commands: string[] = [];
-        // Call sequence:
-        //   1. isCodexInstalled() before → throws
-        //   2. brew install → throws
-        //   3. npm install → succeeds
-        //   4. isCodexInstalled() after npm → succeeds
-        let call = 0;
         const deps = createMockDeps({
+          ask: installedAfter(),
           exec: (cmd) => {
-            call++;
             commands.push(cmd);
-            if (call === 1) {
-              throw new Error('not found');
-            }
             if (cmd.startsWith('brew')) {
               throw new Error('brew failed');
             }
@@ -343,8 +344,7 @@ describe('codex-installer', () => {
           getPlatform: () => 'darwin',
         });
         expect(installCodex(deps)).toBe(true);
-        expect(commands).toContain('brew install openai-codex');
-        expect(commands).toContain('npm install -g @openai/codex');
+        expect(commands).toEqual(['brew install openai-codex', 'npm install -g @openai/codex']);
       } finally {
         restore();
       }
@@ -354,20 +354,16 @@ describe('codex-installer', () => {
       const restore = clearEnvGuards();
       try {
         const commands: string[] = [];
-        let call = 0;
         const deps = createMockDeps({
+          ask: installedAfter(),
           exec: (cmd) => {
-            call++;
             commands.push(cmd);
-            if (call === 1) {
-              throw new Error('not found');
-            }
             return Buffer.from('ok');
           },
           getPlatform: () => 'linux',
         });
         expect(installCodex(deps)).toBe(true);
-        expect(commands).toContain('npm install -g @openai/codex');
+        expect(commands).toEqual(['npm install -g @openai/codex']);
       } finally {
         restore();
       }
@@ -376,12 +372,7 @@ describe('codex-installer', () => {
     it('should return false for unsupported OS', () => {
       const restore = clearEnvGuards();
       try {
-        const deps = createMockDeps({
-          exec: () => {
-            throw new Error('not found');
-          },
-          getPlatform: () => 'win32',
-        });
+        const deps = createMockDeps({ ask: notInstalled, getPlatform: () => 'win32' });
         expect(installCodex(deps)).toBe(false);
       } finally {
         restore();
@@ -392,15 +383,9 @@ describe('codex-installer', () => {
       const restore = clearEnvGuards();
       try {
         // On linux, npm throws → outer catch returns false
-        let call = 0;
         const deps = createMockDeps({
-          exec: (_cmd) => {
-            call++;
-            if (call === 1) {
-              // isCodexInstalled check → not installed
-              throw new Error('not found');
-            }
-            // npm install fails
+          ask: notInstalled,
+          exec: () => {
             throw new Error('install failed');
           },
           getPlatform: () => 'linux',
@@ -415,11 +400,8 @@ describe('codex-installer', () => {
       const restore = clearEnvGuards();
       try {
         const deps = createMockDeps({
-          exec: (cmd) => {
-            if (cmd === 'which codex') {
-              throw new Error('not found');
-            }
-            // both brew and npm throw
+          ask: notInstalled,
+          exec: () => {
             throw new Error('install failed');
           },
           getPlatform: () => 'darwin',

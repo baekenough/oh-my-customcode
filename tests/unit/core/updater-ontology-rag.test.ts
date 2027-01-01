@@ -565,13 +565,8 @@ describe('the .mcp.json backup inside the run backup (#1960)', () => {
 
     expect(result.ontologyRagRetirement?.mcpServer).toEqual({ status: 'kept', reason: 'changed' });
     expect(await readProjectFile('.mcp.json')).toBe(`${MCP_WITH_ENTRY} `);
-    // Nothing else was moved: only the old lockfile is in the backup.
-    const [folder = '', ...others] = await backupDirs();
-    expect(others).toEqual([]);
-    expect(await listTree(join(project, folder))).toEqual([
-      'retired',
-      'retired/omcustom.lock.json',
-    ]);
+    // Nothing else was moved, and the old lockfile holds nothing of the user's
+    expect(await backupDirs()).toEqual([]);
   });
 });
 

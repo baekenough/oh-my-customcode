@@ -38,8 +38,10 @@
          R1이 포착했습니다).
          build가 lockfile 등 tracked 산출물을 다시 쓸 수 있으므로 build 게이트 뒤에 입력 fingerprint를 한 번 더
          기록하고, 이후 위임서는 그 build 뒤 fingerprint를 기준으로 쓰십시오(#1997 #3).
-      6. Coverage threshold check (the coverage gate of the CI Test job in
-         `.github/workflows/ci.yml` — this step exists so that a deferred implement-stage commit,
+      6. Coverage threshold check (the coverage gate of CI: in `.github/workflows/ci.yml` the Test job
+         judges what the `Test coverage` job measures without the files of
+         `.github/tests-without-coverage.txt`, while the local run covers every test file —
+         this step exists so that a deferred implement-stage commit,
          per the implement step 5 REQUIRED ordering, is coverage-gated at the CI floor before
          release even though neither the hook nor CI has run on it yet; #2049):
          - item 4의 동일 상태 coverage raw log와 직접 읽은 exit를 재사용하십시오. build/item 5 등으로
@@ -70,7 +72,7 @@
              /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); step = 0; next }
              job == "test" && /^      - / { step = ($0 ~ /^      - name: Run tests with coverage and check threshold[[:space:]]*$/); if (step) seen = 1; next }
              job == "test" && step && /^[[:space:]]*THRESHOLD=/ { v = $0; sub(/^[[:space:]]*THRESHOLD=/, "", v); sub(/[[:space:]]*$/, "", v); n++ }
-             END { if (!seen && !any) { print "[verify-build] N/A: ci.yml has no coverage threshold step and no line that starts with THRESHOLD=" > "/dev/stderr"; exit 4 }; if (n != 1 || v !~ /^[0-9]+$/) { printf("[verify-build] HALT: %d THRESHOLD= assignments in the ci.yml Test coverage step (exactly 1 with an all-digit value is required)\n", n) > "/dev/stderr"; exit 3 }; print v }
+             END { if (!seen && !any) { print "[verify-build] N/A: ci.yml has no coverage threshold step and no line that starts with THRESHOLD=" > "/dev/stderr"; exit 4 }; if (n != 1 || v !~ /^[0-9]+$/) { printf("[verify-build] HALT: %d THRESHOLD= assignments in the coverage step of the ci.yml Test job (exactly 1 with an all-digit value is required)\n", n) > "/dev/stderr"; exit 3 }; print v }
            ' "$ci"
            # END ci-coverage-floor
          - If either Function or Line coverage is below that floor (the CI job's comparison:

@@ -3,6 +3,11 @@
  * that an older version installed, and an empty one, plus the commands run on copies of them.
  *
  * `update --all` is not run from here: it needs projects under HOME, and skips others silently.
+ *
+ * While the lab lives, HOME and TMPDIR are folders of its own, so that nothing is written into those
+ * of whoever runs the tests. The commands ask neither npm for the latest version (no network) nor
+ * codex for its version. A child started with `Bun.spawn` or `Bun.spawnSync` needs `env` to get the
+ * two folders: without it, Bun 1.4.5 gives it the environment of its own start.
  */
 
 import { afterAll, beforeAll, onTestFinished, spyOn } from 'bun:test';
@@ -28,6 +33,7 @@ import { initCommand } from '../../src/cli/init.js';
 import { printUpdateResults } from '../../src/cli/update.js';
 import * as codexInstaller from '../../src/core/codex-installer.js';
 import { _setRegistryDirForTesting } from '../../src/core/registry.js';
+import * as selfUpdate from '../../src/core/self-update.js';
 import { type UpdateOptions, update } from '../../src/core/updater.js';
 import { i18n, initI18n } from '../../src/i18n/index.js';
 import { resolveTemplatePath } from '../../src/utils/fs.js';
@@ -183,6 +189,22 @@ interface Captured {
   output: string[];
 }
 
+/** Point the variables at folders below `root`; returns what puts the old values back. */
+async function ownFolders(root: string): Promise<() => void> {
+  const folders = { HOME: join(root, 'home'), TMPDIR: join(root, 'tmp') };
+  const old = Object.keys(folders).map((name) => [name, process.env[name]] as const);
+  for (const [name, folder] of Object.entries(folders)) {
+    await mkdir(folder);
+    process.env[name] = folder;
+  }
+  return () => {
+    for (const [name, value] of old) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+}
+
 async function createLossLab(): Promise<{ lab: LossLab; dispose(): Promise<void> }> {
   await initI18n('en');
   await i18n.changeLanguage('en');
@@ -193,21 +215,31 @@ async function createLossLab(): Promise<{ lab: LossLab; dispose(): Promise<void>
   const spies = [
     spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(true),
     spyOn(codexInstaller, 'installCodex').mockReturnValue(false),
+    spyOn(codexInstaller, 'getCodexVersion').mockReturnValue(null),
+    spyOn(selfUpdate, 'checkSelfUpdate').mockReturnValue({
+      checked: false,
+      updateAvailable: false,
+      latestVersion: null,
+      usedCache: false,
+    }),
     spyOn(console, 'log').mockImplementation(record),
     spyOn(console, 'warn').mockImplementation(record),
     spyOn(console, 'error').mockImplementation(record),
     spyOn(console, 'info').mockImplementation(record),
   ];
   let root: string | undefined;
+  let restoreFolders: (() => void) | undefined;
   const dispose = async (): Promise<void> => {
     _setRegistryDirForTesting(undefined);
     for (const spy of spies) spy.mockRestore();
+    restoreFolders?.();
     if (root !== undefined) await removeFolder(root);
   };
   try {
     // Two steps, so that the folder is removed also when resolving its path fails
     root = await mkdtemp(join(tmpdir(), 'omcustom-loss-'));
     root = await realpath(root);
+    restoreFolders = await ownFolders(root);
     return { lab: await prepareLab(root, captured), dispose };
   } catch (err) {
     // The setup error is the one to report; a cleanup error must not replace it

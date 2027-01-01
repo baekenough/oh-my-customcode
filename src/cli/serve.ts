@@ -748,7 +748,7 @@ async function launch(
     await removePidFileIf(pidFile, claim); // this process may live on, and the claim with it
     throw error;
   } finally {
-    await log?.close(); // the server has its own descriptor
+    await closeLog(log); // the server has its own descriptor
   }
 
   if (child.pid === undefined) {
@@ -873,9 +873,17 @@ export async function createServerLog(logFile: string): Promise<FileHandle | nul
     await log.chmod(0o600); // the mode above only applies to a new file
     return log;
   } catch {
-    await log?.close();
+    await closeLog(log);
     return null;
   }
+}
+
+/**
+ * Close this process's descriptor of the log. A failure is ignored: it says nothing about the
+ * server, and thrown it would replace the error of a failed spawn, or lose track of a server.
+ */
+async function closeLog(log: FileHandle | null): Promise<void> {
+  await log?.close().catch(() => {});
 }
 
 /** Enough for the message above a Node stack trace. */

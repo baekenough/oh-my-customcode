@@ -200,6 +200,27 @@ export class ReplaceGuard implements CopyGuard {
     };
   }
 
+  /**
+   * The originals, by absolute place, without the ones that somebody wrote into while they were
+   * replaced, or may have. One can be beside its file instead of in the backup folder.
+   */
+  get keptOriginals(): { path: string; place: string }[] {
+    const late = new Set([...this.edited, ...this.unread].map(({ backup }) => backup));
+    return this.saved
+      .filter(({ backup }) => !late.has(backup))
+      .map(({ path, backup }) => ({ path, place: join(this.backup.dir, backup) }));
+  }
+
+  /** The original at `place` is at `now`, or gone when that is null. */
+  originalMoved(place: string, now: string | null): void {
+    const { backup } = this.entryOf('', place);
+    // By its place: one path can have two originals
+    const index = this.saved.findIndex((entry) => entry.backup === backup);
+    const entry = this.saved[index];
+    if (entry === undefined) return;
+    this.saved.splice(index, 1, ...(now === null ? [] : [this.entryOf(entry.path, now)]));
+  }
+
   /** Whether nothing is written */
   get isPreview(): boolean {
     return this.options.preview === true;

@@ -1199,6 +1199,7 @@ def field(answer, test, *path):
 # line saying what differs. Reported means (recorded 2026-12-24, hc 0.1.23):
 #   agy 1.6.4      .status blocked, kind permission, msg "Trust this folder?"
 #   agy 1.6.6      the same at turn 1 (recorded 2026-12-31, nothing typed)
+#   agy 1.6.7      the same at turn 0 or 1 (recorded 2027-01-01, nothing typed)
 #   codex 0.180.0  .status null and .records["startup/trust"] blocked, kind
 #                  permission, with no other blocked record beside it
 # The pids and argv words to compare are read wherever the answer has them

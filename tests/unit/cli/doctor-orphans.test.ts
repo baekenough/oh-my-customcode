@@ -19,7 +19,7 @@ function sha256(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
-const MOVES = "'omcustom update' moves it to a backup";
+const MOVES = "'omcustom update' removes it";
 const UNIT = '.claude/skills/memory-save';
 const UNPROVEN = `Kept ${UNIT}: the lockfile does not record it with this content`;
 const PRESERVED = '1 retired file(s) kept by your preserve settings';
@@ -90,7 +90,7 @@ describe('checkOrphans', () => {
     expect(await checkOrphans(tempDir, listFile)).toBeNull();
   });
 
-  it('says update moves an owned unmodified leftover to a backup, in English and Korean (#1938)', async () => {
+  it('says update removes an owned unmodified leftover, in English and Korean (#1938)', async () => {
     await writeLockfileFor(tempDir, { [SKILL]: { templateHash: sha256(SHIPPED_CONTENT) } });
     await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
     await writeProjectFile(SKILL, SHIPPED_CONTENT);
@@ -104,14 +104,14 @@ describe('checkOrphans', () => {
       await initI18n('en');
     }
 
-    expect(english).toContain('.omcustom-backup-<timestamp>/retired/');
-    expect(english).not.toMatch(/removes it|deletes it/);
+    expect(english).toContain(MOVES);
     expect(korean).toContain(UNIT);
-    expect(korean).toContain('백업(.omcustom-backup-<timestamp>/retired/)으로 옮깁니다');
-    expect(korean).not.toMatch(/제거합니다|삭제합니다/);
+    expect(korean).toContain("'omcustom update'가 제거합니다");
+    // No copy stays, so nobody may look for one
+    expect(english + korean).not.toMatch(/backup|백업/);
   });
 
-  it('warns and says update moves to a backup a leftover the lock owns with a matching hash', async () => {
+  it('warns and says update removes a leftover the lock owns with a matching hash', async () => {
     await writeLockfileFor(tempDir, { [SKILL]: { templateHash: sha256(SHIPPED_CONTENT) } });
     await writeRetiredList([{ path: SKILL, sha256: [sha256(SHIPPED_CONTENT)] }]);
     await writeProjectFile(SKILL, SHIPPED_CONTENT);
@@ -125,7 +125,7 @@ describe('checkOrphans', () => {
     expect(result?.details).toHaveLength(1);
     expect(result?.details?.[0]).toContain(UNIT);
     expect(result?.details?.[0]).toContain('unmodified leftover');
-    expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
+    expect(result?.details?.[0]).toContain(MOVES);
     expect(result?.details?.[0]).not.toContain('delete it manually');
   });
 
@@ -203,7 +203,7 @@ describe('checkOrphans', () => {
 
     expect(result?.status).toBe('warn');
     expect(result?.message).not.toContain('could not run');
-    expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
+    expect(result?.details?.[0]).toContain(MOVES);
   });
 
   it('honors manifest preserveFiles and modifiedFiles while another list is missing', async () => {
@@ -248,7 +248,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
+    expect(result?.details?.[0]).toContain(MOVES);
   });
 
   it('does not report as preserved when the preserve setting names another path', async () => {
@@ -259,7 +259,7 @@ describe('checkOrphans', () => {
 
     const result = await checkOrphans(tempDir, listFile);
 
-    expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
+    expect(result?.details?.[0]).toContain(MOVES);
     expect(result?.details?.[0]).not.toContain('preserve settings');
   });
 
@@ -540,7 +540,7 @@ describe('checkOrphans', () => {
 
       expect(result?.details).toHaveLength(1);
       expect(result?.details?.[0]).toContain(UNIT);
-      expect(result?.details?.[0]).toContain("'omcustom update' moves it to a backup");
+      expect(result?.details?.[0]).toContain(MOVES);
     });
   });
 

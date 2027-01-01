@@ -25,7 +25,7 @@ export { isInstructionFileName };
 const execFileAsync = promisify(execFile);
 
 /** Suffix that keeps a backed-up instruction file from loading. */
-const INSTRUCTION_BACKUP_SUFFIX = '.backup';
+export const INSTRUCTION_BACKUP_SUFFIX = '.backup';
 
 /** Upper bound on `.backup-N` names tried for one file. */
 const MAX_COLLISION_SUFFIX = 1000;

@@ -203,8 +203,18 @@ describe('main', () => {
 
   it('writes the file, then --check passes until it goes stale or missing', async () => {
     await seedHistory();
-    // What the second file is made from (hook-retirement-registry.test.ts): a release without hooks
-    await put('templates/.claude/hooks/hooks.json', '{ "hooks": {} }');
+    // What the other files are made from: hook-retirement-registry.test.ts, shipped-content.test.ts
+    await put('package.json', '{ "version": "1.1.54" }');
+    await put('templates/CLAUDE.md.en', 'entry doc\n');
+    const hooks = [{ type: 'command', command: 'true' }];
+    await put(
+      'templates/.claude/hooks/hooks.json',
+      JSON.stringify({ hooks: { Stop: [{ hooks }] } })
+    );
+    const table = "[{ event: 'Stop', description: 'x',\n decision: 'wrap-guard' },\n];";
+    await put('src/core/hooks-settings.ts', `export const CLASSIFICATION_TABLE = ${table}`);
+    git(repo, 'add', 'package.json', 'templates/CLAUDE.md.en', 'templates/.claude/hooks', 'src');
+    git(repo, 'commit', '-q', '-m', 'hooks');
     const files = [{ path: '.claude/rules/keep.md', reason: 'x', since: '1.0.0' }];
     await put('templates/deprecated-files.json', JSON.stringify({ description: '', files }));
     git(repo, 'tag', 'v1.1.53');

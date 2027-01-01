@@ -417,7 +417,8 @@ describe('the built-in protected list (MUST rules) in update()', () => {
     expect((await lstat(join(project, MUST_RULE))).isSymbolicLink()).toBe(true);
     expect(await read('shared.md')).toBe(await template(MUST_RULE));
     expect(result.protectedFiles?.backedUp).toEqual([MUST_RULE]);
-    expect(result.replacedFiles?.files.map(({ path }) => path)).toEqual(['.omcustomrc.json']);
+    // The old config holds nothing of the user's, so it is not among the copies
+    expect(result.replacedFiles?.files ?? []).toEqual([]);
     const [name] = await backups();
     expect(await read(`${name}/retired/claude/rules/MUST-safety.md`)).toBe(EDIT);
   });
