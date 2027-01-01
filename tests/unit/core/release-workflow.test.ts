@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 
 const RELEASE_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/release.yml');
@@ -22,6 +22,11 @@ const CI_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/ci.yml'
 const PROVEN_STEP_NAME = 'Detect tree already verified by PR CI';
 const TEST_STEP_NAME = 'Run tests with coverage';
 const CI_TEST_STEP_NAME = 'Run tests with coverage and check threshold';
+/** Job and step of ci.yml that run the tests; the job "Test" judges them */
+const CI_RUNS = [
+  ['test-coverage', 'Test coverage', 'Run covered tests'],
+  ['test-plain', 'Test without coverage', 'Run remaining tests'],
+] as const;
 const SKIP_TRUE_LINE = 'echo "skip=true" >> "$GITHUB_OUTPUT"';
 
 // ---------------------------------------------------------------------------
@@ -122,6 +127,69 @@ describe('ci.yml — coupling the proof relies on', () => {
     const step = findStep(ci.jobs?.test, (s) => s.name === CI_TEST_STEP_NAME);
     expect(step).toBeDefined();
   });
+
+  it('keeps the names of the two jobs that run the tests, and of their steps', async () => {
+    const ci = await loadWorkflow(CI_WORKFLOW);
+    for (const [id, job, name] of CI_RUNS) {
+      expect(ci.jobs?.[id]?.name).toBe(job);
+      expect(findStep(ci.jobs?.[id], (s) => s.name === name)?.run).toContain('ci-test.sh');
+    }
+  });
+
+  it('names the base branch of the run in a step of Detect Changes', async () => {
+    const { changes } = (await loadWorkflow(CI_WORKFLOW)).jobs ?? {};
+    expect(changes?.name).toBe('Detect Changes');
+    const named = changes?.steps?.filter((s) => s.name?.startsWith('Pull request into '));
+    expect(named?.map((s) => s.name)).toEqual([
+      `Pull request into \${{ github.base_ref || 'no branch' }}`,
+    ]);
+  });
+});
+
+describe('release.yml — the full suite, when nothing is proven', () => {
+  const load = async () => {
+    const steps = (await loadWorkflow(RELEASE_WORKFLOW)).jobs?.test?.steps ?? [];
+    const at = steps.findIndex((s) => s.name === TEST_STEP_NAME);
+    return { suite: steps[at], check: steps[at + 1] };
+  };
+
+  it('runs all test files and checks the coverage right after, under the same condition', async () => {
+    const { suite, check } = await load();
+    expect(suite?.run).toBe('bash .github/scripts/ci-test.sh all');
+    expect(check?.if).toBe(suite?.if);
+    expect(check?.env).toEqual({
+      FUNC_COV: `\${{ steps.${suite?.id}.outputs.func }}`,
+      LINE_COV: `\${{ steps.${suite?.id}.outputs.line }}`,
+    });
+  });
+
+  it('has the limit of ci.yml', async () => {
+    const limit = /^ *THRESHOLD=(\d+)$/m;
+    const { check } = await load();
+    const ci = findStep(
+      (await loadWorkflow(CI_WORKFLOW)).jobs?.test,
+      (s) => s.name === CI_TEST_STEP_NAME
+    );
+    expect(limit.exec(check?.run ?? '')?.[1]).toBe('98');
+    expect(limit.exec(ci?.run ?? '')?.[1]).toBe('98');
+  });
+
+  it.each([
+    ['98', '98.00', 0],
+    ['100.00', '98.31', 0],
+    ['97.99', '99', 1],
+    ['99', '97.99', 1],
+    ['', '99', 1],
+    ['99', '', 1],
+    ['NaN', '99', 1],
+    ['99', '100.01', 1],
+  ])('functions "%s" and lines "%s" end with %i', async (FUNC_COV, LINE_COV, status) => {
+    const { check } = await load();
+    const res = spawnSync('bash', ['-eo', 'pipefail', '-c', check?.run ?? 'exit 99'], {
+      env: { PATH: process.env.PATH, FUNC_COV, LINE_COV },
+    });
+    expect(res.status).toBe(status);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -134,6 +202,7 @@ type FixtureMode = string;
 const WRONG_SHA = 'f'.repeat(40);
 const NO_CHECK_RUN_REASON = 'no single completed successful Test check run on PR head';
 const NO_REAL_STEP_REASON = 'did not run the real test step to success';
+const NOT_BOTH_REASON = 'has no proof that both test jobs ran to success';
 
 interface FixtureCase {
   label: string;
@@ -161,6 +230,21 @@ const CHECK_RUN_FAULTS: FixtureCase[] = [
     mode: 'cr-head-sha',
     reason: NO_CHECK_RUN_REASON,
   },
+  {
+    label: 'a queued Test check run beside a successful one',
+    mode: 'cr-and-queued',
+    reason: NO_CHECK_RUN_REASON,
+  },
+  {
+    label: 'a running Test check run beside a successful one',
+    mode: 'cr-and-running',
+    reason: NO_CHECK_RUN_REASON,
+  },
+  {
+    label: 'more check runs than received',
+    mode: 'cr-total',
+    reason: NO_CHECK_RUN_REASON,
+  },
   { label: 'check_runs is null', mode: 'cr-null', reason: NO_CHECK_RUN_REASON },
 ];
 
@@ -179,6 +263,104 @@ const JOB_FAULTS: FixtureCase[] = [
   },
   { label: 'real test step renamed', mode: 'job-step-renamed', reason: NO_REAL_STEP_REASON },
 ];
+
+/** What a PR may not change, or its own CI run proves nothing */
+const CHANGED_FILES: [string, string, string][] = [
+  ['.github/workflows/ci.yml', 'name: CI\n# edited\n', 'the PR changed workflows'],
+  ['.github/workflows/other.yml', 'name: Other\n', 'the PR changed workflows'],
+  ['.github/scripts/ci-test.sh', 'exit 0\n', 'the PR changed workflows'],
+  ['.github/tests-without-coverage.txt', 'a.test.ts\n', 'the PR changed workflows'],
+  ['bunfig.toml', '[test]\n', 'the PR changed workflows'],
+  ['package.json', '{"version":"1.0.0","scripts":{"prepare":"x"}}\n', 'the PR changed the scripts'],
+  ['package.json', '{"version":"1.0.0"}\n', 'the PR changed the scripts'],
+  ['package.json', 'no json\n', 'cannot read package.json of the PR head'],
+  // jq prints the scripts, which are those of the base, and then fails
+  [
+    'package.json',
+    '{"version":"1.0.1","scripts":{}}\n}\n',
+    'cannot read package.json of the PR head',
+  ],
+];
+
+/** One thing wrong in the list of the CI runs of the PR head; `run` is the valid one */
+const CI_RUN_FAULTS: [string, (run: Record<string, unknown>) => unknown][] = [
+  ['a push', (run) => list({ ...run, event: 'push' })],
+  ['another workflow file', (run) => list({ ...run, path: '.github/workflows/copy.yml' })],
+  ['a run in progress', (run) => list({ ...run, status: 'in_progress' })],
+  ['another run', (run) => list({ ...run, id: 78 })],
+  ['a newer attempt', (run) => list({ ...run, run_attempt: 3 })],
+  ['another commit', (run) => list({ ...run, head_sha: WRONG_SHA })],
+  ['a queued run beside it', (run) => list(run, { ...run, id: 78, status: 'queued' })],
+  ['a finished run beside it', (run) => list(run, { ...run, id: 78 })],
+  ['more runs than received', (run) => ({ ...list(run), total_count: 2 })],
+  ['no run', () => list()],
+  ['no list', () => ({ message: 'Not Found' })],
+];
+
+const list = (...runs: Record<string, unknown>[]) => ({
+  total_count: runs.length,
+  workflow_runs: runs,
+});
+
+type ApiJob = Record<string, unknown> & { name: string };
+
+/** What GitHub answers for the jobs of one attempt; each entry breaks one thing of a valid answer */
+const ATTEMPT_FAULTS: [string, (jobs: ApiJob[]) => object][] = [
+  ['no jobs', () => ({ jobs: [] })],
+  ['more jobs than received', (jobs) => ({ total_count: 101, jobs })],
+  [
+    'a pull request into another branch',
+    (jobs) => ({
+      jobs: change(jobs, 'Detect Changes', {
+        steps: [{ name: 'Pull request into release/v1', conclusion: 'success' }],
+      }),
+    }),
+  ],
+  [
+    'no job that names the base branch',
+    (jobs) => ({ jobs: jobs.filter(({ name }) => name !== 'Detect Changes') }),
+  ],
+  ['no job list', () => ({ message: 'Not Found' })],
+  ['another job as Test', (jobs) => ({ jobs: change(jobs, 'Test', { id: 999 }) })],
+  // The CI before the split: "Test" ran everything itself
+  ['only the job Test', (jobs) => ({ jobs: jobs.filter(({ name }) => name === 'Test') })],
+  ...CI_RUNS.flatMap(([, job, step]): [string, (jobs: ApiJob[]) => object][] => [
+    [`${job}: missing`, (jobs) => ({ jobs: jobs.filter(({ name }) => name !== job) })],
+    [`${job}: twice`, (jobs) => ({ jobs: [...jobs, ...jobs.filter(({ name }) => name === job)] })],
+    ...['failure', 'cancelled', 'skipped'].map((conclusion): [string, (j: ApiJob[]) => object] => [
+      `${job}: ${conclusion}`,
+      (jobs) => ({ jobs: change(jobs, job, { conclusion }) }),
+    ]),
+    [
+      `${job}: a failed one beside a successful one`,
+      (jobs) => ({ jobs: [...jobs, { ...jobs[0], name: job, conclusion: 'failure' }] }),
+    ],
+    [`${job}: in progress`, (jobs) => ({ jobs: change(jobs, job, { status: 'in_progress' }) })],
+    [`${job}: other commit`, (jobs) => ({ jobs: change(jobs, job, { head_sha: WRONG_SHA }) })],
+    [`${job}: other run`, (jobs) => ({ jobs: change(jobs, job, { run_id: 78 }) })],
+    [`${job}: other attempt`, (jobs) => ({ jobs: change(jobs, job, { run_attempt: 1 }) })],
+    [`${job}: other workflow`, (jobs) => ({ jobs: change(jobs, job, { workflow_name: 'Other' }) })],
+    [`${job}: no steps`, (jobs) => ({ jobs: change(jobs, job, { steps: [] }) })],
+    [
+      `${job}: step skipped, as on a PR-merge push`,
+      (jobs) => ({
+        jobs: change(jobs, job, { steps: [{ name: step, conclusion: 'skipped' }] }),
+      }),
+    ],
+  ]),
+];
+
+function change(jobs: ApiJob[], name: string, over: Record<string, unknown>): ApiJob[] {
+  return jobs.map((job) => (job.name === name ? { ...job, ...over } : job));
+}
+
+/** The four answers of GitHub that the step reads */
+interface Evidence {
+  runs: unknown;
+  job: unknown;
+  jobs: object;
+  ciRuns: unknown;
+}
 
 interface CaseResult {
   status: number | null;
@@ -201,6 +383,12 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
     ancestryMasked: '',
     ancestryMaskedHead: '',
   };
+  /** Merges into develop after `shas.merge`, and histories of develop without it on the first line */
+  const develop = { movedOn: '', without: '', aside: '' };
+  /** A merge of a PR that repairs a package.json with something after its JSON, and its head */
+  const repaired = { merge: '', head: '' };
+  /** Per entry of CHANGED_FILES: a merge of a PR that changed this file, and its head */
+  const changed: { merge: string; head: string }[] = [];
 
   const gitEnv = (): Record<string, string> => ({
     PATH: process.env.PATH ?? '',
@@ -232,6 +420,7 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
   }
 
   async function commitFile(file: string, content: string, message: string): Promise<void> {
+    await mkdir(dirname(join(repoDir, file)), { recursive: true });
     await writeFile(join(repoDir, file), content);
     git('add', file);
     git('commit', '-m', message);
@@ -255,10 +444,25 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
 
     // Fixture history: A (main) -> B (head) ; M = merge(main, head) ; M2 = merge(C, head).
     git('init', '-q', '-b', 'main');
+    git('init', '-q', '--bare', join(root, 'origin.git'));
+    git('remote', 'add', 'origin', join(root, 'origin.git'));
+    await commitFile('.github/workflows/ci.yml', 'name: CI\n', 'workflow');
+    await commitFile('package.json', '{"version":"1.0.0","scripts":{}}\n', 'package');
     await commitFile('base.txt', 'base\n', 'A');
+    for (const [i, [file, content]] of CHANGED_FILES.entries()) {
+      git('checkout', '-q', '-b', `changes-${i}`, 'main');
+      await commitFile(file, content, `change ${file}`);
+      const head = git('rev-parse', 'HEAD');
+      git('checkout', '-q', '-b', `merge-${i}`, 'main');
+      git('merge', '--no-ff', '-q', '-m', 'M', `changes-${i}`);
+      changed.push({ merge: git('rev-parse', 'HEAD'), head });
+    }
+    git('checkout', '-q', 'main');
     git('branch', 'main2');
     git('branch', 'main3');
     git('checkout', '-q', '-b', 'pr-head');
+    // As every release PR does
+    await commitFile('package.json', '{"scripts":{},"version":"1.0.1"}\n', 'version');
     await commitFile('feature.txt', 'feature\n', 'B');
     shas.nonMerge = git('rev-parse', 'HEAD');
     git('checkout', '-q', 'main');
@@ -291,6 +495,29 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
     git('merge', '--no-ff', '-q', '-m', 'M4', 'pr-head2');
     shas.ancestryMasked = git('rev-parse', 'HEAD');
 
+    git('checkout', '-q', '-b', 'later-pr', shas.merge);
+    await commitFile('later.txt', 'later\n', 'F');
+    git('checkout', '-q', '-b', 'moved-on', shas.merge);
+    await commitFile('direct.txt', 'direct\n', 'G');
+    git('merge', '--no-ff', '-q', '-m', 'M5', 'later-pr');
+    develop.movedOn = git('rev-parse', 'HEAD');
+    // develop went on from the base of the PR, and somebody merged the PR into the old base by hand
+    git('checkout', '-q', '-b', 'without', `${shas.merge}^1`);
+    await commitFile('newer.txt', 'newer\n', 'H');
+    develop.without = git('rev-parse', 'HEAD');
+    git('merge', '--no-ff', '-q', '-m', 'M6', shas.merge);
+    develop.aside = git('rev-parse', 'HEAD');
+    git('push', '-q', 'origin', `${shas.merge}:refs/heads/develop`);
+
+    git('checkout', '-q', '-b', 'broken', `${shas.merge}^1`);
+    await commitFile('package.json', '{"version":"1.0.0","scripts":{}}\n}\n', 'break');
+    git('checkout', '-q', '-b', 'repair');
+    await commitFile('package.json', '{"version":"1.0.0","scripts":{}}\n', 'repair');
+    repaired.head = git('rev-parse', 'HEAD');
+    git('checkout', '-q', 'broken');
+    git('merge', '--no-ff', '-q', '-m', 'M7', 'repair');
+    repaired.merge = git('rev-parse', 'HEAD');
+
     // gh shim: serves fixture JSON chosen by GH_FIXTURE_MODE.
     const shim = [
       '#!/usr/bin/env bash',
@@ -301,6 +528,8 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
       'fi',
       'case "$2" in',
       '  *check-runs*) cat "$GH_FIXTURE_DIR/$mode.check-runs.json" ;;',
+      '  *actions/runs/77/attempts/2/jobs*) cat "$GH_FIXTURE_DIR/$mode.jobs.json" ;;',
+      '  *actions/workflows/ci.yml/runs\\?head_sha=*) cat "$GH_FIXTURE_DIR/$mode.ci-runs.json" ;;',
       '  *actions/jobs/*) cat "$GH_FIXTURE_DIR/$mode.job.json" ;;',
       '  *) echo "gh shim: unexpected args: $*" >&2; exit 1 ;;',
       'esac',
@@ -317,8 +546,23 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
       conclusion: 'success',
       ...over,
     });
-    const checkRuns = (runs: unknown) => ({ total_count: 1, check_runs: runs });
+    const checkRuns = (runs: unknown) => ({
+      total_count: Array.isArray(runs) ? runs.length : 1,
+      check_runs: runs,
+    });
+    const ciRun = (sha: string) => ({
+      id: 77,
+      run_attempt: 2,
+      head_sha: sha,
+      event: 'pull_request',
+      path: '.github/workflows/ci.yml',
+      status: 'completed',
+    });
     const job = (head: string, over: Record<string, unknown> = {}) => ({
+      id: 123,
+      run_id: 77,
+      run_attempt: 2,
+      status: 'completed',
       workflow_name: 'CI',
       name: 'Test',
       head_sha: head,
@@ -328,12 +572,47 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
     });
 
     const head = shas.nonMerge;
-    const modes: Record<string, { runs: unknown; job: unknown }> = {
+    const attemptJobs = (sha: string): ApiJob[] => [
+      job(sha),
+      job(sha, {
+        id: 199,
+        name: 'Detect Changes',
+        steps: [{ name: 'Pull request into develop', conclusion: 'success' }],
+      }),
+      ...CI_RUNS.map(([, name, step], i) =>
+        job(sha, { id: 200 + i, name, steps: [{ name: step, conclusion: 'success' }] })
+      ),
+    ];
+    /** All the evidence that a commit needs */
+    const proofOf = (sha: string): Evidence => ({
+      runs: checkRuns([checkRun(sha)]),
+      job: job(sha),
+      jobs: { jobs: attemptJobs(sha) },
+      ciRuns: list(ciRun(sha)),
+    });
+    const modes: Record<string, Partial<Evidence>> = {
       ok: { runs: checkRuns([checkRun(head)]), job: job(head) },
       // valid evidence for the M4 PR head (ancestry is then the only failing proof step)
-      'ok-m4': {
-        runs: checkRuns([checkRun(shas.ancestryMaskedHead)]),
-        job: job(shas.ancestryMaskedHead),
+      'ok-m4': proofOf(shas.ancestryMaskedHead),
+      'cr-and-queued': {
+        runs: checkRuns([
+          checkRun(head),
+          checkRun(head, { id: 124, status: 'queued', conclusion: null }),
+        ]),
+      },
+      'cr-and-running': {
+        runs: checkRuns([
+          checkRun(head, { id: 124, status: 'in_progress', conclusion: null }),
+          checkRun(head),
+        ]),
+      },
+      'cr-total': { runs: { total_count: 2, check_runs: [checkRun(head)] } },
+      'no-ci-runs': {},
+      'no-run-id': { runs: checkRuns([checkRun(head)]), job: job(head, { run_id: null }) },
+      'no-attempt': { runs: checkRuns([checkRun(head)]), job: job(head, { run_attempt: null }) },
+      'other-attempt': {
+        job: job(head, { run_attempt: 3 }),
+        ciRuns: list({ ...ciRun(head), run_attempt: 3 }),
       },
       vacuous: {
         runs: checkRuns([checkRun(head)]),
@@ -385,7 +664,27 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
         job: job(head, { steps: [{ name: 'Run tests', conclusion: 'success' }] }),
       },
     };
-    for (const [mode, fixture] of Object.entries(modes)) {
+    for (const [i, [, answer]] of ATTEMPT_FAULTS.entries()) {
+      modes[`attempt-${i}`] = {
+        runs: checkRuns([checkRun(head)]),
+        job: job(head),
+        jobs: answer(attemptJobs(head)),
+      };
+    }
+    for (const [i, [, answer]] of CI_RUN_FAULTS.entries()) {
+      modes[`ci-run-${i}`] = { ciRuns: answer(ciRun(head)) };
+    }
+    for (const [i, { head: changedHead }] of changed.entries()) {
+      modes[`changed-${i}`] = proofOf(changedHead);
+    }
+    modes.repaired = proofOf(repaired.head);
+    for (const [mode, parts] of Object.entries(modes)) {
+      const fixture = { ...proofOf(head), ...parts };
+      const jobs = { total_count: (fixture.jobs as { jobs?: [] }).jobs?.length, ...fixture.jobs };
+      await writeFile(join(fixtureDir, `${mode}.jobs.json`), JSON.stringify(jobs));
+      if (mode !== 'no-ci-runs') {
+        await writeFile(join(fixtureDir, `${mode}.ci-runs.json`), JSON.stringify(fixture.ciRuns));
+      }
       await writeFile(join(fixtureDir, `${mode}.check-runs.json`), JSON.stringify(fixture.runs));
       await writeFile(join(fixtureDir, `${mode}.job.json`), JSON.stringify(fixture.job));
     }
@@ -397,7 +696,14 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
     }
   });
 
-  async function runCase(label: string, sha: string, mode: FixtureMode): Promise<CaseResult> {
+  /** `tip` is what the remote has as develop: by default the tagged commit, as right after a merge */
+  async function runCase(
+    label: string,
+    sha: string,
+    mode: FixtureMode,
+    tip: string | null = sha
+  ): Promise<CaseResult> {
+    git('push', '-q', '-f', 'origin', `${tip ?? ''}:refs/heads/develop`);
     const outFile = join(root, `out-${label}`);
     const res = spawnSync('bash', [stepScript], {
       cwd: repoDir,
@@ -431,6 +737,33 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
     expect(r.output).toContain('skip=true');
     expect(r.output).not.toContain('skip=false');
     expect(r.stdout).toContain('skipping duplicate test run');
+  });
+
+  it('skips also when develop has moved on since the merge', async () => {
+    const r = await runCase('moved-on', shas.merge, 'ok', develop.movedOn);
+    expect([r.status, r.output]).toEqual([0, 'skip=true\n']);
+  });
+
+  it('runs the suite for a merge by hand that develop does not have, or has beside its first line', async () => {
+    for (const [label, tip] of Object.entries({ hand: develop.without, aside: develop.aside })) {
+      const r = await runCase(label, shas.merge, 'ok', tip);
+      expect([label, r.status, r.output]).toEqual([label, 0, 'skip=false\n']);
+      expect(r.stdout).toContain('is not on the first-parent line of develop');
+    }
+  });
+
+  it('asks the remote for develop, and runs the suite when it does not answer', async () => {
+    // What the checkout knew of develop would be enough
+    git('update-ref', 'refs/remotes/origin/develop', shas.merge);
+    const r = await runCase('no-develop', shas.merge, 'ok', null);
+    expect([r.status, r.output]).toEqual([0, 'skip=false\n']);
+    expect(r.stdout).toContain('cannot fetch develop');
+  });
+
+  it('runs the suite when the package.json of the base has something after its JSON', async () => {
+    const r = await runCase('repaired', repaired.merge, 'repaired');
+    expect([r.status, r.output]).toEqual([0, 'skip=false\n']);
+    expect(r.stdout).toContain('cannot read package.json of the base parent');
   });
 
   it('runs the suite for a non-merge commit', async () => {
@@ -513,4 +846,36 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
       expect(r.stdout).toContain(c.reason);
     });
   }
+
+  const attemptCases: [string, string, string][] = [
+    ...ATTEMPT_FAULTS.map(([label], i): [string, string, string] => [
+      label,
+      `attempt-${i}`,
+      NOT_BOTH_REASON,
+    ]),
+    ['no run id', 'no-run-id', 'no run id for Test job'],
+    ['no attempt number', 'no-attempt', 'no run attempt for Test job'],
+    ['a failed lookup of the jobs', 'other-attempt', 'jobs lookup failed'],
+    ['a failed lookup of the CI runs', 'no-ci-runs', 'CI runs lookup failed'],
+    ...CI_RUN_FAULTS.map(([label], i): [string, string, string] => [
+      `among the CI runs, ${label}`,
+      `ci-run-${i}`,
+      'is not the only CI run of PR head',
+    ]),
+  ];
+  it.each(attemptCases)('runs the suite when the attempt has: %s', async (_label, mode, reason) => {
+    const r = await runCase(mode, shas.merge, mode);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe('skip=false\n');
+    expect(r.stdout).toContain(reason);
+  });
+
+  it.each(
+    CHANGED_FILES.map(([file, , reason], i): [string, number, string] => [file, i, reason])
+  )('runs the suite when the PR changed what its own proof rests on: %s (%i)', async (_file, i, reason) => {
+    const r = await runCase(`changed-${i}`, changed[i]?.merge ?? '', `changed-${i}`);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe('skip=false\n');
+    expect(r.stdout).toContain(reason);
+  });
 });

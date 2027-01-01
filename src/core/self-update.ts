@@ -11,6 +11,7 @@ import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
 import { type HomeSources, resolveHomeDir } from '../utils/home.js';
 import { parseJson } from '../utils/parse.js';
+import { askProgram, LATE_SIGNAL } from '../utils/run-program.js';
 
 const DEFAULT_PACKAGE_NAME = 'oh-my-customcode';
 const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -455,12 +456,7 @@ export function fetchLatestVersionFromNpm(
 ): string | null {
   try {
     const output = runChild(
-      () =>
-        execSync(`npm view ${packageName} version --json`, {
-          encoding: 'utf-8',
-          stdio: 'pipe',
-          timeout: 3000,
-        }),
+      () => askProgram('npm', ['view', packageName, 'version', '--json'], 3000),
       exit
     ).trim();
 
@@ -693,10 +689,7 @@ function installGlobalPackage(
 
 function npmGlobalRoot(exit: (code: number) => void): string | null {
   try {
-    const output = runChild(
-      () => execSync('npm root -g', { encoding: 'utf-8', stdio: 'pipe', timeout: 5000 }),
-      exit
-    );
+    const output = runChild(() => askProgram('npm', ['root', '-g'], 5000), exit);
     return output.trim() || null;
   } catch (error) {
     if (error instanceof SelfUpdateInterruptedError) {
@@ -712,13 +705,16 @@ function probeVersion(
   env: NodeJS.ProcessEnv,
   exit: (code: number) => void
 ): string | null {
-  // npx may download the package first, a local binary starts at once
+  // npx may download the package first, a local binary starts at once. Only the latter is killed: npm
+  // has to clean up its cache after an install that it did not finish
+  const isNpx = command === 'npx';
   const child = runChild(
     () =>
       spawnSync(command, args, {
         encoding: 'utf-8',
         stdio: 'pipe',
-        timeout: command === 'npx' ? 120000 : 30000,
+        timeout: isNpx ? 120000 : 30000,
+        killSignal: isNpx ? 'SIGTERM' : LATE_SIGNAL,
         env,
       }),
     exit

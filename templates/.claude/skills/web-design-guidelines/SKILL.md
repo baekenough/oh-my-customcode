@@ -1,6 +1,6 @@
 ---
 name: web-design-guidelines
-description: UI code review with 44 rules for accessibility, performance, and UX
+description: Use to check UI code for accessibility, keyboard use, contrast, performance and UX rules. Visual polish is impeccable-design.
 scope: core
 user-invocable: false
 ---

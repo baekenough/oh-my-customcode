@@ -1,7 +1,7 @@
 ---
 title: Evaluator Optimizer
 type: skill
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
   - .claude/skills/evaluator-optimizer/SKILL.md
   - .claude/skills/evaluator-optimizer/test-coverage.md
@@ -16,7 +16,7 @@ related:
 
 # Evaluator Optimizer
 
-Parameterized generate-and-evaluate loop for quality-critical output, code review included.
+Use to score and rewrite any output such as docs, plans or drafts until it passes a rubric, or to loop critical code through review until it is clean.
 
 ## Overview
 
@@ -53,3 +53,4 @@ Other presets cover documentation, test coverage (configuration and parameters i
 
 - `.claude/skills/evaluator-optimizer/SKILL.md`
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): gained the code preset with `severity_gate` in place of worker-reviewer-pipeline.
+- Content-drift resync 2027-01-01 (v2.0.53): new description.

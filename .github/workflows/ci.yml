@@ -52,6 +52,10 @@ jobs:
             echo "merge_commit=false" >> "$GITHUB_OUTPUT"
             echo "::notice::parents=$PARENTS textual=$TEXTUAL — full CI"
           fi
+      # release.yml reads the base branch of this run from the name: after the merge the API no longer
+      # tells it, and the base of a pull request can be changed without a new run.
+      - name: Pull request into ${{ github.base_ref || 'no branch' }}
+        run: echo "The name of this step is its result."
 
   lockfile-sync:
     name: Lockfile Sync
@@ -152,12 +156,19 @@ jobs:
         if: needs.changes.outputs.merge_commit != 'true'
         run: bun run .github/scripts/validate-docs.ts --programmatic-only
 
-  test:
-    name: Test
+  # The suite runs in two jobs. .github/tests-without-coverage.txt names the files of the second one;
+  # this one runs all others. The required check is the job `test` below, which judges both.
+  # release.yml ("Detect tree already verified by PR CI") names both jobs and their last steps.
+  test-coverage:
+    name: Test coverage
     needs: [lockfile-sync, changes]
     runs-on: ubuntu-latest
     # Bounds a hung run (#2115: bun 1.4.2 test workers could spin forever on Linux; the per-test timeout did not end them).
     timeout-minutes: 20
+    outputs:
+      ran: ${{ steps.suite.outputs.ran }}
+      func: ${{ steps.suite.outputs.func }}
+      line: ${{ steps.suite.outputs.line }}
     steps:
       - name: PR-merge skip notice
         if: needs.changes.outputs.merge_commit == 'true'
@@ -193,52 +204,114 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 zsh
 
-      - name: Run tests with coverage and check threshold
+      - name: Run covered tests
+        id: suite
         if: needs.changes.outputs.merge_commit != 'true'
         shell: bash
+        run: bash .github/scripts/ci-test.sh coverage
+
+  test-plain:
+    name: Test without coverage
+    needs: [lockfile-sync, changes]
+    runs-on: ubuntu-latest
+    # Bounds a hung run (#2115: bun 1.4.2 test workers could spin forever on Linux; the per-test timeout did not end them).
+    timeout-minutes: 20
+    outputs:
+      ran: ${{ steps.suite.outputs.ran }}
+    steps:
+      - name: PR-merge skip notice
+        if: needs.changes.outputs.merge_commit == 'true'
+        run: echo "Skipped — PR-merge commit already verified on the PR."
+      - name: Checkout
+        if: needs.changes.outputs.merge_commit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        if: needs.changes.outputs.merge_commit != 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Cache Bun dependencies
+        if: needs.changes.outputs.merge_commit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        if: needs.changes.outputs.merge_commit != 'true'
+        run: bun install --frozen-lockfile
+
+      # ubuntu-latest has no zsh. Without it, tests that run shell blocks under zsh fail or skip (#2115).
+      - name: Install zsh
+        if: needs.changes.outputs.merge_commit != 'true'
+        timeout-minutes: 5
         run: |
-          # Run coverage: tee shows output in real-time AND saves to file
-          set +e
-          rm -f /tmp/coverage-output.txt
-          bun test --coverage --parallel 2>&1 | tee /tmp/coverage-output.txt
-          # PIPESTATUS is bash-specific (requires shell: bash above)
-          TEST_EXIT=${PIPESTATUS[0]}
-          set -e
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 zsh
 
-          COVERAGE_OUTPUT=$(cat /tmp/coverage-output.txt)
+      - name: Run remaining tests
+        id: suite
+        if: needs.changes.outputs.merge_commit != 'true'
+        shell: bash
+        run: bash .github/scripts/ci-test.sh plain
 
-          # Any non-zero bun exit code fails the job (no pass-output heuristic: a leaked
-          # process.exitCode or an unhandled error can exit non-zero with " 0 fail")
-          if [ $TEST_EXIT -ne 0 ]; then
-            echo "::error::Tests failed with exit code $TEST_EXIT"
-            exit 1
-          fi
-
-          # Extract coverage percentages from "All files" line
-          # Format: "All files | XX.XX | YY.YY |"
-          COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep -E "All files.*\|")
-          echo "Coverage line: $COVERAGE_LINE"
-
-          # Extract function and line coverage percentages
-          FUNC_COV=$(echo "$COVERAGE_LINE" | awk -F'|' '{print $2}' | tr -d ' ')
-          LINE_COV=$(echo "$COVERAGE_LINE" | awk -F'|' '{print $3}' | tr -d ' ')
-
-          echo "Function coverage: $FUNC_COV%"
-          echo "Line coverage: $LINE_COV%"
-
-          # Check if coverage is >= 98%
-          # DI refactoring in codex-installer.ts enables full branch testing
+  # The required check "Test". `if: always()` is needed: a required check that is skipped, as this job
+  # would be after a failed dependency, does not block a merge. It passes only when both jobs above
+  # really ran and passed, or when neither ran on the push of a PR-merge commit.
+  test:
+    name: Test
+    if: always()
+    needs: [changes, lockfile-sync, test-coverage, test-plain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The auto-dev workflow (15-verify-build.yaml) reads THRESHOLD from this step, and release.yml
+      # requires its success: keep the name.
+      - name: Run tests with coverage and check threshold
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_COMMIT: ${{ needs.changes.outputs.merge_commit }}
+          CHANGES: ${{ needs.changes.result }}
+          LOCKFILE: ${{ needs.lockfile-sync.result }}
+          COVERAGE: ${{ needs.test-coverage.result }}
+          PLAIN: ${{ needs.test-plain.result }}
+          COVERAGE_RAN: ${{ needs.test-coverage.outputs.ran }}
+          PLAIN_RAN: ${{ needs.test-plain.outputs.ran }}
+          FUNC_COV: ${{ needs.test-coverage.outputs.func }}
+          LINE_COV: ${{ needs.test-coverage.outputs.line }}
+        run: |
+          set -euo pipefail
           THRESHOLD=98
+          fail() { echo "::error::$1"; exit 1; }
 
-          FUNC_OK=$(echo "$FUNC_COV $THRESHOLD" | awk '{print ($1 >= $2) ? "1" : "0"}')
-          LINE_OK=$(echo "$LINE_COV $THRESHOLD" | awk '{print ($1 >= $2) ? "1" : "0"}')
+          echo "changes=$CHANGES lockfile-sync=$LOCKFILE event=$EVENT merge_commit=$MERGE_COMMIT"
+          echo "with coverage: $COVERAGE ran=$COVERAGE_RAN; without: $PLAIN ran=$PLAIN_RAN"
+          [ "$CHANGES/$LOCKFILE/$COVERAGE/$PLAIN" = success/success/success/success ] ||
+            fail "A job that this check depends on did not succeed"
 
-          if [ "$FUNC_OK" != "1" ] || [ "$LINE_OK" != "1" ]; then
-            echo "::error::Coverage below threshold. Function: $FUNC_COV%, Line: $LINE_COV% (required: >= $THRESHOLD%)"
-            exit 1
+          if [ "$EVENT/$MERGE_COMMIT" = push/true ]; then
+            [ -z "$COVERAGE_RAN$PLAIN_RAN$FUNC_COV$LINE_COV" ] || fail "Tests ran on a PR-merge commit"
+            echo "Skipped — PR-merge commit already verified on the PR."
+            exit 0
           fi
+          case "$EVENT/$MERGE_COMMIT" in
+            pull_request/false | push/false) ;;
+            *) fail "Unexpected event and merge_commit: $EVENT/$MERGE_COMMIT" ;;
+          esac
 
-          echo "Coverage check passed: Function $FUNC_COV%, Line $LINE_COV% (threshold: $THRESHOLD%)"
+          [ "$COVERAGE_RAN/$PLAIN_RAN" = yes/yes ] || fail "A test job succeeded without running its tests"
+          echo "Function coverage: $FUNC_COV%, line coverage: $LINE_COV% (required: >= $THRESHOLD%)"
+          for value in "$FUNC_COV" "$LINE_COV"; do
+            [[ "$value" =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail "Not a percentage: '$value'"
+            awk -v v="$value" -v t="$THRESHOLD" 'BEGIN { exit !(v + 0 >= t + 0 && v + 0 <= 100) }' ||
+              fail "Coverage out of range: $value% (required: >= $THRESHOLD%)"
+          done
+          echo "Both test jobs passed."
 
   version-sync:
     name: Version Sync

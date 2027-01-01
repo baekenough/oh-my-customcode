@@ -107,7 +107,7 @@ async function expectNotice(project: string, name: string): Promise<void> {
   expect(notice).toBe(await shipped(skill(name)));
 }
 
-it('moves all 19 unchanged folders to one backup and writes nothing on the next update', async () => {
+it('removes all 19 unchanged folders without a copy and writes nothing on the next update', async () => {
   const project = await lab.copyOf(previous);
   const questions: string[][] = [];
   const first = await run(project, {
@@ -119,15 +119,12 @@ it('moves all 19 unchanged folders to one backup and writes nothing on the next 
   expect(first.success).toBe(true);
   expect(questions).toEqual([RETIRED.map(skill)]);
   expect(first.orphanRetirement?.removed.slice().sort()).toEqual(RETIRED.map(skill));
-  const backup = first.orphanRetirement?.backupDir;
-  if (!backup) throw new Error('No retirement backup');
-  expect(backup.startsWith(join(project, '.omcustom-backup-'))).toBe(true);
-  for (const name of RETIRED) {
-    expect(existsSync(join(project, SKILLS, name))).toBe(false);
-    expect(await readFile(join(backup, 'claude/skills', name, 'SKILL.md'))).toEqual(
-      Buffer.from(old[skill(name)])
-    );
-  }
+  for (const name of RETIRED) expect(existsSync(join(project, SKILLS, name))).toBe(false);
+  // A release shipped every one of them as it was: the sweep at the end took them out of the backup
+  const copies = [...(await contentsBelow(project)).keys()].filter((path) =>
+    /^\.omcustom-backup-.*\/skills\//.test(path)
+  );
+  expect(copies).toEqual([]);
   for (const name of MOVED) await expectNotice(project, name);
   for (const name of PACKAGE) {
     expect(await text(project, skill(name))).toBe(await shipped(skill(name)));

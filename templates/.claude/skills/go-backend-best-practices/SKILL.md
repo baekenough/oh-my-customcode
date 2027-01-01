@@ -1,6 +1,6 @@
 ---
 name: go-backend-best-practices
-description: Go backend patterns from Uber style and standard layout
+description: Use when structuring a Go HTTP or gRPC service, for project layout, handlers and layers. Language idioms are in go-best-practices.
 scope: core
 user-invocable: false
 ---
@@ -120,6 +120,23 @@ guidelines:
 ```
 
 Reference: guides/go-backend/uber-style.md
+
+### 9. gRPC Server
+
+Checked 2027-01-01 against grpc-go v1.86.0.
+
+```yaml
+files: ".proto in api/proto/, its go_package option with the full import path; *.pb.go and *_grpc.pb.go beside it (protoc with paths=source_relative for --go_opt and --go-grpc_opt); regenerate after every change of a .proto file"
+handler: "Thin type in internal/handler over the same service layer as HTTP: convert the message, call the service, map the error; embed Unimplemented<Service>Server by value"
+errors: "Return status.Error or status.Errorf with a fitting code, for example codes.NotFound or codes.InvalidArgument; any other error, except a context error, reaches the client as codes.Unknown together with its text"
+client_deadline: "Always set a realistic one (context.WithTimeout); gRPC sets none by default"
+server_context: "Pass the ctx of the handler to every call, Go propagates its deadline to outgoing RPCs; stop work you started when ctx is done"
+interceptors: "grpc.ChainUnaryInterceptor and grpc.ChainStreamInterceptor for logging, metrics and authorization; the first one is the outermost"
+health: "Register health.NewServer() with RegisterHealthServer; SetServingStatus per service, an empty name stands for the whole server"
+shutdown: "Shutdown() of the health server, then GracefulStop(), which blocks until pending RPCs finish; a timer calls Stop() as the upper limit"
+```
+
+Reference: https://grpc.io/docs/guides/, https://grpc.io/docs/languages/go/, https://pkg.go.dev/google.golang.org/grpc
 
 ## Application
 

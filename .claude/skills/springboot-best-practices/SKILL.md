@@ -5,51 +5,22 @@ scope: core
 user-invocable: false
 ---
 
-Version: Spring Boot 4.2 (checked 2026-12-31, https://spring.io/projects/spring-boot/).
+# Spring Boot
 
-## Rules
+Project decisions and version facts for Spring Boot 4.2 on Java 25 (checked 2027-01-01, https://spring.io/projects/spring-boot/). The project's own settings and existing code win where they differ, except for secrets: they are always externalized. The files named below are reference implementations in `examples/`.
 
-### 1. Project Structure
-Layered architecture: controller (REST), service (business logic), repository (data access), model/entity, dto, config, exception.
+**Always**: constructor injection, layered architecture, DTOs, global exception handling, externalized config, proper security, layer-appropriate tests.
 
-### 2. Dependency Injection
-Constructor injection preferred. Use @RequiredArgsConstructor with final fields. Avoid field injection with @Autowired.
-
-```java
-// GOOD: Constructor injection
-@Service
-@RequiredArgsConstructor
-public class UserService {
-    private final UserRepository userRepository;
-    private final EmailService emailService;
-}
-```
-
-### 3. REST API Design
-@RestController + @RequestMapping. Use @Validated for input, ResponseEntity for responses, proper HTTP status codes.
-
-See `examples/controller-example.java` for reference implementation.
-
-### 4. Service Layer
-Business logic in services. @Transactional boundaries at service level. Interface + implementation pattern.
-
-See `examples/service-example.java` for reference implementation.
-
-### 5. Data Access
-Spring Data JPA. @Query or method naming for custom queries. @Entity with proper JPA annotations.
-
-See `examples/repository-example.java` and `examples/entity-example.java` for reference implementations.
-
-### 6. Exception Handling
-@RestControllerAdvice for global handling. Domain-specific exceptions with proper HTTP status mapping.
-
-See `examples/exception-handler-example.java` for reference implementation.
-
-### 7. Configuration
-Profile-based: application-{profile}.yml. @ConfigurationProperties for type-safe config. Externalize sensitive values.
+- **Layers**: controller (REST), service (business logic), repository (data access), model/entity, dto, config, exception.
+- **Injection**: through the constructor. Use `@RequiredArgsConstructor` with `final` fields. Avoid field injection with `@Autowired`.
+- **Controllers**: `@RestController` + `@RequestMapping`. Use `@Validated` for input, `ResponseEntity` for responses, proper HTTP status codes. `controller-example.java`
+- **Services**: business logic, `@Transactional` boundaries, interface + implementation pattern. `service-example.java`
+- **Data access**: Spring Data JPA; `@Query` or method names for custom queries; `@Entity` with proper JPA annotations. `repository-example.java`, `entity-example.java`
+- **Exceptions**: `@RestControllerAdvice` for global handling; domain-specific exceptions with proper HTTP status mapping. `exception-handler-example.java`
+- **Security**: Spring Security with a `SecurityFilterChain`, proper authentication and authorization patterns. Externalize secrets. `security-config-example.java`
+- **Settings**: `@ConfigurationProperties` for type-safe config (`config-properties-example.java`), profile files `application-{profile}.yml`. Externalize sensitive values, for example:
 
 ```yaml
-# application.yml
 spring:
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
@@ -59,19 +30,7 @@ spring:
     password: ${DATABASE_PASSWORD}
 ```
 
-See `examples/config-properties-example.java` for type-safe configuration properties.
+## Tests
 
-### 8. Security
-Spring Security with SecurityFilterChain. Externalize secrets. Proper authentication/authorization patterns.
-
-See `examples/security-config-example.java` for reference implementation.
-
-### 9. Testing
-@WebMvcTest (controller), @DataJpaTest (repository), @SpringBootTest (integration), @MockitoBean for mocking (import `org.springframework.test.context.bean.override.mockito.MockitoBean`).
-Use `spring-boot-starter-webmvc-test` for MVC tests and `spring-boot-starter-data-jpa-test` for JPA tests.
-
-See `examples/controller-test-example.java` and `examples/repository-test-example.java` for reference implementations.
-
-## Application
-
-Always: constructor injection, layered architecture, DTOs, global exception handling, externalized config, proper security, layer-appropriate tests.
+- `@WebMvcTest` for controllers (use the starter `spring-boot-starter-webmvc-test`; `controller-test-example.java`), `@DataJpaTest` for repositories (starter `spring-boot-starter-data-jpa-test`; `repository-test-example.java`), `@SpringBootTest` for integration.
+- Mocking: `@MockitoBean` from `org.springframework.test.context.bean.override.mockito`; Boot 4 has no `@MockBean`. The slice annotations are in `org.springframework.boot.webmvc.test.autoconfigure` and `org.springframework.boot.data.jpa.test.autoconfigure`.

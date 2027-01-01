@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import * as childProcess from 'node:child_process';
 import { spawn as spawnAsync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,6 +39,7 @@ function binaryReader(version: string | null) {
 
 describe('autoSelfUpdate (#1946)', () => {
   let tempDir: string;
+  let originalHome: string | undefined;
   let logSpy: ReturnType<typeof spyOn>;
   let warnSpy: ReturnType<typeof spyOn>;
   let originalStdinTTY: boolean | undefined;
@@ -60,6 +62,9 @@ describe('autoSelfUpdate (#1946)', () => {
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'omcustom-auto-self-update-'));
+    // The self-update cache is below HOME: never the one of whoever runs the tests
+    originalHome = process.env.HOME;
+    process.env.HOME = tempDir;
     logSpy = spyOn(console, 'log').mockImplementation(() => {});
     warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
     originalStdinTTY = process.stdin.isTTY;
@@ -78,6 +83,8 @@ describe('autoSelfUpdate (#1946)', () => {
     logSpy.mockRestore();
     warnSpy.mockRestore();
     setTty(originalStdinTTY, originalStdoutTTY);
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
     rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -164,6 +171,27 @@ describe('autoSelfUpdate (#1946)', () => {
         'omcustom update'
       );
       expect(exit).toHaveBeenCalledWith(3);
+    });
+
+    it.each([
+      ['a local binary that is late is killed', ENTRY, 'SIGKILL'],
+      ['npx is asked to end, because it may be installing', '/h/.npm/_npx/1/x.js', 'SIGTERM'],
+    ])('%s', (_, entry, killSignal) => {
+      const spawnSpy = spyOn(childProcess, 'spawnSync').mockReturnValue({
+        status: 0,
+        signal: null,
+        stdout: '1.5.0',
+      } as never);
+      try {
+        const base = options({ argv: ['node', entry, 'init'] });
+        const deps = { ...base.deps, probeFn: undefined };
+        expect(autoSelfUpdate({ ...base, deps })).toBe('relaunched');
+        expect(spawnSpy.mock.calls.map((call) => call[2])).toEqual([
+          expect.objectContaining({ killSignal }),
+        ]);
+      } finally {
+        spawnSpy.mockRestore();
+      }
     });
 
     it('maps a child killed by a signal to 128 + signal number', () => {
@@ -612,12 +640,18 @@ describe('SIGINT while a child runs (#1948)', () => {
   const selfUpdateSource = join(import.meta.dir, '../../../src/core/self-update.ts');
   const nodePath = spawnSync('node', ['--version']).error ? null : 'node';
   let dir: string;
+  let originalHome: string | undefined;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'omcustom-sigint-'));
+    // The self-update cache is below HOME: never the one of whoever runs the tests
+    originalHome = process.env.HOME;
+    process.env.HOME = dir;
   });
 
   afterEach(() => {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
     rmSync(dir, { recursive: true, force: true });
   });
 

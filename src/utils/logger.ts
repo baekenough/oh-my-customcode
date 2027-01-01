@@ -167,8 +167,9 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'update.self_update_skipped': 'Skipped update: source project cannot update itself',
     'update.deprecated_file_invalid_path':
       'Skipped deprecated file with invalid path: {{path}} ({{reason}})',
-    'update.deprecated_file_moved_to_backup':
-      'Moved deprecated file to the backup: {{path}} -> {{backup}} ({{reason}})',
+    'update.backup_swept': 'Backup of this run checked: {{gone}} file(s) deleted, {{stayed}} kept',
+    'update.deprecated_file_retired':
+      'Deprecated file removed from the project: {{path}} ({{reason}})',
     'update.rtk_moved_to_backup':
       'Moved files of the retired RTK feature to the backup: {{path}} -> {{backup}}',
     'update.retired_file_moved_to_backup':
@@ -291,8 +292,9 @@ const MESSAGES: Record<string, Record<string, string>> = {
       '업데이트를 건너뜁니다: 소스 프로젝트는 스스로 업데이트할 수 없습니다',
     'update.deprecated_file_invalid_path':
       '경로가 유효하지 않아 지원 중단 파일을 건너뜁니다: {{path}} ({{reason}})',
-    'update.deprecated_file_moved_to_backup':
-      '지원 중단 파일을 백업으로 이동했습니다: {{path}} -> {{backup}} ({{reason}})',
+    'update.backup_swept': '이번 실행의 백업을 확인했습니다: {{gone}}개 삭제, {{stayed}}개 보존',
+    'update.deprecated_file_retired':
+      '지원 중단 파일을 프로젝트에서 제거했습니다: {{path}} ({{reason}})',
     'update.rtk_moved_to_backup':
       '더 이상 쓰지 않는 RTK 기능의 파일을 백업으로 옮겼습니다: {{path}} -> {{backup}}',
     'update.retired_file_moved_to_backup':

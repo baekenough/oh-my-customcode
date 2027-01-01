@@ -165,7 +165,8 @@ now; an agy upgraded on disk while it runs reports the new version (not
 checked).
 
 Folder-trust dialogs (--trust, issue #2118). Recorded 2026-12-24, hc 0.1.23:
-agy 1.6.2 and 1.6.4 (1.6.6, 2026-12-31: the same), codex 0.180.0 (its text is the same in the source of
+agy 1.6.2 and 1.6.4 (1.6.6, 2026-12-31: the same; 1.6.7, 2027-01-01: the same
+but for the key hints, which are in lower case), codex 0.180.0 (its text is the same in the source of
 0.178.0 to 0.180.0, codex-rs/tui/src/onboarding/trust_directory.rs). The WHOLE
 screen must be the dialog, block by block in the recorded order (a block: the
 rows between two blank rows):
@@ -280,8 +281,14 @@ CONTAINMENT_SECONDS = 10
 AGY_TRUST_QUESTION = "Do you trust the contents of this project?"
 AGY_TRUST_EXPLAINS = "Antigravity CLI requires permission to read, edit, and execute files here."
 AGY_TRUST_YES = "> Yes, I trust this folder"
-# The dot between the key hints is missing on a very narrow screen.
-AGY_TRUST_HINTS = ("↑/↓ Navigate · enter Confirm", "↑/↓ Navigate enter Confirm")
+# The key hints as recorded: up to agy 1.6.6, then of 1.6.7. The dot between
+# them is missing on a very narrow screen.
+AGY_TRUST_HINTS = (
+    "↑/↓ Navigate · enter Confirm",
+    "↑/↓ Navigate enter Confirm",
+    "↑/↓ navigate · enter confirm",
+    "↑/↓ navigate enter confirm",
+)
 CODEX_TRUST_NOTE = (
     "Note: You’re in a subdirectory of a Git project. Trusting will apply to the "
     "repository root:"

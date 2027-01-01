@@ -1,6 +1,6 @@
 ---
 name: evaluator-optimizer
-description: Parameterized evaluator-optimizer loop for quality-critical output with configurable rubrics
+description: Use to score and rewrite any output such as docs, plans or drafts until it passes a rubric, or to loop critical code through review until it is clean.
 scope: core
 user-invocable: false
 ---

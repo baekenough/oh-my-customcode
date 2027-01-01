@@ -1522,6 +1522,52 @@ fs.renameSync(${JSON.stringify(`${dumpFile}.tmp`)}, ${JSON.stringify(dumpFile)})
         }
       });
 
+      /** Every opened file reports an error when it is closed, as after a failed write. */
+      async function withFailingClose(fn: () => Promise<void>): Promise<void> {
+        const realOpen = fsp.open;
+        const openSpy = spyOn(fsp, 'open').mockImplementation(async (...args) => {
+          const handle = await realOpen(...args);
+          const close = handle.close.bind(handle);
+          handle.close = async () => {
+            await close();
+            throw errnoError('EIO');
+          };
+          return handle;
+        });
+        try {
+          await fn();
+          expect(openSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          openSpy.mockRestore();
+        }
+      }
+
+      it('should report why the spawn failed when closing the log fails too', async () => {
+        await createExitingBuild();
+        const spawnSpy = spyOn(childProcess, 'spawn').mockImplementation(() => {
+          throw new Error('spawn exploded');
+        });
+        try {
+          await withFailingClose(async () => {
+            const result = await start().catch((error: Error) => error.message);
+            expect(result).toBe('spawn exploded');
+          });
+        } finally {
+          spawnSpy.mockRestore();
+        }
+        expect(await pidFiles()).toEqual([]);
+      });
+
+      it('should record a started server when closing the log fails', async () => {
+        await createExitingBuild();
+        await withStubSpawn(STUB_PID, async () => {
+          await withFailingClose(async () => {
+            expect(await start()).toEqual({ status: 'started', pid: STUB_PID });
+          });
+        });
+        expect(recordedPid()).toBe(STUB_PID);
+      });
+
       it('should never write the PID file in place, so no reader sees a partial record', async () => {
         await createExitingBuild();
         const writeSpy = spyOn(fsp, 'writeFile'); // call-through

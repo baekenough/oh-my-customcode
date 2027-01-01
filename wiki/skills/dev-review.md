@@ -1,7 +1,7 @@
 ---
 title: Dev Review
 type: skill
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
   - .claude/skills/dev-review/SKILL.md
   - .claude/skills/dev-review/multi-model.md
@@ -35,6 +35,8 @@ The language expert for the file type reviews the target: Go, Python, Rust, Type
 
 The two options are not combined; a mode file that cannot be read stops the run. They replace the removed multi-model-verification and pr-auto-improve skills.
 
+`--pr` uses the value only when it consists of digits alone; anything else goes into no command, and the run stops and reports it. It reads `changedFiles` first and skips a pull request above 50 files with a warning. The diff comes from the git block for a pull request that is not checked out in [[deep-verify]] Round 1, which works for large diffs; `gh pr diff` is not used (HTTP 406).
+
 With CRG connected, its tools narrow the review scope first ([[crg-integration]]), recommended at 80% context.
 
 ## Key Details
@@ -57,3 +59,4 @@ With CRG connected, its tools narrow the review scope first ([[crg-integration]]
 - `.claude/skills/dev-review/multi-model.md`
 - `.claude/skills/dev-review/pull-request.md`
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): added the `--multi` and `--pr` modes.
+- Content-drift resync 2027-01-01 (v2.0.53): `--pr` takes digits only and fetches the diff with the deep-verify git block.

@@ -6,6 +6,7 @@ import {
   agyGet,
   answers,
   cursorOnNo,
+  expectRefused,
   get,
   homeAgy,
   type Lab,
@@ -16,7 +17,7 @@ import {
   newRepo,
   PYTHON3,
   pinnedAgy,
-  recordedAgy166,
+  recordedAgy,
   SCRIPTS,
   settings,
   spawn,
@@ -50,18 +51,37 @@ describe('agy: the folder-trust dialog is answered once, by default', () => {
   });
 
   // hc counts a turn each time the status leaves `working`; agy 1.6.6 says `working` at its start.
-  test('agy 1.6.6 as recorded: the start itself was turn 1 (2026-12-31)', async () => {
-    const lab = newLab();
-    const recorded = recordedAgy166(lab.wt);
-    expect(JSON.parse(recorded.get).turn).toBe(1);
-    const starting = get(lab.wt, { status: { app: 'antigravity', state: 'working' } });
-    answers(lab, 'get', get(lab.wt, { status: null }), starting, recorded.get);
-    answers(lab, 'screen', recorded.screen);
-    const r = await launch(lab, { env: { HERDR_DELEGATE_IDLE_SECONDS: '10' } });
-    expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
-    expect(r.code).toBe(0);
-    expect(labFile(lab, 'sent.txt').match(/^send --json --if idle t9 Read "/gm)).toHaveLength(1);
-  });
+  for (const version of ['1.6.6', '1.6.7'] as const) {
+    test(`agy ${version} as recorded: the start itself was turn 1`, async () => {
+      const lab = newLab();
+      const recorded = recordedAgy(version, lab.wt);
+      expect(JSON.parse(recorded.get).turn).toBe(1);
+      const starting = get(lab.wt, { status: { app: 'antigravity', state: 'working' } });
+      answers(lab, 'get', get(lab.wt, { status: null }), starting, recorded.get);
+      answers(lab, 'screen', recorded.screen);
+      const r = await launch(lab, { env: { HERDR_DELEGATE_IDLE_SECONDS: '10' } });
+      expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
+      expect(r.code).toBe(0);
+      expect(labFile(lab, 'sent.txt').match(/^send --json --if idle t9 Read "/gm)).toHaveLength(1);
+    });
+  }
+
+  const nearMisses: Array<[string, (screen: string, l: Lab) => string, RegExp]> = [
+    ['another folder', (s, l) => s.replace(l.wt, l.repo), /is not exactly agy's folder-trust/],
+    ['the cursor on No', (s) => cursorOnNo(s), /is not exactly agy's folder-trust/],
+    ['a line more below', (s) => `${s}Run this command?\n`, /does not end with the key hints/],
+  ];
+  for (const [name, change, why] of nearMisses) {
+    test(`agy 1.6.7 as recorded, but ${name}: no key`, async () => {
+      const lab = newLab();
+      const recorded = recordedAgy('1.6.7', lab.wt);
+      const screen = change(recorded.screen, lab);
+      expect(screen).not.toBe(recorded.screen);
+      answers(lab, 'get', recorded.get);
+      answers(lab, 'screen', screen);
+      expectRefused(lab, await launch(lab), why);
+    });
+  }
 
   test('a sign-in block before the dialog may count one more turn', async () => {
     const lab = newLab();

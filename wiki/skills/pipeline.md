@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -85,7 +85,7 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 
 ### verify-build
 
-`git add -N` for this release's new files, then frozen-lockfile install, lint, typecheck, tests against the previous baseline, build (with artifact counts) and coverage against the `THRESHOLD=` line of the `ci.yml` Test job (N/A when the project has none). A commit that the hook blocks is diagnosed from its full log; `--no-verify` is never used. Any failure halts.
+`git add -N` for this release's new files, then frozen-lockfile install, lint, typecheck, tests against the previous baseline, build (with artifact counts) and coverage against the `THRESHOLD=` line of the `ci.yml` Test job (N/A when the project has none); in CI that job judges what the `Test coverage` job measures without the files of `.github/tests-without-coverage.txt`, while the local run covers every test file. A commit that the hook blocks is diagnosed from its full log; `--no-verify` is never used. Any failure halts.
 
 ### deep-verify
 
@@ -116,3 +116,4 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - `.claude/skills/pipeline/workflows/auto-dev.yaml` — auto-dev index (steps and the files each one reads)
 - History: earlier change notes are in the git log of this page. Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): step descriptions rewritten from the parts.
 - Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.
+- Content-drift resync 2027-01-01 (v2.0.53): the coverage gate sentence follows the split CI test jobs.

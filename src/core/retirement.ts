@@ -8,9 +8,14 @@
 
 import { type Dirent, constants as fsConstants, type Stats } from 'node:fs';
 import { access, lstat, readdir, realpath, rename } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { resolveTemplatePath } from '../utils/fs.js';
-import { renameNestedInstructionFilesDetailed } from './backup-layout.js';
+import {
+  INSTRUCTION_BACKUP_SUFFIX,
+  isInstructionFileName,
+  type NestedRenameResult,
+  renameNestedInstructionFilesDetailed,
+} from './backup-layout.js';
 import {
   type CallSource,
   type Calls,
@@ -99,7 +104,7 @@ export interface RetirementContext {
   units: readonly UnitOnDisk[];
   /** Why the preserve settings keep a unit, or null */
   preserved(path: string): { reason: string; isUnreadable: boolean } | null;
-  calls: Pick<Calls, 'callersOf'>;
+  calls: Pick<Calls, 'possibleCallersOf'>;
   ownership: Ownership;
 }
 
@@ -139,7 +144,7 @@ function decide(unit: UnitOnDisk, context: RetirementContext): Decision {
   if (preserved) return keep('preserved', preserved.reason);
   const own = isRtk || unit.isLink ? [] : ownFilesOf(unit);
   if (own.length > 0) return keep('own', 'its content was never shipped', own);
-  const callers = context.calls.callersOf(unit.path);
+  const callers = context.calls.possibleCallersOf(unit.path);
   if (callers.length > 0) return keep('called', namedIn(callers));
   if (unit.problem !== undefined) return keep('place', unit.problem);
   if (unit.isLink && !isRtk) return keep('place', 'it is a link');
@@ -214,7 +219,9 @@ async function placeProblem(
   if (isRtk) return null;
   const expected = join(await realpath(targetDir), dirname(unit));
   const real = await realpath(dirname(place));
-  if (real === expected) return null;
+  // Listed, because the real path of a hard link can be any of its names
+  const isSpelledSo = real === expected && (await readdir(real)).includes(basename(unit));
+  if (isSpelledSo) return null;
   return real.toLowerCase() === expected.toLowerCase()
     ? 'its name has other upper and lower case letters'
     : 'path goes through a symlinked directory';
@@ -403,11 +410,19 @@ export class UnitStaysError extends Error {
   }
 }
 
+/** The name that a file of a moved folder has after its instruction files were renamed. */
+function finalName(path: string, renames: NestedRenameResult | null): string {
+  if (renames === null || !isInstructionFileName(basename(path))) return path;
+  if (renames.unchanged.includes(path)) return path;
+  const collided = renames.collided.find(({ original }) => original === path);
+  return collided?.stored ?? `${path}${INSTRUCTION_BACKUP_SUFFIX}`;
+}
+
 /**
  * Move a unit into the backup with one rename. First its place there is made, then `lastLook` reads once
  * more what decided about the unit, then the unit itself is looked at, and the rename comes next.
  * Throws when it stayed where it is. Instruction files in it lose their loadable name afterwards,
- * when it is a real folder. Returns where it is.
+ * when it is a real folder. Returns where it is, and where each of its regular files is.
  *
  * Limit: what somebody writes between the last look and the rename is not seen. The unit is in the
  * backup then, and `doctor` names the missing script of a hook, and where the copy is.
@@ -417,7 +432,7 @@ export async function moveUnit(
   unit: UnitOnDisk,
   backup: RunBackup,
   lastLook: () => Promise<{ why: KeepReason; reason: string } | null> = async () => null
-): Promise<string> {
+): Promise<{ destination: string; files: { path: string; place: string }[] }> {
   try {
     const destination = await backup.place(unit.path);
     if ((await lstatOrNull(destination)) !== null) {
@@ -427,10 +442,16 @@ export async function moveUnit(
     if (kept !== null) throw new UnitStaysError(kept.why, kept.reason);
     await assertUnchanged(targetDir, unit);
     await rename(join(targetDir, unit.path), destination);
-    if ((await lstat(destination)).isDirectory()) {
-      await renameNestedInstructionFilesDetailed(destination);
-    }
-    return destination;
+    const renames = (await lstat(destination)).isDirectory()
+      ? await renameNestedInstructionFilesDetailed(destination)
+      : null;
+    const files = unit.files
+      .filter(({ isLink }) => !isLink)
+      .map(({ path }) => ({
+        path,
+        place: join(destination, finalName(relative(unit.path, path), renames)),
+      }));
+    return { destination, files };
   } catch (err) {
     await backup.removeEmpty();
     throw err;

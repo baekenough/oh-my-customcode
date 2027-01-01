@@ -162,8 +162,10 @@ describe('the counts in CLAUDE.md', () => {
     const { project, preview, real } = await compare(['own skill', reason], {});
 
     expect((await countsOf(project)).skills).toBe(skills + 1);
-    expect(preview.rewrittenRootFiles).toEqual(['CLAUDE.md']);
-    expect(real.rewrittenRootFiles).toEqual(['CLAUDE.md']);
+    // A run that copies nothing writes the lockfile only for the record of the new document
+    const written = ['CLAUDE.md', ...(reason === 'missing agent' ? [] : ['.omcustom.lock.json'])];
+    expect(preview.rewrittenRootFiles).toEqual(written);
+    expect(real.rewrittenRootFiles).toEqual(written);
     expect((await run(project, {})).unchanged).toBe(true);
   });
 

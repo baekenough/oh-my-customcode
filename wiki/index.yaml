@@ -264,10 +264,10 @@ pages:
       summary: "Django patterns for production-ready Python web applications."
     - file: skills/docker-best-practices.md
       title: "Docker Best Practices"
-      summary: "Docker patterns for optimized container builds and production deployment."
+      summary: "Docker patterns for optimized containerization: base images, pinning, secrets and Compose decisions."
     - file: skills/evaluator-optimizer.md
       title: "Evaluator Optimizer"
-      summary: "Parameterized evaluator-optimizer loop for iterative quality improvement; the code preset is implement-and-review."
+      summary: "Use to score and rewrite any output until it passes a rubric, or to loop critical code through review until it is clean."
     - file: skills/fastapi-best-practices.md
       title: "FastAPI Best Practices"
       summary: "FastAPI patterns for high-performance Python API development."
@@ -288,10 +288,10 @@ pages:
       summary: "Domain-model grilling — one-question-at-a-time interview of a plan against CONTEXT.md glossary and docs/adr/, capturing confirmed domain terms inline and proposing ADR stubs for irreversible or surprising decisions."
     - file: skills/go-backend-best-practices.md
       title: "Go Backend Best Practices"
-      summary: "Go backend patterns from Uber style guide for production-grade services."
+      summary: "Use when structuring a Go HTTP or gRPC service, for project layout, handlers and layers."
     - file: skills/go-best-practices.md
       title: "Go Best Practices"
-      summary: "Idiomatic Go patterns from Effective Go and the Uber style guide."
+      summary: "Idiomatic Go patterns from Effective Go: project decisions and version facts."
     - file: skills/hada-scout.md
       title: "Hada Scout"
       summary: "In-session pipeline monitoring hada.io RSS with haiku LLM pre-scoring and /scout analysis of high-scoring articles."
@@ -420,7 +420,7 @@ pages:
       summary: "Alias for sdd-dev — Spec-Driven Development workflow."
     - file: skills/secretary-routing.md
       title: "Secretary Routing"
-      summary: "Routes agent management tasks to the correct manager agent."
+      summary: "Use to route harness chores such as creating agents or skills, reference audits, git work and the full R017 check before a commit."
     - file: skills/instinct-extractor.md
       title: "instinct-extractor"
       summary: "Moved to /skill-extractor --days 14"
@@ -450,7 +450,7 @@ pages:
       summary: "Detect stuck loops and advise recovery strategies, including when to move an agent to a higher model."
     - file: skills/supabase-postgres-best-practices.md
       title: "Supabase PostgreSQL Best Practices"
-      summary: "PostgreSQL performance optimization and Row-Level Security patterns for Supabase"
+      summary: "Use when working with PostgreSQL or Supabase, for SQL queries, indexes, schemas, row-level security and connection pooling."
     - file: skills/systematic-debugging.md
       title: "Systematic Debugging"
       summary: "Structured debugging workflow for any bug, test failure, or unexpected behavior."
@@ -459,7 +459,7 @@ pages:
       summary: "Five-layer token defense stack, Layer 3: audit settings, apply safe/CI levers, and monitor status"
     - file: skills/typescript-best-practices.md
       title: "TypeScript Best Practices"
-      summary: "Type-safe TypeScript patterns from the TypeScript Handbook and community standards"
+      summary: "Type-safe TypeScript patterns: project decisions on types, naming, errors and modules."
     - file: skills/update-docs.md
       title: "Update Docs"
       summary: "Synchronize project structure documentation with the actual codebase state."
@@ -468,7 +468,7 @@ pages:
       summary: "Sync agents and skills sourced from external repositories with their latest versions"
     - file: skills/web-design-guidelines.md
       title: "Web Design Guidelines"
-      summary: "UI code review with 44 rules for accessibility, performance, and UX."
+      summary: "Use to check UI code for accessibility, keyboard use, contrast, performance and UX rules."
     - file: skills/wiki.md
       title: "Wiki"
       summary: "Generate and maintain a persistent wiki from agents, skills, rules, and guides."

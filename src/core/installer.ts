@@ -60,6 +60,7 @@ import {
   generateAndWriteLockfileForDir,
   LOCKFILE_NAME,
   type Lockfile,
+  managedEntryHash,
   readLockfileFile,
 } from './lockfile.js';
 import { assertOwnFilesSeparate, isLeftToOther } from './own-files.js';
@@ -437,6 +438,8 @@ interface BaseContext {
 
 interface InstallContext extends BaseContext {
   guard: ReplaceGuard;
+  /** For the lockfile, when this run wrote the entry document */
+  entryHash?: string;
 }
 
 /**
@@ -498,17 +501,14 @@ async function installSettings(context: InstallContext): Promise<void> {
 /**
  * Install entry doc and track result
  */
-async function installEntryDocWithTracking(
-  targetDir: string,
-  options: InstallOptions,
-  guard: ReplaceGuard,
-  result: InstallResult
-): Promise<void> {
+async function installEntryDocWithTracking(context: InstallContext): Promise<void> {
+  const { options, guard, result } = context;
   const language = options.language ?? DEFAULT_LANGUAGE;
   const overwrite = !!(options.force || options.backup);
-  const installed = await installEntryDoc(targetDir, language, guard, overwrite);
+  const entryHash = await installEntryDoc(options.targetDir, language, guard, overwrite);
 
-  if (installed) {
+  if (entryHash !== null) {
+    context.entryHash = entryHash;
     result.installedComponents.push('entry-md');
   } else {
     result.skippedComponents.push('entry-md');
@@ -572,9 +572,11 @@ async function writeNewLockfile({
   lockfile,
   lockfileRead: read,
   guard,
+  entryHash,
 }: InstallContext): Promise<void> {
   const { fileCount, warning } = await generateAndWriteLockfileForDir(targetDir, {
     shippedBaseline: lockfile,
+    entryHash,
     asInstalled: true,
     guard,
     read,
@@ -670,9 +672,7 @@ async function installFresh(base: BaseContext): Promise<void> {
     await checkAndWarnExisting(targetDir, !!options.force, !!options.backup, result);
     await verifyTemplateDirectory();
     await installFiles(context);
-    await installFile(entryFile, result, () =>
-      installEntryDocWithTracking(targetDir, options, guard, result)
-    );
+    await installFile(entryFile, result, () => installEntryDocWithTracking(context));
     await installSettings(context);
     await updateInstallConfig(context);
     await writeNewLockfile(context).catch((err: Error) => {
@@ -819,7 +819,7 @@ async function replaceRoots(
   result.warnings.push(...(await putBack(targetDir, plan, transaction, guard)));
   await readRebuilt(context, plan);
   // After the skills are back, which it counts
-  if (isRoot(entryFile)) await installEntryDocWithTracking(targetDir, options, guard, result);
+  if (isRoot(entryFile)) await installEntryDocWithTracking(context);
 
   await settings.restoreOutsideLinks(guard);
   await settings.commit(guard, (file) => settings.isInRoots(file));
@@ -860,7 +860,7 @@ async function finishReinstall(
     if (isRoot(path)) return;
     await write().catch((err: Error) => leave(path, err.message, byHand));
   };
-  await finish(entryFile, () => installEntryDocWithTracking(targetDir, options, guard, result));
+  await finish(entryFile, () => installEntryDocWithTracking(context));
   const testsConfig = resolveTemplatePath(TESTS_CONFIG);
   await finish(TESTS_CONFIG, () => installTestsConfig(targetDir, options, guard), testsConfig);
   await settings.commit(guard, (file) => !settings.isInRoots(file));
@@ -1128,14 +1128,15 @@ async function installComponent(
  * Install entry doc with the selected language
  *
  * Reads the template, injects dynamic git workflow section, and writes it to target inside the
- * managed markers, so the first `omcustom update` replaces only the managed block (#1991).
+ * managed markers, so the first `omcustom update` replaces only the managed block (#1991). Returns the
+ * hash of that block, or null when nothing was written.
  */
 async function installEntryDoc(
   targetDir: string,
   language: 'en' | 'ko',
   guard: ReplaceGuard,
   overwrite = false
-): Promise<boolean> {
+): Promise<string | null> {
   const layout = getProviderLayout();
   const templateFile = getEntryTemplateName(language);
   const srcPath = resolveTemplatePath(templateFile);
@@ -1144,14 +1145,14 @@ async function installEntryDoc(
   // Check if source template exists
   if (!(await fileExists(srcPath))) {
     warn('install.entry_md_not_found', { language, path: srcPath, entry: layout.entryFile });
-    return false;
+    return null;
   }
 
   // Check if destination exists and we're not overwriting
   const destExists = await fileExists(destPath);
   if (destExists && !overwrite) {
     debug('install.entry_md_skipped', { reason: 'exists', language, entry: layout.entryFile });
-    return false;
+    return null;
   }
 
   // Read template, inject git workflow, write to destination
@@ -1167,7 +1168,7 @@ async function installEntryDoc(
   const { bytes: read, place }: FileRead = old;
   await guard.replaceText(destPath, { read, place, next: wrapInManagedMarkers(content) });
   debug('install.entry_md_installed', { language, entry: layout.entryFile });
-  return true;
+  return managedEntryHash(`${content}\n`);
 }
 
 /**

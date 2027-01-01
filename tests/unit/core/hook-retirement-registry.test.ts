@@ -367,6 +367,8 @@ describe('the generator', () => {
 
   it('--check notices a stale file, and passes after a run without it', async () => {
     await put('templates/deprecated-files.json', '{"description":"","files":[]}');
+    await put('package.json', '{ "version": "1.1.54" }');
+    await put('templates/CLAUDE.md.en', 'entry doc\n');
     await commit([OLD.notify], { tag: 'v1.1.53' });
     await commit([]);
 

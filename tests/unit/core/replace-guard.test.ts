@@ -76,6 +76,25 @@ describe('a replaced file', () => {
     expect(await readdir(project)).not.toContainEqual(expect.stringMatching(/backup/));
   });
 
+  it('the originals for the sweep are without a late edit, and change by place', async () => {
+    await put(project, 'a.md', 'MINE');
+    await put(project, 'late.md', 'MINE');
+    const g = guard();
+    for (const name of ['a.md', 'a.md', 'late.md']) {
+      await g.writeText(join(project, name), `NEW ${g.keptOriginals.length}`);
+    }
+    const [first, second, late] = g.keptOriginals.map(({ place }) => place);
+    g.recordLateEdit('late.md', { kept: late ?? '', editedMeanwhile: true } as never);
+
+    expect(g.keptOriginals.map(({ place }) => place)).toEqual([first, second]);
+    g.originalMoved(first ?? '', null);
+    g.originalMoved(second ?? '', `${second}.aside`);
+    g.originalMoved(join(project, 'no such'), null);
+    expect(g.keptOriginals).toEqual([{ path: 'a.md', place: `${second}.aside` }]);
+    expect(g.replaced?.files.map(({ path }) => path)).toEqual(['a.md', 'late.md']);
+    expect(g.replaced?.edited).toHaveLength(1);
+  });
+
   it('a file that the run writes twice keeps both originals, the one of the user first', async () => {
     await put(project, 'a.md', 'MINE');
     const g = guard();
@@ -453,6 +472,10 @@ describe('no other code writes files into a project unseen', () => {
         writeFile: 1,
       },
       why: 'renames instruction files inside a backup folder, never over another file; asks git with a pattern file in a temporary folder',
+    },
+    'core/backup-sweep.ts': {
+      calls: { link: 1, rename: 1, rmdir: 1, unlink: 2 },
+      why: 'takes out of the backup folder of this run what is proven to come from omcustom',
     },
     'core/config.ts': {
       calls: { ensureDirectory: 1, unlink: 1 },

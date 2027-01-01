@@ -490,7 +490,7 @@ This is the publish-domain extension of Read-Before-Characterize ("actual outcom
 -->
 
 <!-- DETAIL: CI Job Conclusion intro (표와 중복)
-`.github/workflows/ci.yml`의 잡(Lockfile Sync / Lint / Test 등)은 PR-merge 커밋 push 시 비싼 스텝을 건너뛰고 skip-notice 스텝(대부분 "PR-merge skip notice", retired-paths 잡("Retired Template Paths Freshness")은 PR이 아닌 모든 이벤트에서 "Skip notice")만 실행해도 conclusion=success가 **full-run과 skip-notice 양쪽**에서 나온다(docs-only path-filter는 v2.0.25에서 제거됨). CI 잡이 실제로 **실행**됐는지는 conclusion만으로 판정 불가하다 — job duration(수 분 vs ~5초) 또는 step 로그(skip-notice 스텝 실행 여부)로 확인한다. R020 Core Rule("actual outcome ≠ attempt")을 CI 잡 결과 해석에 적용한 것이다.
+`.github/workflows/ci.yml`의 잡(Lockfile Sync / Lint / Test coverage / Test without coverage 등, `Test`는 두 테스트 잡을 판정만 하므로 늘 짧음)은 PR-merge 커밋 push 시 비싼 스텝을 건너뛰고 skip-notice 스텝(대부분 "PR-merge skip notice", retired-paths 잡("Retired Template Paths Freshness")은 PR이 아닌 모든 이벤트에서 "Skip notice")만 실행해도 conclusion=success가 **full-run과 skip-notice 양쪽**에서 나온다(docs-only path-filter는 v2.0.25에서 제거됨). CI 잡이 실제로 **실행**됐는지는 conclusion만으로 판정 불가하다 — job duration(수 분 vs ~5초) 또는 step 로그(skip-notice 스텝 실행 여부)로 확인한다. R020 Core Rule("actual outcome ≠ attempt")을 CI 잡 결과 해석에 적용한 것이다.
 -->
 
 <!-- DETAIL: cross-reference 설명

@@ -342,16 +342,20 @@ bun test              # Run all tests (MUST pass before commit)
 bun test:unit         # Run unit tests only
 bun test:integration  # Run integration tests
 bun test:e2e          # Run end-to-end tests
-bun test --coverage --parallel   # Check coverage (target: 100%; same command as pre-commit/CI)
+bun test --coverage --parallel   # Check coverage (target: 100%; the command pre-commit runs)
 ```
+
+The pre-commit hook runs that command on the whole suite. CI splits the suite into two parallel jobs: "Test coverage" runs with coverage, and "Test without coverage" runs the files listed in `.github/tests-without-coverage.txt`. The job "Test" passes only when both really ran and passed, and function and line coverage are at least 98%. A new test file normally needs no action, because every file that is not listed runs with coverage. List a file only if it loads no file that counts for coverage, except those named in `tests/unit/scripts/select-tests.test.ts`.
 
 In the main checkout the pre-commit hook stops when `bun` is older than `.bun-version`, and it ends a test run after 1200 seconds.
 
-`tests/unit/core/reinstall-kill.test.ts` stops `init` and its rollback in the middle. By default it takes a selection of the places to stop, and the test titles say how many. After a change of `init`, the rollback, the backup or the project lock, run all of them, with nothing else running:
+`tests/unit/core/reinstall-kill.test.ts` stops `init` and its rollback in the middle. By default it takes a selection of the places to stop. The test titles say how many, and a line that starts with `kill points:`, printed at the end of the run, gives the number taken out of the total, overall and per kind. After a change of `init`, the rollback, the backup or the project lock, run all of them, with nothing else running:
 
 ```bash
 OMCUSTOM_KILL_ALL=1 bun test tests/unit/core/reinstall-kill.test.ts   # Takes several minutes
 ```
+
+CI also takes all of them every week and on manual start (`.github/workflows/reinstall-kill-all.yml`). That run is not a required check.
 
 ### Writing Tests
 

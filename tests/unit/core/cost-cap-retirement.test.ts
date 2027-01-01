@@ -186,7 +186,7 @@ afterEach(async () => {
 });
 
 describe('update retires the session cost cap hook', () => {
-  it('unregisters it from both settings files and moves the script, once', async () => {
+  it('unregisters it from both settings files and removes the script, once', async () => {
     await seedPreviousInstall({ shared: [costCapGroup()] });
 
     const result = await update({ targetDir: project });
@@ -197,9 +197,8 @@ describe('update retires the session cost cap hook', () => {
     expect(unregisteredFrom(result)).toEqual([SHARED, LOCAL]);
     expect(result.hookRetirement?.inUse).toEqual({});
     expect(await exists(COST_CAP_SCRIPT)).toBe(false);
-    const [backup, ...more] = await backedUpScripts();
-    expect(more).toEqual([]);
-    expect(await text(backup ?? '')).toBe(SHIPPED_SCRIPT);
+    // It was as a release shipped it, so no copy of it stays
+    expect(await backedUpScripts()).toEqual([]);
     // Everything else the user has there stays, the now useless env entry included
     const local = await settings(LOCAL);
     expect(local.env).toEqual({ CLAUDE_COST_CAP: '20' });
@@ -213,7 +212,7 @@ describe('update retires the session cost cap hook', () => {
     expect(repeat.success).toBe(true);
     expect(unregisteredFrom(repeat)).toEqual([]);
     expect([await text(LOCAL), await text(SHARED)]).toEqual(before);
-    expect(await backedUpScripts()).toHaveLength(1);
+    expect(await backedUpScripts()).toEqual([]);
   });
 
   it("keeps the user's own hooks, in the same matcher group and in other groups", async () => {

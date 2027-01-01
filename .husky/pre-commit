@@ -239,8 +239,9 @@ fi
 # What that row measures (#2050; bun 1.3.14, measured at 36678954): bun reports only the source files that the test run loads (directly or via imports), and the "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total.
 # A source file that no test loads has no row, so it neither raises nor lowers this
 # gate: at 36678954 that was 44 of the 45 packages/serve/src .ts/.svelte files, and
-# src/cli/index.ts, which e2e tests only spawn. The CI Test job reads the "All files" row of
-# its own `bun test --coverage --parallel` run (without this hook's `env -u FORCE_COLOR NO_COLOR=1`).
+# src/cli/index.ts, which e2e tests only spawn. CI splits the suite into two jobs:
+# the files in .github/tests-without-coverage.txt run without coverage, and the "All files" row
+# comes from the run of all other files. The hook runs everything at once.
 COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep -E "All files.*\|")
 
 if [ -n "$COVERAGE_LINE" ]; then

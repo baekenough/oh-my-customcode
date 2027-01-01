@@ -56,6 +56,8 @@ describe('E2E: omcustom list', () => {
       stderr: stderrFile,
       env: {
         ...process.env,
+        // Not the HOME of whoever runs the tests
+        HOME: outDir,
         OMCUSTOM_REGISTRY_DIR: join(tempDir, '.omcustom-registry'),
       },
     });

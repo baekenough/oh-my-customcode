@@ -325,6 +325,31 @@ describe('big and linked files', () => {
     expect(calls.callersOf('.claude/skills/other')).toEqual([LOCAL]);
   });
 
+  // A small one is hashed before its words are looked for, a big one meanwhile: the answers are the same
+  const MIB = 1024 * 1024;
+  const CALL = 'bash .claude/skills/other/tool.sh\n';
+  describe.each([CALL.length, MIB, MIB + 1, 3 * MIB])('a script of %d bytes', (size) => {
+    const script = CALL.padStart(size, '\n#');
+    const isShipped = async (_path: string, hash: string): Promise<boolean> =>
+      hash === sha256(script);
+    const look = (): Promise<Calls> => find(hook('bash tools/one.sh'), { isShipped });
+
+    it('calls nothing else when it is shipped, and does when it was changed', async () => {
+      await put('tools/one.sh', script);
+      expect((await look()).callersOf('.claude/skills/other')).toEqual([]);
+      await put('tools/one.sh', `${script} `);
+      expect((await look()).callersOf('.claude/skills/other')).toEqual([LOCAL]);
+    });
+
+    it.skipIf(asRoot)('may call everything when it cannot be read', async () => {
+      await put('tools/one.sh', script);
+      await chmod(join(project, 'tools/one.sh'), 0o000);
+      const calls = await look();
+      expect(calls.unclear.map(({ path }) => path)).toEqual(['tools/one.sh']);
+      expect(calls.possibleCallersOf('.claude/skills/other')).toEqual(['tools/one.sh']);
+    });
+  });
+
   it('files behind a linked .claude have their usual names', async () => {
     await mkdir(join(project, 'real'));
     await rename(join(project, '.claude'), join(project, 'real/claude'));

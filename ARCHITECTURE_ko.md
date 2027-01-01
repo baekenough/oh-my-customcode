@@ -436,7 +436,9 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 | 잡 | 워크플로우 | 목적 |
 |----|-----------|------|
 | Lint | ci.yml | 소스 파일 biome check |
-| Test | ci.yml | bun test 커버리지 임계값 포함 |
+| Test coverage | ci.yml | `.github/tests-without-coverage.txt`에 없는 모든 테스트 파일을 커버리지와 함께 실행 |
+| Test without coverage | ci.yml | `.github/tests-without-coverage.txt`의 파일 실행 |
+| Test | ci.yml | 필수 검사: 두 테스트 잡이 모두 실행되어 통과하고 커버리지가 98% 이상일 때만 통과 |
 | Version Sync | ci.yml | manifest.json과 package.json 일치 여부 (+ lockfile 3-way 검사) |
 | Template Sync | ci.yml | 템플릿 파일과 소스 일치 검증, 스킬 스크립트 파일 패리티 |
 | Dependency Security Audit | security-audit.yml | 자동 취약점 스캔 (`bun audit`, high 또는 critical 시 실패) |
@@ -444,6 +446,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 | Docs Sync | docs-sync.yml | 문서 drift 검사 (validate-docs.ts programmatic 모드) |
 | Issue Triage Dispatch | triage-dispatch.yml | `issues` 이벤트에 대한 라벨/코멘트 자동화(idempotent) |
 | CC Release Monitor | cc-release-monitor.yml | Claude Code 버전 추적 이슈 자동 생성 (저장소 내부 cron; v0.156.0에서 외부 Airflow DAG를 대체) |
+| Reinstall Kill Points | reinstall-kill-all.yml | 매주 및 수동 실행: 재설치를 모든 파일 작업 지점에서 중단시켜 확인 (필수 검사 아님) |
 | Deploy Test | deploy-test.yml | Verdaccio 기반 publish 스모크 테스트 |
 | Auto Tag | auto-tag.yml | `release/*` PR이 `develop`에 머지될 때 `package.json`에서 버전을 추출해 머지 커밋에 태그; 마일스톤 자동 종료도 처리 |
 | Release | release.yml | `auto-tag.yml`이 머지 커밋에 태그를 단 후 npm 배포 + GitHub Release 생성 |

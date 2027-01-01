@@ -2,9 +2,10 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
   - .claude/skills/fsd/SKILL.md
+  - .claude/skills/fsd/background.md
 related:
   - [[goal]]
   - [[pipeline]]
@@ -34,6 +35,8 @@ Thin alias / orchestrator skill. FSD expands into:
 It does not implement loop logic, issue-polling, release steps, or verification itself — it delegates entirely to [[pipeline]], [[homework]], and [[mgr-gitnerd]]. The loop converges naturally when the auto-dev-eligible issue set reaches zero **and** all open PRs are merged or deferred.
 
 Extracted from the manual pattern used in Session 114 (2026-06-09), which ran 2 iterations (v0.177.0 and v0.178.0) before converging.
+
+The origin, the table of related skills and rules and the design notes are in `background.md` of the skill folder. No step of the loop needs it; it is read before changing the skill or when the user asks about origin or ownership. No hook continues the loop: the main conversation starts every next step.
 
 **Inline execution is now an explicitly sanctioned equivalent (#1683 #4)**: the loop driver is the main conversation itself — calling `/goal`/`/loop` (the bare `/goal` is Claude Code's built-in completion-condition command, CHANGELOG 2.1.139; the `omcustom:goal` skill, `/omcustom:goal`, is a separate planning workflow renamed in v0.130.0 so bare `/goal` reaches the built-in, and the expression does not invoke it) is one way to express the loop, not a mandatory call. The orchestrator may drive iterations inline as long as it holds the minimum per-iteration contract: refresh the unattended-mode marker at iteration start, run `/pipeline auto-dev` once → record one homework artifact → process open PRs, perform a measured convergence check (eligible issues == 0 AND open PRs == 0) via R020 ground-truth — right before declaring it, cross-checking iteration count against homework-artifact count across every date directory the session spanned, per the Pre-Declaration Artifact Gate above (#1688) — and clear the marker regardless of exit path. `/goal`/`/loop` remains the recommended path for genuinely unattended sessions (`claude -p`, scheduled runs) that need self-pacing; interactive sessions satisfy the same contract inline without the skill-call overhead.
 
@@ -181,6 +184,7 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 ## Sources
 
 - `.claude/skills/fsd/SKILL.md` — skill definition
+- `.claude/skills/fsd/background.md` — origin, cross-references, design notes
 - Content-drift resync 2026-09-03 (v1.1.59, #1644, #1645): added the Pre-Flight and Commit Timeout Guardrails subsection — effective permission mode must be measured before unattended entry (project-scope `defaultMode` ignored on CC v2.1.257+, cross-ref [[r010]]) and commit delegations require Bash `timeout: 400000` due to the main-worktree pre-commit hook's ~165s full test suite (cross-ref [[mgr-gitnerd]]).
 - Content-drift resync 2026-09-03 (v1.1.60): added "`.claude/hooks/**` Issues — Unattended-Loop Scope Split" — FSD defers `.claude/hooks/**`-touching issues instead of interrupting the loop, batching a single approval question at the `/homework` gate (cross-ref [[pipeline]] scope-selection Step 3).
 - Content-drift resync 2026-12-14 (#2048): every `/tmp/.claude-fsd-$PPID` and `/tmp/.claude-pipeline-*` path in the skill became `<state-dir>/...`; the entry command became the helper one-liner and the exit-path removal command resolves the directory the same way; a helper-failure note was added. Older entries below keep the historical `/tmp` wording.
@@ -204,3 +208,4 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - Content-drift resync 2026-12-31 (v2.0.51, final sources): neither merge command takes `--delete-branch`.
 - Content-drift resync 2026-12-31 (v2.0.52): an iteration is one full release; `[<max-releases>]` counts releases; convergence ignores explicitly deferred PRs.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): artifact gate checks the reported paths instead of counting files; run-specific state file name.
+- Content-drift resync 2027-01-01 (v2.0.53): Session 114 precedent, cross-references and design notes moved to `background.md`.

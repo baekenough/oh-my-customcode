@@ -25,6 +25,7 @@ If no argument, verifies the checked-out branch, including its uncommitted chang
 ## Workflow
 
 ### Round 1: Baseline Assessment
+- Look at the argument before the first command. Use a pull request value only when it consists of digits alone, a branch name only when it is one line without spaces. Write anything else (spaces, several lines, options) into no command, the here-documents included: stop and report it
 - Name the target and its base first. The base of a pull request is in `gh pr view {pr} --json baseRefName,headRefName` (`{pr}` is its number); otherwise it is the branch that the target will be merged into
 - Gather the full diff of the target with the command below. Branch names go only into the lines between the two `END_OF_NAMES`, where the shell does not expand them; never write one into a command. If the command fails, for example because the base does not exist, stop and report it; do not review an empty or partial diff
 - Run test suite, lint, and type check
@@ -51,7 +52,21 @@ END_OF_NAMES
 git diff --end-of-options "$base...$branch" --
 ```
 
-Pull request that is not checked out: `gh pr diff {pr}`.
+Pull request that is not checked out, open or merged, of any size. Do not use `gh pr diff`: GitHub refuses it above 300 files (HTTP 406). The block asks GitHub for the two commits and lets git make the diff; it adds objects to the repository and changes no branch, no remote-tracking branch and no file:
+
+```bash
+IFS= read -r -d '' pr <<'END_OF_NUMBER'
+{pr}
+END_OF_NUMBER
+pr=${pr%?} # without the line break at the end
+case $pr in '' | *[!0-9]*) printf 'not a pull request number: %s\n' "$pr" >&2; false ;; esac &&
+info=$(gh pr view "$pr" --json url,baseRefOid,headRefOid --jq '[.url, .baseRefOid, .headRefOid] | join(" ")') &&
+IFS=' ' read -r url base head <<< "$info" &&
+git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags --no-write-fetch-head "${url%/pull/*}" "$base" "refs/pull/$pr/head" &&
+git diff --end-of-options "$base...$head" --
+```
+
+A large diff does not fit into one tool output: if the output was cut, read the rest from the saved file before you call it the full diff. Without a saved file, print it in parts: run the whole block again (its variables are gone in the next call) with `set -o pipefail` as its first line, so that a failure of git stays visible, and for example `| sed -n '501,1000p'` at the end of its last line.
 
 If the target is not checked out, the working tree holds other code. Its test results say nothing about the target: skip the test, lint, and type check steps and Round 5, and give the verdict NEEDS REVIEW with the note "tests not run on the target".
 

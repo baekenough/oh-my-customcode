@@ -3,7 +3,8 @@
  * states goes through the pure function; the rest looks at a folder on disk.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsp from 'node:fs/promises';
 import {
   chmod,
   link,
@@ -61,7 +62,7 @@ const plan = ({ unit, preserved, callers = [], ownership = recorded }: State) =>
   const context: RetirementContext = {
     units: [unitOnDisk(unit)],
     preserved: () => preserved ?? null,
-    calls: { callersOf: () => callers },
+    calls: { possibleCallersOf: () => callers },
     ownership,
   };
   const [decision] = planRetirement(context);
@@ -131,14 +132,14 @@ describe('planRetirement', () => {
     const [decision] = planRetirement({
       units: [unitOnDisk(added)],
       preserved: () => null,
-      calls: { callersOf: () => [LOCAL] },
+      calls: { possibleCallersOf: () => [LOCAL] },
       ownership: recorded,
     });
     expect(decision).toMatchObject({ why: 'own', files: [`${SKILL}/mine.sh`] });
     const [called] = planRetirement({
       units: [unitOnDisk()],
       preserved: () => null,
-      calls: { callersOf: () => [LOCAL] },
+      calls: { possibleCallersOf: () => [LOCAL] },
       ownership: recorded,
     });
     expect(called).toMatchObject({ reason: expect.stringContaining(`still named in ${LOCAL}`) });
@@ -188,7 +189,7 @@ describe('on disk', () => {
       planRetirement({
         units: found,
         preserved: () => null,
-        calls: { callersOf: () => [] },
+        calls: { possibleCallersOf: () => [] },
         ownership: { kind: 'unknown' },
       })[0]?.action
     ).toBe('move');
@@ -207,7 +208,7 @@ describe('on disk', () => {
     if (!unit) throw new Error('no unit');
     const backup = new RunBackup(project, '.omcustom-backup-', 'retired');
 
-    const destination = await moveUnit(project, unit, backup);
+    const { destination } = await moveUnit(project, unit, backup);
 
     expect(destination).toBe(join(backup.dir, 'claude/skills/agora'));
     expect([...(await contentsBelow(destination))]).toEqual([
@@ -216,6 +217,31 @@ describe('on disk', () => {
       ['link.md', 'link:SKILL.md'],
     ]);
     expect(await units()).toEqual([]);
+  });
+
+  it.each([true, false])('says where each file is, hard links: %p', async (canLink) => {
+    await put(LISTED);
+    await put(`${SKILL}/CLAUDE.md`, 'rules');
+    await put(`${SKILL}/a/AGENTS.md`, 'agents');
+    // The name that the instruction file would get is taken
+    await put(`${SKILL}/CLAUDE.md.backup`, 'older rules');
+    await symlink('SKILL.md', join(project, SKILL, 'link.md'));
+    const [unit] = await units();
+    if (!unit) throw new Error('no unit');
+    const refused = Object.assign(new Error('ENOTSUP: simulated'), { code: 'ENOTSUP' });
+    const spy = canLink ? null : spyOn(fsp, 'link').mockRejectedValue(refused);
+    try {
+      const { files } = await moveUnit(project, unit, new RunBackup(project, '.omcustom-backup-'));
+      const found = files.map(async ({ path, place }) => [path, await readFile(place, 'utf-8')]);
+      expect(Object.fromEntries(await Promise.all(found))).toEqual({
+        [LISTED]: SHIPPED,
+        [`${SKILL}/CLAUDE.md`]: 'rules',
+        [`${SKILL}/a/AGENTS.md`]: 'agents',
+        [`${SKILL}/CLAUDE.md.backup`]: 'older rules',
+      });
+    } finally {
+      spy?.mockRestore();
+    }
   });
 
   it('a link moves itself; what it leads to stays as it is', async () => {

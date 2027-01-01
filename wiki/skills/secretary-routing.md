@@ -1,7 +1,7 @@
 ---
 title: Secretary Routing
 type: skill
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
   - .claude/skills/secretary-routing/SKILL.md
 related:
@@ -15,7 +15,7 @@ related:
 
 # Secretary Routing
 
-Routes agent management tasks to the correct manager agent.
+Use to route harness chores such as creating agents or skills, reference audits, git work and the full R017 check before a commit.
 
 ## Overview
 
@@ -46,3 +46,4 @@ Added 2026-12-14 (#2065): at session start and before every spawn or dispatch, n
 - Content-drift resync 2026-12-31 (v2.0.52, after review): `context: fork` removed, automatic triggering claim dropped, herdr exit 2 handling.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): package skills are invoked only when installed.
 - Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.
+- Content-drift resync 2027-01-01 (v2.0.53): the description changed; the routing table and behaviour are unchanged.

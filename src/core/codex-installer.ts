@@ -2,19 +2,22 @@
  * Codex CLI auto-installer
  */
 
-// execSync is used here with fully hardcoded command strings (no user input),
-// so there is no shell injection risk. The npm global install pattern requires
-// a real shell, making execFile unsuitable for the install commands.
+// The two questions (`which codex`, `codex --version`) have a time limit and go to the program
+// without a shell, see askProgram. The installs run through execSync, with fully hardcoded command
+// strings (no user input), so there is no shell injection risk.
 import { type ExecSyncOptions, execSync } from 'node:child_process';
 import { platform } from 'node:os';
 import { info, warn } from '../utils/logger.js';
+import { askProgram } from '../utils/run-program.js';
 
 export interface InstallerDeps {
+  ask: typeof askProgram;
   exec: (cmd: string, opts?: ExecSyncOptions) => string | Buffer;
   getPlatform: () => NodeJS.Platform;
 }
 
 const defaultDeps: InstallerDeps = {
+  ask: askProgram,
   exec: execSync as InstallerDeps['exec'],
   getPlatform: platform,
 };
@@ -24,7 +27,7 @@ const defaultDeps: InstallerDeps = {
  */
 export function isCodexInstalled(deps: InstallerDeps = defaultDeps): boolean {
   try {
-    deps.exec('which codex', { stdio: 'pipe', timeout: 3000 });
+    deps.ask('which', ['codex'], 3000);
     return true;
   } catch {
     return false;
@@ -36,13 +39,7 @@ export function isCodexInstalled(deps: InstallerDeps = defaultDeps): boolean {
  */
 export function getCodexVersion(deps: InstallerDeps = defaultDeps): string | null {
   try {
-    return (
-      deps.exec('codex --version', {
-        encoding: 'utf-8',
-        stdio: 'pipe',
-        timeout: 3000,
-      }) as string
-    ).trim();
+    return deps.ask('codex', ['--version'], 3000).trim();
   } catch {
     return null;
   }
@@ -65,6 +62,7 @@ export function installCodex(deps: InstallerDeps = defaultDeps): boolean {
 
   const os = deps.getPlatform();
 
+  // These keep the default signal: a killed install leaves a broken package behind
   try {
     if (os === 'darwin') {
       // macOS: try brew first, fall back to npm

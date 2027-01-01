@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import * as fsp from 'node:fs/promises';
-import { lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { reportProjectUpdateResult } from '../../../src/cli/update.js';
 import * as retiredLists from '../../../src/core/retired-template-paths.js';
@@ -164,6 +164,79 @@ describe('a unit stays when the disk says something else than the plan', () => {
   });
 });
 
+describe('a called script that cannot be read may call everything', () => {
+  const SCRIPT = 'tools/desk.sh';
+  const reason = expect.stringContaining(`still named in ${SCRIPT}, or that file cannot be read`);
+
+  it.skipIf(process.getuid?.() === 0).each(['from the start', 'since the question'])(
+    '%s',
+    async (when) => {
+      const project = await withSkill();
+      await put(project, SCRIPT, `bash ${MAUVE}/run.sh\n`);
+      const close = () => chmod(join(project, SCRIPT), 0o000);
+      if (when === 'from the start') await close();
+      // Until the question, it calls something else
+      else await put(project, SCRIPT, 'echo\n');
+      await put(project, SHARED, JSON.stringify(statusLine(`bash ${SCRIPT}`)));
+      const result = await run(project, {
+        confirmOrphanRemoval: async () => {
+          await close();
+          return true;
+        },
+      });
+      expect(await exists(project, `${MAUVE}/run.sh`)).toBe(true);
+      expect(result.orphanRetirement?.preserved).toEqual([
+        expect.objectContaining({ path: MAUVE, keptBy: 'called', reason }),
+      ]);
+    }
+  );
+});
+
+describe('preserveFiles with other upper and lower case letters', () => {
+  it.each([
+    '.claude/skills/Mauve',
+    '.claude/skills/mauve/RUN.sh',
+    '.Claude/Skills/MAUVE/*',
+  ])('%s keeps the skill', async (entry) => {
+    const project = await withSkill();
+    const config = await json(project, CONFIG);
+    await put(project, CONFIG, JSON.stringify({ ...config, preserveFiles: [entry] }));
+    const result = await run(project);
+    expect(await exists(project, `${MAUVE}/run.sh`)).toBe(true);
+    expect(result.orphanRetirement?.preserved).toEqual([
+      expect.objectContaining({ path: MAUVE, keptBy: 'preserve-settings' }),
+    ]);
+  });
+
+  it('another name keeps nothing', async () => {
+    const project = await withSkill();
+    const config = await json(project, CONFIG);
+    const preserveFiles = ['.claude/skills/mauve-2', '.claude/skills/mau'];
+    await put(project, CONFIG, JSON.stringify({ ...config, preserveFiles }));
+    await run(project);
+    expect(await exists(project, MAUVE)).toBe(false);
+  });
+});
+
+describe('a file of the user with the name of a retired one in other letters', () => {
+  // Where the file system ignores case, it is found under the retired name
+  it.each(['Mauve/run.sh', 'mauve/RUN.sh'])('%s stays', async (name) => {
+    const project = await lab.project('installed');
+    if (name.startsWith('mauve')) {
+      // The package still ships the folder: then each file is judged on its own
+      spies.push(
+        spyOn(retiredLists, 'templatePathExists').mockImplementation(async (path) => path === MAUVE)
+      );
+    }
+    await put(project, LOCKFILE, JSON.stringify({ ...(await json(project, LOCKFILE)), files: {} }));
+    await put(project, `.claude/skills/${name}`, SHIPPED);
+    await run(project);
+    const [folder = '', file = ''] = name.split('/');
+    expect(await readdir(join(project, '.claude/skills'))).toContain(folder);
+    expect(await readdir(join(project, '.claude/skills', folder))).toEqual([file]);
+  });
+});
+
 describe('a called file of the user, whatever its name is', () => {
   it.each(['desk.sh', 'desk.txt', 'go.md', 'desk'])('tools/%s', async (name) => {
     const project = await withSkill();
@@ -237,7 +310,7 @@ describe('what is said', () => {
     await put(project, `${RTK}/run.sh`, 'echo MINE\n');
     const { output } = await lab.update()(project);
     expect(await exists(project, RTK)).toBe(false);
-    const lines = output.filter((line) => line.includes(RTK) && line.includes('-backup-'));
+    const lines = output.filter((line) => line.includes('RTK') && line.includes('-backup-'));
     expect(lines).toHaveLength(1);
     expect(lines.join('\n')).not.toContain('identical');
   });

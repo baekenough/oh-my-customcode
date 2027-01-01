@@ -1,11 +1,12 @@
 /**
  * Tests for preflight.ts Homebrew integration
- * These tests achieve coverage of internal functions that interact with execSync
+ * These tests achieve coverage of internal functions that interact with execFileSync. Real processes:
+ * preflight-deadline.test.ts
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
-// Track execSync calls to return different results based on command
+// Gets the whole command line of each execFileSync call, to return different results based on it
 let execSyncMock: ReturnType<typeof mock>;
 
 // 모킹 전에 실제 모듈을 캡처해 둔다. bun의 mock.module은 파일 경계를 넘어 유지되므로
@@ -18,7 +19,12 @@ mock.module('node:child_process', () => {
     // Default: throw for everything (command not found)
     throw new Error(`Command not found: ${command}`);
   });
-  return { execSync: execSyncMock };
+  return {
+    execFileSync: (file: string, args: string[], options?: unknown) =>
+      execSyncMock([file, ...args].join(' '), options),
+    // Imported as well, and called on Windows only
+    execSync: (command: string, options?: unknown) => execSyncMock(command, options),
+  };
 });
 
 // 이 파일 종료 시 node:child_process를 원본으로 복원 (다른 테스트 파일의 spawnSync 등을 보호)
@@ -542,6 +548,55 @@ describe('preflight - Homebrew integration', () => {
       expect(result.warnings).toContain('Version check timed out');
 
       jest.useRealTimers();
+    });
+
+    it('should give all steps together no more than the timeout, and kill the late ones', async () => {
+      let now = 1000;
+      const clock = spyOn(performance, 'now').mockImplementation(() => now);
+      const steps: Array<{ command: string; timeout: number; killSignal: string }> = [];
+      execSyncMock.mockImplementation(
+        (command: string, options: { timeout: number; killSignal: string }) => {
+          steps.push({ command, ...options });
+          if (command === 'which brew') return '/opt/homebrew/bin/brew\n';
+          now += options.timeout; // hangs until it is killed
+          throw new Error('ETIMEDOUT');
+        }
+      );
+      try {
+        const result = await runPreflightCheck();
+
+        expect(now - 1000).toBe(5000);
+        expect(
+          steps.filter(({ command }) => command !== 'which brew').map((s) => [s.command, s.timeout])
+        ).toEqual([
+          ['brew info --json=v2 claude-code', 3000],
+          ['claude --version', 2000],
+        ]);
+        expect(steps.every(({ killSignal }) => killSignal === 'SIGKILL')).toBe(true);
+        expect(result.hasUpdates).toBe(false);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('should report an update that was found before the time ran out', async () => {
+      let now = 0;
+      const clock = spyOn(performance, 'now').mockImplementation(() => now);
+      execSyncMock.mockImplementation((command: string) => {
+        if (command === 'which brew') return '/opt/homebrew/bin/brew\n';
+        now += 5000;
+        return JSON.stringify({ casks: [{ version: '2.0.0', installed: '1.0.0' }] });
+      });
+      try {
+        const result = await runPreflightCheck();
+
+        expect(formatPreflightWarnings(result)).toContain('claude-code 2.0.0 is available');
+        expect(execSyncMock.mock.calls.map(([command]) => command)).not.toContain(
+          'brew outdated --json=v2 claude-code'
+        );
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('should handle errors during check by returning unknown tools', async () => {

@@ -4,7 +4,7 @@
  *
  * K22 and L8 are covered by skill-shell-blocks.test.ts.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -54,12 +54,16 @@ const BRANCHES = ["it's/$lang", 'a$(id>expanded)'];
 let repo: string;
 let scratch: string;
 
-function run(shell: string, command: string): { code: number; out: string } {
+function run(
+  shell: string,
+  command: string,
+  extraEnv: Record<string, string> = {}
+): { code: number; out: string } {
   // -f: zsh does not read the user's startup files.
   const args = shell === 'zsh' ? ['-f', '-c', command] : ['-c', command];
   const result = Bun.spawnSync([shell, ...args], {
     cwd: repo,
-    env: { ...env, TMPDIR: scratch },
+    env: { ...env, TMPDIR: scratch, ...extraEnv },
   });
   return { code: result.exitCode, out: result.stdout.toString() };
 }
@@ -303,6 +307,229 @@ for (const shell of SHELLS) {
     });
   });
 }
+
+describe('the block for a pull request that is not checked out', () => {
+  /** Stands in for GitHub: `upstream` holds the pull requests, `bin/gh` answers `gh pr view`. */
+  let hub: string;
+  const pulls: Record<string, { expected: string; files: number }> = {};
+
+  /** `gh pr view <n> --json <fields> --jq <expression>` and nothing else; records every call. */
+  const FAKE_GH = `#!/bin/bash
+printf '%s\\n' "$*" >> "$HUB/calls"
+[ $# = 7 ] && [ "$1 $2 $4 $6" = 'pr view --json --jq' ] || exit 64
+[ -f "$HUB/$3.json" ] || { echo 'GraphQL: Could not resolve to a PullRequest' >&2; exit 1; }
+jq -r --arg fields "$5" "with_entries(select(.key as \\$k | \\$fields | split(\\",\\") | index(\\$k))) | $7" "$HUB/$3.json"
+`;
+
+  const at = (folder: string, ...args: string[]): string => {
+    const result = Bun.spawnSync(['git', ...args], { cwd: join(hub, folder), env });
+    if (result.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.toString().trimEnd();
+  };
+
+  /** Commits `count` new files and returns the commit. */
+  const commit = (folder: string, name: string, count = 1): string => {
+    for (let i = 0; i < count; i++) writeFileSync(join(hub, folder, `${name}-${i}.ts`), `${i}\n`);
+    at(folder, 'add', '.');
+    at(folder, 'commit', '-qm', name);
+    return at(folder, 'rev-parse', 'HEAD');
+  };
+
+  const identify = (folder: string): void => {
+    at(folder, 'config', 'user.name', 't');
+    at(folder, 'config', 'user.email', 't@example.com');
+  };
+
+  /** Registers a pull request. The expected diff goes from the commit it was started on. */
+  const pull = (n: number, start: string, base: string, head: string): void => {
+    writeFileSync(
+      join(hub, `${n}.json`),
+      JSON.stringify({
+        url: `file://${hub}/upstream/pull/${n}`,
+        baseRefOid: base,
+        headRefOid: head,
+        baseRefName: 'develop',
+      })
+    );
+    const names = at('upstream', 'diff', '--name-only', start, head);
+    pulls[n] = {
+      expected: withoutIndex(at('upstream', 'diff', start, head)),
+      files: names.split('\n').length,
+    };
+  };
+
+  /** The abbreviated ids in the `index` lines depend on the size of the repository. */
+  const withoutIndex = (diff: string): string => diff.trimEnd().replace(/^index .*\n/gm, '');
+
+  /** Everything that a fetch could change besides objects. */
+  const state = (): string => {
+    const fetchHead = join(repo, '.git/FETCH_HEAD');
+    return [
+      run('bash', 'git for-each-ref && git symbolic-ref HEAD && git status --porcelain').out,
+      content('.git/config'),
+      existsSync(fetchHead) ? content('.git/FETCH_HEAD') : 'no FETCH_HEAD',
+    ].join('\n');
+  };
+
+  const block = (pr: string): string => fill(bashBlock(round(1), 'gh pr view'), { pr });
+  const runBlock = (shell: string, pr: string) =>
+    run(shell, block(pr), { PATH: `${hub}/bin:${process.env.PATH}`, HUB: hub });
+
+  beforeAll(() => {
+    hub = mkdtempSync(join(tmpdir(), 'review-pulls-'));
+    for (const dir of ['bin', 'upstream']) mkdirSync(join(hub, dir));
+    writeFileSync(join(hub, 'bin/gh'), FAKE_GH, { mode: 0o755 });
+
+    at('upstream', 'init', '-q', '-b', 'develop');
+    identify('upstream');
+    // GitHub serves any commit by its id.
+    at('upstream', 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const start = commit('upstream', 'start');
+
+    // 7: merged, more than 300 files, branch deleted; develop got a commit of its own before.
+    at('upstream', 'checkout', '-qb', 'big');
+    const big = commit('upstream', 'big', 301);
+    at('upstream', 'checkout', '-q', 'develop');
+    const beforeMerge = commit('upstream', 'other');
+    at('upstream', 'merge', '-q', '--no-ff', '-m', 'merge', 'big');
+    at('upstream', 'branch', '-q', '-D', 'big');
+    at('upstream', 'update-ref', 'refs/pull/7/head', big);
+    pull(7, start, beforeMerge, big);
+
+    // 8: open; develop moved on after the branch was started.
+    const openStart = at('upstream', 'rev-parse', 'develop');
+    at('upstream', 'checkout', '-qb', 'topic');
+    const topic = commit('upstream', 'topic', 2);
+    at('upstream', 'checkout', '-q', 'develop');
+    const later = commit('upstream', 'later');
+    at('upstream', 'update-ref', 'refs/pull/8/head', topic);
+    pull(8, openStart, later, topic);
+
+    // 9: from a fork; upstream has its commit only through refs/pull/9/head.
+    at('.', 'clone', '-q', 'upstream', 'fork');
+    identify('fork');
+    const fork = commit('fork', 'fork', 3);
+    at('fork', 'push', '-q', 'origin', 'HEAD:refs/pull/9/head');
+    pull(9, later, later, fork);
+    expect(at('upstream', 'for-each-ref', '--contains', fork, '--format=%(refname)')).toBe(
+      'refs/pull/9/head'
+    );
+
+    // 11: no common history with develop, so git diff itself fails after a good fetch.
+    at('upstream', 'checkout', '-q', '--orphan', 'lone');
+    const lone = commit('upstream', 'lone');
+    at('upstream', 'checkout', '-q', 'develop');
+    at('upstream', 'update-ref', 'refs/pull/11/head', lone);
+    pull(11, later, later, lone);
+  });
+
+  afterAll(() => rmSync(hub, { recursive: true, force: true }));
+
+  // A repository that knows upstream and is behind it, so that a normal fetch would move a ref.
+  beforeEach(() => {
+    rmSync(join(hub, 'calls'), { force: true });
+    expect(git('remote', 'add', 'origin', `file://${hub}/upstream`)).toBe(0);
+    expect(git('update-ref', 'refs/remotes/origin/develop', 'feature')).toBe(0);
+  });
+
+  for (const shell of SHELLS) {
+    for (const [n, kind, files] of [
+      ['7', 'merged, more than 300 files', 301],
+      ['8', 'open, the base has moved on', 2],
+      ['9', 'from a fork', 3],
+    ] as const) {
+      test(`${shell}: ${kind}`, () => {
+        const before = state();
+        const { code, out } = runBlock(shell, n);
+        expect(code).toBe(0);
+        expect(changedFiles(out)).toHaveLength(files);
+        expect(pulls[n].files).toBe(files);
+        expect(withoutIndex(out)).toBe(pulls[n].expected);
+        expect(state()).toBe(before);
+      });
+    }
+
+    test(`${shell}: a missing pull request or commit is an error, not an empty diff`, () => {
+      const missing = runBlock(shell, '404');
+      expect([missing.code === 0, missing.out]).toEqual([false, '']);
+      // GitHub names a pull request whose commits cannot be fetched.
+      const url = `file://${hub}/upstream/pull/10`;
+      const oid = '1'.repeat(40);
+      writeFileSync(
+        join(hub, '10.json'),
+        JSON.stringify({ url, baseRefOid: oid, headRefOid: oid })
+      );
+      const gone = runBlock(shell, '10');
+      expect([gone.code === 0, gone.out]).toEqual([false, '']);
+    });
+
+    test(`${shell}: a value that is not a number is not run and does not reach gh`, () => {
+      const before = state();
+      const values = [
+        '',
+        '7; touch expanded',
+        '$(touch expanded)',
+        '`touch expanded`',
+        "'; touch expanded; '",
+        '"; touch expanded; "',
+        '7 | touch expanded',
+        '7 --web',
+        '-7',
+        '--web',
+        '--repo=other/repo',
+        '7 8',
+        '7\n8',
+        '7\ntouch expanded',
+        '7\n',
+        '\n7',
+        '../7',
+      ];
+      for (const value of values) {
+        const { code, out } = runBlock(shell, value);
+        expect([value, code === 0, out]).toEqual([value, false, '']);
+      }
+      expect(existsSync(join(repo, 'expanded'))).toBe(false);
+      expect(existsSync(join(hub, 'calls'))).toBe(false);
+      expect(state()).toBe(before);
+      // F11: the message shows the value as it is, without its escape sequences being applied.
+      expect(run(shell, `{\n${block('a\\033b\\nc')}} 2>&1`).out).toBe(
+        'not a pull request number: a\\033b\\nc\n'
+      );
+    });
+
+    test(`${shell}: F12: a part of the diff can be printed, and a failed git diff stays visible`, () => {
+      const hint = extract(round(1), /^(A large diff does not fit [^\n]*)$/m);
+      const first = extract(hint, /with `([^`]+)` as its first line/);
+      const filter = extract(hint, /`(\| [^`]+)` at the end of its last line/);
+      const part = (pr: string) =>
+        run(shell, `${first}\n${block(pr).trimEnd()} ${filter}\n`, {
+          PATH: `${hub}/bin:${process.env.PATH}`,
+          HUB: hub,
+        });
+      const whole = runBlock(shell, '7').out.split('\n');
+      expect(part('7')).toEqual({ code: 0, out: `${whole.slice(500, 1000).join('\n')}\n` });
+      for (const pr of ['11', '404', '7 8']) {
+        expect([pr, runBlock(shell, pr).code === 0, part(pr).code === 0]).toEqual([
+          pr,
+          false,
+          false,
+        ]);
+      }
+    });
+  }
+
+  test('F1, F2, F3: the value is judged before the first command, in both files', () => {
+    for (const text of [read('deep-verify'), read('dev-review', 'pull-request.md')]) {
+      const steps = extract(text, /^## Workflow\n([\s\S]*)/m).replace(/\s+/g, ' ');
+      const rule = steps.search(/only when it consists of digits alone/);
+      expect(rule).toBeGreaterThan(-1);
+      expect(rule).toBeLessThan(steps.search(/\b(gh|git) [a-z]/));
+      expect(steps).toMatch(
+        /Write anything else \(spaces, several lines, options\) into no command, (the )?here-documents included: stop and report it/
+      );
+    }
+  });
+});
 
 test('F19: no round of deep-verify runs more agents at once than R009 allows', () => {
   const spawning = [1, 2, 3, 4, 5, 6, 7].filter((n) => /\bspawn\b/i.test(round(n)));

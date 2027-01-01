@@ -78,7 +78,9 @@ const ENTRIES: Record<string, Entry> = {
     (await exportSnapshot(project, `${project}-export`)).error ?? 'ran',
   'sync:hooks': thrown((project) => syncHooksSettings({ rootDir: project })),
   'sync-source-lockfile': async (project) => {
-    const child = Bun.spawnSync([process.execPath, SCRIPT], { cwd: project });
+    // With `env`: Bun.spawnSync would otherwise not see the HOME of the lab
+    const env = { ...process.env };
+    const child = Bun.spawnSync([process.execPath, SCRIPT], { cwd: project, env });
     return child.exitCode === 1 ? child.stderr.toString() : 'ran';
   },
   copyTemplates: thrown((project) => copyTemplates(project, 'guides', { overwrite: true })),
@@ -575,7 +577,8 @@ describe('while a command writes', () => {
       spyOn(wizard, 'isInteractiveMode').mockReturnValue(true),
       spyOn(wizard, 'runInitWizard').mockImplementation(async () => {
         // Another process
-        const child = Bun.spawnSync([process.execPath, SCRIPT], { cwd: project });
+        const env = { ...process.env };
+        const child = Bun.spawnSync([process.execPath, SCRIPT], { cwd: project, env });
         other = child.stderr.toString();
         return { lang: 'en', domain: undefined, teamMode: false, cancelled: true };
       }),

@@ -167,7 +167,7 @@ Be careful when editing CLAUDE.md. Breaking changes may affect agent behavior.
 
 ## Preserving Customizations
 
-When running `omcustom update`, paths listed in `preserveFiles` in `.omcustomrc.json` and the customization manifest's preserve rules are kept. An entry is the path of a file, or of a directory with everything below it, relative to the project root; it is not a glob pattern. `MUST-*.md` rules that you edited are kept without being listed; `update` names them, because they stay on their old text. If the lockfile cannot tell whether you edited such a rule, `update` first copies it to `.omcustom-backup-<timestamp>/retired/` and then updates it. See [CLI Commands](/guide/commands) for the retired-file handling.
+When running `omcustom update`, paths listed in `preserveFiles` in `.omcustomrc.json` and the customization manifest's preserve rules are kept. An entry is the path of a file, or of a directory with everything below it, relative to the project root; it is not a glob pattern. `MUST-*.md` rules that you edited are kept without being listed; `update` names them, because they stay on their old text. If the lockfile cannot tell whether you edited such a rule, `update` first copies it to `.omcustom-backup-<timestamp>/retired/` and then updates it; the copy stays unless it equals a shipped version. See [the backup folder after update](/guide/commands#the-backup-folder-after-update) and the retired-file handling.
 
 `update` also registers omcustom hooks that no project settings file registers, and replaces hooks that an older version registered, without changing your own hooks or hooks you edited (see [Hook registration](/guide/commands#hook-registration)). A hook whose script is missing is not registered; the command names the script. To keep hooks you removed from coming back, set `preferences.autoRegisterHooks` to `false` in `.omcustomrc.json`.
 
@@ -181,8 +181,8 @@ omcustom update --force-overwrite-all
 
 This is not a full overwrite:
 
-- Every file that may hold your edits is first saved in `.omcustom-backup-<timestamp>/retired/`.
-- `CLAUDE.md` is merged: only the text between the `omcustom:start` and `omcustom:end` markers is replaced, without a copy, and your text outside them stays. Add `--force` to replace the whole document; it is then saved first.
+- Every file that may hold your edits is first saved in `.omcustom-backup-<timestamp>/retired/`, and a copy with your edits stays there.
+- `CLAUDE.md` is merged: only the text between the `omcustom:start` and `omcustom:end` markers is replaced, and your text outside them stays. When you changed the text between the markers, the previous document stays in the backup folder. Add `--force` to replace the whole document; it is then saved first.
 - `.claude/rules/index.yaml` and the settings files are merged as well.
 - Your own files, and paths in `customComponents` of `.omcustomrc.json`, are not touched.
 

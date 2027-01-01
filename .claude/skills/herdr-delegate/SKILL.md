@@ -2,7 +2,7 @@
 name: herdr-delegate
 description: Delegate independent work to Codex, Antigravity (agy) or claude-code agents in herdr (hc) terminals and collect their result files
 scope: core
-version: 0.21.0
+version: 0.21.1
 user-invocable: false
 effort: medium
 ---
@@ -61,7 +61,7 @@ Do this before every subagent, `hc-launch.sh` and `hc-dispatch.sh`, not once per
   - After a launch `.status` is null for up to 2.5 s while the terminal is live and the agent is already in the foreground: null means "not reported yet", not "exited". Only a shell in the foreground, or a missing or finished terminal, is called an exit (exit 4) by any script.
   - agy reported a transient `blocked` (kind auth) in 3 of 9 launches, for up to 2.3 s, then `idle` with no action; four launches of agy 1.6.4 on 2026-12-25 went from it to `working` within seconds. A lasting one was not reproduced. Status, kind and msg are the same whether the screen shows "Signing in..." or an empty input box.
   - hc then also types `<name> is blocked (auth)` into this session. Right after a launch that needs no action; ask the user only when `hc get <t>` still says so after the launch has ended (30 s) and the screen shows a sign-in. The scripts meanwhile: `hc-launch.sh` waits up to 30 s for `idle`, sends once, else exits 9 with nothing sent; `hc-watch.sh` looks again after 3 s and exits 5 if it is still blocked, so read the screen first; `hc-dispatch.sh` refuses `blocked` and `working` at once (1), so dispatch again when `hc get` says `idle`.
-  - hc raises `.turn` each time the status leaves `working`, so a start can count as a turn: agy 1.6.6 stood at its folder-trust dialog at turn 1 with nothing typed (2026-12-31); 1.6.2 and 1.6.4 were at turn 0.
+  - hc raises `.turn` each time the status leaves `working`, so a start can count as a turn: agy 1.6.6 stood at its folder-trust dialog at turn 1 with nothing typed (2026-12-31), 1.6.7 at turn 0 or 1 (2027-01-01); 1.6.2 and 1.6.4 were at turn 0.
   - `hc read --lines 200` on a starting child blocked for 25 s once, so an `hc get` taken before a read can be stale after it.
 
 ## Safety
@@ -114,7 +114,7 @@ Preferred for launching; an `idle`/`done` user-opened terminal of the right lane
      - Conditions, all checked again right before the key: this launch's terminal still at its start, with nothing sent (Codex: turn 0; agy: turn 0 to 2, and the same turn since the dialog appeared), the launched process in the foreground, started under the program's name (or as an interpreter with the script of that name), the terminal's pid and the foreground pid each unchanged since hc first named that one, argv[0] and script unchanged, letter by letter, since the dialog appeared (any change ends the automatic answer for this launch); the program itself reports that dialog (agy: status blocked, kind `permission`, msg `Trust this folder?`; Codex: only `.records["startup/trust"]` blocked, kind `permission`); the whole screen is that dialog, row by row: the recorded sentences (a narrow terminal may wrap them), the cursor in the row of the option that trusts, and in the folder's place exactly this folder, not a blank more or less (a row break may stand for one), and below agy's dialog only its status line (fields joined by ` · `, each starting with a letter or a decimal digit, no `?`); the folder that Codex would trust is worked out again and still the same; the program works in `--cwd` (same device and inode); and the process that gets the key runs a file, owned like its folder by root or you, that neither the child nor everyone can write, and is not stopped. That file is named agy, antigravity or codex; for a wrapper that waits, one process of its group must in addition be the real program under the same rules.
      - Anything else: exit 9 with the reason. With several children, ask the user once for all of them.
      - Known limits of the automatic trust answer (each ends in exit 9, a person answers, unless noted):
-       - There is no version gate, since both programs update themselves: a dialog with a changed text is not recognized.
+       - There is no version gate, since both programs update themselves: a dialog with a changed text is not recognized, even if only the letter case differs (agy 1.6.7 writes its key hints in lower case; both forms are recorded now). Record the new screen with `hc read --lines 0 <t>` and add it to `agy-dialog.py`.
        - npm codex on a Node.js without `process.execve` stays behind node; hc then gets no state from it.
        - Deliberate: codex started under a release file's own name (argv[0] `codex-aarch64-apple-darwin`, for example a download that was not renamed). The check of the running file goes by its name, owner and place, which does not prove that it is codex, so argv[0] must say `codex` too. The installs looked at on 2026-12-25 do: the standalone install and the npm package both run a file named `codex`.
        - codex or agy installed inside the project, or owned by another user than root or you (a Homebrew folder shared between accounts).
