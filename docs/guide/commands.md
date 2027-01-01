@@ -204,7 +204,7 @@ A copy stays, for example, when:
 - it is a `CLAUDE.md` without markers, with your changes between the markers, or one whose text outside the markers was replaced with `--force`. In the first update from a version before 2.0.53, it also stays once when the Git workflow section no longer matches the repository;
 - it is a settings file, `.omcustomrc.json` or the lockfile, and it holds something that the new file does not have and that omcustom did not write, or JSON that would not be written back the same (for example a duplicate key or `1.0`).
 
-Two cases are not noticed. A changed number in the two count lines of `CLAUDE.md` is lost when `update` writes the counts. An old shipped version that you put back on purpose is kept only when the lockfile records another one; without such a record (a lockfile from before 2.0.46, `statusline.sh`, `schemas/tool-inputs.json`) the copy is deleted.
+Some changes are not noticed, for example these two. A changed number in the two count lines of `CLAUDE.md` is lost when `update` writes the counts. An old shipped version that you put back on purpose is kept only when the lockfile records another one; without such a record (a lockfile from before 2.0.46, `statusline.sh`, `schemas/tool-inputs.json`) the copy is deleted.
 
 A retired file that you had not changed has no copy afterwards. To get it again, take it from the npm version that shipped it. Run this in an empty folder outside your project; the files are below `package/templates/`:
 

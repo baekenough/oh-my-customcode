@@ -279,6 +279,11 @@ const CONVERTER = 'src/core/hooks-settings.ts';
 /** The first release that wrote hooks into settings; without this tag the tags are not there. */
 const FIRST_RELEASE_WITH_HOOKS = 'v1.1.53';
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+/**
+ * Tags that are no release: made in one clone and never pushed. There is no GitHub release 0.46.0, and npm
+ * goes from 0.45.3 to 0.46.1. A list that counts such a tag is stale in every other clone, as in CI.
+ */
+const UNRELEASED_TAGS: ReadonlySet<string> = new Set(['v0.46.0']);
 
 const RETIRED_HOOKS_DESCRIPTION =
   'Hook registrations that a release of oh-my-customcode (v1.1.53 and later) wrote into project ' +
@@ -357,7 +362,7 @@ function listReleaseTags(repoRoot: string): string[] {
   const tags = runGit(repoRoot, ['tag', '-l', 'v*', '--sort=version:refname'])
     .toString('utf-8')
     .split('\n')
-    .filter((tag) => RELEASE_TAG.test(tag));
+    .filter((tag) => RELEASE_TAG.test(tag) && !UNRELEASED_TAGS.has(tag));
   if (!tags.includes(FIRST_RELEASE_WITH_HOOKS)) {
     throw new Error(`${repoRoot} lacks the release tags (git fetch --tags)`);
   }
@@ -626,7 +631,9 @@ export function main(argv: readonly string[], repoRoot: string = process.cwd()):
     }
     console.error(
       `generate-retired-template-paths: templates/${name} is stale; ` +
-        'run bun run scripts/generate-retired-template-paths.ts'
+        'run bun run scripts/generate-retired-template-paths.ts. If it is up to date in another ' +
+        'clone, compare the tags: one that was never pushed changes the list ' +
+        '(git tag -l "v*", git ls-remote --tags origin)'
     );
     status = 1;
   }

@@ -49,7 +49,7 @@ At the end of a run without any failure, `update` deletes from its backup folder
 - So copies stay for files you edited, for a `rules/index.yaml` with your entries, for `.mcp.json`, for a `CLAUDE.md` without markers or with your changes between them or (with `--force`) outside them, and for a settings, config or lockfile with something of yours that the new file does not have.
 - Nothing is deleted when the run, a component or a repair failed, or with `--backup`. A killed run can leave files with `.checking-<random>` behind their names.
 - A retired file that you had not changed has no copy afterwards; take it from the npm package of the version that shipped it (`npm pack oh-my-customcode@<version>` in an empty folder).
-- Not noticed: a changed number in the count lines of `CLAUDE.md`, and an old shipped version that you put back on purpose when no lockfile record says otherwise.
+- Some changes are not noticed, for example: a changed number in the count lines of `CLAUDE.md`, and an old shipped version that you put back on purpose when no lockfile record says otherwise.
 - Folders of earlier runs are not removed and may hold your edits; list and compare their files before you delete one. In a git project the `.omcustom-backup-*/` line can be added to `.gitignore` even when the folder is removed.
 
 ## sync --export

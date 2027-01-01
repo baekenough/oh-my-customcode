@@ -129,6 +129,22 @@ describe('the files', () => {
     expect(filesOf()).toEqual(before);
   });
 
+  it('the same with and without a tag that was never a release', async () => {
+    const before = generateShippedContent(repo);
+    const manifest = (version: string) => ({ 'manifest.json': JSON.stringify({ version }) });
+    const old = { 'CLAUDE.md.en': 'old', 'guides/draft.md': 'draft\n', ...manifest('0.46.0') };
+    await commit(old, 'v0.46.0');
+    await commit({ 'CLAUDE.md.en': DOC, ...manifest('1.1.53') });
+    expect(generateShippedContent(repo)).toEqual(before);
+
+    // Its neighbour is one
+    await commit({ [AGENT]: 'real\n' }, 'v0.46.1');
+    const { files, versions } = generateShippedContent(repo);
+    expect(files[AGENT]).toContain(sha256('real\n'));
+    expect(versions).toContain('0.46.1');
+    expect(versions).not.toContain('0.46.0');
+  });
+
   it('a script counts as well, and the order of the tags does not matter', async () => {
     await put('templates/.claude/hooks/scripts/one.sh', 'echo\n');
     await chmod(join(repo, 'templates/.claude/hooks/scripts/one.sh'), 0o755);
@@ -213,6 +229,7 @@ describe('when it is made', () => {
     const { code, said } = quiet(() => main(['--check'], repo));
     expect(code).toBe(1);
     expect(said).toContain('templates/shipped-content.json is stale');
+    expect(said).toContain('one that was never pushed changes the list');
     expect(quiet(() => main([], repo)).code).toBe(0);
     expect(quiet(() => main(['--check'], repo)).code).toBe(0);
     const { files } = JSON.parse(await readFile(join(repo, LIST), 'utf-8'));
