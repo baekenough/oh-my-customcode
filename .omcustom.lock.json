@@ -1,7 +1,7 @@
 {
   "lockfileVersion": 1,
   "generatorVersion": "2.0.55",
-  "generatedAt": "2027-01-02T09:39:30.199Z",
+  "generatedAt": "2027-01-02T10:58:08.752Z",
   "templateVersion": "2.0.55",
   "files": {
     ".claude/agents/arch-documenter.md": {
@@ -495,18 +495,18 @@
       "component": "rules"
     },
     ".claude/rules/MUST-parallel-execution.md": {
-      "templateHash": "1afc3833a4300d70c0d1ef492cbbc909c95c934e399604b67ed460689b681e59",
-      "size": 35234,
+      "templateHash": "3c6e35bc0ae5dcca548e8ec854a487ef2f1e76e3952a3d4c917e06bfce027ef9",
+      "size": 35227,
       "component": "rules"
     },
     ".claude/rules/MUST-permissions.md": {
-      "templateHash": "c7919a1472f7a763d960ae109fea4d62af3429bf53773a3b062db4269be55d77",
-      "size": 46431,
+      "templateHash": "67a7dc9547f02bacb7d5923aff5e38d507246fe0d386ac1092469cd45163e94d",
+      "size": 46450,
       "component": "rules"
     },
     ".claude/rules/MUST-safety.md": {
-      "templateHash": "f51cf51ed596bf1841a50108dd98aa150398fb3db7a0e09e33d5d956b56bf3a5",
-      "size": 36038,
+      "templateHash": "66250ff3c82848681de4f5040846cb2a591d2dccc24021b6e3b72757fa7d0ca4",
+      "size": 37310,
       "component": "rules"
     },
     ".claude/rules/MUST-sync-verification.md": {
@@ -745,8 +745,8 @@
       "component": "skills"
     },
     ".claude/skills/fsd/SKILL.md": {
-      "templateHash": "d15280281313ef15d53c191a7e3af75ffd94abd3ef8b403f0f9df400e9079820",
-      "size": 25086,
+      "templateHash": "da4f04e1651ba3ef9a3d78ea408fec72de2282b17dd620722bec72f54d171c17",
+      "size": 25117,
       "component": "skills"
     },
     ".claude/skills/fsd/background.md": {
@@ -1080,8 +1080,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml": {
-      "templateHash": "0b7dcca32e4a3c6f391073a63db4418b0248b0d7ec1da36a651016a3c82c7a96",
-      "size": 17326,
+      "templateHash": "04c127e1b0bd90701fa7fd49407d27a9dafcc4d50af293bb05bef349e78bf6ec",
+      "size": 18104,
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/09-implement-text-edit-2.yaml": {
@@ -1195,8 +1195,8 @@
       "component": "skills"
     },
     ".claude/skills/sauron-watch/SKILL.md": {
-      "templateHash": "71cdcee99d3577fd6c2d57409773ab80406e906292f1c180844a57cef58cad2c",
-      "size": 15381,
+      "templateHash": "c14db351c57f435cd046d0125ed4063c27dc8d589b24f5273a33416ed86e271d",
+      "size": 15404,
       "component": "skills"
     },
     ".claude/skills/scout/SKILL.md": {

@@ -6,7 +6,14 @@
         non-deletion shadowed commands as `command cat`/`command ls` (the Bash tool's `cat`/`ls` can be
         aliases or shell functions, R005 「도구 이름 ≠ 그 프로그램」); for deletion run `type rm`
         first and, if it resolves to a safety wrapper (e.g. `trash`), use the wrapper or report,
-        never `command rm`, `\rm` or `/bin/rm` (#1947 2); (2) never create probes or temp files
+        never `command rm`, `\rm` or `/bin/rm` (#1947 2). Only exception (R001): a temp file or folder
+        (clone, log, test folder, disk image; also on a remote test machine) that you certainly made
+        in this work, that is finished, used by nothing and not a link, is deleted directly with
+        `command rm` (`-r` for a folder), by exact absolute path, one command per folder, no wildcard,
+        no `-f`; not covered: files of the user, files of the repository, anything of unknown origin
+        or from earlier work. Run the deletion as a command of its own that names no `.claude` path
+        and holds no other step (rule-deletion-guard can block a command that combines them); if a
+        guard or classifier blocks it, report and do not work around it; (2) never create probes or temp files
         under `$HOME` — use a unique scratchpad or `mktemp -d` path; (3) one line recording the
         orchestrator's lookup of the target agent in R010 「Known Limitations (Active Cache)」 and
         its result (e.g. an agent without Bash means Bash verification runs in the orchestrator),
@@ -50,7 +57,7 @@
         자원 항목(R009): 시험은 한 번에 한 프로세스로(`nice`는 안 되면 빼고 계속), 관련 시험만 돌리고 같은 트리의 전체
         suite는 한 담당이 한 번 돌려 결과를 재사용합니다. 부하 시험이 과제가 아니면 인위적 CPU 부하를
         만들지 않습니다. 단계마다 자기가 띄운 프로세스·컨테이너와 만든 clone·임시 폴더를 반납하고((1)의
-        안전 래퍼, 자기가 만든 것만) 반납한 것을 보고합니다.
+        삭제 방법, 자기가 만든 것만) 반납한 것을 보고합니다.
         추가 표준 항목은 다음과 같습니다. 외부 사이트를 읽는 위임서에는 「401·403·429를 받은
         호스트에는 더 요청하지 않고 보고합니다」를 넣으십시오(#2145). 발주자는 현재 형제 작업뿐 아니라 곧 발주할
         정정·재리뷰를 고지하고 실제 writer 상태가 바뀌면 고지를 갱신하십시오. 변이는 원본
@@ -103,7 +110,7 @@
         `PYTHONPYCACHEPREFIX`를 함께 설정합니다(`py_compile`은 앞의 변수만 두면 `__pycache__`를
         만듭니다, Python 3.14.2 관측, #2102).
         금지: 삭제 명령이 안전 래퍼(예: `rm`이 `trash`로 해석됨)로 풀리면 그 래퍼를 쓰거나 보고하십시오.
-        `command rm`·`\rm`·`/bin/rm`으로 우회하지 마십시오(#1947 2).
+        `command rm`·`\rm`·`/bin/rm`으로 우회하지 마십시오(#1947 2). 예외는 (1)의 자기 임시 파일·폴더뿐입니다.
         브라우저·서버·터널을 띄우는 위임의 완료 조건에 정리 뒤 잔여 프로세스 0
         (`pgrep -f <패턴> | wc -l` = 0)을 넣고 hand-back에 그 출력을 적게 하십시오(#1947 4a).
         서버를 띄우는 위임은 루프백 주소 바인드(`127.0.0.1`, 예: `HOST=127.0.0.1`)를 명시하고 기본

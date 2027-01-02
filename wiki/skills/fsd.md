@@ -2,7 +2,7 @@
 title: FSD (Full Self Driving)
 type: skill
 scope: harness
-updated: 2027-01-01
+updated: 2027-01-02
 sources:
   - .claude/skills/fsd/SKILL.md
   - .claude/skills/fsd/background.md
@@ -115,7 +115,7 @@ PR merge execution is always delegated to [[mgr-gitnerd]] ([R010](../rules/r010.
 
 **PR-merge user-execution constraint check (v1.1.83, #1733):** before executing any merge in the table above, FSD applies the same user-execution constraint check used by the release step's step 0a (below) — reading CLAUDE.md / session memory / the entry card for a "merge must be run by the user" constraint. If the merge is covered, FSD does NOT execute it; it presents the exact command to the user and waits.
 
-At the end of each iteration FSD checks and releases containers (`docker ps -a`), leftover processes (`hc-leftovers.sh <scratch>`), idle herdr children (`hc-detect.sh --finished-children`) and scratch folders; finished own folders are removed during the work by their maker, and the homework list names only what is left ([[R009]]).
+At the end of each iteration FSD checks and releases containers (`docker ps -a`), leftover processes (`hc-leftovers.sh <scratch>`), idle herdr children (`hc-detect.sh --finished-children`) and scratch folders; finished own folders are deleted during the work by their maker, directly as the temp file exception of [[r001]] says, and the homework list names only what is left ([[R009]]).
 
 ## Loop Convergence
 
@@ -209,3 +209,4 @@ Before each release PR, the [auto-dev workflow](../../.claude/skills/pipeline/wo
 - Content-drift resync 2026-12-31 (v2.0.52): an iteration is one full release; `[<max-releases>]` counts releases; convergence ignores explicitly deferred PRs.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): artifact gate checks the reported paths instead of counting files; run-specific state file name.
 - Content-drift resync 2027-01-01 (v2.0.53): Session 114 precedent, cross-references and design notes moved to `background.md`.
+- Content-drift resync 2027-01-02 (temp file exception): finished own folders are deleted as the temp file exception of R001 says.
