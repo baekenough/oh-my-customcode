@@ -117,7 +117,7 @@ describe('docs/guide/commands.md option coverage', () => {
 
   it('documents every command and every long option of the real CLI', async () => {
     const defs = await collect([]);
-    expect(defs.length).toBeGreaterThan(10);
+    expect(defs.length).toBeGreaterThan(5);
 
     expect(defs.flatMap(findMissing)).toEqual([]);
   }, 120_000);

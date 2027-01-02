@@ -41,7 +41,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -1814,6 +1814,9 @@ describe('r007-r008-drift-advisor.sh — Fixture 9: per-turn dedup', () => {
 // ════════════════════════════════════════════════════════════════
 
 describe('r007-r008-drift-advisor.sh — Fixture 10: transcript_path + performance', () => {
+  /** For one run: the hook runs after every tool call */
+  const BUDGET_MS = 1500;
+
   it('resolves the transcript from the payload transcript_path when no base override is set', async () => {
     const sid = `tpath-${Date.now()}`;
     await writeTranscript(sid, [
@@ -1833,7 +1836,7 @@ describe('r007-r008-drift-advisor.sh — Fixture 10: transcript_path + performan
     expect(parsed.hookSpecificOutput.hookEventName).toBe('PostToolUse');
   });
 
-  it('completes well under the PostToolUse budget on a large transcript', async () => {
+  it('judges a large transcript with few starts of jq and within its budget', async () => {
     const sid = `perf-${Date.now()}`;
     const lines: string[] = [];
     for (let i = 0; i < 400; i += 1) {
@@ -1848,16 +1851,35 @@ describe('r007-r008-drift-advisor.sh — Fixture 10: transcript_path + performan
     }
     await writeTranscript(sid, lines);
 
-    const started = Date.now();
-    const r = await runScript(postToolUseInput(sid), testEnv());
-    const elapsed = Date.now() - started;
-
-    expect(r.exitCode).toBe(0);
-    expect(r.stdout.trim()).toBe('');
-    // The pre-fix implementation forked jq once per line (measured 2.8s / 8.6s on real
-    // transcripts). A single-fork bounded-window read must stay far below that.
-    expect(elapsed).toBeLessThan(1500);
-  });
+    // A jq that notes every start
+    const binDir = join(tmpRoot, 'bin');
+    const starts = join(tmpRoot, 'jq-starts');
+    await mkdir(binDir);
+    await writeFile(
+      join(binDir, 'jq'),
+      `#!/bin/sh\necho start >> '${starts}'\nexec '${Bun.which('jq')}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    // The best of three runs: a busy machine can hold up one of them, a slow hook is slow in all
+    let elapsed = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 3 && elapsed >= BUDGET_MS; i++) {
+      await rm(starts, { force: true });
+      const started = performance.now();
+      const r = await runScript(postToolUseInput(sid), {
+        ...testEnv(),
+        PATH: `${binDir}:${process.env.PATH}`,
+      });
+      elapsed = performance.now() - started;
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout.trim()).toBe('');
+      // The pre-fix implementation forked jq once per line (measured 2.8s / 8.6s on real
+      // transcripts).
+      const count = (await readFile(starts, 'utf-8')).split('\n').length - 1;
+      expect(count).toBeGreaterThan(0);
+      expect(count).toBeLessThan(20);
+    }
+    expect(elapsed).toBeLessThan(BUDGET_MS);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════

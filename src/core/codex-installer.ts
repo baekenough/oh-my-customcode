@@ -2,23 +2,24 @@
  * Codex CLI auto-installer
  */
 
-// The two questions (`which codex`, `codex --version`) have a time limit and go to the program
-// without a shell, see askProgram. The installs run through execSync, with fully hardcoded command
-// strings (no user input), so there is no shell injection risk.
-import { type ExecSyncOptions, execSync } from 'node:child_process';
+// All programs are started without a shell, so that a signal to the child meets the program itself: dash,
+// the sh of Debian and Ubuntu, does not pass on a SIGTERM.
+import { type ExecFileSyncOptions, execFileSync } from 'node:child_process';
 import { platform } from 'node:os';
-import { info, warn } from '../utils/logger.js';
+import { isCiEnvironment } from '../utils/ci.js';
+import { warn } from '../utils/logger.js';
 import { askProgram } from '../utils/run-program.js';
+import { endedBySigint, withSigintIgnored } from './self-update.js';
 
 export interface InstallerDeps {
   ask: typeof askProgram;
-  exec: (cmd: string, opts?: ExecSyncOptions) => string | Buffer;
+  exec: (command: string, args: readonly string[], options: ExecFileSyncOptions) => unknown;
   getPlatform: () => NodeJS.Platform;
 }
 
-const defaultDeps: InstallerDeps = {
+export const defaultDeps: InstallerDeps = {
   ask: askProgram,
-  exec: execSync as InstallerDeps['exec'],
+  exec: execFileSync,
   getPlatform: platform,
 };
 
@@ -45,57 +46,32 @@ export function getCodexVersion(deps: InstallerDeps = defaultDeps): string | nul
   }
 }
 
+/** Why omcustom never installs Codex here: a CI or test run, or a system that it does not support. */
+export function codexInstallObstacle({
+  getPlatform,
+}: InstallerDeps): 'automated' | 'unsupported' | null {
+  const { NODE_ENV, BUN_ENV } = process.env;
+  if (isCiEnvironment() || NODE_ENV === 'test' || BUN_ENV === 'test') return 'automated';
+  return ['darwin', 'linux'].includes(getPlatform()) ? null : 'unsupported';
+}
+
 /**
- * Install Codex CLI
- * @returns true if installation succeeded
+ * Install Codex CLI where there is none, and wait until npm is done however long it takes: a time limit
+ * would cut off a slow download of about 150 MB. Ctrl+C ends npm; this process goes on when npm has
+ * cleaned up. SIGTERM and SIGHUP end this process at once, as in the self-update: npm may go on alone,
+ * and no project is locked or half written at that moment.
+ * @returns whether codex is there now, or `stopped` after Ctrl+C
  */
-export function installCodex(deps: InstallerDeps = defaultDeps): boolean {
-  // Skip in CI/test environments
-  if (process.env.CI || process.env.NODE_ENV === 'test' || process.env.BUN_ENV === 'test') {
-    return false;
-  }
-
-  if (isCodexInstalled(deps)) {
-    info('codex.already_installed');
-    return true;
-  }
-
-  const os = deps.getPlatform();
-
-  // These keep the default signal: a killed install leaves a broken package behind
+export function installCodex(deps: InstallerDeps = defaultDeps): boolean | 'stopped' {
+  if (codexInstallObstacle(deps) !== null) return false;
   try {
-    if (os === 'darwin') {
-      // macOS: try brew first, fall back to npm
-      try {
-        info('codex.installing_brew');
-        deps.exec('brew install openai-codex', {
-          stdio: 'inherit',
-          timeout: 120000,
-        });
-        return isCodexInstalled(deps);
-      } catch {
-        // brew failed, try npm
-        info('codex.installing_npm');
-        deps.exec('npm install -g @openai/codex', {
-          stdio: 'inherit',
-          timeout: 120000,
-        });
-        return isCodexInstalled(deps);
-      }
-    } else if (os === 'linux') {
-      info('codex.installing_npm');
-      deps.exec('npm install -g @openai/codex', {
-        stdio: 'inherit',
-        timeout: 120000,
-      });
-      return isCodexInstalled(deps);
-    } else {
-      warn('codex.unsupported_os', { os });
-      return false;
-    }
+    withSigintIgnored(() =>
+      deps.exec('npm', ['install', '-g', '@openai/codex'], { stdio: 'inherit' })
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    warn('codex.install_failed', { error: message });
+    if (endedBySigint(err)) return 'stopped';
+    warn('codex.install_failed', { error: err instanceof Error ? err.message : String(err) });
     return false;
   }
+  return isCodexInstalled(deps);
 }

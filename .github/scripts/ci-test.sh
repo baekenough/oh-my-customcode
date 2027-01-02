@@ -32,11 +32,16 @@ else
   args+=(--coverage)
 fi
 
+# A HOME for the tests, as in .husky/pre-commit
+home="$tmp/home"
+mkdir -p "$home"
+
 echo "Running ${#files[@]} test files ($mode)"
 log="$tmp/test-output.txt"
 # Any non-zero exit of bun fails the job, also with " 0 fail": a leaked process.exitCode or an
 # unhandled error ends that way.
-env -u FORCE_COLOR NO_COLOR=1 bun test "${args[@]}" -- "${files[@]}" 2>&1 | tee "$log" || {
+env -u FORCE_COLOR NO_COLOR=1 HOME="$home" OMCUSTOM_TEST_HOME="$home" \
+  bun test "${args[@]}" -- "${files[@]}" 2>&1 | tee "$log" || {
   rc=$?
   echo "::error::Tests failed with exit code $rc"
   exit "$rc"

@@ -1,6 +1,6 @@
 # Skills Reference
 
-Skills encapsulate knowledge and workflows that agents can use. oh-my-customcode includes 96 pre-built skills, one directory each under `.claude/skills/`.
+Skills encapsulate knowledge and workflows that agents can use. oh-my-customcode includes 95 pre-built skills, one directory each under `.claude/skills/`.
 
 To add your own skill and invoke it, see [Adding Custom Skills](/guide/customization#adding-custom-skills) in the customization guide.
 
@@ -16,7 +16,7 @@ To add your own skill and invoke it, see [Adding Custom Skills](/guide/customiza
 | Quality & Guardrails | 4 | ambiguity-gate, deep-verify, stuck-recovery, systematic-debugging |
 | Knowledge & Discovery | 5 | wiki, wiki-rag, crg-integration, semble-integration, skills-sh-search |
 | Product & Design | 5 | idea, grill-with-docs, product-strategy, design-shotgun, impeccable-design |
-| Package | 14 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration, claude-native, hada-scout, scout, omcustom-auto-improve, omcustom-improve-report, omcustom-web, profile |
+| Package | 13 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, archify-integration, stack-diagram-integration, claude-native, hada-scout, scout, omcustom-auto-improve, omcustom-improve-report, profile |
 | Optimization | 2 | optimize-analyze, optimize-bundle |
 | Security | 2 | adversarial-review, cve-triage |
 | Moved names | 5 | harness-eval, help, instinct-extractor, optimize-report, sec-agentshield-wrapper |
@@ -25,17 +25,17 @@ The categories are a documentation grouping; the skill files carry no category f
 
 ## Scope
 
-Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 14 Package skills and the 5 moved names above are the ones with `scope: package`; they are not installed into projects that do not already have them, so a new installation has 77 skills.
+Each skill declares a `scope` in its frontmatter: `core` (universal), `harness` (agent/skill maintenance), or `package`. The 13 Package skills and the 5 moved names above are the ones with `scope: package`; they are not installed into projects that do not already have them, so a new installation has 77 skills.
 
 ### Skills that a new installation leaves out
 
-| Command | What happens to the 19 skills with `scope: package` |
+| Command | What happens to the 18 skills with `scope: package` |
 |---------|------------------------------------------------------|
 | `omcustom init` in a new project | Not installed |
 | `omcustom update` | The ones that the project has stay and are updated; no others are added |
 | `omcustom init` over an existing project | Moved to the backup folder and not installed again. The output names the folder, but not each skill |
 
-To get one of the 14 Package skills, copy its whole folder into `.claude/skills/`. From then on `update` keeps it current. You find it in one of these places:
+To get one of the 13 Package skills, copy its whole folder into `.claude/skills/`. From then on `update` keeps it current. You find it in one of these places:
 
 - `claude/skills/<name>/` in the backup folder that `init` named (`.claude-backup-<timestamp>/`)
 - `templates/.claude/skills/<name>/` in the installed package; for a global npm installation, the package is in `$(npm root -g)/oh-my-customcode`

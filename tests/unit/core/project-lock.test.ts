@@ -33,6 +33,7 @@ import {
   withProjectLock,
 } from '../../../src/core/project-lock.js';
 import { atEveryFileOp, runWithPlan } from '../../helpers/kill-at.js';
+import { waitFor } from '../../helpers/wait-for.js';
 
 const CHILD = join(import.meta.dir, '../../fixtures/project-lock-child.ts');
 const WORKER = join(import.meta.dir, '../../fixtures/project-lock-worker.ts');
@@ -498,14 +499,18 @@ describe('between processes', () => {
       const children = Array.from({ length: AT_ONCE }, async () => {
         outputs.push((await runWithPlan([CHILD, project, signals], {})).output.trim());
       });
-      await writeFile(join(signals, 'go'), '');
-      // All but the holder end. The limit of the test bounds the wait, and every child ends itself
-      while (outputs.length < AT_ONCE - 1) await Bun.sleep(5);
-      expect(outputs).toHaveLength(AT_ONCE - 1);
-      expect(outputs.filter((output) => output === 'held')).toEqual([]);
-      expect((await lstat(lockPath())).isFile()).toBe(true);
-      await writeFile(join(signals, 'stop'), '');
-      await Promise.all(children);
+      try {
+        await writeFile(join(signals, 'go'), '');
+        // All but the holder end
+        await waitFor(() => outputs.length >= AT_ONCE - 1, 'all children but one', 100_000);
+        expect(outputs).toHaveLength(AT_ONCE - 1);
+        expect(outputs.filter((output) => output === 'held')).toEqual([]);
+        expect((await lstat(lockPath())).isFile()).toBe(true);
+      } finally {
+        // Also when the test failed: the children must see the signal before its folder is removed
+        await writeFile(join(signals, 'stop'), '');
+        await Promise.all(children);
+      }
 
       expect(outputs.filter((output) => output === 'held')).toHaveLength(1);
       expect(outputs.every((output) => ['held', 'running', 'takeover'].includes(output))).toBe(

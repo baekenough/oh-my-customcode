@@ -13,6 +13,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'bun';
+import { endGroup, processesLike, waitFor } from '../helpers/wait-for.js';
 
 const projectRoot = join(import.meta.dir, '../..');
 const cliPath = join(projectRoot, 'src/cli/index.ts');
@@ -220,20 +221,14 @@ esac
       child.on('exit', (code, signal) => resolve({ code, signal }))
     );
     try {
-      for (let i = 0; i < 200 && !existsSync(started); i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(existsSync(started)).toBe(true);
-      process.kill(-(child.pid as number), 'SIGINT');
+      await waitFor(() => existsSync(started), 'npm view');
+      endGroup(child, 'SIGINT');
       const result = await exited;
-      await new Promise((r) => setTimeout(r, 2200)); // let the orphaned `sleep` end
+      // What the CLI has started has the folder of the test in its arguments
+      await waitFor(() => processesLike(scratch).length === 0, 'the end of every process');
       return { ...result, stdout, continued: existsSync(continued) };
     } finally {
-      try {
-        process.kill(-(child.pid as number), 'SIGKILL');
-      } catch {
-        // already gone (ESRCH)
-      }
+      endGroup(child);
     }
   }
 
@@ -244,7 +239,7 @@ esac
     expect(out.code).toBe(130);
     expect(out.continued).toBe(false);
     expect(out.stdout).not.toContain('INSTALL_OPTIONS=');
-  }, 30000);
+  }, 60_000);
 
   it('update: exits 130 and does not continue into the update work', async () => {
     const out = await interruptCli(['update']);
@@ -252,5 +247,5 @@ esac
     expect(out.signal).toBeNull();
     expect(out.code).toBe(130);
     expect(out.continued).toBe(false);
-  }, 30000);
+  }, 60_000);
 });

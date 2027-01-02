@@ -1,5 +1,5 @@
 /**
- * The exit codes of `update`, `update --all` and `doctor`: 1 when something failed, also when it is
+ * The exit codes of `update`, `update --all`, `doctor`, `projects` and `list`: 1 when something failed, also when it is
  * only one part and the rest was done, else 0. Every row runs the real CLI entry in a project of
  * its own; `src/cli/index.ts` runs main() on import, so each run is a process.
  */
@@ -474,6 +474,67 @@ describe('exit codes', () => {
         expect(output).toContain(`${skill}/refs/gone: the target is missing`);
         expect(await readdir(join(project, '.claude/skills', skill, 'refs'))).toContain('gone');
       }
+    },
+    SLOW_TEST_MS
+  );
+});
+
+describe('a command that says it failed ends with 1', () => {
+  const withRegistry = async (place: string, run: () => Promise<void>): Promise<void> => {
+    const usual = registry;
+    registry = place;
+    try {
+      await run();
+    } finally {
+      registry = usual;
+    }
+  };
+
+  it(
+    'projects --migrate, when the registry cannot be written',
+    async () => {
+      const place = join(root, 'registry-is-a-file');
+      await writeFile(place, 'mine');
+      await withRegistry(place, async () => {
+        const { exitCode, output } = cli(installed, 'projects', '--migrate', '--path', installed);
+        expect(output).toContain('마이그레이션 실패:');
+        expect(exitCode).toBe(1);
+      });
+      const fresh = join(root, 'registry-fresh');
+      await withRegistry(fresh, async () => {
+        expect(cli(installed, 'projects', '--migrate', '--path', installed).exitCode).toBe(0);
+      });
+    },
+    SLOW_TEST_MS
+  );
+
+  it.skipIf(asRoot)(
+    'projects --clean, with the reason and no stack trace',
+    async () => {
+      const place = join(root, 'registry-closed');
+      await mkdir(place);
+      const gone = { [join(root, 'gone')]: { version: '1', installedAt: 'x', updatedAt: 'x' } };
+      const content = JSON.stringify({ version: 1, projects: gone });
+      await writeFile(join(place, 'projects.json'), content);
+      locked.push(place);
+      await chmod(place, 0o500);
+      await withRegistry(place, async () => {
+        const { exitCode, output } = cli(installed, 'projects', '--clean');
+        expect(output).toContain('정리 실패:');
+        expect(output).not.toMatch(/unexpected error|\n\s+at /);
+        expect(exitCode).toBe(1);
+        await chmod(place, 0o700);
+        expect(cli(installed, 'projects', '--clean').exitCode).toBe(0);
+      });
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'list, with a type that there is not',
+    () => {
+      expect(cli(installed, 'list', 'nonsense').exitCode).toBe(1);
+      expect(cli(installed, 'list', 'agents').exitCode).toBe(0);
     },
     SLOW_TEST_MS
   );

@@ -1659,7 +1659,7 @@ describe('update RTK retirement lifecycle (RTK moves to the backup, but for what
       await expectLockWithoutRtk();
       for (const path of everything) expect(await savedIn(result, path)).toBe(owned);
       expect(result.warnings.filter((warning) => warning.includes('rtk'))).toEqual([]);
-      expect(codexCheckSpy).toHaveBeenCalledTimes(1);
+      expect(codexCheckSpy).not.toHaveBeenCalled();
       expect(codexInstallSpy).not.toHaveBeenCalled();
 
       const repeat = await update({ targetDir: project, force: true });

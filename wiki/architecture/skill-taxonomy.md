@@ -1,7 +1,7 @@
 ---
 title: Skill Taxonomy
 type: architecture
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - .claude/rules/MUST-agent-design.md
   - CLAUDE.md
@@ -15,7 +15,7 @@ related:
 
 # Skill Taxonomy
 
-96 skills are the "source code" of the system — reusable, composable instruction sets that agents reference. Skills are organized by scope (core/harness/package) and functional type (routing, best-practice, workflow, utility).
+95 skills are the "source code" of the system — reusable, composable instruction sets that agents reference. Skills are organized by scope (core/harness/package) and functional type (routing, best-practice, workflow, utility).
 
 ## Overview
 
@@ -27,9 +27,9 @@ Skills live at `.claude/skills/{name}/SKILL.md`. They define HOW to perform task
 |----------------|-------|---------|--------------------|----------------|
 | `core` | 57 | Universal development tools | Yes | `dev-review`, `research`, `deep-plan` |
 | `harness` | 20 | Agent/skill/rule maintenance | Yes | `sauron-watch`, `create-agent`, `audit-agents` |
-| `package` | 19 | Package-specific and opt-in workflows | No | `npm-publish`, `monitoring-setup`, `omcustom-web`, `scout` |
+| `package` | 18 | Package-specific and opt-in workflows | No | `npm-publish`, `monitoring-setup`, `scout` |
 
-The counts are those of the SKILL.md frontmatters and sum to 96; a new installation gets the 77 `core` and `harness` skills. Five `package` skills are only notices for a moved command: `harness-eval`, `help`, `instinct-extractor`, `optimize-report`, `sec-agentshield-wrapper`.
+The counts are those of the SKILL.md frontmatters and sum to 95; a new installation gets the 77 `core` and `harness` skills. Five `package` skills are only notices for a moved command: `harness-eval`, `help`, `instinct-extractor`, `optimize-report`, `sec-agentshield-wrapper`.
 
 ## Functional Types
 
@@ -111,3 +111,4 @@ Skills support optional fields that control behavior:
 
 - `.claude/skills/*/SKILL.md` — current scope and fork declarations
 - Content-drift resync 2026-12-24 (v2.0.44): removed the `ecomode` contexts entry; that context file no longer exists, and ecomode is defined by rule R013.
+- Content-drift resync 2027-01-02 (v2.0.55): the `omcustom-web` skill was removed with the web UI (#2158); 95 skills, 18 of them `package`.

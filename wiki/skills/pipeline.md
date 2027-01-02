@@ -85,7 +85,7 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 
 ### verify-build
 
-`git add -N` for this release's new files, then frozen-lockfile install, lint, typecheck, tests against the previous baseline, build (with artifact counts) and coverage against the `THRESHOLD=` line of the `ci.yml` Test job (N/A when the project has none); in CI that job judges what the `Test coverage` job measures without the files of `.github/tests-without-coverage.txt`, while the local run covers every test file. A commit that the hook blocks is diagnosed from its full log; `--no-verify` is never used. Any failure halts.
+`git add -N` for this release's new files, then frozen-lockfile install, lint, typecheck, tests against the previous baseline, build (with artifact counts) and coverage against the `THRESHOLD=` line of the `ci.yml` Test job (N/A when the project has none); in CI that job judges what the `Test coverage` job measures without the files of `.github/tests-without-coverage.txt`, while the local run covers every test file. The pre-commit run gives the tests a `HOME` of their own, removed with the run folder. A commit that the hook blocks is diagnosed from its full log; `--no-verify` is never used. Any failure halts.
 
 ### deep-verify
 
@@ -99,7 +99,7 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - Branch first, bump, a full `mgr-sauron:watch` PASS on the committed tree before every push, then a 3-way version assertion.
 - Where `scripts/generate-retired-template-paths.ts` exists, the list of shipped content is generated again after the bump of both version files and before the build: the previous version enters it, so the bump makes it stale, and only a CI job that is not required finds that. The generator reads the local tags, and when the tag of the previous version is missing, `--check` accepts the incomplete list too. So the command fetches the tags of origin first; `mgr-gitnerd` runs it, and any exit code but 0 halts. The `--check` has to give exit code 0 before the bump commit; otherwise the step halts, the generation is repeated and the list is staged again. Without the script, generation and check only print a warning and are skipped.
 - Before the PR: the milestone gate (all scoped issues assigned to the open milestone) and `closes-check` (close keywords equal the resolved issues).
-- Merge is a plain merge after the required-checks verdict; `auto-tag.yml` tags and closes issues, `release.yml` publishes. Other projects tag and create the release themselves, with [[omcustom-release-notes]].
+- Merge is a plain merge after the required-checks verdict; `auto-tag.yml` tags and closes issues, `release.yml` publishes; it skips its own test run only with proof that includes a successful conclusion of the whole CI run of the PR head. Other projects tag and create the release themselves, with [[omcustom-release-notes]].
 
 ### ci-check and post-release-followup
 
@@ -119,3 +119,4 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.
 - Content-drift resync 2027-01-01 (v2.0.53): the coverage gate sentence follows the split CI test jobs.
 - Content-drift resync 2027-01-02 (v2.0.54): the release step fetches the tags of origin, then generates and checks the list of shipped content after the version bump and before the build (`workflows/auto-dev/17-release.yaml`).
+- Content-drift resync 2027-01-02 (v2.0.55): the tests of the hook run with their own `HOME`; `release.yml` skips its tests only when the whole CI run succeeded. The implement-handoff part changed only an example path.

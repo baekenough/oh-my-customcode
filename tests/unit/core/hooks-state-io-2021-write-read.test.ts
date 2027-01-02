@@ -39,7 +39,7 @@ import { basename, dirname, join, resolve } from 'node:path';
  *
  * Each W/R point is driven with five planted nodes: a symlink to a victim file, a hard link to
  * it (link count 2), a FIFO, a directory and an own mode-000 file. The hook must exit 0 without
- * being killed (5 s spawn timeout), leave the victim's bytes unchanged and act as if the state
+ * being killed (spawn timeout), leave the victim's bytes unchanged and act as if the state
  * were absent. A positive control with an own regular file keeps the previous behaviour.
  */
 
@@ -66,7 +66,7 @@ const A1B_HOOKS = [
 ] as const;
 
 const PID = process.pid;
-const SPAWN_TIMEOUT_MS = 5000;
+const SPAWN_TIMEOUT_MS = 25_000;
 const CASE_TIMEOUT_MS = 30000;
 
 const PLANTS = ['symlink', 'hardlink', 'fifo', 'directory', 'mode000'] as const;

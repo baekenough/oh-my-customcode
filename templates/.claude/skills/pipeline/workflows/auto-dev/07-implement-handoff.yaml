@@ -3,7 +3,7 @@
         `packages/eval-core/` and `packages/memory-mcp-server/`, whose `biome.json` extends it)
         MUST include in its completion criteria `bunx biome check <the target files>` (the local
         counterpart of the CI Lint job for those paths, R023 「Delegated Verification Floor」) with
-        the raw exit code reported. For TS/JS files outside that scope (e.g. `packages/serve/**`,
+        the raw exit code reported. For TS/JS files outside that scope (e.g. `docs/.vitepress/config.ts`,
         `packages/eval-core/drizzle.config.ts`, `.github/scripts/**`) the same command exits 1 regardless of formatting when every target is out of scope (biome
         silently skips an ignored target mixed with in-scope ones), so the agent MUST check
         out-of-scope files separately, MUST NOT report that exit as a lint failure and MUST NOT

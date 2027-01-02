@@ -22,7 +22,7 @@ const REV = 'FAKEREV';
 const TARGET = '.claude/statusline.sh';
 const UNEXPECTED = 'fake git: unexpected argv';
 const HEADER = 'source\tN\told-line\tnew-lines';
-const SPAWN_TIMEOUT_MS = 10000;
+const SPAWN_TIMEOUT_MS = 25_000;
 const TEST_TIMEOUT_MS = 30000;
 
 // Mutation (a): the prose pattern of the `prose = re.compile(...)` line.
@@ -183,7 +183,10 @@ function run(sh: Shell, script: string): Outcome {
     cwd: fx.root,
     env: fx.env,
     timeout: SPAWN_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
   });
+  // SIGKILL, so that a block that hangs cannot choose an exit code: it is a failure in every test
+  expect(proc.signalCode ?? null).toBeNull();
   return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }
 

@@ -217,7 +217,9 @@ The release pipeline is fully automated:
    ```bash
    npm version [major|minor|patch]
    # Set the same version in templates/manifest.json. Then generate the list of shipped content
-   # (templates/shipped-content.json; it reads the local tags) and build:
+   # (templates/shipped-content.json; it reads the local tags) and build.
+   # If the fetch or the generator fails (any exit code but 0), stop here. Do not run the
+   # generator without the fetch: a list made with missing tags is wrong.
    git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts
    bun run build
    # Recommended: invoke /omcustom-release-notes <version> to auto-promote [Unreleased]

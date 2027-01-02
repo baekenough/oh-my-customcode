@@ -17,7 +17,7 @@ import {
   printCheck,
 } from '../../../src/cli/doctor.js';
 import * as codexInstaller from '../../../src/core/codex-installer.js';
-import { initI18n } from '../../../src/i18n/index.js';
+import { i18n, initI18n } from '../../../src/i18n/index.js';
 
 describe('doctor command', () => {
   let tempDir: string;
@@ -599,6 +599,18 @@ describe('doctor command', () => {
       expect(consoleOutput[6]).toContain('and 3 more');
     });
 
+    it('should show the count of the other details in the language of the user', async () => {
+      const { language } = i18n;
+      await i18n.changeLanguage('ko');
+      try {
+        const details = ['1', '2', '3', '4', '5', '6', '7'];
+        printCheck({ name: 'X', status: 'warn', message: 'x', fixable: false, details });
+        expect(consoleOutput.at(-1)).toBe('         ... 외 2개');
+      } finally {
+        await i18n.changeLanguage(language);
+      }
+    });
+
     it('should not print details when fixed is true', () => {
       const check: CheckResult = {
         name: 'Symlinks',
@@ -626,14 +638,14 @@ describe('doctor command', () => {
       versionSpy.mockRestore();
     });
 
-    it('should warn (fixable) when Codex CLI is not installed', async () => {
+    it('should warn when Codex CLI is not installed, which --fix does not change', async () => {
       isInstalledSpy = spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(false);
       versionSpy = spyOn(codexInstaller, 'getCodexVersion').mockReturnValue(null);
 
       const result = await checkCodex();
 
       expect(result.status).toBe('warn');
-      expect(result.fixable).toBe(true);
+      expect(result.fixable).toBe(false);
     });
 
     it('should pass with the reported version when Codex CLI is installed', async () => {
@@ -755,6 +767,12 @@ describe('doctor command', () => {
       } finally {
         execSpy.mockRestore();
       }
+    });
+
+    it('installs no Codex, whatever a check says', async () => {
+      const codex: CheckResult = { name: 'Codex', status: 'fail', message: 'x', fixable: true };
+      expect(await fixIssues([codex], tempDir)).toEqual([codex]);
+      expect(codexInstallSpy).not.toHaveBeenCalled();
     });
 
     it('should run doctor command on current directory', async () => {

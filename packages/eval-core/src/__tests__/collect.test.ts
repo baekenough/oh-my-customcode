@@ -503,6 +503,89 @@ describe('collect: idempotent reruns', () => {
   });
 });
 
+describe('collect: several processes', () => {
+  const OTHER = '77';
+  const importOf = (ppid: string): Promise<CollectResult> => collect({ dbPath, ppid });
+  /** What is stored for one process, without the id and the time of the import. */
+  const storedFor = (ppid: string): string[] =>
+    rows()
+      .invocations.filter((row) => row.sessionPpid === ppid)
+      .map(({ id: _id, createdAt: _createdAt, ...row }) => JSON.stringify(row))
+      .sort();
+
+  it.each([
+    ['with a session', 'sess-1'],
+    ['without one', undefined],
+  ])('the same line of two processes, %s, is two rows, also after a second run', async (_what, sessionId) => {
+    migratedDb().$client.close();
+    writeLedger(line({ sessionId }));
+    for (const ppid of [PPID, OTHER]) expect((await importOf(ppid)).invocations).toBe(1);
+    const before = rows();
+    expect(before.invocations.map((row) => row.sessionPpid)).toEqual([PPID, OTHER]);
+    for (const ppid of [OTHER, PPID]) {
+      expect(await importOf(ppid)).toEqual({ ...NONE, records: 1, duplicates: 1 });
+    }
+    expect(rows()).toEqual(before);
+  });
+
+  /** The same lines for the same seed. Few values, so that many lines are equal or nearly so. */
+  function randomLines(seed: number): (count: number) => string[] {
+    let state = seed;
+    const pick = <T>(values: readonly T[]): T => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return values[Math.floor(state / 65_536) % values.length] as T;
+    };
+    const one = (): string =>
+      line({
+        timestamp: pick(['2026-12-14T10:00:00Z', '2026-12-14T10:00:01Z', '', 'soon']),
+        agent: pick(['lang-typescript-expert', 'other', '']),
+        description: pick(['task', 'one']),
+        sessionId: pick([undefined, '', 's1', 's2']),
+        cwd: pick([undefined, '/work/alpha']),
+      });
+    return (count) => Array.from({ length: count }, one);
+  }
+
+  it.each(
+    Array.from({ length: 30 }, (_, index) => index + 1)
+  )('random lines %i: a process stores the same alone as beside another, and a rerun changes nothing', async (seed) => {
+    delete process.env.OMCUSTOM_TASK_OUTCOMES_FILE;
+    const lines = randomLines(seed);
+    for (const ppid of [PPID, OTHER]) {
+      const file = join(sandbox, `.claude-task-outcomes-${ppid}`);
+      writeFileSync(file, `${lines(12).join('\n')}\n{}\n`);
+    }
+    const start = (name: string): void => {
+      dbPath = join(sandbox, name, 'eval.db');
+      // With an odd seed, rows from before collect knew sessions, for one of the two
+      insertLegacyRows(seed % 2 ? 2 : 0);
+    };
+    const alone: string[][] = [];
+    for (const ppid of [PPID, OTHER]) {
+      start(ppid);
+      await importOf(ppid);
+      alone.push(storedFor(ppid));
+    }
+
+    start('both');
+    for (const ppid of [PPID, OTHER]) await importOf(ppid);
+    const before = rows();
+    expect([PPID, OTHER].map(storedFor)).toEqual(alone);
+    for (const ppid of [PPID, OTHER, PPID]) {
+      const { records, duplicates, ...changes } = await importOf(ppid);
+      expect(changes).toEqual({
+        partial: false,
+        invocations: 0,
+        sessions: 0,
+        sessionsUpdated: 0,
+        projects: 0,
+      });
+      expect(duplicates).toBe(records);
+      expect(rows()).toEqual(before);
+    }
+  });
+});
+
 describe('collect: --dry-run', () => {
   it('on a missing DB reports first-run counts and creates no file', async () => {
     writeLedger(

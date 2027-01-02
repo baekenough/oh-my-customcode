@@ -22,6 +22,8 @@ export function askProgram(command: string, args: readonly string[], timeout: nu
     stdio: 'pipe',
     timeout,
     killSignal: LATE_SIGNAL,
+    // `brew outdated` would update Homebrew first
+    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1' },
   } as const;
   // On Windows, npm is a script that only a shell starts
   return process.platform === 'win32'

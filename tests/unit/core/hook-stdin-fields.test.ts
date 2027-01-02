@@ -8,7 +8,8 @@ function run(payload: unknown): number {
   const r = Bun.spawnSync(['bash', GUARD], {
     cwd: ROOT,
     stdin: new TextEncoder().encode(JSON.stringify(payload)),
-    timeout: 10000,
+    timeout: 25_000,
+    killSignal: 'SIGKILL', // so that no exit code can come from a run that did not end
   });
   return r.exitCode ?? -1;
 }

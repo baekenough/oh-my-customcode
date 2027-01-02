@@ -15,10 +15,10 @@
  * Retired hooks that a hooks.json still declares are in no settings file; they are named.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { mkdir, mkdtemp, removeTree, writeFile } from '../utils/disk.js';
 import { fileExists, readTextFile } from '../utils/fs.js';
 import { parseJson } from '../utils/parse.js';
 import { loadConfig } from './config.js';
@@ -145,7 +145,7 @@ async function planTarget(
     const generated = await readTextFile(scratchPath);
     return { file: target.settings, settingsPath, original, place, generated };
   } finally {
-    await rm(scratchDir, { recursive: true, force: true });
+    await removeTree(scratchDir);
   }
 }
 

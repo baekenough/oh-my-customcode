@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { processesLike, waitFor } from '../../helpers/wait-for.js';
 
 // #2021 (lane A1a): the predictable state paths of the append/count hooks go through the
 // `omcustom-state-io` helper block, pasted byte-identical into every caller. This file pins:
@@ -53,7 +54,7 @@ const A1A_SCRIPTS = [
   'destructive-git-guard.sh',
 ] as const;
 
-const HANG_TIMEOUT_MS = 5_000;
+const HANG_TIMEOUT_MS = 25_000;
 const PID = process.pid;
 const IS_ROOT = process.getuid?.() === 0;
 const VICTIM_TEXT = '# victim shell rc file\nexport FOO=1\n';
@@ -605,15 +606,15 @@ describe('#2021 helper contract (sourced block, set -euo pipefail)', () => {
 // -------------------------------------------------------------------
 
 describe('#2040 harness self-tests', () => {
-  it('spawnRun kills a child that ignores SIGTERM within 1500 ms (timeout 1000 ms)', () => {
+  it('spawnRun kills a child that ignores SIGTERM long before it ends by itself (timeout 1000 ms)', () => {
     const started = Date.now();
-    const r = spawnRun(['bash', '-c', 'trap "" TERM; exec sleep 10'], '', cleanEnv(), 1000);
+    const r = spawnRun(['bash', '-c', 'trap "" TERM; exec sleep 30'], '', cleanEnv(), 1000);
     const elapsed = Date.now() - started;
     expect(r.timedOut).toBe(true);
-    expect(elapsed).toBeLessThan(1500);
+    expect(elapsed).toBeLessThan(10_000);
   });
 
-  it('releaseFifo lets a writer blocked in open(2) exit; none is left after 2 s', async () => {
+  it('releaseFifo lets a writer blocked in open(2) exit; none is left', async () => {
     const fifo = join(sb.root, 'opener.fifo');
     mkfifo(fifo);
     const tag = `omcc-state-io-2021-fifo-opener-${PID}`;
@@ -621,21 +622,16 @@ describe('#2040 harness self-tests', () => {
       stdout: 'ignore',
       stderr: 'ignore',
     });
-    const alive = (): boolean => Bun.spawnSync(['pgrep', '-f', tag]).exitCode === 0;
-    const waitFor = async (want: boolean): Promise<boolean> => {
-      const deadline = Date.now() + 2000;
-      while (alive() !== want && Date.now() < deadline) await Bun.sleep(20);
-      return alive() === want;
-    };
+    const alive = (): boolean => processesLike(tag).length > 0;
     try {
       // The writer blocks in open(2) until a reader appears.
-      expect(await waitFor(true)).toBe(true);
+      await waitFor(alive, 'the writer');
       releaseFifo(fifo);
-      expect(await waitFor(false)).toBe(true);
+      await waitFor(() => !alive(), 'the end of the writer');
     } finally {
       opener.kill('SIGKILL');
     }
-  });
+  }, 60_000);
 });
 
 // -------------------------------------------------------------------

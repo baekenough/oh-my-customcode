@@ -377,7 +377,8 @@ describe('StrategicCompact counter (#2009; strategic-compact-advisor.sh since #2
       stdout: 'pipe',
       stderr: 'pipe',
       env: { ...env, CLAUDE_PROJECT_DIR: REPO_ROOT, OMCUSTOM_COMPACT_COUNTER_FILE: counter },
-      timeout: 10000,
+      timeout: 25_000,
+      killSignal: 'SIGKILL',
     });
     expect({
       code: p.exitCode,

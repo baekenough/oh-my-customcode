@@ -28,6 +28,7 @@ const RETIRED = [
   'model-escalation',
   'multi-model-verification',
   'omcustom-loop',
+  'omcustom-web',
   'pipeline-architecture-patterns',
   'pipeline-guards',
   'playwright-compress',
@@ -53,7 +54,6 @@ const PACKAGE = [
   'hada-scout',
   'omcustom-auto-improve',
   'omcustom-improve-report',
-  'omcustom-web',
   'profile',
   'scout',
 ];
@@ -108,7 +108,7 @@ async function expectNotice(project: string, name: string): Promise<void> {
   expect(notice).toBe(await shipped(skill(name)));
 }
 
-it('removes all 19 unchanged folders without a copy and writes nothing on the next update', async () => {
+it('removes all 20 unchanged folders without a copy and writes nothing on the next update', async () => {
   const project = await lab.copyOf(previous);
   const questions: string[][] = [];
   const first = await run(project, {
@@ -231,7 +231,7 @@ it('names old agent references after --skills and resolves them on a full update
   expect(await findBrokenSkillReferences(project, { coversSkills: true })).toEqual([]);
 });
 
-it('installs the successors without the 24 old names or the seven package skills on a fresh init', async () => {
+it('installs the successors without the 25 old names or the six package skills on a fresh init', async () => {
   const project = await lab.project('empty');
   expect((await lab.init(project)).failure).toBeNull();
   const folders = await readdir(join(project, SKILLS));

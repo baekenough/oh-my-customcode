@@ -6,7 +6,10 @@
 //   this preload             serial: only the first file; --parallel: every file
 //   CLI `--timeout`          every file, serial or --parallel, except where this preload applies
 // An explicit per-test timeout (e.g. SLOW_TEST_MS) overrides all of them.
-import { beforeAll, setDefaultTimeout } from 'bun:test';
+import { afterAll, beforeAll, setDefaultTimeout } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 setDefaultTimeout(30_000);
 
@@ -20,3 +23,11 @@ setDefaultTimeout(30_000);
 beforeAll(async () => {
   await Bun.sleep(1);
 });
+
+// Give the tests a HOME of their own, so that none writes into the HOME of the user.
+// A bare `bun test` leaves a gap: os.homedir() and Bun.spawn without `env` keep the HOME that the
+// process started with (bun 1.4.5). Only .husky/pre-commit and CI close it: they start bun with
+// another HOME and name that folder in OMCUSTOM_TEST_HOME.
+const home = mkdtempSync(join(process.env.OMCUSTOM_TEST_HOME || tmpdir(), 'omcustom-test-home-'));
+process.env.HOME = home;
+afterAll(() => rmSync(home, { recursive: true, force: true }));

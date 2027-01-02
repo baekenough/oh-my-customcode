@@ -1,7 +1,7 @@
 ---
 title: "Claude Code Guide"
 type: guide
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - guides/claude-code/01-overview.md
   - guides/claude-code/03-tools.md
@@ -163,3 +163,4 @@ See also: [Token Efficiency guide](token-efficiency.md), [[cc-token-saver]], [[a
 - Content-drift resync 2026-12-31 (v2.0.51): the source guide marks its statements about removed hooks as history (`b95cf76b`); the one such present-tense statement on this page is marked the same way.
 - Content-drift resync 2026-12-31 (v2.0.52): `14-token-efficiency.md` describes the browser compression as opt-in (`OMCUSTOM_PLAYWRIGHT_COMPRESS=1`), sending pages of 3,000 characters or more to Haiku, and not lossless. `15-version-compatibility.md` records a CC 2.1.358 `claude -p` measurement: a top-level `updatedMCPToolOutput` of a PostToolUse hook is ignored, the same key under `hookSpecificOutput` is applied. `12-workflow-patterns.md` names the merged skills' new homes (`pipeline` DAG reference, `evaluator-optimizer` Code Preset).
 - Sync check 2026-12-31 (v2.0.52, commit gate): guide 15 added the documented limit on frontmatter `permissionMode`; this page has no statement about that override.
+- Sync check 2027-01-02 (v2.0.55): `15-version-compatibility.md` adds that `claude-cli.ts` was removed with the web UI; no statement on this page changes.

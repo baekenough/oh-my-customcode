@@ -112,7 +112,7 @@ function foldedBelow(place: string, root: string): string | null {
 }
 
 async function holdsFile(dir: string): Promise<boolean> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of await readSortedDirectory(dir)) {
     if (entry.isFile()) return true;
     if (entry.isDirectory() && (await holdsFile(join(dir, entry.name)))) return true;
   }
@@ -357,8 +357,8 @@ export async function inspectSnapshotRest(
     const found = await lstat(full).catch(() => null);
     if (found === null) return;
     if (!found.isDirectory()) return judge(path, found.isSymbolicLink());
-    const names = (await readdir(full).catch(() => [])).sort();
-    for (const name of names) await look(`${path}/${name}`);
+    const entries = await readSortedDirectory(full).catch(() => []);
+    for (const { name } of entries) await look(`${path}/${name}`);
   };
   for (const name of [...EXPORTED_FOLDERS, 'CLAUDE.md']) await look(name);
   // The list is cut off when it is long: what must not be shared comes first

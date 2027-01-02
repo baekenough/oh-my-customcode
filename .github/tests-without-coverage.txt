@@ -8,7 +8,6 @@
 
 # These load no module that the coverage report counts, besides the preload of every test.
 tests/e2e/init-agent-teams-flag.test.ts
-tests/e2e/init-self-update-wiring.test.ts
 tests/e2e/list.test.ts
 tests/integration/init-flow.test.ts
 tests/unit/build/library-bundle.test.ts
@@ -26,15 +25,12 @@ tests/unit/core/hook-home-cache.test.ts
 tests/unit/core/hook-stdin-fields.test.ts
 tests/unit/core/hooks-linux-claims-2115.test.ts
 tests/unit/core/hooks-state-io-2021-write-read.test.ts
-tests/unit/core/hooks-transcript-slug-2085.test.ts
 tests/unit/core/hooks-validation.test.ts
 tests/unit/core/hooks-wiring-v208.test.ts
 tests/unit/core/inline-hooks-1856.test.ts
 tests/unit/core/library-messages.test.ts
 tests/unit/core/playwright-compress.test.ts
-tests/unit/core/post-edit-checks.test.ts
 tests/unit/core/postcompact-prompt.test.ts
-tests/unit/core/preflight-deadline.test.ts
 tests/unit/core/r007-r008-drift-advisor.test.ts
 tests/unit/core/release-workflow.test.ts
 tests/unit/core/repeated-failure-advisor.test.ts
@@ -44,7 +40,6 @@ tests/unit/core/session-env-check-notice.test.ts
 tests/unit/core/session-reflection.test.ts
 tests/unit/core/start-epoch-validation.test.ts
 tests/unit/core/statusline-ctx-percentage.test.ts
-tests/unit/core/statusline-pr-fallback-2088.test.ts
 tests/unit/core/subagent-lifecycle.test.ts
 tests/unit/core/triage-dispatch-workflow.test.ts
 tests/unit/core/upstream-release-monitor-workflow.test.ts
@@ -53,15 +48,10 @@ tests/unit/core/user-prompt-preprocessor-source-filter.test.ts
 tests/unit/docs/commands-doc-options.test.ts
 tests/unit/docs/guide15-rule-anchors.test.ts
 tests/unit/scripts/count-r007-r008.test.ts
-tests/unit/scripts/pre-commit-lockfile.test.ts
 tests/unit/scripts/source-lockfile-imports.test.ts
 tests/unit/scripts/validate-docs.test.ts
 tests/unit/scripts/verify-fork-list.test.ts
 tests/unit/scripts/verify-template-sync.test.ts
-tests/unit/serve/dashboard-counts.test.ts
-tests/unit/serve/narrow-layout.test.ts
-tests/unit/serve/project-root-and-eval-db.test.ts
-tests/unit/serve/project-slug.test.ts
 tests/unit/skills/agent-instructions-2148.test.ts
 tests/unit/skills/agent-triggers-targets.test.ts
 tests/unit/skills/backfill-changelog.test.ts
@@ -78,10 +68,14 @@ tests/unit/skills/skill-positional-params.test.ts
 tests/unit/skills/skill-reachability.test.ts
 tests/unit/skills/skill-shell-blocks.test.ts
 
-# These also load git-env.ts, auto-dev.ts or src/utils/home.ts.
+# These also load git-env.ts, auto-dev.ts, silent-locale.ts, package-copy.ts, wait-for.ts or
+# src/utils/home.ts.
+tests/e2e/doctor.test.ts
+tests/e2e/init-self-update-wiring.test.ts
 tests/unit/core/audit-log-opt-in.test.ts
 tests/unit/core/claude-md-reinject.test.ts
 tests/unit/core/context-pack-injector.test.ts
+tests/unit/core/herdr-finished-children-2143.test.ts
 tests/unit/core/herdr-hooks-2065.test.ts
 tests/unit/core/herdr-hooks-2097.test.ts
 tests/unit/core/hook-notice-channels.test.ts
@@ -90,12 +84,18 @@ tests/unit/core/hooks-scripts-shape.test.ts
 tests/unit/core/hooks-scripts.test.ts
 tests/unit/core/hooks-state-dir-2048.test.ts
 tests/unit/core/hooks-state-io-2021-append.test.ts
+tests/unit/core/hooks-transcript-slug-2085.test.ts
 tests/unit/core/linux-portability-2115.test.ts
 tests/unit/core/omcustom-auto-update-result.test.ts
+tests/unit/core/post-edit-checks.test.ts
+tests/unit/core/preflight-deadline.test.ts
+tests/unit/core/rule-deletion-guard.test.ts
 tests/unit/core/schema-validator-1887.test.ts
+tests/unit/core/statusline-pr-fallback-2088.test.ts
 tests/unit/core/stuck-detector.test.ts
 tests/unit/scripts/child-process-mock-hygiene.test.ts
 tests/unit/scripts/gh-flag-validity.test.ts
+tests/unit/scripts/pre-commit-lockfile.test.ts
 tests/unit/scripts/setup-hooks.test.ts
 tests/unit/scripts/verify-text-edit.test.ts
 tests/unit/skills/herdr-leftovers-2145.test.ts
@@ -112,7 +112,8 @@ tests/unit/skills/pipeline-sync-state.test.ts
 tests/unit/skills/pipeline-trusted-issue-filter.test.ts
 tests/unit/skills/review-skills-2148.test.ts
 
-# These also load the herdr helpers: fake-agy.ts, herdr-stub.ts, skill-env.ts.
+# These also load the herdr helpers: fake-agy.ts, herdr-fake-clock.ts, herdr-stub.ts,
+# herdr-trust-lab.ts, skill-env.ts.
 tests/unit/skills/herdr-delegate-2070.test.ts
 tests/unit/skills/herdr-delegate-2073.test.ts
 tests/unit/skills/herdr-delegate-2073c.test.ts
@@ -125,5 +126,12 @@ tests/unit/skills/herdr-delegate-2086.test.ts
 tests/unit/skills/herdr-delegate-2087.test.ts
 tests/unit/skills/herdr-delegate-2110.test.ts
 tests/unit/skills/herdr-delegate-2116.test.ts
+tests/unit/skills/herdr-delegate-2118-refused.test.ts
 tests/unit/skills/herdr-delegate-2119.test.ts
 tests/unit/skills/herdr-delegate.test.ts
+
+# These load modules of src/. SRC_LOADERS in select-tests.test.ts names them too, with the tests that
+# must stay in the coverage job for it.
+tests/unit/core/dry-run-plan.test.ts
+tests/unit/core/reinstall-kill.test.ts
+tests/unit/core/update-kill.test.ts

@@ -296,7 +296,7 @@ describe('#1656 B: task-outcome-recorder.sh SubagentStop payload conformance', (
 //
 // eval-core's collector correlates a ledger record with a session through `session_id` and `cwd`
 // (SubagentStop payload `.session_id` / `.cwd`). The nine original keys keep their order; the two
-// new keys come last. Its readers parse the JSON (eval-core, serve, the skill-extractor skill).
+// new keys come last. Its readers parse the JSON (eval-core, the skill-extractor skill).
 describe('task-outcome-recorder.sh ledger record carries session_id and cwd last', () => {
   const ORIGINAL_KEYS = [
     'timestamp',
@@ -965,7 +965,8 @@ describe('#2009 r3: a node planted inside the creation window', () => {
       stdout: 'pipe',
       stderr: 'pipe',
       env,
-      timeout: 5_000,
+      timeout: 25_000,
+      killSignal: 'SIGKILL',
     });
     return { code: p.exitCode, stderr: p.stderr.toString() };
   }
@@ -1055,7 +1056,8 @@ describe('#2021: a node planted inside the creation window (other JSONL appender
       stdout: 'pipe',
       stderr: 'pipe',
       env,
-      timeout: 5_000,
+      timeout: 25_000,
+      killSignal: 'SIGKILL',
     });
     return {
       code: p.exitCode,

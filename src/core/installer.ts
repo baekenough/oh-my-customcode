@@ -23,7 +23,6 @@ import {
   type NestedRenameResult,
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
-import { installCodex, isCodexInstalled } from './codex-installer.js';
 import {
   assertConfigWritable,
   CONFIG_FILE,
@@ -547,25 +546,6 @@ async function updateInstallConfig({
   await saveConfig(options.targetDir, config, { version, guard });
 }
 
-/**
- * Install Codex CLI if not already installed, adding warnings to result on failure
- */
-function installCodexIfNeeded(result: InstallResult): void {
-  if (!isCodexInstalled()) {
-    info('install.codex_installing');
-    const codexInstalled = installCodex();
-    if (codexInstalled) {
-      info('install.codex_success');
-    } else {
-      result.warnings.push(
-        'Codex CLI installation failed — install manually: npm install -g @openai/codex'
-      );
-    }
-  } else {
-    info('install.codex_already');
-  }
-}
-
 /** Generate the lockfile for three-way merge support (#316). */
 async function writeNewLockfile({
   options: { targetDir },
@@ -678,8 +658,6 @@ async function installFresh(base: BaseContext): Promise<void> {
     await writeNewLockfile(context).catch((err: Error) => {
       markNotWritten(result, LOCKFILE_NAME, err.message);
     });
-    // Install Codex CLI for AI-assisted development
-    installCodexIfNeeded(result);
   } finally {
     if (guard.replaced?.files.length) await ensureBackupGitignore(targetDir, { guard });
     if (guard.replaced) result.replacedFiles = guard.replaced;
@@ -884,8 +862,6 @@ async function finishReinstall(
   await namePreserved(context, plan, transaction);
   await ensureBackupGitignore(targetDir, { guard });
   if (guard.replaced) result.replacedFiles = guard.replaced;
-  // Install Codex CLI for AI-assisted development
-  installCodexIfNeeded(result);
 }
 
 /**

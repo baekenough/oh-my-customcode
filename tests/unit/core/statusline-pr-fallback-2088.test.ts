@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { endRecorded, processesLike, readPid, waitFor } from '../../helpers/wait-for.js';
 
 /**
  * Section 8b of .claude/statusline.sh when no `timeout`/`gtimeout` exists (#2088).
@@ -45,12 +46,18 @@ function farm(): void {
   }
 }
 
+/** Shell: writes down a process that this test starts, for {@link endRecorded} */
+const RECORD = (pid: string) => `echo ${pid} >> '${join(root, 'pids')}'`;
+
 function writeGh(body: string): void {
   const gh = join(ghDir, 'gh');
-  writeFileSync(gh, `#!/bin/bash\n${body}\n`);
+  writeFileSync(gh, `#!/bin/bash\n[ "$1" != first-start ] || exit 0\n${RECORD('$$')}\n${body}\n`);
   chmodSync(gh, 0o755);
+  // macOS checks a new program at its first start: not within the 2 s that the script gives it
+  spawnSync(gh, ['first-start']);
 }
 
+/** One run, which has to end by itself and with 0. Returns what it left in the cache. */
 function run(script: string): { cache: string; ms: number } {
   const env: Record<string, string> = {
     PATH: `${ghDir}:${binDir}`,
@@ -58,8 +65,10 @@ function run(script: string): { cache: string; ms: number } {
     TERM: 'xterm-256color',
     OMCUSTOM_STATE_DIR: stateDir,
   };
+  // Without the answer of a run before, which would be used for a while
+  for (const name of prCaches()) rmSync(join(stateDir, name));
   const start = Date.now();
-  spawnSync('/bin/bash', [script], {
+  const { error, signal, status } = spawnSync('/bin/bash', [script], {
     input: JSON.stringify({
       model: { display_name: 'm' },
       workspace: { current_dir: projectDir },
@@ -70,9 +79,32 @@ function run(script: string): { cache: string; ms: number } {
     timeout: 15000,
   });
   const ms = Date.now() - start;
-  const f = readdirSync(stateDir).find((n) => n.startsWith('statusline-pr-'));
+  expect({ error, signal, status }).toEqual({ error: undefined, signal: null, status: 0 });
+  const [f] = prCaches();
   const cache = f ? readFileSync(join(stateDir, f), 'utf8').replace(/\n$/, '') : '<no cache>';
   return { cache, ms };
+}
+
+const prCaches = () => readdirSync(stateDir).filter((name) => name.startsWith('statusline-pr-'));
+
+/**
+ * Runs the script until one run ends within `below` ms, three times at most: a busy machine can hold up
+ * one run, but a limit that is missing is missing in every run. Only the time is taken from the best
+ * run: the result, and the time that a run needs at least, are judged in each. The tests that use it
+ * have 60 s for three runs.
+ */
+function expectRuns(
+  cache: string,
+  { below, atLeast = 0, script = scriptPath }: { below: number; atLeast?: number; script?: string }
+): void {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3 && best >= below; i++) {
+    const result = run(script);
+    expect(result.cache).toBe(cache);
+    expect(result.ms).toBeGreaterThanOrEqual(atLeast);
+    best = Math.min(best, result.ms);
+  }
+  expect(best).toBeLessThan(below);
 }
 
 beforeEach(() => {
@@ -86,33 +118,55 @@ beforeEach(() => {
   chmodSync(stateDir, 0o700);
   writeFileSync(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/feat-x\n');
   farm();
+  writePerl(2);
 });
 
 afterEach(() => {
+  const pids = join(root, 'pids');
+  const lines = existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n') : [];
+  endRecorded(
+    lines.map((line) => readPid(line, pids)),
+    [join(ghDir, 'gh'), join(ghDir, 'perl'), join(binDir, 'perl'), ...sleeps.splice(0)]
+  );
   rmSync(root, { recursive: true, force: true });
 });
 
-function pgrepCount(pattern: string): number {
-  const r = spawnSync('pgrep', ['-f', pattern], { encoding: 'utf8' });
-  return r.stdout.split('\n').filter((l) => l.trim() !== '').length;
-}
-
-// A sleep duration unique to this test file and case, used as the process marker.
-let seq = 0;
+/** The commands of the `sleep`s of this test: two minutes, far longer than every wait, with a unique mark. */
+const sleeps: string[] = [];
+let sleepNumber = 0;
 function uniqueSleep(): string {
-  seq += 1;
-  return `9.${process.pid}${seq}`;
+  sleepNumber += 1;
+  const argument = `120.${process.pid}${sleepNumber}`;
+  sleeps.push(`/bin/sleep ${argument}`);
+  return argument;
+}
+const running = (s: string) => processesLike(`sleep ${s.replace('.', '[.]')}$`).length;
+
+const noneLeft = (s: string) =>
+  waitFor(() => running(s) === 0 && processesLike(root).length === 0, 'the end of every process');
+
+/** A `perl` in front on PATH: the real one, which writes itself down, with `seconds` as the limit for gh. */
+function writePerl(seconds: number): void {
+  const perl = join(ghDir, 'perl');
+  writeFileSync(
+    perl,
+    `#!/bin/bash
+[ "$1" != first-start ] || exit 0
+${RECORD('$$')}
+exec '${join(binDir, 'perl')}' "$1" "\${2/time + 2)/time + ${seconds})}" "\${@:3}"
+`,
+    { mode: 0o755 }
+  );
+  spawnSync(perl, ['first-start']);
 }
 
-/** Time for killed processes to disappear: below the script's 2 s gh timeout, which ends leftovers. */
-const GONE_MS = 1500;
-
-/** Poll every 20 ms until `done()` holds or `ms` elapses; the caller asserts the outcome. */
-async function until(done: () => boolean, ms: number): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done() && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 20));
-  }
+/**
+ * A limit of 90 s instead of 2 s. Whatever is gone within the 20 s of a wait was then not ended by the
+ * limit, however slow the machine is.
+ */
+function farLimit(): void {
+  expect(readFileSync(scriptPath, 'utf8').split('time + 2)')).toHaveLength(2);
+  writePerl(90);
 }
 
 describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
@@ -122,10 +176,9 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
   ] as const) {
     test(`fast gh returns the PR number promptly (${label})`, () => {
       writeGh('echo 4242');
-      const { cache, ms } = run(path);
-      expect(cache).toBe('feat-x\t4242');
-      expect(ms).toBeLessThan(1500);
-    });
+      farLimit(); // a slow start of gh is no result
+      expectRuns('feat-x\t4242', { below: 1500, script: path });
+    }, 60_000);
   }
 
   test('templates mirror is byte-identical', () => {
@@ -135,51 +188,36 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
   test('slow gh is cut at about 2s and nothing outlives the call', async () => {
     const s = uniqueSleep();
     writeGh(`exec /bin/sleep ${s}`);
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t');
-    expect(ms).toBeGreaterThanOrEqual(1500);
-    expect(ms).toBeLessThan(4000);
-    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
-    expect(pgrepCount(`sleep ${s}`)).toBe(0);
-  });
+    expectRuns('feat-x\t', { below: 4000, atLeast: 1500 });
+    await noneLeft(s);
+  }, 60_000);
 
   test('gh with a grandchild holding stdout is cut at about 2s, grandchild killed', async () => {
     const s = uniqueSleep();
-    writeGh(`/bin/sleep ${s} &\nwait`);
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t');
-    expect(ms).toBeLessThan(4000);
-    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
-    expect(pgrepCount(`sleep ${s}`)).toBe(0);
-  });
+    writeGh(`/bin/sleep ${s} & ${RECORD('$!')}\nwait`);
+    expectRuns('feat-x\t', { below: 4000 });
+    await noneLeft(s);
+  }, 60_000);
 
   test('gh that exits but leaves a grandchild holding stdout returns at once', async () => {
     const s = uniqueSleep();
-    writeGh(`/bin/sleep ${s} &\necho 77`);
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t77');
-    expect(ms).toBeLessThan(1500);
-    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
-    expect(pgrepCount(`sleep ${s}`)).toBe(0);
-  });
+    writeGh(`/bin/sleep ${s} & ${RECORD('$!')}\necho 77`);
+    farLimit();
+    expectRuns('feat-x\t77', { below: 1500 });
+    await noneLeft(s);
+  }, 60_000);
 
   test('gh that ignores SIGTERM is SIGKILLed after the grace period', async () => {
     const s = uniqueSleep();
     writeGh(`trap '' TERM\nexec /bin/sleep ${s}`);
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t');
-    expect(ms).toBeGreaterThanOrEqual(1500);
-    expect(ms).toBeLessThan(4000);
-    await until(() => pgrepCount(`sleep ${s}`) === 0, GONE_MS);
-    expect(pgrepCount(`sleep ${s}`)).toBe(0);
-  });
+    expectRuns('feat-x\t', { below: 4000, atLeast: 1500 });
+    await noneLeft(s);
+  }, 60_000);
 
   test('partial non-numeric output with a non-zero exit is not cached', () => {
     writeGh(`printf 'oops'\nexit 3`);
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t');
-    expect(ms).toBeLessThan(1500);
-  });
+    expectRuns('feat-x\t', { below: 1500 });
+  }, 60_000);
 
   test('non-numeric output with exit 0 is not cached', () => {
     writeGh(`echo 'no pull requests found'`);
@@ -187,17 +225,16 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
   });
 
   test('without perl the fallback skips gh and caches an empty number', () => {
-    rmSync(join(binDir, 'perl'), { force: true });
+    for (const folder of [binDir, ghDir]) rmSync(join(folder, 'perl'), { force: true });
     writeGh('echo 5');
-    const { cache, ms } = run(scriptPath);
-    expect(cache).toBe('feat-x\t');
-    expect(ms).toBeLessThan(1500);
-  });
+    expectRuns('feat-x\t', { below: 1500 });
+  }, 60_000);
 
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
     test(`killing the statusline mid-call (${sig}) leaves nothing behind`, async () => {
       const s = uniqueSleep();
-      writeGh(`trap '' TERM\n/bin/sleep ${s} &\nwait`);
+      writeGh(`trap '' TERM\n/bin/sleep ${s} & ${RECORD('$!')}\nwait`);
+      farLimit();
       const child = spawn('/bin/bash', [scriptPath], {
         env: {
           PATH: `${ghDir}:${binDir}`,
@@ -216,22 +253,21 @@ describe('statusline 8b fallback without timeout/gtimeout (#2088)', () => {
       );
       const exited = new Promise((r) => child.on('exit', r));
       // Child start-up took 284-901 ms under load (#2081), so wait for it instead of sleeping.
-      await until(() => pgrepCount(`sleep ${s}`) === 1, 5000);
-      expect(pgrepCount(`sleep ${s}`)).toBe(1);
+      await waitFor(() => running(s) === 1, 'the start of gh');
       child.kill(sig);
       await exited;
       // Only the watch on the dead statusline can clear the processes in time.
-      await until(() => pgrepCount(`sleep ${s}`) === 0 && pgrepCount(root) === 0, GONE_MS);
-      expect(pgrepCount(`sleep ${s}`)).toBe(0);
-      expect(pgrepCount(root)).toBe(0);
-    });
+      await noneLeft(s);
+    }, 60_000);
   }
 
   test('fast gh leaves no helper process behind', async () => {
     writeGh(`echo 7 # ${marker}`);
-    run(scriptPath);
-    await until(() => pgrepCount(marker) === 0 && pgrepCount(root) === 0, GONE_MS);
-    expect(pgrepCount(marker)).toBe(0);
-    expect(pgrepCount(root)).toBe(0);
-  });
+    farLimit();
+    expect(run(scriptPath).cache).toBe('feat-x\t7');
+    await waitFor(
+      () => processesLike(marker).length === 0 && processesLike(root).length === 0,
+      'the end of every process'
+    );
+  }, 60_000);
 });

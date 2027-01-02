@@ -5,29 +5,24 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readdirSync,
   readSync,
   type Stats,
   statSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 
 // ---------------------------------------------------------------------------
 // Hook state-file reader (#2021)
 //
 // The hooks keep their state files in a per-user directory (#2048: <base>/omcustom-state-<uid>, e.g.
 // .claude-task-outcomes-<PPID>). The directory is private (0700), but a file inside it may still be
-// planted or swapped, so both readers use the same guarded open. The directory itself is
-// resolved read-only by resolveStateDir().
+// planted or swapped, so the reader checks and opens it with care. The directory itself is resolved
+// read-only by resolveStateDir().
 //
-// This module uses only Node built-ins. Keep the eval-core and serve copies in sync.
+// This module uses only Node built-ins.
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_MAX_STATE_BYTES = 1_048_576;
-
-// `.claude-task-outcomes-<digits>` only: excludes mktemp siblings such as
-// `.claude-task-outcomes-123.AbCdEf` that the hooks create next to the real file.
-const OUTCOME_FILE_NAME = /^\.claude-task-outcomes-\d+$/;
 
 const RETRY = Symbol('retry');
 
@@ -36,7 +31,6 @@ type Attempt = StateRead | null | typeof RETRY;
 
 interface ReadOptions {
   maxBytes: number;
-  tail: boolean;
   seam: StateFileSeam;
 }
 
@@ -44,7 +38,7 @@ interface ReadOptions {
 export type ParentStat = Pick<Stats, 'isDirectory' | 'mode' | 'uid'>;
 
 /**
- * TEST-ONLY seam for both readers. Production callers pass no overrides.
+ * TEST-ONLY seam for the reader. Production callers pass no overrides.
  */
 export interface StateFileSeam {
   /** Replaces statSync for the parent directory; the real owner/sticky rule still runs on it. */
@@ -69,9 +63,9 @@ const STATE_DIR_PREFIX = 'omcustom-state-';
 export type StateDirStat = Pick<Stats, 'isDirectory' | 'mode' | 'uid'>;
 
 /**
- * Injection points for resolveStateDir(). Production code calls stateDir(), which passes none of
- * them; every field defaults to the real process/OS value. Tests use them to reach darwin and
- * linux branches, getconf failures and a directory owned by another uid on any machine.
+ * Injection points for resolveStateDir(). Production code passes none of them; every field defaults to
+ * the real process/OS value. Tests use them to reach darwin and linux branches, getconf failures and a
+ * directory owned by another uid on any machine.
  */
 export interface StateDirDeps {
   env?: Readonly<Record<string, string | undefined>>;
@@ -149,13 +143,8 @@ export function resolveStateDir(deps: StateDirDeps = {}): string | null {
     const stat = (deps.lstat ?? ((path: string) => lstatSync(path)))(dir);
     return isPrivateOwnedDir(stat, uid) ? dir : null;
   } catch {
-    return null; // missing directory, no permission, or an unreadable path: show no live data
+    return null; // missing directory, no permission, or an unreadable path: read no outcomes
   }
-}
-
-/** Directory that holds the hook state files, or null when there is no safe one (see resolveStateDir). */
-export function stateDir(): string | null {
-  return resolveStateDir();
 }
 
 /**
@@ -170,25 +159,6 @@ export function taskOutcomesPath(ppid: string, deps?: StateDirDeps): string | nu
   return dir === null ? null : `${dir}/.claude-task-outcomes-${ppid}`;
 }
 
-/**
- * Outcome files to read. OMCUSTOM_TASK_OUTCOMES_FILE set means only that file; otherwise the
- * names in stateDir() (none when it is null) that match /^\.claude-task-outcomes-\d+$/ (sorted).
- */
-export function findTaskOutcomeFiles(): string[] {
-  const override = envValue('OMCUSTOM_TASK_OUTCOMES_FILE');
-  if (override) return [override];
-  const dir = stateDir();
-  if (dir === null) return [];
-  try {
-    return readdirSync(dir)
-      .filter((name) => OUTCOME_FILE_NAME.test(name))
-      .sort()
-      .map((name) => join(dir, name));
-  } catch {
-    return [];
-  }
-}
-
 // The parent must be (sticky and root-owned) or owned by us. statSync follows a symlinked
 // parent (macOS /tmp -> /private/tmp, root-owned and sticky). Throws when the parent is missing.
 export function hasSafeParent(
@@ -201,8 +171,8 @@ export function hasSafeParent(
   return ((parent.mode & 0o1000) !== 0 && parent.uid === 0) || parent.uid === uid;
 }
 
-function isUsable(stat: Stats, uid: number, maxBytes: number): boolean {
-  return stat.isFile() && stat.uid === uid && stat.nlink === 1 && stat.size <= maxBytes;
+function isUsable(stat: Stats, uid: number): boolean {
+  return stat.isFile() && stat.uid === uid && stat.nlink === 1;
 }
 
 function readPinned(fd: number, size: number, maxBytes: number): Attempt {
@@ -222,11 +192,10 @@ function attempt(
   path: string,
   uid: number,
   tries: number,
-  { maxBytes, tail, seam }: ReadOptions
+  { maxBytes, seam }: ReadOptions
 ): Attempt {
-  const limit = tail ? Infinity : maxBytes;
   const before = lstatSync(path);
-  if (!isUsable(before, uid, limit)) return null;
+  if (!isUsable(before, uid)) return null;
   seam.afterLstat?.(tries);
   let fd: number;
   try {
@@ -237,7 +206,7 @@ function attempt(
   try {
     const after = fstatSync(fd);
     if (after.dev !== before.dev || after.ino !== before.ino) return RETRY;
-    if (!isUsable(after, uid, limit)) return RETRY;
+    if (!isUsable(after, uid)) return RETRY;
     seam.afterFstat?.(tries);
     return readPinned(fd, after.size, maxBytes);
   } finally {
@@ -250,30 +219,11 @@ function attempt(
 }
 
 /**
- * Reads a hook state file only when it is safe to: one lstat must show a regular file owned by
- * this uid with link count 1, of at most maxBytes, inside a sticky root-owned or self-owned
- * parent; the file is then opened O_NOFOLLOW|O_NONBLOCK and fstat must show the same dev/ino.
- * A mismatch (our own ring-buffer rename swaps the inode) is retried once.
+ * Read at most maxBytes of complete ledger lines, keeping a final line without an LF, and only when
+ * it is safe to: one lstat must show a regular file owned by this uid with link count 1, inside a
+ * sticky root-owned or self-owned parent; the file is then opened O_NOFOLLOW|O_NONBLOCK and fstat
+ * must show the same dev/ino. A mismatch (our own ring-buffer rename swaps the inode) is retried once.
  * Returns null on any failure or refusal; never throws, never blocks (a FIFO is never read).
- */
-export function readOwnedStateFile(
-  path: string,
-  maxBytes: number = DEFAULT_MAX_STATE_BYTES
-): string | null {
-  return readOwnedStateFileWithSeam(path, maxBytes, {});
-}
-
-/** Same as readOwnedStateFile(); the third argument is the test-only StateFileSeam. */
-export function readOwnedStateFileWithSeam(
-  path: string,
-  maxBytes: number,
-  seam: StateFileSeam
-): string | null {
-  return guardedRead(path, { maxBytes, tail: false, seam })?.text ?? null;
-}
-
-/**
- * Read at most maxBytes of complete ledger lines, keeping a final line without an LF.
  * Where eval-core is available, the Stop hook runs `collect` after every response, so what the cut
  * omits is in the database already, unless one response added more than maxBytes.
  */
@@ -291,7 +241,7 @@ export function readOwnedStateTailWithSeam(
   seam: StateFileSeam
 ): StateRead | null {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return null;
-  return guardedRead(path, { maxBytes, tail: true, seam });
+  return guardedRead(path, { maxBytes, seam });
 }
 
 function guardedRead(path: string, options: ReadOptions): StateRead | null {

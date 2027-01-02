@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import {
   chmodSync,
   closeSync,
@@ -43,8 +43,11 @@ const SCRIPTS =
 const PYTHON3 = Bun.which('python3');
 const BASE_PATH = `${PYTHON3 ? `${dirname(PYTHON3)}:` : ''}/usr/bin:/bin`;
 const SELF = 'tSELF';
-// Below bun's 5 s per-test default, so a hung child fails its own test.
-const TIMEOUT_MS = 4000;
+// These limits only end a hang (#2156). A child that blocks is stopped and has no exit code, within
+// the time limit of its own test. Set here, because tests/helpers/default-timeout.ts reaches only
+// the first file of a serial run.
+const TIMEOUT_MS = 20_000;
+setDefaultTimeout(60_000);
 
 // Stub hc. State in $STUB_LAB: calls.log; term/<t>/get.<n>.json (the last one
 // repeats; no dir = not found; term/<t>/after.json replaces them once hc keys
@@ -255,7 +258,7 @@ describe('herdr-delegate #2073 round 3', () => {
       const r = precheck(lab);
       releaseFifo(join(lab.codex, 'config.toml'));
       expect(r.code).toBe(0);
-      expect(r.ms).toBeLessThan(TIMEOUT_MS - 1000);
+      expect(r.ms).toBeLessThan(TIMEOUT_MS - 5000);
       expect(r.stdout).toContain('rc=0');
       expect(r.stderr).toContain('is not a regular file');
       expect(r.stderr).toContain('were not checked');
@@ -270,7 +273,7 @@ describe('herdr-delegate #2073 round 3', () => {
       const r = precheck(lab);
       releaseFifo(join(lab.work, '.codex', 'config.toml'));
       expect(r.code).toBe(0);
-      expect(r.ms).toBeLessThan(TIMEOUT_MS - 1000);
+      expect(r.ms).toBeLessThan(TIMEOUT_MS - 5000);
       expect(r.stderr).toContain(
         `${join(lab.work, '.codex', 'config.toml')} is not a regular file`
       );

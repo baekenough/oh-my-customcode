@@ -1,0 +1,3 @@
+[test]
+# bun reads only the bunfig.toml of the working folder, so `bun test` in this package needs its own.
+preload = ["../../tests/helpers/default-timeout.ts"]

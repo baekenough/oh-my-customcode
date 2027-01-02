@@ -4,11 +4,12 @@
  */
 
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
+import { BesideError, mkdirSync, writeFileSync } from '../utils/disk.js';
 import { type HomeSources, resolveHomeDir } from '../utils/home.js';
 import { parseJson } from '../utils/parse.js';
 import { askProgram, LATE_SIGNAL } from '../utils/run-program.js';
@@ -424,10 +425,10 @@ function writeCache(cachePath: string | null, latestVersion: string, now: number
       timestamp: Math.floor(now / 1000),
       source: 'omcustom-cli',
     };
-    writeFileSync(cachePath, `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
+    writeFileSync(cachePath, `${JSON.stringify(payload, null, 2)}\n`);
   } catch (error: unknown) {
     // Best-effort cache: a failed write only means the next run queries npm again.
-    if (!isFileSystemError(error)) {
+    if (!isFileSystemError(error) && !(error instanceof BesideError)) {
       throw error;
     }
   }
@@ -758,7 +759,7 @@ const defaultExit = (code: number): void => process.exit(code);
  * group SIGINT: a child without a handler gives `signal: 'SIGINT'`, a child that traps SIGINT and
  * calls `exit 130` gives `status: 130` and no signal.
  */
-function endedBySigint(value: unknown): boolean {
+export function endedBySigint(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) {
     return false;
   }

@@ -23,7 +23,7 @@ const PRELOAD = 'tests/helpers/default-timeout.ts';
  * What a listed file may load of the modules that the coverage report counts, and the tests of the
  * coverage job that run every line of it which the whole suite runs. Compared per module with the
  * table of the last unsplit CI run (53020085976) on 2027-01-01. Before you add a module, compare
- * its row with and without the listed files.
+ * its row with and without the listed files. Several tests: only together do they run every line.
  */
 const COVERED_BY: Record<string, string[]> = {
   'src/utils/home.ts': ['tests/unit/utils/home.test.ts'],
@@ -32,6 +32,41 @@ const COVERED_BY: Record<string, string[]> = {
   'tests/helpers/fake-agy.ts': ['tests/unit/skills/herdr-delegate-2073b.test.ts'],
   'tests/helpers/herdr-stub.ts': ['tests/unit/skills/herdr-delegate-2073b.test.ts'],
   'tests/helpers/skill-env.ts': ['tests/unit/skills/herdr-delegate-2073b.test.ts'],
+  'tests/helpers/herdr-fake-clock.ts': ['tests/unit/skills/herdr-delegate-2118-codex.test.ts'],
+  'tests/helpers/herdr-trust-lab.ts': [
+    'tests/unit/skills/herdr-delegate-2118-program.test.ts',
+    'tests/unit/skills/herdr-delegate-2118-agy.test.ts',
+    'tests/unit/skills/herdr-delegate-2118-codex.test.ts',
+  ],
+  'tests/helpers/kill-at.ts': ['tests/unit/core/project-lock.test.ts'],
+  'tests/helpers/package-copy.ts': ['tests/e2e/hook-names.test.ts'],
+  'tests/helpers/silent-locale.ts': ['tests/unit/core/herdr-idle-advisor-2146.test.ts'],
+  'tests/helpers/wait-for.ts': ['tests/unit/helpers/wait-for.test.ts'],
+};
+
+/**
+ * Listed files that load modules of src/, and the tests of the coverage job that together run every
+ * line of them that these files run. Measured line by line on 2027-01-02 at 6f122442. The tests
+ * below check only that every module still has a test there, not its lines: before you add a file,
+ * or take lines out of a test in `coveredBy`, measure again.
+ */
+const SRC_LOADERS = {
+  files: [
+    'tests/unit/core/dry-run-plan.test.ts',
+    'tests/unit/core/reinstall-kill.test.ts',
+    'tests/unit/core/update-kill.test.ts',
+  ],
+  coveredBy: [
+    'tests/e2e/no-lost-text.test.ts',
+    'tests/unit/core/domain-and-counts.test.ts',
+    'tests/unit/core/dry-run-plan-random.test.ts',
+    'tests/unit/core/installer.test.ts',
+    'tests/unit/core/reinstall.test.ts',
+    'tests/unit/core/replaced-files-links.test.ts',
+    'tests/unit/core/replaced-files.test.ts',
+    'tests/unit/core/settings-file.test.ts',
+    'tests/unit/core/update-sweep.test.ts',
+  ],
 };
 
 const listed = parseList(readFileSync(join(ROOT, LIST), 'utf8'));
@@ -112,12 +147,21 @@ describe('the list of tests without coverage', () => {
   // show the loss. Imports whose path is computed are not seen here.
   it('holds only files that load no counted module but the ones with tests in the coverage job', () => {
     const allowed = new Set([PRELOAD, ...Object.keys(COVERED_BY)]);
+    const ofSrcLoaders = new Set(SRC_LOADERS.coveredBy.flatMap((test) => [...modulesOf(test)]));
+    const isCovered = (file: string, path: string) =>
+      allowed.has(path) || (SRC_LOADERS.files.includes(file) && ofSrcLoaders.has(path));
     const others = listed.flatMap((file) =>
       [...modulesOf(file)]
-        .filter((path) => path !== file && !path.startsWith('.github/') && !allowed.has(path))
+        .filter((path) => path !== file && !path.startsWith('.github/') && !isCovered(file, path))
         .map((path) => `${file} loads ${path}`)
     );
     expect(others).toEqual([]);
+  });
+
+  it('leaves the tests that cover the modules of src/ in the coverage job', () => {
+    const covered = selectTests(testFiles, listed, 'coverage');
+    expect(SRC_LOADERS.coveredBy.filter((test) => !covered.includes(test))).toEqual([]);
+    expect(SRC_LOADERS.files.filter((file) => !listed.includes(file))).toEqual([]);
   });
 
   it('leaves the tests of these modules in the coverage job', () => {
@@ -141,6 +185,7 @@ describe('ci-test.sh', () => {
       join(dir, 'bin/bun'),
       `#!/bin/sh
 if [ "$1" = --no-install ]; then printf '%b' "$STUB_FILES"; exit "$STUB_SELECT_EXIT"; fi
+[ -d "$HOME" ] && printf '%s\\n' "$HOME" "$OMCUSTOM_TEST_HOME" > "$RUNNER_TEMP/homes"
 printf '%s\\0' "$@" > "$RUNNER_TEMP/args"
 printf '%s\\n' "$STUB_OUTPUT"
 exit "$STUB_EXIT"
@@ -174,7 +219,7 @@ exit "$STUB_EXIT"
     });
     const read = (name: string) => readFileSync(join(temp, name), 'utf8');
     const args = () => read('args').split('\0').slice(0, -1);
-    return { status, stdout, outputs: read('outputs'), args, read };
+    return { status, stdout, outputs: read('outputs'), args, read, temp };
   }
 
   it.each(['coverage', 'all'])('%s: measures coverage and passes both percentages on', (mode) => {
@@ -188,6 +233,11 @@ exit "$STUB_EXIT"
       './a.test.ts',
       './b\n--c.test.ts',
     ]);
+  });
+
+  it.each(['coverage', 'plain', 'all'])('%s: gives the tests a HOME of their own', (mode) => {
+    const { read, temp } = run(mode, mode === 'plain' ? RAN : `${TABLE}\n${RAN}`);
+    expect(read('homes')).toBe(`${temp}/home\n${temp}/home\n`);
   });
 
   it('plain: runs with the settings of bunfig.toml except coverage', () => {

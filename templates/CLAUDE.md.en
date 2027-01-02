@@ -64,7 +64,7 @@ For the full command list, run `/omcustom:lists`.
 
 ```
 .claude/agents/    # Subagent definitions (49 files)
-.claude/skills/    # Skills (96 directories)
+.claude/skills/    # Skills (95 directories)
 .claude/rules/     # Rules; hooks/ hooks; contexts/ context packs
 guides/            # Reference docs (56 topics)
 ```

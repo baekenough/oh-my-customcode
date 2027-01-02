@@ -1,7 +1,7 @@
 ---
 title: Skills
 type: architecture
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - .claude/skills/
   - .claude/rules/MUST-agent-design.md
@@ -16,7 +16,7 @@ related:
 
 # Skills
 
-oh-my-customcode includes **96 skills**. Skills hold reusable instructions for development, review, research, orchestration, and maintenance. Agents compose these instructions into specialist roles; a skill can serve several agents.
+oh-my-customcode includes **95 skills**. Skills hold reusable instructions for development, review, research, orchestration, and maintenance. Agents compose these instructions into specialist roles; a skill can serve several agents.
 
 ## Scope Inventory
 
@@ -24,9 +24,9 @@ oh-my-customcode includes **96 skills**. Skills hold reusable instructions for d
 |----------------|------------------------|---------|
 | `core` | 57 | Universal development tools |
 | `harness` | 20 | Agent, skill, and rule maintenance |
-| `package` | 19 | Package-specific and opt-in workflows, not installed |
+| `package` | 18 | Package-specific and opt-in workflows, not installed |
 
-The rows sum to 96; a new installation gets the 77 `core` and `harness` skills. These are repository metadata counts, not measurements of runtime availability.
+The rows sum to 95; a new installation gets the 77 `core` and `harness` skills. These are repository metadata counts, not measurements of runtime availability.
 
 `context: fork` is limited to 12 skills and is not used by skills that route or delegate. Functional groupings such as routing, best practices, workflows, and utilities overlap; the [Skill Taxonomy](architecture/skill-taxonomy.md) explains them without an unsupported count breakdown.
 
@@ -42,6 +42,6 @@ Use `/omcustom:lists` for the live command catalog and `/omcustom:lists --help` 
 
 ## Sources
 
-- `.claude/skills/*/SKILL.md` — scope and context declarations, counted 2026-12-31
+- `.claude/skills/*/SKILL.md` — scope and context declarations, counted 2027-01-02
 - `.claude/rules/MUST-agent-design.md` — scope semantics and fork limit
 - `CLAUDE.md` — skill and command navigation

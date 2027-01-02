@@ -28,6 +28,8 @@ const CI_RUNS = [
   ['test-plain', 'Test without coverage', 'Run remaining tests'],
 ] as const;
 const SKIP_TRUE_LINE = 'echo "skip=true" >> "$GITHUB_OUTPUT"';
+/** How GitHub starts bash for a step with `shell: bash`; the script follows */
+const GITHUB_BASH = ['--noprofile', '--norc', '-e', '-o', 'pipefail'];
 
 // ---------------------------------------------------------------------------
 // Workflow model + helpers
@@ -105,6 +107,11 @@ describe('release.yml — test job contract', () => {
     expect(steps[proofIdx]?.['continue-on-error']).toBe(true);
   });
 
+  it('runs the prverified step with the shell options that the tests below use', async () => {
+    const wf = await loadWorkflow(RELEASE_WORKFLOW);
+    expect(findStep(wf.jobs?.test, (s) => s.id === 'prverified')?.shell).toBe('bash');
+  });
+
   it('gates the test step on steps.prverified.outputs.skip', async () => {
     const wf = await loadWorkflow(RELEASE_WORKFLOW);
     const testStep = findStep(wf.jobs?.test, (s) => s.name === TEST_STEP_NAME);
@@ -134,6 +141,16 @@ describe('ci.yml — coupling the proof relies on', () => {
       expect(ci.jobs?.[id]?.name).toBe(job);
       expect(findStep(ci.jobs?.[id], (s) => s.name === name)?.run).toContain('ci-test.sh');
     }
+  });
+
+  it('knows the files that the preload of bunfig.toml and the script `prepare` name', async () => {
+    const read = (path: string) => readFile(resolve(import.meta.dir, '../../..', path), 'utf-8');
+    const preload = /^preload = \["\.\/([^"]+)"\]$/m.exec(await read('bunfig.toml'))?.[1];
+    const { prepare } = JSON.parse(await read('package.json')).scripts;
+    expect(prepare).toBe('sh scripts/setup-hooks.sh || true');
+    const known = CHANGED_FILES.map(([file]) => file);
+    expect(known).toContain('scripts/setup-hooks.sh');
+    expect(known).toContain(preload ?? 'no single preload in bunfig.toml');
   });
 
   it('names the base branch of the run in a step of Detect Changes', async () => {
@@ -185,7 +202,7 @@ describe('release.yml — the full suite, when nothing is proven', () => {
     ['99', '100.01', 1],
   ])('functions "%s" and lines "%s" end with %i', async (FUNC_COV, LINE_COV, status) => {
     const { check } = await load();
-    const res = spawnSync('bash', ['-eo', 'pipefail', '-c', check?.run ?? 'exit 99'], {
+    const res = spawnSync('bash', [...GITHUB_BASH, '-c', check?.run ?? 'exit 99'], {
       env: { PATH: process.env.PATH, FUNC_COV, LINE_COV },
     });
     expect(res.status).toBe(status);
@@ -271,6 +288,14 @@ const CHANGED_FILES: [string, string, string][] = [
   ['.github/scripts/ci-test.sh', 'exit 0\n', 'the PR changed workflows'],
   ['.github/tests-without-coverage.txt', 'a.test.ts\n', 'the PR changed workflows'],
   ['bunfig.toml', '[test]\n', 'the PR changed workflows'],
+  ['.bun-version', '1.0.0\n', 'the PR changed workflows'],
+  ['.npmrc', 'ignore-scripts=true\n', 'the PR changed workflows'],
+  ['scripts/setup-hooks.sh', 'exit 0\n', 'the PR changed workflows'],
+  ['tests/helpers/default-timeout.ts', '// edited\n', 'the PR changed workflows'],
+  ['.env.test', 'A=1\n', 'the PR changed workflows'],
+  ['tsconfig.json', '{}\n', 'the PR changed workflows'],
+  ['tests/tsconfig.json', '{}\n', 'the PR changed workflows'],
+  ['packages/a/package.json', '{"scripts":{"prepare":"x"}}\n', 'the PR changed workflows'],
   ['package.json', '{"version":"1.0.0","scripts":{"prepare":"x"}}\n', 'the PR changed the scripts'],
   ['package.json', '{"version":"1.0.0"}\n', 'the PR changed the scripts'],
   ['package.json', 'no json\n', 'cannot read package.json of the PR head'],
@@ -286,6 +311,9 @@ const CHANGED_FILES: [string, string, string][] = [
 const CI_RUN_FAULTS: [string, (run: Record<string, unknown>) => unknown][] = [
   ['a push', (run) => list({ ...run, event: 'push' })],
   ['another workflow file', (run) => list({ ...run, path: '.github/workflows/copy.yml' })],
+  ['a failed run', (run) => list({ ...run, conclusion: 'failure' })],
+  ['a cancelled run', (run) => list({ ...run, conclusion: 'cancelled' })],
+  ['a run without a conclusion', (run) => list({ ...run, conclusion: null })],
   ['a run in progress', (run) => list({ ...run, status: 'in_progress' })],
   ['another run', (run) => list({ ...run, id: 78 })],
   ['a newer attempt', (run) => list({ ...run, run_attempt: 3 })],
@@ -557,6 +585,7 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
       event: 'pull_request',
       path: '.github/workflows/ci.yml',
       status: 'completed',
+      conclusion: 'success',
     });
     const job = (head: string, over: Record<string, unknown> = {}) => ({
       id: 123,
@@ -705,7 +734,7 @@ describe('release.yml — prverified step script (offline fixture repo)', () => 
   ): Promise<CaseResult> {
     git('push', '-q', '-f', 'origin', `${tip ?? ''}:refs/heads/develop`);
     const outFile = join(root, `out-${label}`);
-    const res = spawnSync('bash', [stepScript], {
+    const res = spawnSync('bash', [...GITHUB_BASH, stepScript], {
       cwd: repoDir,
       encoding: 'utf-8',
       env: {

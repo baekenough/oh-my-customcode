@@ -327,7 +327,7 @@ describe('E2E: omcustom doctor', () => {
       // The language is that of the machine
       expect(output).toContain('[WARN] Symlinks: ');
       expect(output).toContain('.claude/skills/development/test-skill/refs/broken-link: ');
-    }, 15000);
+    }, 60_000);
 
     it('should detect invalid frontmatter in agent files', async () => {
       await initProject();

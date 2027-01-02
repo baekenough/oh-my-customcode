@@ -8,8 +8,9 @@
  * installed there, the caller only prints a notice.
  */
 
-import { chmod, lstat, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { chmod, writeFile } from '../utils/disk.js';
 import { parseJson } from '../utils/parse.js';
 import { assertReplaceable } from './project-path.js';
 import type { RunBackup } from './run-backup.js';

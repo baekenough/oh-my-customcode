@@ -7,18 +7,17 @@
 
 import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rmdir,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { i18n } from '../i18n/index.js';
+import {
+  assertNothingBeside,
+  mkdir,
+  removeEmptyFolder,
+  rename,
+  unlink,
+  writeFile,
+} from '../utils/disk.js';
 import { parseJson } from '../utils/parse.js';
 import {
   backupEntryName,
@@ -48,7 +47,7 @@ export interface InitRoot {
   stored: string;
   /** Whether it was there when the run began */
   existed: boolean;
-  /** The inode of the old one, which tells it from a new one */
+  /** The inode of the old one, which tells it from a new one; see {@link isOld} */
   ino: string;
   /** It is in its place again; what happens to it from now on is the user's */
   back?: true;
@@ -82,6 +81,19 @@ const lstatBig = async (path: string): Promise<BigIntStats | null> => {
     throw err;
   }
 };
+
+/** An inode as `lstat` gives it, see {@link isOld} */
+const INODE = /^(?:0|-?[1-9]\d*)$/;
+
+/**
+ * Whether what was found is the old file or folder with the inode `ino`. On exFAT and FAT32, macOS
+ * invents a negative number for an empty file, and another one after each rename and each time the disk
+ * is attached. An empty file is known by being one: it holds nothing that somebody could miss. `mayBeWritten`:
+ * it never moved, so that a text in it is the user's, and stays where it is.
+ */
+const isOld = (ino: string, now: BigIntStats | null, mayBeWritten = false): boolean =>
+  String(now?.ino) === ino ||
+  (ino.startsWith('-') && now?.isFile() === true && (mayBeWritten || now.size === 0n));
 
 /**
  * What a new installation in `targetDir` replaces. A single file that is a link is no root: the link
@@ -165,13 +177,15 @@ export class InitTransaction {
   }
 
   async moveAway(): Promise<void> {
+    // Before anything moves
+    for (const { path } of this.roots) await assertNothingBeside(join(this.targetDir, path));
     for (const { path, stored, existed, ino } of this.roots) {
       if (!existed) continue;
       const place = join(this.folder, stored);
       if (dirname(place) !== this.folder) await mkdir(dirname(place), { mode: 0o700 });
       await rename(join(this.targetDir, path), place);
       // What moved is what was found, or the caller puts everything back
-      if (String((await lstatBig(place))?.ino) !== ino) {
+      if (!isOld(ino, await lstatBig(place))) {
         throw new Error(`${path}: ${new ChangedMeanwhileError().message}`);
       }
     }
@@ -195,7 +209,7 @@ function isRoot(value: unknown): value is InitRoot {
     isKnown &&
     typeof existed === 'boolean' &&
     typeof ino === 'string' &&
-    (!existed || /^\d+$/.test(ino)) &&
+    (!existed || INODE.test(ino)) &&
     (back === undefined || back === true)
   );
 }
@@ -261,7 +275,7 @@ async function readMarker(targetDir: string): Promise<InitMarker | null> {
   }
 }
 
-/** Why the marker does not fit to the project, or null. */
+/** Why the project cannot be put back as the marker says, or null. */
 async function misfitOf(targetDir: string, marker: InitMarker): Promise<string | null> {
   const folder = join(targetDir, marker.backup);
   if (!(await lstatOrNull(folder))?.isDirectory()) return `${folder} is not there`;
@@ -276,12 +290,29 @@ async function misfitOf(targetDir: string, marker: InitMarker): Promise<string |
   for (const { path, stored, existed, ino, back } of marker.roots) {
     if (!existed || back) continue;
     if ((await lstatOrNull(join(folder, stored))) !== null) continue;
-    const here = await lstatBig(join(targetDir, path));
-    if (String(here?.ino) !== ino)
+    if (!isOld(ino, await lstatBig(join(targetDir, path)), true))
       return `the old ${path} is neither in ${folder} nor in its place`;
   }
+  // Every name that the rollback changes, before the first one
+  await assertNothingBeside(markerOf(targetDir));
+  for (const root of marker.roots) await assertMovable(targetDir, folder, root);
   return null;
 }
+
+/** Throws when a text of the user is beside the old root in the backup, or beside its place. */
+async function assertMovable(targetDir: string, folder: string, root: InitRoot): Promise<void> {
+  if (!(await isChanged(targetDir, folder, root))) return;
+  await assertNothingBeside(join(targetDir, root.path));
+  if (root.existed) await assertNothingBeside(join(folder, root.stored));
+}
+
+/** Whether a rollback does something at the place of the root: put the old one back, or a new one aside. */
+const isChanged = async (
+  targetDir: string,
+  folder: string,
+  { path, stored, existed, back }: InitRoot
+): Promise<boolean> =>
+  !back && (await lstatOrNull(existed ? join(folder, stored) : join(targetDir, path))) !== null;
 
 const SET_ASIDE = /^set-aside-\d+$/;
 
@@ -309,14 +340,14 @@ class Rollback {
     }
   }
 
-  private async takeBack({ path, stored, existed }: InitRoot): Promise<void> {
+  private async takeBack(root: InitRoot): Promise<void> {
+    const { path, stored, existed } = root;
     const place = join(this.targetDir, path);
     const old = join(this.folder, stored);
-    const isStored = existed && (await lstatOrNull(old)) !== null;
     // Not in the backup: it never moved, or it is back since a kill that the marker does not know
-    if (existed && !isStored) return;
+    if (!(await isChanged(this.targetDir, this.folder, root))) return;
     if ((await lstatOrNull(place)) !== null) await this.setAside(place, stored);
-    if (!isStored) return;
+    if (!existed) return;
     await mkdir(dirname(place), { recursive: true });
     await rename(old, place);
   }
@@ -372,7 +403,7 @@ class Rollback {
       const folder = join(this.folder, name);
       // An attempt that was stopped before it moved something leaves an empty one
       if (
-        await rmdir(folder).then(
+        await removeEmptyFolder(folder).then(
           () => true,
           () => false
         )

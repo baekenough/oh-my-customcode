@@ -9,9 +9,10 @@
 
 import { randomBytes } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import { link, lstat, readdir, readFile, realpath, rename, rmdir, unlink } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { link, removeEmptyFolder, rename, unlink } from '../utils/disk.js';
 import { identityOf } from './backup-proofs.js';
 
 /** Between the name of a proven file and a random part, while it is looked at for the last time. */
@@ -131,13 +132,14 @@ async function settle(file: TakenFile): Promise<string | null> {
   return nameBack(file);
 }
 
-/** Remove the empty folders below `dir`, and `dir` itself when it is one. */
-async function removeEmptyFolders(dir: string): Promise<void> {
+/** Remove the empty folders below `dir`, and `dir` itself when it is one. `stays`: files in them. */
+async function removeEmptyFolders(dir: string, stays: ReadonlySet<string>): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (entry.isDirectory()) await removeEmptyFolders(join(dir, entry.name));
+    if (entry.isDirectory()) await removeEmptyFolders(join(dir, entry.name), stays);
   }
-  await rmdir(dir).catch(() => undefined);
+  if (entries.some(({ name }) => stays.has(join(dir, name)))) return;
+  await removeEmptyFolder(dir).catch(() => undefined);
 }
 
 /**
@@ -171,6 +173,11 @@ export async function sweepBackup(
     else outcome.stayed.push({ path: record.path, from: record.place, place });
   }
   // A folder that only held empty ones goes too
-  if (outcome.gone.length > 0 || outcome.stayed.length === 0) await removeEmptyFolders(realRoot);
+  if (outcome.gone.length > 0 || outcome.stayed.length === 0) {
+    const stays = outcome.stayed.map(async ({ place }) =>
+      join(await realpath(dirname(place)).catch(() => dirname(place)), basename(place))
+    );
+    await removeEmptyFolders(realRoot, new Set(await Promise.all(stays)));
+  }
   return outcome;
 }

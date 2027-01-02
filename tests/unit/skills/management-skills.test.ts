@@ -560,42 +560,6 @@ describe('wiki (K29)', () => {
   });
 });
 
-describe('omcustom-web (K25, L7)', () => {
-  // The CLI checks whose process the recorded PID is: see tests/unit/cli/serve.test.ts.
-  test('the status comes from the CLI, and no block reads or deletes the PID file', () => {
-    const blocks = [...skillText('omcustom-web').matchAll(/^```bash\n([\s\S]*?)^```$/gm)];
-    expect(blocks[0][1]).toBe('omcustom web status\n');
-    expect(blocks.filter(([text]) => /serve\.pid|\brm\b|\bkill\b/.test(text))).toEqual([]);
-  });
-
-  const portCheck = (port: number | string): string =>
-    block('omcustom-web', 'lsof').replace('{port}', String(port));
-
-  test.skipIf(!Bun.which('lsof'))('the port check sees a listener in a new shell', () => {
-    const root = sandbox();
-    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
-    const port = server.port as number;
-    try {
-      expect(run(portCheck(port), root).out).toContain(String(process.pid));
-    } finally {
-      server.stop(true);
-    }
-    expect(run(portCheck(port), root).out).toContain('no listener');
-  });
-
-  test.each([
-    ['fails', '#!/bin/sh\nexit 2\n', 'failed with exit code 2'],
-    ['complains', '#!/bin/sh\necho "permission denied" >&2\nexit 1\n', 'permission denied'],
-    ['is missing', undefined, 'not installed'],
-  ])('the port check does not call a port free when lsof %s (A-42)', (_, stub, expected) => {
-    const root = sandbox(stub ? { 'bin/lsof': stub } : { 'bin/x': '' });
-    if (stub) chmodSync(join(root, 'bin/lsof'), 0o755);
-    const { out } = run(portCheck(4321), root, { PATH: join(root, 'bin') }, '/bin/bash');
-    expect(out).toContain(expected);
-    expect(out).not.toMatch(/free|no listener/);
-  });
-});
-
 describe('wiki-rag (F6, B-28)', () => {
   test('confirms from 70 to 89 percent, as in R015, and claims no confidence of its own', () => {
     const text = skillText('wiki-rag');

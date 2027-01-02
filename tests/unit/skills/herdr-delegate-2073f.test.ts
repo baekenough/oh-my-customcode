@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { skillEnv } from '../../helpers/skill-env.js';
+import { endGroup } from '../../helpers/wait-for.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 review round 6:
@@ -19,7 +20,7 @@ import { skillEnv } from '../../helpers/skill-env.js';
 //   I1  agy-dialog.py option numbers are ASCII 1-9 only.
 // Round 7:
 //   M1  the shared-budget test runs the real pre-check python with a fake
-//       tomllib (fixed 0.6 s parses): deterministic, no calibration;
+//       tomllib (0.6 s parses on a fake clock, #2156): deterministic;
 //   L1  config values print only as known enum values, anything else as
 //       `unrecognized(<n> chars)` (a child-writable value cannot spoof the
 //       summary or a warning).
@@ -34,7 +35,12 @@ const SCRIPTS =
   process.env.HD_2073F_SCRIPTS || join(REPO_ROOT, '.claude/skills/herdr-delegate/scripts');
 const PYTHON3 = Bun.which('python3');
 const BASE_PATH = `${PYTHON3 ? `${dirname(PYTHON3)}:` : ''}/usr/bin:/bin`;
-const TIMEOUT_MS = 8000;
+// These limits only end a hang (#2156): TIMEOUT_MS is for one child, the bound of the timed runs is
+// below it, and the limit of a test is above both. It is set here, because
+// tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+const TIMEOUT_MS = 20_000;
+const BOUND_MS = 15_000;
+setDefaultTimeout(60_000);
 
 const TOOL_SCREEN = [
   '╭────────────────────────────╮',
@@ -68,10 +74,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (root) {
-    stopLeftovers(root);
-    rmSync(root, { recursive: true, force: true });
-  }
+  if (root) rmSync(root, { recursive: true, force: true });
 });
 
 function newLab(): Lab {
@@ -81,11 +84,6 @@ function newLab(): Lab {
   const codex = join(dir, 'codex-home');
   mkdirSync(codex);
   return { dir, work: join(dir, 'work'), codex };
-}
-
-/** Stop a process this suite started that outlived its timed-out parent (matched by lab path). */
-function stopLeftovers(path: string): void {
-  Bun.spawnSync(['/usr/bin/pkill', '-f', path]);
 }
 
 function spawn(
@@ -112,10 +110,17 @@ function spawn(
     cwd: lab.work,
     env,
     timeout,
+    detached: true,
     stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin),
   });
   const ms = Date.now() - t0;
-  stopLeftovers(lab.dir);
+  // What it left behind: `detached`, so nothing that this test did not start is in its group (#2156).
+  endGroup(proc);
+  if (proc.exitedDueToTimeout || proc.signalCode) {
+    throw new Error(
+      `the script was stopped (${proc.signalCode}) after ${ms} ms, it did not end by itself`
+    );
+  }
   return {
     code: proc.exitCode,
     stdout: proc.stdout.toString(),
@@ -162,16 +167,27 @@ function precheckPython(): string {
   return shown + m[1];
 }
 
-// Runs the extracted pre-check with a fake `tomllib` in sys.modules: loads()
-// sleeps FAKE_PARSE_SECONDS (interruptible by the pre-check's SIGALRM, like a
-// slow real parse) and parses JSON; the number of calls goes to stderr.
-const FAKE_PARSE_SECONDS = 0.6;
-const HARNESS = `import json, sys, time, types
-calls = [0]
+// Runs the extracted pre-check with a fake `tomllib` in sys.modules and a fake
+// clock (#2156): loads() parses JSON and moves the clock on by the given number
+// of seconds; time.monotonic() reads that clock, and a timer set with
+// signal.setitimer() goes off when loads() passes it, by calling the pre-check's
+// own SIGALRM handler. No real time counts, so a busy machine changes nothing.
+// The number of calls goes to stderr.
+const HARNESS = `import json, signal, sys, time, types
+cost, now, timer, calls = float(sys.argv.pop(1)), [0.0], [None], [0]
+def setitimer(which, seconds, interval=0.0):
+    assert which == signal.ITIMER_REAL and interval == 0.0
+    timer[0] = now[0] + seconds if seconds else None
 def loads(s):
     calls[0] += 1
-    time.sleep(${FAKE_PARSE_SECONDS})
+    end = now[0] + cost
+    if timer[0] is not None and timer[0] < end:
+        now[0], timer[0] = timer[0], None
+        signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
+    now[0] = end
     return json.loads(s)
+time.monotonic = lambda: now[0]
+signal.setitimer = setitimer
 fake = types.ModuleType("tomllib")
 fake.loads = loads
 sys.modules["tomllib"] = fake
@@ -183,12 +199,13 @@ finally:
     print("fake-loads=%d" % calls[0], file=sys.stderr)
 `;
 
-function fakeParsePrecheck(lab: Lab, cwd: string, budget: string) {
+/** `budget` '' is the default budget. */
+function fakeParsePrecheck(lab: Lab, cwd: string, budget: string, parseSeconds = 0.6) {
   const code = join(lab.dir, 'precheck.py');
   const harness = join(lab.dir, 'harness.py');
   writeFileSync(code, precheckPython());
   writeFileSync(harness, HARNESS);
-  return spawn(lab, [PYTHON3 ?? 'python3', '-I', harness, code, 'lbl', cwd], {
+  return spawn(lab, [PYTHON3 ?? 'python3', '-I', harness, String(parseSeconds), code, 'lbl', cwd], {
     HERDR_DELEGATE_CODEX_PARSE_SECONDS: budget,
   });
 }
@@ -197,7 +214,7 @@ function dialog(lab: Lab, screen: string): string {
   // Every answer needs the pinned agy running in the terminal (#2087 identity).
   const agy = startFakeAgy(pinnedAgy);
   try {
-    return spawn(
+    const r = spawn(
       lab,
       [
         '/bin/sh',
@@ -211,7 +228,9 @@ function dialog(lab: Lab, screen: string): string {
       {},
       TIMEOUT_MS,
       screen
-    ).stdout.trim();
+    );
+    expect(r.code).toBe(0);
+    return r.stdout.trim();
   } finally {
     agy.stop();
   }
@@ -262,8 +281,8 @@ describe('herdr-delegate #2073 round 6', () => {
           warnings[0]?.includes(`cannot parse ${nearest} (RecursionError)`)
       ).toBe(true);
       expect(warnings[0]).toContain('settings were not checked');
-      expect(r.ms).toBeLessThan(2500);
-    }, 15_000);
+      expect(r.ms).toBeLessThan(BOUND_MS);
+    });
 
     // Deterministic twin of the test above (fake 0.6 s parses, budget 1 s): the
     // global parse takes 0.6 s, so the nearest project config gets 0.4 s and
@@ -287,9 +306,10 @@ describe('herdr-delegate #2073 round 6', () => {
       expect(warnings[0]).toContain(`${d.c}/.codex/config.toml took too long to parse`);
       expect(warnings[0]).toContain('settings were not checked');
       expect(r.stdout).not.toContain('codex pre-check (read-only)');
-    }, 15_000);
+    });
 
-    test('reviewer repro, default budget: the parse ends within the 3 s budget', () => {
+    // That the default budget is 3 s is checked below, on the fake clock.
+    test('reviewer repro, default budget: the pre-check ends, no other level is read', () => {
       const lab = newLab();
       const d = deepRepo(lab);
       for (const dir of [d.repo, d.a, d.b, d.c]) projectConfig(dir, dotted(32_000));
@@ -299,19 +319,22 @@ describe('herdr-delegate #2073 round 6', () => {
       for (const dir of [d.repo, d.a, d.b]) {
         expect(r.stderr).not.toContain(`${dir}/.codex/config.toml`);
       }
-      expect(r.ms).toBeLessThan(4500);
-    }, 15_000);
+      expect(r.ms).toBeLessThan(BOUND_MS);
+    });
 
     // Deterministic: the real embedded python of hd_codex_precheck runs with a
-    // fake tomllib whose loads() sleeps a fixed 0.6 s and parses JSON, so each
-    // parse costs the same on any machine and under any load.
-    for (const [budget, timesOut] of [
-      ['1', true],
-      ['2', false],
+    // fake tomllib and a fake clock, so each parse costs the same on any machine
+    // and under any load.
+    for (const [budget, parseSeconds, timesOut] of [
+      ['1', 0.6, true],
+      ['2', 0.6, false],
+      ['', 1.6, true],
+      ['', 1.4, false],
     ] as const) {
-      test(`the budget is shared (fake 0.6 s parses, budget ${budget} s): ${
-        timesOut ? 'the project parse gets only the 0.4 s left and times out' : 'both parses fit'
-      }`, () => {
+      const limit = budget || '3';
+      test(`the budget is shared (fake ${parseSeconds} s parses, ${
+        budget ? `budget ${budget} s` : 'default budget'
+      }): ${timesOut ? 'the project parse gets only the time left and times out' : 'both parses fit'}`, () => {
         const lab = newLab();
         const d = deepRepo(lab);
         writeFileSync(
@@ -325,12 +348,12 @@ describe('herdr-delegate #2073 round 6', () => {
           d.repo,
           JSON.stringify({ sandbox_workspace_write: { network_access: true } })
         );
-        const r = fakeParsePrecheck(lab, d.repo, budget);
+        const r = fakeParsePrecheck(lab, d.repo, budget, parseSeconds);
         expect(r.code).toBe(0);
         expect(r.stderr).toContain('fake-loads=2');
         if (timesOut) {
           expect(r.stderr).toContain(`${p} took too long to parse`);
-          expect(r.stderr).toContain('limited to 1 s');
+          expect(r.stderr).toContain(`limited to ${limit} s`);
           expect(r.stderr).not.toContain(`${join(lab.codex, 'config.toml')} took too long`);
           expect(r.stdout).not.toContain('codex pre-check (read-only)');
         } else {
@@ -340,7 +363,7 @@ describe('herdr-delegate #2073 round 6', () => {
             'lbl: codex pre-check (read-only): trusted=yes sandbox_mode=default network_access=on approval_policy=never'
           );
         }
-      }, 15_000);
+      });
     }
 
     test('documented limitation: a setting at an intermediate level is ignored', () => {

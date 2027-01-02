@@ -15,7 +15,9 @@
  * Issue: #1178 (this stub)
  */
 
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
+import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import {
   AGENTMEMORY_SOURCE,
   AgentMemoryAdapter,
@@ -107,12 +109,32 @@ describe('AgentMemoryAdapter.fetchAll (STUB)', () => {
     expect(first.length).toBe(0);
   });
 
-  it('does not perform I/O (resolves synchronously)', async () => {
-    const adapter = new AgentMemoryAdapter();
-    // If this takes longer than 50ms it likely hit real I/O — guard against that.
-    const start = Date.now();
-    await adapter.fetchAll();
-    expect(Date.now() - start).toBeLessThan(50);
+  it('is settled after one microtask, so nothing asynchronous comes before', async () => {
+    let settled = false;
+    void new AgentMemoryAdapter().fetchAll().then(() => {
+      settled = true;
+    });
+    // Whatever it would wait for needs more than this one turn of the microtask queue.
+    await Promise.resolve();
+    expect(settled).toBe(true);
+  });
+
+  it('calls no imported function of node:fs and node:fs/promises', async () => {
+    const spies = [fs, fsp].flatMap((module) =>
+      Object.entries(module)
+        .filter(
+          ([name, value]) => /^[a-z]/.test(name) && name !== 'default' && value instanceof Function
+        )
+        .map(([name]) => spyOn(module, name as never))
+    );
+    try {
+      fs.existsSync('/'); // shows that the calls are seen
+      await new AgentMemoryAdapter().fetchAll();
+      await fetchAgentMemoryRecords(OPTS);
+      expect(spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(1);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });
 

@@ -15,7 +15,7 @@
 
 ## What update changes and skips
 
-`omcustom update` compares content, not only version numbers. A component is skipped when its recorded version is current and copying it would change nothing (same content and executable bits, recorded in the lockfile); a missing or changed file is written again, also at the same version. Files you keep do not count.
+`omcustom update` compares content, not only version numbers. A component is skipped when its recorded version is current and copying it would change nothing (same content, no executable bit missing, recorded in the lockfile; an executable bit too many is no difference); a missing or changed file is written again, also at the same version. Files you keep do not count.
 
 - A run with nothing to do writes nothing in the project, but it can still repair root files and `CLAUDE.md`, hook registrations, old hook commands and retired files.
 - `--backup` makes the backup before the first write; a run that writes nothing makes none. With it, nothing is deleted from the backup folder at the end.
@@ -39,6 +39,7 @@
 Before `init`, `init --from-snapshot` or `update` replaces a file with different content, the previous version is saved in this run's backup folder and read back; a file that cannot be saved (or is read-only) is not written and is reported as failed. `init` saves to `.claude-backup-<timestamp>/` and keeps these copies; `update` saves to `.omcustom-backup-<timestamp>/retired/` and deletes at the end those that hold nothing of yours (see below). Only the owner can enter a backup folder, and no rewritten, merged, restored or replaced file or folder becomes accessible to more people than before; a new file gets the mode that your `umask` leaves. When a JSON or YAML file cannot be parsed, no message quotes it; messages about settings, the config, the lockfile and the rules index give the error kind and, when known, the line and column.
 
 - Without a copy: files the lockfile proves unedited (a lockfile from before 2.0.46 proves nothing). In `CLAUDE.md`, `update` replaces the text between `<!-- omcustom:start -->` and `<!-- omcustom:end -->`, so write your own text outside the markers; `update --force` replaces the whole document. The previous document is saved in both cases; `update` keeps that copy only when it cannot prove that nothing of yours is lost with it. When the markers are not exactly one start and then one end, `CLAUDE.md` stays as it is and a warning names the lines. RTK leftovers go through the same backup folder.
+- On exFAT and FAT32, macOS keeps extra data about `X` in a file `._X` beside it and overwrites or deletes it when `X` is made, replaced or deleted. When a `._X` is your own (for example `._CLAUDE.md`), a command does not touch `X` and names your file; the exit code is usually `1`. Rename your file and run again.
 - Links to places inside the project are kept, and the target is saved and written. Nothing is written through a folder link that leads outside (the component fails); a file linked outside is replaced by a regular file, and the outside file stays as it is.
 
 ## The backup folder after update
@@ -52,6 +53,17 @@ At the end of a run without any failure, `update` deletes from its backup folder
 - Some changes are not noticed, for example: a changed number in the count lines of `CLAUDE.md`, and an old shipped version that you put back on purpose when no lockfile record says otherwise.
 - Folders of earlier runs are not removed and may hold your edits; list and compare their files before you delete one. In a git project the `.omcustom-backup-*/` line can be added to `.gitignore` even when the folder is removed.
 
+### Known limits
+
+- Do not save `.claude/settings*.json` or `CLAUDE.md` in an editor in the very moment in which `update` replaces them; a save in that window (up to about 2 ms on exFAT and FAT32) is lost.
+- On exFAT and FAT32, a killed run can leave a new file empty or cut. Check `.omcustomrc.json`, `.omcustom.lock.json`, `.claude/settings.json`, `.claude/settings.local.json` and `CLAUDE.md`, delete the empty or cut one and run the same command again.
+- If `settings.json` and `settings.local.json` are one file through a hard link, a killed update can leave two files. No setting is lost; make the link again.
+- A `._X` that you save on exFAT or FAT32 in the very moment in which a command writes `X` can be lost.
+- On macOS, a drive with another format than the system drive (for example HFS+) is treated like exFAT: your `._X` stops the write of `X`.
+- With the home folder on exFAT or FAT32, your file beside the project registry (`~/._.oh-my-customcode` or `~/.oh-my-customcode/._projects.json`) can keep `init` and `update` from registering a project, without a message; `update --all` then leaves it out. Rename the file and run `omcustom update` in the project.
+- A killed run can leave `X.omcustom-<number>-<random>.tmp` beside `X`. The next `update` that handles `X` removes it; if `X` is no longer shipped, delete it yourself.
+- Network drives (SMB, NFS) are not tested.
+
 ## sync --export
 
 An export needs a path. An empty or missing folder, or an earlier export, is accepted (changed files are saved in the target's `.omcustom-backup-<timestamp>/` first). A project with oh-my-customcode, another folder with files, or a link to a folder needs `--force`, which saves every replaced file first. A file, a broken link, a folder that cannot be read, the current project and folders in its `.claude/` or `guides/` are refused even with `--force`. Snapshots made before 2.0.46 are not recognised as exports; export into them once with `--force`.
@@ -59,6 +71,18 @@ An export needs a path. An empty or missing folder, or an earlier export, is acc
 A snapshot holds `.claude/` and `guides/`. Left out at any depth and in any upper or lower case, also when a link leads through them, are local files below `.claude/` (`agent-memory`, `agent-memory-local`, `outputs`, names with `settings.local`) and secrets and git data (`.git`, `.env` and `.env.*` except `.env.example`, `.env.sample` and `.env.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`); each secret is named. Everything else below the two folders is exported, also files that git ignores, so look at a snapshot before you share it. Its lockfile lists only files that are in the snapshot. What the export writes is as closed as in the project: when the project folder is private, `.claude/`, `guides/` and the lockfile in the snapshot are too; a target folder that already exists keeps its mode.
 
 No link in a snapshot leads out of it: a link below `.claude/` or `guides/` gets in only when it leads to something exported, as a relative link. Otherwise it is left out and named: also a link to other project content, including a linked folder such as `.claude/skills`, and links that lead outside the project, are broken or point to local files. A `.claude/` or `guides/` that is itself a link to another folder of the project is exported as a folder, except for what is always left out. A `guides/` link to the project folder, to a folder that holds `.claude/`, or into `.git` is left out and named; a `.claude/` link like that stops the export. What a link named `agent-memory` or `outputs` leads to is local too (unless it holds `.claude/` or `guides/`), and content left out for that reason is named. When `.claude/` or `guides/` has files and all of them are local or secret, nothing is written and the exit code is `1`. An export deletes nothing in the target; old files that the project no longer has are named. A link in the target that leads outside it and is not written by the export is left alone, and the exit code is `1`.
+
+## Codex CLI
+
+`init` and `update` install the Codex CLI with `npm install -g @openai/codex` when there is no `codex` on the PATH. It is the last step, once per command (also for `update --all`), when no project is locked any more. `init --from-snapshot`, `init --rollback`, a dry run and a CI run leave it out, and so does a command that got through no project without a failure. On systems other than macOS and Linux, the command only says how to install it.
+
+- There is no time limit; the download has about 150 MB.
+- Ctrl+C stops only this step: the command waits until npm has cleaned up and says how to install it yourself.
+- The step never changes the exit code.
+
+## Web UI (removed)
+
+The web UI was removed in 2.0.55, with `omcustom web`, `serve` and `serve-stop`. A server that still runs can be ended with the process number in `~/.omcustom-serve.pid`. Files in `~/.omcustom/evaluations` are kept.
 
 ## Hook registration
 
@@ -78,7 +102,7 @@ The audit log (`~/.claude/audit.jsonl`) is off by default since v2.0.51; `OMCUST
 
 `omcustom doctor` exits with `1` when at least one check still fails at the end; a check that `--fix` repaired and a warning do not count. `--fix` writes inside the project only and removes no link.
 
-If `.omcustomrc.json` exists but cannot be read, `omcustom doctor` reports a failed `Config` check, and `--fix` does not register hooks until the file is fixed; it still creates missing directories and installs a missing Codex CLI.
+If `.omcustomrc.json` exists but cannot be read, `omcustom doctor` reports a failed `Config` check, and `--fix` does not register hooks until the file is fixed; it still creates missing directories. `doctor --fix` does not install the Codex CLI.
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: "Architecture Patterns"
 type: guide
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - guides/architecture/
 related:
@@ -32,4 +32,5 @@ AWS aws-samples/sample-deep-insight 레퍼런스 구현 분석 (#975). Coordinat
 
 - **Related**: [[r006]] (agent design), [[r010]] (orchestrator)
 - **Source issues**: #975
-- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): the sample patterns file now points to the `pipeline` DAG reference and the harness guide's design section, and notes that `omcustom-web` is not in a new installation; no statement on this page changes.
+- Sync check 2026-12-31 (v2.0.52, #2148 stage 2): the sample patterns file now points to the `pipeline` DAG reference and the harness guide's design section; no statement on this page changes.
+- Sync check 2027-01-02 (v2.0.55, #2158): the sample patterns file lost its row on a web front end; no statement on this page changes.

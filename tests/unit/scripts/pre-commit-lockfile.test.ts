@@ -21,6 +21,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { endRecorded, psOf, readPid } from '../../helpers/wait-for.js';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const HOOK = join(REPO_ROOT, '.husky', 'pre-commit');
@@ -31,6 +32,7 @@ const RULE = '.claude/rules/a.md';
 const ALL_FILES = 'All files | 99.00 | 99.00 |';
 
 const BUN_SHIM = `#!/bin/sh
+if [ -d "$HOME" ]; then echo "$1 $HOME $OMCUSTOM_TEST_HOME" >> "$HOME_LOG"; fi
 case "$*" in
   *scripts/sync-source-lockfile.ts*)
     if [ -n "$INTERRUPT_CHECK" ]; then kill -TERM "$PPID"; exit 0; fi
@@ -132,6 +134,8 @@ beforeEach(() => {
     )
   );
   env.HOME = base;
+  env.HOME_LOG = join(base, 'home.log');
+  delete env.OMCUSTOM_TEST_HOME;
   env.XDG_CONFIG_HOME = base;
   env.TMPDIR = scratch;
   env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -394,6 +398,41 @@ describe('.husky/pre-commit test step', () => {
   });
 });
 
+describe('.husky/pre-commit HOME of the tests', () => {
+  test('is a folder of this run, and every other step keeps the HOME of the user', () => {
+    writeFileSync(join(base, 'home.log'), '');
+    expectPassed(runHook());
+
+    const calls = readFileSync(join(base, 'home.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => line.split(' '));
+    const tests = calls.filter(([command]) => command === 'test');
+    expect(tests).toHaveLength(1);
+    const [, home, testHome] = tests[0];
+    expect(home).toStartWith(join(scratch, 'omcustom-precommit-test.'));
+    expect(testHome).toBe(home);
+    expect(existsSync(home)).toBe(false);
+
+    const others = calls.filter(([command]) => command !== 'test');
+    expect(others.length).toBeGreaterThan(2);
+    for (const call of others) expect(call).toEqual([call[0], base, '']);
+  });
+
+  test('without it the tests do not start', () => {
+    const shim = `#!/bin/sh\ncase "$1" in */home) exit 1 ;; esac\nexec "${Bun.which('mkdir')}" "$@"\n`;
+    writeFileSync(join(base, 'bin', 'mkdir'), shim);
+    chmodSync(join(base, 'bin', 'mkdir'), 0o755);
+
+    const result = runHook();
+
+    expect(result.output).toContain('Cannot create a HOME for the tests.');
+    expect(result.output).not.toContain(SLOW_STEP);
+    expect(result.exitCode).toBe(1);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+});
+
 describe('.husky/pre-commit bun version check', () => {
   const INSTALL = 'curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"';
   const check = (required: string, current: string) => {
@@ -464,21 +503,17 @@ describe('.husky/pre-commit test time limit', () => {
   const DATE_SHIM = `#!/bin/sh
 if [ -e "$CLOCK_TRIGGER" ]; then echo "$CLOCK_AFTER"; else echo 0; fi
 `;
-  /** A run that never ends, with a child in its own process group that ignores TERM. */
+  /**
+   * A run that never ends, with a child in its own process group that ignores TERM. The child gets
+   * the path as an argument, so its command line tells it from every other process. The rename: a
+   * file that is there holds the whole number.
+   */
   const HANG = `trap 'printf "Interrupted while still running:\\\\n  tests/stuck.test.ts\\\\n"; exit 143' TERM
-perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open F, ">", $ENV{CHILD_PID}; print F $$; close F; sleep 90' &
+perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; my $f = shift; open F, ">", "$f.new"; print F $$; close F; rename "$f.new", $f; sleep 90' "$CHILD_PID" &
 wait
 `;
   const testRunDirs = () =>
     readdirSync(scratch).filter((n) => n.startsWith('omcustom-precommit-test.'));
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
   function fakeClock(script: string, trigger: string, after: number): Record<string, string> {
     writeFileSync(join(base, 'bin', 'date'), DATE_SHIM);
     chmodSync(join(base, 'bin', 'date'), 0o755);
@@ -493,11 +528,12 @@ wait
 
   test('stops the whole process tree at 1200 s, fails and keeps the output', () => {
     const result = runHook(fakeClock(HANG, 'child.pid', 1200));
-    const child = Number(readFileSync(join(base, 'child.pid'), 'utf8'));
-    const survived = alive(child);
-    if (survived) process.kill(child, 'SIGKILL');
+    const mark = join(base, 'child.pid');
+    const child = readPid(readFileSync(mark, 'utf8'), mark);
+    const command = psOf(child, 'command');
+    endRecorded([child], [mark]);
 
-    expect(survived).toBe(false);
+    expect(command).not.toContain(mark);
     expect(result.output).toContain(SLOW_STEP);
     expect(result.output).toContain('the time limit of 1200s was reached');
     expect(

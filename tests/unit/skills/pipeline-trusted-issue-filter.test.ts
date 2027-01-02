@@ -656,7 +656,8 @@ describe('untrusted-issue-data block nonce (#1824)', () => {
       for (const sh of ['bash', 'zsh']) {
         const proc = Bun.spawnSync([Bun.which(sh) as string, '-c', nonceLine], {
           env: { PATH: dir },
-          timeout: 5000,
+          timeout: 25_000,
+          killSignal: 'SIGKILL',
         });
         expect(proc.exitCode).toBe(0);
         expect(proc.stdout.toString()).toMatch(/^[0-9a-f]{16}\n$/);
@@ -1228,7 +1229,7 @@ describe('scope-selection Step 3 and quotation checks use the allowed channels (
       `D: ../${REPO_ROOT.split('/').pop()}/.claude/hooks/hooks.json`,
       'E: [link](.claude/hooks/scripts/secret-filter.sh)',
       'F: .claude/hooks/scripts/stuck-detector.sh:42',
-      'G: $R/src/cli/serve.ts',
+      'G: $R/src/cli/update.ts',
       'H: templates/.claude/hooks/scripts/failure-ledger.sh',
     ].join('\n');
   const PREFIX_EXPECTED = [
@@ -1238,7 +1239,7 @@ describe('scope-selection Step 3 and quotation checks use the allowed channels (
     '.claude/hooks/hooks.json',
     '.claude/hooks/scripts/secret-filter.sh',
     '.claude/hooks/scripts/stuck-detector.sh',
-    'src/cli/serve.ts',
+    'src/cli/update.ts',
     'templates/.claude/hooks/scripts/failure-ledger.sh',
   ];
 
@@ -1257,7 +1258,7 @@ describe('scope-selection Step 3 and quotation checks use the allowed channels (
     expect(got.some((l) => l.startsWith('.claude/hooks/scripts/rule-deletion-guard.sh '))).toBe(
       false
     );
-    expect(got.some((l) => l.startsWith('src/cli/serve.ts '))).toBe(false);
+    expect(got.some((l) => l.startsWith('src/cli/update.ts '))).toBe(false);
   });
 
   test('negative: a ~ home path is not a repository path (zero lines); mutation: dropping the ~ skip reports it', () => {

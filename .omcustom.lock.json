@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.54",
-  "generatedAt": "2027-01-02T03:22:09.345Z",
-  "templateVersion": "2.0.54",
+  "generatorVersion": "2.0.55",
+  "generatedAt": "2027-01-02T09:39:30.199Z",
+  "templateVersion": "2.0.55",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "72580a44e2b7b03c659084f72cb91383a321410ba82498723a688e425baa9653",
@@ -520,7 +520,7 @@
       "component": "rules"
     },
     ".claude/rules/SHOULD-ecomode.md": {
-      "templateHash": "e408d9aa8ca09b8f6e15890672118b7397abaa5ffb93d648f95a4a505646296d",
+      "templateHash": "63e0111f414f842dfafc1ed5de8eb285a2d7cf43dfe071e732e52f4559d9b438",
       "size": 17276,
       "component": "rules"
     },
@@ -790,7 +790,7 @@
       "component": "skills"
     },
     ".claude/skills/hada-scout/SKILL.md": {
-      "templateHash": "0029df3ac8bfa0c1a09c46eb4bfabbe21eb7493a2710c8b256133d0d2cc3323a",
+      "templateHash": "fd36d8b34db3da1c3f666ce19c4045f5c24aa09c46f556f2cac502a12fab1a48",
       "size": 7142,
       "component": "skills"
     },
@@ -955,8 +955,8 @@
       "component": "skills"
     },
     ".claude/skills/npm-version/SKILL.md": {
-      "templateHash": "e5cfcc46c3f642d063d705d1c9da78953e2c283d3d2581fc509a542e2ddbccb6",
-      "size": 5269,
+      "templateHash": "e77393457062d0f81423ed547f2780181dc38b330c9f8f1ef0ae46c9134bbc62",
+      "size": 5438,
       "component": "skills"
     },
     ".claude/skills/omcustom-auto-improve/SKILL.md": {
@@ -987,11 +987,6 @@
     ".claude/skills/omcustom-takeover/SKILL.md": {
       "templateHash": "8e4005df217634663e6942c7f8435ad00fb992270621fc98ddb43a1344322dfe",
       "size": 2909,
-      "component": "skills"
-    },
-    ".claude/skills/omcustom-web/SKILL.md": {
-      "templateHash": "6d97f0aa78eb03f664771c184dd4cb15d5b999d97aa21934b7302393376ee17d",
-      "size": 4925,
       "component": "skills"
     },
     ".claude/skills/optimize-analyze/SKILL.md": {
@@ -1080,8 +1075,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/07-implement-handoff.yaml": {
-      "templateHash": "4f6f4994eed0a4ad2f8f1790e9c55688ec943e4a8b4ed288b94909bbd9e6da4a",
-      "size": 6851,
+      "templateHash": "1242862d5b6313d1877c623b7d26195366f86c7447bab16ed6d866f3fededdd5",
+      "size": 6859,
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/08-delegation-block.yaml": {
@@ -1445,7 +1440,7 @@
       "component": "guides"
     },
     "guides/agent-eval/README.md": {
-      "templateHash": "472f5b51d8bcd3916e84f78215ccaffb7731f3495d5359fdea70eabe076d2b1b",
+      "templateHash": "d75f31467b9497dc8b6f45d9930c1ecd5cb0cb6071867e680f7649f383b03881",
       "size": 28344,
       "component": "guides"
     },
@@ -1475,8 +1470,8 @@
       "component": "guides"
     },
     "guides/architecture/sample-deep-insight-patterns.md": {
-      "templateHash": "41c560f35305eb896c3904995544e5419d16c3ab65ebfd393cb7a6a24241be6e",
-      "size": 2770,
+      "templateHash": "78b4743d33bce15483751e66ce8db2527ec5ce048eacf8180ed182cec7ce672c",
+      "size": 2613,
       "component": "guides"
     },
     "guides/aws/common-patterns.md": {
@@ -1580,8 +1575,8 @@
       "component": "guides"
     },
     "guides/claude-code/15-version-compatibility.md": {
-      "templateHash": "7154795123e8262f1bfd7af9ab8342f9f192c924c1d15bd69b4b7a095e2fb81e",
-      "size": 1313380,
+      "templateHash": "cf5308f435db8bee80bda9ffb2cd9f0b520ebc878e2e8475cceaf443d2a3c875",
+      "size": 1313453,
       "component": "guides"
     },
     "guides/claude-code/16-fable5-prompting.md": {
@@ -1760,8 +1755,8 @@
       "component": "guides"
     },
     "guides/hook-data-flow/README.md": {
-      "templateHash": "e5be232508448269ca69803abc2b0fcc500eaea968363fa475603582992bd75f",
-      "size": 36496,
+      "templateHash": "6e7dd573e3e4ca0dc8332545231c0dd1a68d0a73a7fdcd376f8813c151ac1f3e",
+      "size": 36383,
       "component": "guides"
     },
     "guides/iceberg/README.md": {

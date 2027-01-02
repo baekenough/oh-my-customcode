@@ -121,10 +121,6 @@ jobs:
         if: needs.changes.outputs.merge_commit != 'true'
         run: bun run typecheck
 
-      - name: Check serve (svelte-check)
-        if: needs.changes.outputs.merge_commit != 'true'
-        run: bun run --filter @omcustom/serve check
-
   validate-docs:
     name: Validate Documentation
     needs: [lockfile-sync, changes]

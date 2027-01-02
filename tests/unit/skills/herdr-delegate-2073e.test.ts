@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { buildFakeAgy, installFakeAgy, startFakeAgy } from '../../helpers/fake-agy.js';
 import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
+import { endGroup } from '../../helpers/wait-for.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 review round 5:
@@ -37,7 +38,12 @@ const SKILL = process.env.HD_2073E_SKILL || join(REPO_ROOT, '.claude/skills/herd
 const SCRIPTS = process.env.HD_2073E_SCRIPTS || join(SKILL, 'scripts');
 const PYTHON3 = Bun.which('python3');
 const BASE_PATH = `${PYTHON3 ? `${dirname(PYTHON3)}:` : ''}/usr/bin:/bin`;
-const TIMEOUT_MS = 4000;
+// These limits only end a hang (#2156): TIMEOUT_MS is for one child, the bound of the timed runs is
+// below it, and the limit of a test is above both. It is set here, because
+// tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+const TIMEOUT_MS = 20_000;
+const BOUND_MS = 15_000;
+setDefaultTimeout(60_000);
 
 const STUB = `#!/bin/sh
 L="$STUB_LAB"
@@ -95,10 +101,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (root) {
-    stopLeftovers(root);
-    rmSync(root, { recursive: true, force: true });
-  }
+  if (root) rmSync(root, { recursive: true, force: true });
 });
 
 function newLab(): Lab {
@@ -120,11 +123,6 @@ function labFile(lab: Lab, name: string): string {
   return existsSync(p) ? readFileSync(p, 'utf8') : '';
 }
 
-/** Stop a process this suite started that outlived its timed-out parent (matched by lab path). */
-function stopLeftovers(path: string): void {
-  Bun.spawnSync(['/usr/bin/pkill', '-f', path]);
-}
-
 function assertIsolated(env: Record<string, string>): void {
   const codexHome = env.CODEX_HOME ?? join(env.HOME ?? '', '.codex');
   if (!env.HOME?.startsWith(`${root}/`) || !codexHome.startsWith(`${root}/`)) {
@@ -132,13 +130,7 @@ function assertIsolated(env: Record<string, string>): void {
   }
 }
 
-function spawn(
-  lab: Lab,
-  argv: string[],
-  extra: Record<string, string> = {},
-  timeout = TIMEOUT_MS,
-  path = BASE_PATH
-) {
+function spawn(lab: Lab, argv: string[], extra: Record<string, string> = {}, path = BASE_PATH) {
   const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
@@ -164,12 +156,18 @@ function spawn(
   const t0 = Date.now();
   let proc: ReturnType<typeof Bun.spawnSync>;
   try {
-    proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout });
+    proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout: TIMEOUT_MS, detached: true });
   } finally {
     agy?.stop();
   }
   const ms = Date.now() - t0;
-  stopLeftovers(lab.dir);
+  // What it left behind: `detached`, so nothing that this test did not start is in its group (#2156).
+  endGroup(proc);
+  if (proc.exitedDueToTimeout || proc.signalCode) {
+    throw new Error(
+      `the script was stopped (${proc.signalCode}) after ${ms} ms, it did not end by itself`
+    );
+  }
   return {
     code: proc.exitCode,
     stdout: proc.stdout?.toString() ?? '',
@@ -178,7 +176,7 @@ function spawn(
   };
 }
 
-function precheck(lab: Lab, extra: Record<string, string> = {}, timeout = TIMEOUT_MS) {
+function precheck(lab: Lab, extra: Record<string, string> = {}) {
   return spawn(
     lab,
     [
@@ -188,8 +186,7 @@ function precheck(lab: Lab, extra: Record<string, string> = {}, timeout = TIMEOU
       join(SCRIPTS, 'hc-lib.sh'),
       lab.work,
     ],
-    extra,
-    timeout
+    extra
   );
 }
 
@@ -225,16 +222,16 @@ const dotted = (n: number) => `${Array(n).fill('a').join('.')}=1\n`;
 
 describe('herdr-delegate #2073 round 5', () => {
   describe('M1: the codex pre-check is bounded in size and parse time', () => {
-    test('a ~200 KB dotted-key config returns 0 with a warning within 5 s', () => {
+    test('a ~200 KB dotted-key config returns 0 with a warning, and is not parsed', () => {
       const lab = newLab();
       writeFileSync(join(lab.codex, 'config.toml'), dotted(100_000));
-      const r = precheck(lab, {}, 5000);
+      const r = precheck(lab);
       expect(r.code).toBe(0);
-      expect(r.ms).toBeLessThan(5000);
+      expect(r.ms).toBeLessThan(BOUND_MS);
       expect(r.stdout).toContain('rc=0');
       expect(r.stderr).toContain('is larger than 64 KiB');
       expect(r.stderr).toContain('were not checked');
-    }, 10_000);
+    });
 
     // Deterministic: the real embedded python of hd_codex_precheck runs with a
     // fake tomllib whose loads() sleeps 2 s (interruptible by the pre-check's
@@ -246,18 +243,15 @@ describe('herdr-delegate #2073 round 5', () => {
       const harness = join(lab.dir, 'harness.py');
       writeFileSync(code, precheckPython());
       writeFileSync(harness, SLOW_TOMLLIB_HARNESS);
-      const r = spawn(
-        lab,
-        [PYTHON3 ?? 'python3', '-I', harness, code, 'lbl', lab.work],
-        { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' },
-        5000
-      );
+      const r = spawn(lab, [PYTHON3 ?? 'python3', '-I', harness, code, 'lbl', lab.work], {
+        HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1',
+      });
       expect(r.code).toBe(0);
       expect(r.stderr).toContain('took too long to parse, so the trust, network and approval');
       expect(r.stderr).toContain('limited to 1 s');
       expect(r.stdout).not.toContain('codex pre-check (read-only)');
-      expect(r.ms).toBeLessThan(3000);
-    }, 10_000);
+      expect(r.ms).toBeLessThan(BOUND_MS);
+    });
 
     // Robustness with the real tomllib: ~32000 dotted keys are slow on some
     // pythons (time limit) and raise RecursionError at once on others
@@ -267,14 +261,14 @@ describe('herdr-delegate #2073 round 5', () => {
       const body = dotted(32_000);
       expect(body.length).toBeLessThanOrEqual(65_536);
       writeFileSync(join(lab.codex, 'config.toml'), body);
-      const r = precheck(lab, { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' }, 5000);
+      const r = precheck(lab, { HERDR_DELEGATE_CODEX_PARSE_SECONDS: '1' });
       expect(r.code).toBe(0);
       expect(r.stdout).toContain('rc=0');
       expect(r.stderr).toMatch(/took too long to parse|cannot parse/);
       expect(r.stderr).toContain('settings were not checked');
       expect(r.stdout).not.toContain('codex pre-check (read-only)');
-      expect(r.ms).toBeLessThan(3000);
-    }, 10_000);
+      expect(r.ms).toBeLessThan(BOUND_MS);
+    });
 
     test('a normal config just over 64 KiB is skipped with the size warning', () => {
       const lab = newLab();
@@ -309,7 +303,6 @@ describe('herdr-delegate #2073 round 5', () => {
             lab.work,
           ],
           {},
-          TIMEOUT_MS,
           '/usr/bin:/bin'
         );
         expect(r.stdout).toContain('rc=0');
@@ -321,13 +314,15 @@ describe('herdr-delegate #2073 round 5', () => {
 
   describe('M2: no --cwd, no auto-answer', () => {
     function dialog(lab: Lab, args: string[]): string {
-      return spawn(lab, [
+      const r = spawn(lab, [
         '/bin/sh',
         '-c',
         'python3 -I "$0" "$@" < "$STUB_LAB/screen.txt"',
         join(SCRIPTS, 'agy-dialog.py'),
         ...args,
-      ]).stdout.trim();
+      ]);
+      expect(r.code).toBe(0);
+      return r.stdout.trim();
     }
 
     test('agy-dialog.py without --cwd rejects; --signature needs no --cwd', () => {

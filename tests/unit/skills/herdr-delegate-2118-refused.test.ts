@@ -1,6 +1,7 @@
 import { describe, expect } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { expectFourLooks, fakeClock } from '../../helpers/herdr-fake-clock.js';
 import {
   agy,
   agyGet,
@@ -45,7 +46,8 @@ describe('anything else is left to a person (exit 9, no key)', () => {
       expect(r.stderr).toMatch(/hc-launch: {3}\S+ send t9 /);
     }
     const on = newLab();
-    await launch(on, { env: { OMCUSTOM_HERDR_AGY_AUTOALLOW: '0' } });
+    const answered = await launch(on, { env: { OMCUSTOM_HERDR_AGY_AUTOALLOW: '0' } });
+    expect(answered.code).toBe(0);
     expect(labFile(on, 'keys.txt')).toBe('keys t9 enter\n');
   });
 
@@ -203,10 +205,13 @@ describe('anything else is left to a person (exit 9, no key)', () => {
     test(name, async () => {
       const lab = newLab();
       arrange(lab);
-      // One look, except where something changes: that must stay refused, not only once.
-      const wait = name.includes('after the launch') ? '4' : '2';
-      const env = { HERDR_DELEGATE_IDLE_SECONDS: name.includes('changed') ? wait : '0' };
+      // One look, except where something changes: that must stay refused, not only once. Four looks
+      // then, on a fake clock, so that a slow one does not use up the limit (#2156).
+      const env = name.includes('changed')
+        ? { HERDR_DELEGATE_IDLE_SECONDS: '3', ...fakeClock(lab.dir) }
+        : { HERDR_DELEGATE_IDLE_SECONDS: '0' };
       expectRefused(lab, await launch(lab, { env }), why);
+      if ('BASH_ENV' in env) expectFourLooks(lab.dir);
     });
   }
 
@@ -306,7 +311,9 @@ describe('a folder name with a format character (Unicode Cf)', () => {
         mkdirSync(join(lab.dir, 'codex-home'));
         arrange(join(lab.dir, 'codex-home'));
         const seams = { HERDR_DELEGATE_REPORT_SECONDS: '0', ...env };
-        const out = (await launchCodex(lab, { cwd, env: seams, merged: true })).stdout;
+        const r = await launchCodex(lab, { cwd, env: seams, merged: true });
+        expect(r.code).toBe(9);
+        const out = r.stdout;
         const before = out.slice(0, out.indexOf('hc-launch: name=a1'));
         expect({ setup, said: before.match(/a person must answer/g) }).toEqual({
           setup,
@@ -340,6 +347,7 @@ describe('a folder name with a format character (Unicode Cf)', () => {
         for (const [script, args] of calls) {
           const env = { LC_ALL, HERDR_DELEGATE_CONFIRM_SECONDS: '0' };
           const r = await spawn(lab, [join(SCRIPTS, script), ...args], lab.repo, env);
+          expect(r.code).toBeLessThan(128); // ended by itself, not by the limit of spawn()
           const out = r.stdout + r.stderr;
           expect({ script, args, raw: FORMAT.test(out) }).toEqual({ script, args, raw: false });
           expect(out).toContain(code);
@@ -365,6 +373,7 @@ describe('a folder name with a format character (Unicode Cf)', () => {
       // A control character is refused in --cwd, but another terminal may work there.
       const args = [join(SCRIPTS, 'hc-detect.sh'), '--all'];
       const r = await spawn(lab, args, lab.repo, {});
+      expect(r.code).toBe(0);
       expect(r.stdout).toContain(`t9\tantigravity\tidle\tno\t${lab.dir}/${seen}\n`);
     }
   });

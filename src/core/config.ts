@@ -2,10 +2,11 @@
  * Configuration management module
  */
 
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { i18n } from '../i18n/index.js';
+import { unlink } from '../utils/disk.js';
 import {
   ensureDirectory,
   fileExists,

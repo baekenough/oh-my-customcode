@@ -245,7 +245,7 @@ describe('SubagentStart → SubagentStop', () => {
         'rm',
         `if mkdir held 2>/dev/null; then
   i=0
-  while [ ! -f finished ] && [ "$i" -lt 500 ]; do
+  while [ ! -f finished ] && [ "$i" -lt 3000 ]; do
     "$REAL_SLEEP" 0.01
     i=$((i+1))
   done
@@ -253,7 +253,7 @@ describe('SubagentStart → SubagentStop', () => {
 fi`
       );
       const first = run(script, { ...agent('a'), agent_type: 'a' });
-      for (let i = 0; i < 500 && !existsSync(join(dir, 'held')); i++) await Bun.sleep(10);
+      for (let i = 0; i < 3000 && !existsSync(join(dir, 'held')); i++) await Bun.sleep(10);
       expect(statSync(file).nlink).toBe(2);
       const second = await run(script, { ...agent('b'), agent_type: 'b' });
       const during = read(file).map((r) => r.agent_type);
@@ -263,7 +263,7 @@ fi`
       expect(existsSync(join(dir, 'timed-out'))).toBe(false);
       expect(during).toEqual(['b']);
       expect(read(file).map((r) => r.agent_type)).toEqual(['b', 'a']);
-    }, 20_000);
+    }, 60_000);
 
     it(`${script} recovers an empty file whose creator died before its rm`, async () => {
       const file = script === START ? starts : outcomes;

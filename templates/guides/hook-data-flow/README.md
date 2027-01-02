@@ -213,7 +213,7 @@ A writer and its readers resolve a path with the same expression: the file-speci
 | Variable | Path it replaces | Writer | Readers |
 |----------|------------------|--------|---------|
 | `OMCUSTOM_AGENT_STARTS_FILE` | `.claude-agent-starts-$PPID` | `agent-start-recorder.sh` | `task-outcome-recorder.sh` |
-| `OMCUSTOM_TASK_OUTCOMES_FILE` | `.claude-task-outcomes-$PPID` | `task-outcome-recorder.sh` | `eval-core-batch-save.sh` (the variables reach `eval-core collect` through its environment), and the TypeScript readers `packages/eval-core/src/collect/outcome-parser.ts`, `packages/serve/src/lib/server/analytics.ts` and `packages/serve/src/lib/server/eval-reader.ts` (through each package's `state-file.ts`) |
+| `OMCUSTOM_TASK_OUTCOMES_FILE` | `.claude-task-outcomes-$PPID` | `task-outcome-recorder.sh` | `eval-core-batch-save.sh` (the variables reach `eval-core collect` through its environment), and the TypeScript reader `packages/eval-core/src/collect/outcome-parser.ts` (through `state-file.ts`) |
 | `OMCUSTOM_TASK_COUNT_FILE` | `.claude-task-count-$PPID` | `agent-teams-advisor.sh` | `task-outcome-recorder.sh` |
 | `OMCUSTOM_STUCK_HISTORY_FILE` | `.claude-tool-history-$PPID` | `stuck-detector.sh` | `stuck-detector.sh` |
 | `OMCUSTOM_CONTEXT_BUDGET_FILE` | `.claude-context-budget-$PPID`; its block marker and perf log then sit next to it (`<file>.blocked`, `<file>.perf.log`) | `context-budget-advisor.sh` | `context-budget-advisor.sh` |

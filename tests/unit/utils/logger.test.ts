@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
 import {
   addMessages,
@@ -496,20 +496,25 @@ describe('logger utilities', () => {
       stop();
     });
 
-    it('should animate spinner when colors enabled', async () => {
+    it('should animate spinner when colors enabled', () => {
       setColors(true);
       setLogLevel('info');
 
-      const stop = spinner('Processing...');
+      jest.useFakeTimers();
+      try {
+        const stop = spinner('Processing...');
+        jest.advanceTimersByTime(100);
 
-      // Wait for at least one frame
-      await new Promise((resolve) => setTimeout(resolve, 100));
+        // One frame after 80 ms
+        expect(stdoutWriteSpy).toHaveBeenCalledTimes(1);
 
-      // Should have written to stdout
-      expect(stdoutWriteSpy.mock.calls.length).toBeGreaterThan(0);
-
-      // Stop the spinner
-      stop();
+        // Stop the spinner
+        stop();
+        jest.advanceTimersByTime(1000);
+        expect(stdoutWriteSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
 
       // After stopping, should write final line with checkmark
       const lastCall = stdoutWriteSpy.mock.calls[stdoutWriteSpy.mock.calls.length - 1][0];

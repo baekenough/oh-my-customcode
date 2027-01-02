@@ -13,6 +13,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { waitFor } from '../../helpers/wait-for.js';
 
 const ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPTS_DIR = join(ROOT, 'templates/.claude/hooks/scripts');
@@ -94,11 +95,8 @@ function pendingWorkers(): string[] {
     : [];
 }
 
-async function waitForWorkers(timeoutMs = 8000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline && pendingWorkers().length > 0) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
+function waitForWorkers(): Promise<void> {
+  return waitFor(() => pendingWorkers().length === 0, 'the end of the reflection workers');
 }
 
 /** One assistant turn without the R007 header and with one unprefixed tool call. */

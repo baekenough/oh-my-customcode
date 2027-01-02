@@ -6,6 +6,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { i18n } from '../i18n/index.js';
+import { assertNothingBeside } from '../utils/disk.js';
 import {
   assertNoInterruptedInit,
   findBusyLock,
@@ -90,7 +91,12 @@ const named = new Set<string>();
 /** Repair what a killed run left of the user's files, and name what only the user can judge. */
 async function repairOriginals(projectDir: string): Promise<void> {
   for (const { path, told } of await putBackOriginals(projectDir)) {
-    if (!named.has(path)) console.warn(i18n.t('originalLeft', { path }));
+    // A text beside the original can be the reason why it could not go back
+    const reason = await assertNothingBeside(path).then(
+      () => '',
+      (err: Error) => ` ${err.message}.`
+    );
+    if (!named.has(path)) console.warn(i18n.t('originalLeft', { path }) + reason);
     named.add(path);
     await told();
   }

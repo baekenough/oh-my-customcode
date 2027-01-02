@@ -107,6 +107,24 @@ async function twoProjects(): Promise<[string, string]> {
   return [a, b];
 }
 
+/** How often a run with the list tries to install a missing Codex, outside of CI and tests. */
+async function installsOfCodex(): Promise<number> {
+  const names = ['CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'NODE_ENV', 'BUN_ENV'];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  const installs = spyOn(codexInstaller, 'installCodex').mockReturnValue(false);
+  const isInstalled = spyOn(codexInstaller, 'isCodexInstalled').mockReturnValue(false);
+  installs.mockClear();
+  for (const name of names) delete process.env[name];
+  try {
+    await run({});
+    return installs.mock.calls.length;
+  } finally {
+    for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
+    installs.mockReturnValue(false);
+    isInstalled.mockReturnValue(true);
+  }
+}
+
 describe('the list in a terminal', () => {
   beforeEach(() => {
     Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
@@ -161,6 +179,37 @@ describe('the list in a terminal', () => {
 
       expect(choices.map(({ checked }) => checked)).toEqual([true, true]);
       expect(choices.some(({ name }) => name.includes('not registered'))).toBe(false);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'installs Codex once for all selected projects',
+    async () => {
+      const [a, b] = await twoProjects();
+      for (const project of [a, b]) await registerProject(project, '1.0.0');
+      selected = [a, b];
+      expect(await installsOfCodex()).toBe(1);
+    },
+    SLOW_TEST_MS
+  );
+
+  it(
+    'installs Codex when only the folder it is run in went through, which is at the latest version',
+    async () => {
+      const [here, broken] = await twoProjects();
+      const config = JSON.parse(await readFile(join(here, '.omcustomrc.json'), 'utf-8'));
+      await install({ targetDir: here, language: 'en', force: true });
+      await registerProject(here, config.version);
+      await registerProject(broken, '1.0.0');
+      await writeFile(join(broken, '.omcustomrc.json'), '{ not json');
+      process.chdir(here);
+      selected = [broken];
+      expect(await installsOfCodex()).toBe(1);
+      expect(process.exitCode).toBe(1);
+      // Without it, no project went through
+      process.chdir(join(home, 'here'));
+      expect(await installsOfCodex()).toBe(0);
     },
     SLOW_TEST_MS
   );

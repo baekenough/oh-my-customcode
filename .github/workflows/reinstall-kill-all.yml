@@ -54,7 +54,11 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/kill-points.txt"
-          env -u FORCE_COLOR NO_COLOR=1 bun test -t "$TITLE" ./tests/unit/core/reinstall-kill.test.ts 2>&1 | tee "$log"
+          # The tests get a HOME of their own; tests/helpers/default-timeout.ts reads OMCUSTOM_TEST_HOME
+          home="$RUNNER_TEMP/test-home"
+          mkdir "$home"
+          env -u FORCE_COLOR NO_COLOR=1 HOME="$home" OMCUSTOM_TEST_HOME="$home" \
+            bun test -t "$TITLE" ./tests/unit/core/reinstall-kill.test.ts 2>&1 | tee "$log"
           # One test per start state, and as many stops ended as there are
           grep -Eq '^ *2 pass$' "$log" || { echo "::error::Expected 2 passing tests for '$TITLE'"; exit 1; }
           grep -Eq "^kill points: ([1-9][0-9]*) of \\1 \\($KIND \\1/\\1\\)\$" "$log" ||

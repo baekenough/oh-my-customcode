@@ -62,7 +62,6 @@ __pycache__/
 
 # Test output artifacts
 test-results/
-packages/*/test-results/
 
 # Superpowers plugin session artifacts
 docs/superpowers/plans/*

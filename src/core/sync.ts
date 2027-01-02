@@ -6,19 +6,11 @@
  * snapshot that team members can install with `omcustom init --from-snapshot`.
  */
 
-import { constants, existsSync } from 'node:fs';
-import {
-  access,
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rmdir,
-  stat,
-} from 'node:fs/promises';
+import { constants, type Dirent, existsSync } from 'node:fs';
+import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
+import { companionsLast, withoutCompanions } from '../utils/companion-files.js';
+import { chmod, mkdir, removeEmptyFolder } from '../utils/disk.js';
 import { getPackageRoot, parseJsonWithoutBom, readJsonFile } from '../utils/fs.js';
 import { ensureBackupGitignore } from './backup-layout.js';
 import { getConfigPath, isCustomPath, loadConfig } from './config.js';
@@ -311,10 +303,13 @@ async function inspectExportTarget(projectDir: string, path: string): Promise<Ex
   if (target === null) return { refused: 'broken-link' };
   if (!target.isDirectory()) return { refused: 'file' };
   if (link.isSymbolicLink()) return { refused: 'link' };
-  const entries = await readdir(path).catch(() => null);
+  const entries = await readdir(path, { withFileTypes: true }).catch(() => null);
   if (entries === null) return { refused: 'unreadable' };
   // The lock of this export, or one that a killed run left
-  if (entries.every(isLockFileName)) return { refused: null, isExport: false };
+  const isLock = (entry: Dirent): boolean => entry.isFile() && isLockFileName(entry.name);
+  if ((await withoutCompanions(path, entries)).every(isLock)) {
+    return { refused: null, isExport: false };
+  }
   const kind = await kindOfFolder(path);
   return kind === 'export' ? { refused: null, isExport: true } : { refused: kind };
 }
@@ -328,7 +323,8 @@ async function writePlan(plan: ExportPlan, exportPath: string, guard: ReplaceGua
     if (isBelowRefused(folder)) continue;
     if (!(await guard.enterDirectory(join(exportPath, folder), mode))) refused.push(folder);
   }
-  for (const [path, entry] of plan.entries) {
+  const entries = [...plan.entries].map(([path, entry]) => ({ name: basename(path), path, entry }));
+  for (const { path, entry } of companionsLast(entries)) {
     if (isBelowRefused(path)) continue;
     const dest = join(exportPath, path);
     if ('link' in entry) await guard.makeLink(dest, entry.link);
@@ -558,7 +554,7 @@ async function removeEmptyFolders(exportPath: string, made: string | undefined):
   if (made === undefined) return;
   for (let dir = exportPath; dir.length >= made.length; dir = dirname(dir)) {
     try {
-      await rmdir(dir);
+      await removeEmptyFolder(dir);
     } catch {
       return;
     }

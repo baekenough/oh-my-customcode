@@ -13,13 +13,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { envWithoutGit } from '../../helpers/git-env.js';
+import { endRecorded, psOf, readPid, waitFor } from '../../helpers/wait-for.js';
 
 const HOOK = resolve(
   import.meta.dir,
@@ -154,6 +154,9 @@ describe.skipIf(MISSING !== '')(MISSING ? `${TITLE} (skipped: ${MISSING})` : TIT
 describe('omcustom-auto-update.sh asks npm for a limited time', () => {
   const TOOLS = 'bash sh cat git jq sort head mkdir date sleep grep cut perl'.split(' ');
   const SILENT = { exitCode: 0, stdout: '', stderr: '' };
+  const SLEEP = Bun.which('sleep') ?? 'sleep';
+  /** What a `beat` is: a minute, and the number of this process as a mark */
+  const STAYS = `${SLEEP} 60.${process.pid}`;
   const VIEW = 'view oh-my-customcode version\n';
   const LIST = 'list -g oh-my-customcode --depth=0\n';
   let base: string;
@@ -165,21 +168,41 @@ describe('omcustom-auto-update.sh asks npm for a limited time', () => {
   });
 
   afterEach(() => {
+    endRecorded(recorded(), [join(base, 'bin', 'npm'), join(base, 'beat.pids'), STAYS]);
     rmSync(base, { recursive: true, force: true });
   });
 
   const read = (name: string) =>
     existsSync(join(base, name)) ? readFileSync(join(base, name), 'utf-8') : '';
 
-  /** An `npm` that logs its call and then runs BODY; `beat` is a process that shows that it lives. */
+  /** The numbers of npm and of every `beat` */
+  const recorded = () =>
+    `${read('npm.pids')}${read('beat.pids')}`
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => readPid(line, 'the numbers of npm'));
+
+  /**
+   * An `npm` that logs its call and then runs BODY. `beat` is a process that writes down its number
+   * and stays for a minute, far longer than every bound here. The tests with it may take 90 s, so that
+   * their bounds fail and not their limit when nobody ends it.
+   */
   function npm(body: string): void {
-    // It ends by itself after 12 seconds or more, so a failed test leaves nothing behind either.
-    const beat = `beat() { n=0; while [ $n -lt 120 ]; do echo x >> '${base}/beat'; n=$((n+1)); sleep 0.1; done; }`;
+    const stub = join(base, 'bin', 'npm');
+    const beat = `beat() { sh -c 'echo $$ >> "$1"; exec ${STAYS}' beat '${base}/beat.pids'; }`;
     writeFileSync(
-      join(base, 'bin', 'npm'),
-      `#!/bin/sh\necho "$*" >> '${base}/npm.log'\n${beat}\n${body}\n`,
+      stub,
+      `#!/bin/sh
+[ "$1" != first-start ] || exit 0
+echo "$*" >> '${base}/npm.log'
+echo $$ >> '${base}/npm.pids'
+${beat}
+${body}
+`,
       { mode: 0o755 }
     );
+    // macOS checks a new program at its first start: not within the 3 s of the hook
+    Bun.spawnSync([stub, 'first-start']);
   }
 
   /** Starts the hook as Claude Code does, in a session of its own. PATH has only TOOLS, so no `timeout`. */
@@ -187,8 +210,12 @@ describe('omcustom-auto-update.sh asks npm for a limited time', () => {
     for (const tool of TOOLS) {
       const path = Bun.which(tool);
       if (!path) throw new Error(`${tool} is not installed`);
-      symlinkSync(path, join(base, 'bin', tool));
+      if (tool !== 'sleep') symlinkSync(path, join(base, 'bin', tool));
     }
+    // The hook measures its limits with `sleep`: this one also notes for how long
+    const sleep = join(base, 'bin', 'sleep');
+    const note = `echo "$*" >> '${base}/limits'`;
+    writeFileSync(sleep, `#!/bin/sh\n${note}\nexec '${SLEEP}' "$@"\n`, { mode: 0o755 });
     return Bun.spawn([join(base, 'bin', 'bash'), HOOK], {
       cwd: join(base, 'project'),
       stdin: new TextEncoder().encode(INPUT),
@@ -216,10 +243,11 @@ describe('omcustom-auto-update.sh asks npm for a limited time', () => {
   }
 
   async function expectNothingAlive(): Promise<void> {
-    const size = () => statSync(join(base, 'beat')).size; // throws when the process never ran
-    const before = size();
-    await Bun.sleep(600);
-    expect(size()).toBe(before);
+    expect(read('beat.pids')).not.toBe(''); // else the process never ran
+    await waitFor(
+      () => recorded().every((pid) => /^(Z|$)/.test(psOf(pid, 'stat'))),
+      'the end of npm and its children'
+    );
   }
 
   it('npm answers: the notice, and the answer is kept', async () => {
@@ -246,30 +274,34 @@ describe('omcustom-auto-update.sh asks npm for a limited time', () => {
       npm(body);
       const { result, seconds } = await run();
       expect(result).toEqual(SILENT);
+      expect(read('limits')).toBe('3\n');
       expect(seconds).toBeGreaterThan(2.5);
-      expect(seconds).toBeLessThan(9);
+      expect(seconds).toBeLessThan(30); // ended by the limit, and not by the minute of a beat
       await expectNothingAlive();
     },
-    30_000
+    90_000
   );
 
   it('npm answers and leaves a child: no waiting for it, and it does not stay', async () => {
-    npm("(trap '' TERM; beat) & sleep 0.3; echo 9.9.9");
+    npm(
+      `(trap '' TERM; beat) & until [ -s '${base}/beat.pids' ]; do ${SLEEP} 0.05; done; echo 9.9.9`
+    );
     const { result, seconds } = await run();
     expect(result.stdout).toContain('v9.9.9 is available');
-    expect(seconds).toBeLessThan(9);
+    expect(seconds).toBeLessThan(30);
     await expectNothingAlive();
-  }, 30_000);
+  }, 90_000);
 
   it('the question for the global installation has the same limit', async () => {
     rmSync(join(base, 'project', '.omcustomrc.json'));
     npm('beat');
     const { result, seconds } = await run();
     expect(result).toEqual(SILENT);
-    expect(seconds).toBeLessThan(9);
+    expect(read('limits')).toBe('3\n');
+    expect(seconds).toBeLessThan(30);
     expect(read('npm.log')).toBe(LIST);
     await expectNothingAlive();
-  }, 30_000);
+  }, 90_000);
 
   it('the version of the global installation is still found', async () => {
     rmSync(join(base, 'project', '.omcustomrc.json'));
@@ -284,12 +316,11 @@ describe('omcustom-auto-update.sh asks npm for a limited time', () => {
   it('npm is stopped also when the hook was killed meanwhile', async () => {
     npm("trap '' TERM; beat");
     const hook = start();
-    for (let i = 0; i < 500 && !existsSync(join(base, 'beat')); i++) await Bun.sleep(20);
+    await waitFor(() => read('beat.pids') !== '', 'npm');
     hook.kill('SIGKILL');
     await hook.exited;
-    await Bun.sleep(4000);
     await expectNothingAlive();
-  }, 30_000);
+  }, 90_000);
 
   it('npm is missing: silent', async () => {
     expect((await run()).result).toEqual(SILENT);

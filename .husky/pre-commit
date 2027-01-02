@@ -206,6 +206,12 @@ TEST_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/omcustom-precommit-test.XXXXXX") || {
 }
 trap 'rm -rf "$TEST_RUN_DIR"' EXIT
 trap 'exit 130' HUP INT TERM
+# HOME of the test run only, removed with the folder of the run. The preload of bunfig.toml makes
+# one per test file in it, but os.homedir() and Bun.spawn without `env` use the HOME bun starts with.
+mkdir "$TEST_RUN_DIR/home" || {
+    echo "Cannot create a HOME for the tests."
+    exit 1
+}
 # Assigned first: in an argument of a background command it would be expanded in the child.
 TEST_STARTED=$(date +%s)
 watch_test_run "$TEST_RUN_DIR" "$TEST_STARTED" </dev/null >/dev/null 2>&1 &
@@ -213,7 +219,8 @@ WATCHDOG_PID=$!
 # The suite stays in the foreground (a background job would start with SIGINT ignored).
 # FORCE_COLOR 환경에서 ANSI 이스케이프가 coverage 숫자 파싱을 오염시키는 것 방지 (#1437)
 sh -c 'echo "$$" > "$1"; shift; exec "$@"' sh "$TEST_RUN_DIR/pid" \
-    env -u FORCE_COLOR NO_COLOR=1 bun test --coverage --parallel > "$TEST_RUN_DIR/output" 2>&1
+    env -u FORCE_COLOR NO_COLOR=1 HOME="$TEST_RUN_DIR/home" OMCUSTOM_TEST_HOME="$TEST_RUN_DIR/home" \
+    bun test --coverage --parallel > "$TEST_RUN_DIR/output" 2>&1
 TEST_EXIT_CODE=$?
 : > "$TEST_RUN_DIR/done"
 wait "$WATCHDOG_PID"
@@ -238,8 +245,7 @@ fi
 # Extract coverage percentages from "All files" line
 # What that row measures (#2050; bun 1.3.14, measured at 36678954): bun reports only the source files that the test run loads (directly or via imports), and the "All files" percentages are the unweighted mean of the per-file percentages, not a line-weighted total.
 # A source file that no test loads has no row, so it neither raises nor lowers this
-# gate: at 36678954 that was 44 of the 45 packages/serve/src .ts/.svelte files, and
-# src/cli/index.ts, which e2e tests only spawn. CI splits the suite into two jobs:
+# gate: src/cli/index.ts is one, which e2e tests only spawn. CI splits the suite into two jobs:
 # the files in .github/tests-without-coverage.txt run without coverage, and the "All files" row
 # comes from the run of all other files. The hook runs everything at once.
 COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep -E "All files.*\|")

@@ -3,11 +3,12 @@
  */
 
 import { constants as fsConstants } from 'node:fs';
-import { access, copyFile, lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises';
+import { access, lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { dirname as posixDirname } from 'node:path/posix';
 import packageJson from '../../package.json';
 import { i18n } from '../i18n/index.js';
+import { copyFile, removeEmptyFolder } from '../utils/disk.js';
 import {
   copyDirectory,
   ensureDirectory,
@@ -29,7 +30,6 @@ import {
 import { identityOf, provesOurs } from './backup-proofs.js';
 import { type SweepRecord, sweepBackup } from './backup-sweep.js';
 import { type CallSource, keyOf, resolveCalls } from './called-files.js';
-import { installCodex, isCodexInstalled } from './codex-installer.js';
 import {
   assertConfigWritable,
   ConfigError,
@@ -105,6 +105,7 @@ import {
 import { isLockError, lockProject, refuseInterruptedInit } from './project-lock-message.js';
 import {
   assertFolderWritable,
+  lacksExecutable,
   linkedPathOf,
   lstatOrNull,
   outsideFolderReason,
@@ -697,7 +698,7 @@ async function removeEmptyParentDirectories(
     dir = posixDirname(dir)
   ) {
     try {
-      await rmdir(join(targetDir, dir));
+      await removeEmptyFolder(join(targetDir, dir));
     } catch {
       return;
     }
@@ -2230,20 +2231,6 @@ export async function isSourceProject(targetDir: string): Promise<boolean> {
 }
 
 /**
- * Check if Codex CLI is installed after an update and install it if missing
- */
-function checkAndInstallCodexAfterUpdate(): void {
-  if (!isCodexInstalled()) {
-    warn('update.codex_missing');
-    console.log(i18n.t('cli.update.codexMissing'));
-    const codexInstalled = installCodex();
-    if (codexInstalled) {
-      console.log(i18n.t('cli.update.codexInstalled'));
-    }
-  }
-}
-
-/**
  * Update oh-my-customcode installation
  */
 export async function update(options: UpdateOptions): Promise<UpdateResult> {
@@ -2419,8 +2406,6 @@ async function finishRun(
   // The previous config can be the first entry of the backup folder
   if (!hadBackup && countKept() > 0) await ignoreBackups(options, result);
   if (options.dryRun) return;
-
-  checkAndInstallCodexAfterUpdate();
 
   // Update project registry with the recorded version (non-blocking)
   const onlyIfChanged = result.unchanged === true;
@@ -3073,14 +3058,9 @@ interface ComponentState {
   warning: string | null;
 }
 
-/** The executable bits of a file mode; none on Windows, which has no such bits. */
-function executableBits(mode: number): number {
-  return process.platform === 'win32' ? 0 : mode & 0o111;
-}
-
 /**
  * The hash and size of `targetPath` when a new copy of `templatePath` would not change it: same
- * bytes and the same executable bits (`executable` adds to the template's). Null otherwise, also
+ * bytes and no executable bit missing (`executable` adds to the template's). Null otherwise, also
  * when unreadable.
  */
 async function installedCopy(
@@ -3093,7 +3073,7 @@ async function installedCopy(
     if (!installed.isFile() || installed.size !== shipped.size) return null;
     // The copy would not be executable for somebody who cannot read the file
     const copied = stricterMode(installed.mode, shipped.mode | (executable ?? 0));
-    if (executableBits(installed.mode) !== executableBits(copied)) return null;
+    if (lacksExecutable(installed.mode, copied)) return null;
     const hash = await computeFileHash(templatePath);
     return (await computeFileHash(targetPath)) === hash ? { hash, size: installed.size } : null;
   } catch {
@@ -3519,7 +3499,6 @@ async function finishUpToDateRun(
     await refreshEntryDoc(options, result, config, customizations);
   }
   if (!options.dryRun) {
-    checkAndInstallCodexAfterUpdate();
     await updateProjectRegistry(options.targetDir, config.version, { onlyIfChanged: true });
   }
 }

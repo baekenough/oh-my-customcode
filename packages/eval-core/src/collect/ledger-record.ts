@@ -1,7 +1,5 @@
 // ---------------------------------------------------------------------------
-// What a line of the outcome ledger is. collect and the pages of packages/serve use the same rules
-// from this file, so that a number does not change when a ledger is collected.
-// It has no imports: serve bundles it for Node, where bun:sqlite does not exist.
+// What a line of the outcome ledger is, and when it was.
 // ---------------------------------------------------------------------------
 
 /** A ledger record with the fields eval-core stores; optional text fields are null when absent. */

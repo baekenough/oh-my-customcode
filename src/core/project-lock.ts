@@ -2,26 +2,15 @@
  * The lock of a project folder. A command that writes into a project holds it from its first read to
  * its last write, so that two commands never work on the same files at the same time.
  *
- * Imports only `node:` modules: `packages/serve` holds a copy of this file. The errors carry a plain
- * English message; `project-lock-message.ts` has the translated ones.
+ * The errors carry a plain English message; `project-lock-message.ts` has the translated ones.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import {
-  link,
-  lstat,
-  open,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
-  rename,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
+import { link, open, rename, unlink, writeFile } from '../utils/disk.js';
 
 export const LOCK_FILE = '.omcustom-lock';
 /** Says that an `init` was interrupted; only `init` may remove it. */
