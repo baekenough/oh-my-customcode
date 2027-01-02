@@ -62,7 +62,7 @@ const plan = ({ unit, preserved, callers = [], ownership = recorded }: State) =>
   const context: RetirementContext = {
     units: [unitOnDisk(unit)],
     preserved: () => preserved ?? null,
-    calls: { possibleCallersOf: () => callers },
+    calls: { reasonsFor: () => callers.map((file) => ({ kind: 'named' as const, way: [file] })) },
     ownership,
   };
   const [decision] = planRetirement(context);
@@ -132,14 +132,14 @@ describe('planRetirement', () => {
     const [decision] = planRetirement({
       units: [unitOnDisk(added)],
       preserved: () => null,
-      calls: { possibleCallersOf: () => [LOCAL] },
+      calls: { reasonsFor: () => [{ kind: 'named', way: [LOCAL] }] },
       ownership: recorded,
     });
     expect(decision).toMatchObject({ why: 'own', files: [`${SKILL}/mine.sh`] });
     const [called] = planRetirement({
       units: [unitOnDisk()],
       preserved: () => null,
-      calls: { possibleCallersOf: () => [LOCAL] },
+      calls: { reasonsFor: () => [{ kind: 'named', way: [LOCAL] }] },
       ownership: recorded,
     });
     expect(called).toMatchObject({ reason: expect.stringContaining(`still named in ${LOCAL}`) });
@@ -189,7 +189,7 @@ describe('on disk', () => {
       planRetirement({
         units: found,
         preserved: () => null,
-        calls: { possibleCallersOf: () => [] },
+        calls: { reasonsFor: () => [] },
         ownership: { kind: 'unknown' },
       })[0]?.action
     ).toBe('move');

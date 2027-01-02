@@ -4,7 +4,8 @@
  * file that stays for nothing does no harm.
  *
  * A called file of the user is read whatever its name is: `bash notes.txt` runs it. Only the texts
- * that omcustom keeps in the project folder are not, see {@link OUR_TEXTS}.
+ * that omcustom keeps in the project folder are not, see {@link OUR_TEXTS}. Of a hook that omcustom
+ * wrote, only the paths in its command count: the other words are messages, see {@link groupTexts}.
  *
  * Limit: a path that a program puts together at run time, without any of these names, is not found.
  */
@@ -16,6 +17,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { SettingsContent } from './hook-group-merge.js';
 import { followPath, lstatOrNull, realPlace } from './project-path.js';
+import { registrationHash } from './shipped-content.js';
 
 /** What decides about files on the way, besides the disk. */
 export interface CallView {
@@ -25,6 +27,8 @@ export interface CallView {
    * there: it calls only what is shipped
    */
   isShipped(path: string, sha256: string): Promise<boolean>;
+  /** {@link registrationHash} of every hook that omcustom writes or wrote; empty when not known */
+  registrations(): Promise<ReadonlySet<string>>;
 }
 
 /** A settings file: what it holds, and the places in the project it is made of. */
@@ -368,25 +372,42 @@ class CallFinder {
   }
 }
 
+/** Why a path counts as called. */
+export interface CallReason {
+  /**
+   * `named`: the last file of the way names it. `unreadable`: nobody knows what that one calls.
+   * `no-hook-list`: nobody knows which hook scripts are in use
+   */
+  kind: 'named' | 'unreadable' | 'no-hook-list';
+  /** The settings file first, then every file that was read on the way */
+  way: readonly string[];
+}
+
+/** Everything that one settings file calls, each with the file that names it; null: the settings */
+type CallTree = ReadonlyMap<string, string | null>;
+
+/** The names that a called path answers to. */
+const keysOf = (path: string): Set<string> => new Set([keyOf(path), keyOf(unitOf(path))]);
+
 /** The answer of {@link resolveCalls}. */
 export class Calls {
-  /** The settings files that call a path, by {@link keyOf} */
-  private readonly callers = new Map<string, Set<string>>();
+  /** By settings file: the first path of its tree that answers to a name, see {@link keysOf} */
+  private readonly found = new Map<string, Map<string, string>>();
   private readonly called: string[];
 
   constructor(
     /** Settings files of which nothing is known: they may call everything, or every hook script */
     private readonly unknown: ReadonlyArray<{ path: string; scope: 'all' | 'hooks' }>,
     readonly unclear: readonly UnclearCall[],
-    called: ReadonlyMap<string, ReadonlySet<string>>
+    private readonly trees: ReadonlyMap<string, CallTree>
   ) {
-    this.called = [...new Set([...called.values()].flatMap((paths) => [...paths]))].sort();
-    for (const [source, paths] of called) {
-      for (const path of paths) {
-        for (const key of new Set([keyOf(path), keyOf(unitOf(path))])) {
-          this.callers.set(key, (this.callers.get(key) ?? new Set()).add(source));
-        }
+    this.called = [...new Set([...trees.values()].flatMap((tree) => [...tree.keys()]))].sort();
+    for (const [source, tree] of trees) {
+      const found = new Map<string, string>();
+      for (const path of tree.keys()) {
+        for (const key of keysOf(path)) if (!found.has(key)) found.set(key, path);
       }
+      this.found.set(source, found);
     }
   }
 
@@ -397,27 +418,95 @@ export class Calls {
 
   /** The settings files that call this file or unit; empty when none does. */
   callersOf(path: string): string[] {
-    const known = [...(this.callers.get(keyOf(path)) ?? [])];
-    const unknown = this.unknown
-      .filter(({ scope }) => scope === 'all' || path.startsWith(HOOKS))
-      .map((file) => file.path);
-    return [...new Set([...known, ...unknown])];
+    const known = [...this.found].flatMap(([source, found]) =>
+      found.has(keyOf(path)) ? [source] : []
+    );
+    return [...new Set([...known, ...this.unknownFor(path).map((file) => file.path)])];
+  }
+
+  private unknownFor(path: string): typeof this.unknown {
+    return this.unknown.filter(({ scope }) => scope === 'all' || path.startsWith(HOOKS));
+  }
+
+  /** For each settings file that calls this file or unit, one way there: the files that were read. */
+  waysTo(path: string): string[][] {
+    return [...this.trees].flatMap(([source, tree]) => {
+      const found = this.found.get(source)?.get(keyOf(path));
+      if (found === undefined) return [];
+      const way: string[] = [];
+      let by = tree.get(found) ?? null;
+      // No tree of ours has a circle, but this has to end for any
+      for (; by !== null && !way.includes(by); by = tree.get(by) ?? null) way.unshift(by);
+      return [[source, ...way]];
+    });
   }
 
   /**
-   * {@link callersOf}, and every called file or folder that cannot be read: it may call this path as
-   * well. For a move that nobody undoes.
+   * Why this path has to stay; empty when nothing calls it. When nothing names it, every called file or
+   * folder that cannot be read counts: it may call this path as well. For a move that nobody undoes.
    */
-  possibleCallersOf(path: string): string[] {
-    return [...new Set([...this.callersOf(path), ...this.unclear.map((call) => call.path)])];
+  reasonsFor(path: string): CallReason[] {
+    const ways = this.waysTo(path);
+    if (ways.length > 0) return ways.map((way) => ({ kind: 'named', way }));
+    const unknown = this.unknownFor(path).map(
+      (file): CallReason => ({
+        kind: file.scope === 'hooks' ? 'no-hook-list' : 'unreadable',
+        way: [file.path],
+      })
+    );
+    // A folder that a pattern led to is in no tree: then its own name is all there is to say
+    const unread = this.unclear.flatMap((call) => {
+      const known = this.waysTo(call.path);
+      return (known.length > 0 ? known : [[]]).map(
+        (way): CallReason => ({ kind: 'unreadable', way: [...way, call.path] })
+      );
+    });
+    return [...unknown, ...unread];
   }
 }
 
-/** The texts of a settings file; one that is not JSON is read as it is. */
-const linesOf = (content: SettingsContent): string[] => {
+/** A path in a command of omcustom's. The other words of it are programs and messages. */
+export const PROJECT_PATH = /(?:\.claude|guides)\/[^\s"'`;|&()<>]+/g;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The texts of one group of hooks. Of a hook that omcustom wrote, only the project paths count; its
+ * hash covers what is said about the group too, so that is omcustom's as well.
+ */
+function groupTexts(event: string, group: unknown, ours: ReadonlySet<string>): string[] {
+  if (!isRecord(group) || !Array.isArray(group.hooks)) return textsOf(group);
+  const isOurs = (hook: unknown): boolean => ours.has(registrationHash(event, group, hook));
+  const { hooks, ...about } = group;
+  return [
+    ...(hooks.some(isOurs) ? [] : textsOf(about)),
+    ...hooks.flatMap((hook) => {
+      const texts = textsOf(hook);
+      return isOurs(hook) ? texts.flatMap((text) => text.match(PROJECT_PATH) ?? []) : texts;
+    }),
+  ];
+}
+
+/** The texts of a settings file that can call something. */
+function settingsTexts(settings: unknown, ours: ReadonlySet<string>): string[] {
+  if (!isRecord(settings) || !isRecord(settings.hooks)) return textsOf(settings);
+  const { hooks, ...others } = settings;
+  return [
+    ...textsOf(others),
+    ...Object.entries(hooks).flatMap(([event, groups]) =>
+      Array.isArray(groups)
+        ? groups.flatMap((group) => groupTexts(event, group, ours))
+        : textsOf(groups)
+    ),
+  ];
+}
+
+/** The lines of a settings file to look for calls in; one that is not JSON is read as it is. */
+const linesOf = (content: SettingsContent, ours: ReadonlySet<string>): string[] => {
   const texts =
     'settings' in content
-      ? textsOf(content.settings)
+      ? settingsTexts(content.settings, ours)
       : [(content.text ?? '').replace(/\\[nrt]/g, ' ').replaceAll('\\/', '/')];
   return texts.flatMap((text) => text.split('\n'));
 };
@@ -426,30 +515,36 @@ const linesOf = (content: SettingsContent): string[] => {
 async function followCalls(
   { content, places }: CallSource,
   finder: CallFinder,
-  settingsPaths: ReadonlySet<string>
-): Promise<Set<string>> {
-  const called = new Set<string>();
+  settingsPaths: ReadonlySet<string>,
+  ours: ReadonlySet<string>
+): Promise<CallTree> {
+  const called = new Map<string, string | null>();
   const expanded = new Set<string>();
-  const pending: string[] = [...places];
-  const take = ({ paths, folders }: Named): void => {
-    for (const path of paths) pending.push(path);
-    for (const folder of folders) pending.push(...finder.filesOf(folder));
+  const pending: Array<[path: string, by: string | null]> = [];
+  const add = (paths: Iterable<string>, by: string | null): void => {
+    for (const path of paths) pending.push([path, by]);
   };
+  const take = ({ paths, folders }: Named, by: string | null): void => {
+    add(paths, by);
+    for (const folder of folders) add(finder.filesOf(folder), by);
+  };
+  add(places, null);
   const own = nothingSaid();
-  for (const line of linesOf(content)) finder.read(line, own);
-  take(await finder.resolve(own));
-  for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+  for (const line of linesOf(content, ours)) finder.read(line, own);
+  take(await finder.resolve(own), null);
+  // It grows meanwhile. What was found first is looked at first, so the ways stay short
+  for (const [path, by] of pending) {
     if (called.has(path)) continue;
-    called.add(path);
+    called.set(path, by);
     // One that was found by its name can be a link
-    pending.push(...(await finder.placesOf(path)));
+    add(await finder.placesOf(path), by);
     // A unit is called as a whole: any file in it may be the one that runs
     const unit = unitOf(path);
     if (isFolderUnit(unit) && !expanded.has(unit)) {
       expanded.add(unit);
-      pending.push(unit, ...finder.filesOf(unit));
+      add([unit, ...finder.filesOf(unit)], by);
     }
-    if (!settingsPaths.has(path)) take(await finder.contentOf(path));
+    if (!settingsPaths.has(path)) take(await finder.contentOf(path), path);
   }
   return called;
 }
@@ -458,14 +553,15 @@ async function followCalls(
 export async function resolveCalls(sources: readonly CallSource[], view: CallView): Promise<Calls> {
   const finder = await CallFinder.of(view);
   const settingsPaths = new Set(sources.flatMap(({ places }) => places));
-  const called = new Map<string, Set<string>>();
+  const ours = await view.registrations();
+  const called = new Map<string, CallTree>();
   const unknown: Array<{ path: string; scope: 'all' | 'hooks' }> = [];
   for (const source of sources) {
     const { content } = source;
     if ('text' in content && content.text === null) {
       unknown.push({ path: content.path, scope: content.scope ?? 'all' });
     }
-    called.set(content.path, await followCalls(source, finder, settingsPaths));
+    called.set(content.path, await followCalls(source, finder, settingsPaths, ours));
   }
   return new Calls(unknown, [...finder.unclear.values()], called);
 }

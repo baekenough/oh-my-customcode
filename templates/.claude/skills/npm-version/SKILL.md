@@ -31,7 +31,8 @@ patch            Bump patch version (0.0.x)
 ```
 1. Analyze current version from package.json
 2. Determine version bump type
-3. Update the version in every version file (see "Version Files")
+3. Update the version in every version file (see "Version Files"), and after the bump and before the
+   build generate the list of shipped content, if the project has one
 4. Update CHANGELOG.md only if the project still keeps it (see "CHANGELOG Check")
 5. Run the version check (see "Version Files"). If it fails: stop and report. No commit, no tag
 6. With --no-commit: stop here and list the changed files
@@ -54,6 +55,12 @@ This skill does not push. A push comes after the commit and needs the full check
 
 Then run `CI=true bash .github/scripts/verify-version-sync.sh`. It must exit 0 before the version commit; with any other exit code there is no commit. Without `CI=true` the script only warns when `jq` or the lock file is missing, and still exits 0. In another project, look for its own version files first; `package.json` may be the only one.
 
+Where `scripts/generate-retired-template-paths.ts` exists, `templates/shipped-content.json` belongs to the bump too. The new version makes this list stale, and the version check does not read it:
+
+1. After the bump of `package.json` and `templates/manifest.json` and before the build, run `git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts`. The generator reads the local tags.
+2. Before the version commit, `bun run scripts/generate-retired-template-paths.ts --check` must exit 0. Otherwise there is no commit: repeat 1.
+3. Stage `templates/shipped-content.json` with the version files, and again after a repeated generation.
+
 ### CHANGELOG Check
 
 Read the top of `CHANGELOG.md` before writing to it. If it says that it is deprecated, do not add an entry. In this repository it is deprecated since v1.1.14: the release notes come from GitHub Releases.
@@ -68,7 +75,7 @@ Previous: 1.2.3
 Current:  1.2.4
 
 Changes:
-  - package.json, templates/manifest.json, .omcustom.lock.json updated
+  - package.json, templates/manifest.json, .omcustom.lock.json, templates/shipped-content.json updated
   - Commit: "chore: bump version to 1.2.4"
   - Tag: v1.2.4
 ```
@@ -112,7 +119,8 @@ When working with `auto-tag.yml` (automatic tag creation on release PR merge):
 ```
 1. Create release branch: release/vX.Y.Z
 2. Bump all version files (npm version / manual edit)  ← no local tag created
-3. Build dist, run `CI=true bash .github/scripts/verify-version-sync.sh`, commit
+   and generate the list of shipped content (see "Version Files")
+3. Build dist, run the `--check` of that list and `CI=true bash .github/scripts/verify-version-sync.sh`, commit
 4. Run the full mgr-sauron:watch on that clean commit; continue only on PASS (R017)
 5. Push that same HEAD
 6. Create PR → merge to develop

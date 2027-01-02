@@ -17,7 +17,7 @@
   "interruptedInit": "An init was interrupted in {{project}}. Nothing was written. Run 'omcustom init' to install again, or 'omcustom init --rollback' to get the old state back.",
   "init": {
     "stopped": "init stopped. Nothing was changed. {{reason}}",
-    "callUnreadable": "A hook calls {{path}}, which cannot be read or listed. Allow access (for example with chmod) or remove the hook, then run 'omcustom init' again.",
+    "callUnreadable": "{{path}} cannot be read or listed, and your settings lead to it: {{ways}}. Allow access (for example with chmod) or remove every entry that names it, then run 'omcustom init' again.",
     "packageDamaged": "The oh-my-customcode package is damaged ({{path}}). Install it again: npm install -g oh-my-customcode@latest",
     "rolledBack": "init failed: {{reason}}. The project is as it was before.",
     "rolledBackEarlier": "An earlier init was interrupted. The project was put back.",
@@ -46,7 +46,8 @@
     "templateNotFound": "Template '{{name}}' not found",
     "initializingTemplate": "Initializing with template: {{name}}",
     "promptOverwrite": "Configuration already exists. Overwrite?",
-    "aborted": "Initialization aborted"
+    "aborted": "Initialization aborted",
+    "putBack": "Put back from the backup what this version does not ship of {{path}}. Found before installing: {{reason}}"
   },
   "editedMeanwhile": "{{path}} was edited while it was being replaced. That edit is in {{kept}}.",
   "originalUnread": "{{path}} was replaced, but its original cannot be read. An edit from that moment would only be in {{kept}}.",
@@ -209,7 +210,7 @@
       "rootFilesWritten": "Root files written ({{count}}):",
       "rootFilesWouldWrite": "Root files that would be written ({{count}}):",
       "componentFailed": "✗ {{component}} failed: {{error}}",
-      "preservedFiles": "Preserved {{count}} user-customized files",
+      "preservedFiles": "{{count}} file(s) or folder(s) stay as they are",
       "protectedBackedUp": "Updated {{count}} rule(s) that differed from the shipped version and are not recorded in the lockfile, so they may have held your edits. The previous files are in {{path}}:",
       "ruleIndexNotSelected": "ℹ Conditional rules rely on the index in CLAUDE.md, and its rows for {{rules}} are missing or outdated. Run 'omcustom update' without component options to update CLAUDE.md too.",
       "ruleIndexPreserved": "ℹ Conditional rules rely on the index in CLAUDE.md, and its rows for {{rules}} are missing or outdated. Your settings keep CLAUDE.md, so copy these rows into it by hand from {{template}}",
@@ -634,5 +635,12 @@
     "repairing": "Repairing issues...",
     "repaired": "Issues repaired successfully",
     "repairFailed": "Failed to repair some issues"
+  },
+  "calls": {
+    "named": "still named in {{file}} (itself, a file in it, a folder above it, or a link to it)",
+    "namedBy": "still named in {{file}} (itself, a file in it, a folder above it, or a link to it), which is reached from {{way}}",
+    "unreadable": "{{file}} cannot be read or listed, so what it calls is not known",
+    "unreadableBy": "{{file}} cannot be read or listed, so what it calls is not known (reached from {{way}})",
+    "noHookList": "the list of retired hooks in this package cannot be read, so it is not known whether a hook needs it"
   }
 }

@@ -9,7 +9,8 @@
 import { type Dirent, constants as fsConstants, type Stats } from 'node:fs';
 import { access, lstat, readdir, realpath, rename } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
-import { resolveTemplatePath } from '../utils/fs.js';
+import { i18n } from '../i18n/index.js';
+import { parseJsonText, readTextFile, resolveTemplatePath } from '../utils/fs.js';
 import {
   INSTRUCTION_BACKUP_SUFFIX,
   isInstructionFileName,
@@ -17,13 +18,16 @@ import {
   renameNestedInstructionFilesDetailed,
 } from './backup-layout.js';
 import {
+  type CallReason,
   type CallSource,
   type Calls,
   type CallView,
   resolveCalls,
   unitOf,
 } from './called-files.js';
+import { migrateHookCommands } from './hook-command-migration.js';
 import { RTK_SCRIPT } from './hook-group-merge.js';
+import { convertHooksJson, type RawHooksJson } from './hooks-settings.js';
 import {
   computeFileHash,
   isTrustedLockfile,
@@ -34,6 +38,7 @@ import {
 import { assertFolderWritable, lstatOrNull, outsideFolderReason } from './project-path.js';
 import type { RunBackup } from './replace-guard.js';
 import { type RetiredTemplatePathEntry, templatePathExists } from './retired-template-paths.js';
+import { loadShippedContent, registrationHashes } from './shipped-content.js';
 
 export type RetirementKind = 'retired' | 'deprecated' | 'rtk';
 
@@ -104,13 +109,25 @@ export interface RetirementContext {
   units: readonly UnitOnDisk[];
   /** Why the preserve settings keep a unit, or null */
   preserved(path: string): { reason: string; isUnreadable: boolean } | null;
-  calls: Pick<Calls, 'possibleCallersOf'>;
+  calls: Pick<Calls, 'reasonsFor'>;
   ownership: Ownership;
 }
 
-/** `still named in …`; the settings files that call something. */
-export const namedIn = (files: readonly string[]): string =>
-  `still named in ${files.join(' and ')}, or that file cannot be read`;
+const CALL_TEXTS: Record<CallReason['kind'], string> = {
+  named: 'calls.named',
+  unreadable: 'calls.unreadable',
+  'no-hook-list': 'calls.noHookList',
+};
+
+/** Why something stays, in the language of the user. */
+export const callText = (reasons: readonly CallReason[]): string =>
+  reasons
+    .map(({ kind, way }) => {
+      const isReached = way.length > 1 && kind !== 'no-hook-list';
+      const key = `${CALL_TEXTS[kind]}${isReached ? 'By' : ''}`;
+      return i18n.t(key, { file: way.at(-1) ?? '', way: way.slice(0, -1).join(' → ') });
+    })
+    .join('; ');
 
 export const UNPROVEN = 'the lockfile does not record it with this content';
 
@@ -144,8 +161,8 @@ function decide(unit: UnitOnDisk, context: RetirementContext): Decision {
   if (preserved) return keep('preserved', preserved.reason);
   const own = isRtk || unit.isLink ? [] : ownFilesOf(unit);
   if (own.length > 0) return keep('own', 'its content was never shipped', own);
-  const callers = context.calls.possibleCallersOf(unit.path);
-  if (callers.length > 0) return keep('called', namedIn(callers));
+  const reasons = context.calls.reasonsFor(unit.path);
+  if (reasons.length > 0) return keep('called', callText(reasons));
   if (unit.problem !== undefined) return keep('place', unit.problem);
   if (unit.isLink && !isRtk) return keep('place', 'it is a link');
   if (!isProven(unit, context.ownership)) {
@@ -295,20 +312,46 @@ export async function findRetiredUnits(
   return found.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-/** What the calls of a project are judged with; `isCopied` as in a dry run of `update`. */
+/**
+ * Every hook that this version or an earlier one writes into settings, by hash: what the package
+ * has, never the hooks.json of the project. Empty when one of the two lists is missing or damaged: then
+ * no hook is taken for omcustom's, and all of its words count.
+ */
+async function ownRegistrations(): Promise<ReadonlySet<string>> {
+  const path = '.claude/hooks/hooks.json';
+  try {
+    const { registrations } = await loadShippedContent();
+    const text = await readTextFile(resolveTemplatePath(path));
+    const { hooks } = convertHooksJson(parseJsonText<RawHooksJson>(text, path).data);
+    // Relative commands are written anchored
+    const written = [hooks, migrateHookCommands({ hooks }).settings.hooks].flatMap(Object.entries);
+    const current = written.flatMap(([event, groups]) =>
+      groups.flatMap((group: object) => registrationHashes(event, { ...group }))
+    );
+    return new Set([...registrations, ...current]);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * What the calls of a project are judged with. `isReplaced`: whether this run will put the packaged file
+ * in the place of the one that is at a path now.
+ */
 export function callViewOf(
   targetDir: string,
   lockfile: Lockfile | null,
-  isCopied: (path: string) => boolean = () => false
+  isReplaced: (path: string) => Promise<boolean> = async () => false
 ): CallView {
   return {
     targetDir,
+    registrations: ownRegistrations,
     async isShipped(path, sha256) {
       const template = await computeFileHash(resolveTemplatePath(path)).catch(() => null);
       if (template === null) return false;
       const isRecorded =
         isTrustedLockfile(lockfile) && lockfile.files[path]?.templateHash === sha256;
-      return isCopied(path) || template === sha256 || isRecorded;
+      return template === sha256 || isRecorded || isReplaced(path);
     },
   };
 }
@@ -352,16 +395,16 @@ export interface RetirementInput {
   preserved: RetirementContext['preserved'];
   /** Whether the selected components cover a unit */
   isCovered?: (path: string, kind: RetirementKind) => boolean;
-  /** Whether the packaged file will be put at a path */
-  isCopied?: (path: string) => boolean;
+  /** Whether the packaged file will take the place of the one at a path */
+  isReplaced?: (path: string) => Promise<boolean>;
 }
 
 /** Look at the project and decide about every unit in it. Writes nothing. */
 export async function decideRetirement(input: RetirementInput): Promise<Decision[]> {
-  const { targetDir, lists, sources, lockfile, preserved, isCovered, isCopied } = input;
+  const { targetDir, lists, sources, lockfile, preserved, isCovered, isReplaced } = input;
   const units = await findRetiredUnits(targetDir, lists, templatePathExists, isCovered);
   if (units.length === 0) return [];
-  const calls = await resolveCalls(sources, callViewOf(targetDir, lockfile, isCopied));
+  const calls = await resolveCalls(sources, callViewOf(targetDir, lockfile, isReplaced));
   return planRetirement({
     units,
     preserved,

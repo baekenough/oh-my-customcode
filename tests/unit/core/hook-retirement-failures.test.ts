@@ -166,7 +166,8 @@ describe('the retired RTK script', () => {
         const { warnings } = await lab.update(components ? { components } : {});
 
         expect(await lab.has(RTK)).toBe(true);
-        expect(warnings.join('\n')).toContain(`${RTK}: still named in ${LOCAL}`);
+        const reason = mode === 0 ? `${LOCAL} cannot be read or listed` : `still named in ${LOCAL}`;
+        expect(warnings.join('\n')).toContain(`${RTK}: ${reason}`);
       });
     }
   }
@@ -475,6 +476,17 @@ describe('what doctor says about a leftover script is what update does', () => {
     [
       'a preserved hooks.json',
       () => lab.seed({ preserveFiles: [HOOKS_JSON], oldHooksJson: true }),
+      { advisor: STILL_RUN },
+    ],
+    [
+      'a hooks.json that the customizations name',
+      async () => {
+        await lab.seed({ oldHooksJson: true });
+        await lab.put(
+          '.omcustom-customizations.json',
+          JSON.stringify({ preserveFiles: [HOOKS_JSON] })
+        );
+      },
       { advisor: STILL_RUN },
     ],
     ['registration off', () => lab.seed({ autoRegisterHooks: false }), { advisor: STILL_RUN }],
@@ -808,7 +820,7 @@ describe('files of the user that the settings name, at init', () => {
       expect(await lab.text(path)).toBe('# mine\n');
       expect(await modeOf(path)).toBe(0o755);
       const unit = unitOf(path);
-      expect(warnings.some((text) => text.startsWith(`${unit} is not shipped`))).toBe(true);
+      expect(warnings.some((text) => text.includes(`does not ship of ${unit}. `))).toBe(true);
       // A skill comes back as a whole; what nothing names stays in the backup
       expect(await lab.has('.claude/skills/mine/SKILL.md')).toBe(unit !== path);
     });

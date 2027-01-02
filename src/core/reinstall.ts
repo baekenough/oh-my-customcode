@@ -24,7 +24,7 @@ import {
   RETIRED_TEMPLATE_PATHS_FILE,
   readRetiredTemplatePaths,
 } from './retired-template-paths.js';
-import { callViewOf } from './retirement.js';
+import { callText, callViewOf } from './retirement.js';
 import type { SettingsSession } from './settings-file.js';
 
 /** Folders of `.claude` that agents write, not omcustom. They always come back. */
@@ -86,8 +86,8 @@ interface Returning {
   path: string;
   /** Where it is before the old installation moves */
   place: string;
-  /** The settings files that call it; none for agent memory */
-  callers: string[];
+  /** Why it is called, as a text; null for agent memory */
+  reason: string | null;
 }
 
 /** What {@link planReinstall} found out before anything moved. */
@@ -198,7 +198,10 @@ async function plannedCalls(
   const calls = await resolveCalls(settings.plannedSources, callViewOf(targetDir, lockfile));
   const unclear = calls.unclear.find(({ path }) => calls.callersOf(path).length > 0);
   if (unclear !== undefined) {
-    const text = i18n.t('init.callUnreadable', { path: unclear.path });
+    const ways = calls.waysTo(unclear.path).map((way) => [...way, unclear.path].join(' → '));
+    // Settings of which nothing is known may lead there, but show no way
+    const shown = ways.length > 0 ? ways : calls.callersOf(unclear.path);
+    const text = i18n.t('init.callUnreadable', { path: unclear.path, ways: shown.join('; ') });
     throw new InitStoppedError(withFolder(text, targetDir));
   }
   return calls;
@@ -229,14 +232,14 @@ export async function planReinstall(
     if ((await lstatOrNull(join(targetDir, path)).catch(() => null)) !== null) memory.push(path);
   }
 
-  const units = new Map(calledUnits(settings, calls));
+  const units = new Map<string, string | null>(calledUnits(settings, calls));
   const { links, rebuilt, behind } = await followLinks(targetDir, memory, roots);
-  for (const path of [...memory, ...behind]) if (!units.has(path)) units.set(path, []);
+  for (const path of [...memory, ...behind]) if (!units.has(path)) units.set(path, null);
 
   const returning: Returning[] = [];
-  for (const [path, callers] of units) {
+  for (const [path, reason] of units) {
     const place = await placeOf(targetDir, path);
-    if (place !== null) returning.push({ path, place, callers });
+    if (place !== null) returning.push({ path, place, reason });
   }
   const called = new Set(await shippedScriptsIn(settings));
   for (const path of calls.paths) if (await exists(join(targetDir, path))) called.add(path);
@@ -256,12 +259,12 @@ async function shippedScriptsIn(settings: SettingsSession): Promise<string[]> {
   );
 }
 
-/** The units in the folders that move which the settings call, with the calling files. */
-function* calledUnits(settings: SettingsSession, calls: Calls): Iterable<[string, string[]]> {
+/** The units in the folders that move which the settings call, with the reason. */
+function* calledUnits(settings: SettingsSession, calls: Calls): Iterable<[string, string]> {
   const settingsPaths = new Set(settings.places);
-  for (const path of calls.paths) {
-    if (isInRoots(path) && !settingsPaths.has(path)) yield [unitOf(path), calls.callersOf(path)];
-  }
+  const paths = calls.paths.filter((path) => isInRoots(path) && !settingsPaths.has(path));
+  // Asked for the unit: another file of it can be called in a longer way
+  for (const unit of new Set(paths.map(unitOf))) yield [unit, callText(calls.reasonsFor(unit))];
 }
 
 /** Where a path of the project really is, without following a link at its end; null for nowhere. */
@@ -305,13 +308,11 @@ class PutBack {
   }
 
   async run(): Promise<void> {
-    for (const { path, place, callers } of this.plan.returning) {
+    for (const { path, place, reason } of this.plan.returning) {
       this.count = 0;
       await this.copy(place, join(this.targetDir, path));
-      if (this.count > 0 && callers.length > 0) {
-        this.notes.push(
-          `${path} is not shipped, but was put back from the backup: still named in ${callers.join(' and ')}`
-        );
+      if (this.count > 0 && reason !== null) {
+        this.notes.push(i18n.t('init.putBack', { path, reason }));
       }
     }
     // Last, so that nothing is written through one

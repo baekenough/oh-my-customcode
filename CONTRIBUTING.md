@@ -216,9 +216,14 @@ The release pipeline is fully automated:
 2. **Bump version and promote CHANGELOG [Unreleased] section:**
    ```bash
    npm version [major|minor|patch]
+   # Set the same version in templates/manifest.json. Then generate the list of shipped content
+   # (templates/shipped-content.json; it reads the local tags) and build:
+   git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts
+   bun run build
    # Recommended: invoke /omcustom-release-notes <version> to auto-promote [Unreleased]
    # Or manually: replace `## [Unreleased]` header with empty `## [Unreleased]`
    # plus a new `## [vX.Y.Z] - YYYY-MM-DD` section containing the moved entries.
+   bun run scripts/generate-retired-template-paths.ts --check   # must exit 0 before the commit
    git add .
    git commit -m "chore: prepare release x.y.z"
    ```
@@ -265,6 +270,7 @@ For critical bugs in production:
    # Make fix
    bun test
    npm version patch
+   # Then templates/manifest.json, the list of shipped content, build and --check as in step 2 of the release process
    # Update CHANGELOG.md
    git add .
    git commit -m "fix: critical bug description"

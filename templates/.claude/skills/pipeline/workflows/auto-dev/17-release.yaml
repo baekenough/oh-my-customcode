@@ -73,6 +73,9 @@
            #   Edit ONLY the .version field — do NOT overwrite templates/manifest.json wholesale (e.g. a source-hash path→hash map).
            #   Recover a corrupted manifest: git show HEAD:templates/manifest.json | jq '.version="<NEW>"' > templates/manifest.json (#1423/#1154).
            d. templates/manifest.json: jq '.version = "<NEW>"' templates/manifest.json > templates/manifest.json.tmp && mv templates/manifest.json.tmp templates/manifest.json   [on release/v{NEW}]
+              Then generate the list of shipped content again. A bump makes it stale because the previous version enters it, and only a CI job that is not required finds it (seen at v2.0.54: `--check` exit 1 after the bump).
+              The generator reads the local tags, and when the tag of the previous version is missing, `--check` accepts the incomplete list too. So the command fetches the tags of origin first; mgr-gitnerd runs it, and with any exit code but 0 halt:
+              if [ -f scripts/generate-retired-template-paths.ts ]; then git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts; else echo "::warning::generate-retired-template-paths.ts not found, list generation skipped"; fi
            e. ⚠ PREREQUISITE: steps c (package.json) AND d (templates/manifest.json) MUST BOTH be completed
               before running this step. bun run build — run standalone (NO pipe), read exit code directly
               ($? after a pipe is the last command's, R005/#1492).
@@ -88,6 +91,8 @@
               ⚠ Recap (R017 「버전 범프 원자 순서」, #1619 #4, v1.1.50 실측): package.json과 templates/manifest.json을 동시에 범프한 뒤 bun run build를 실행하고, build가 갱신한 lockfile을 스테이징한다 — 순서 위반 시 CI Version Sync 3-way(package.json/manifest.json/lockfile) 대조가 차단한다. v1.1.50에서 manifest.json 범프 누락 → 1차 실패, build를 manifest 범프 전에 실행 → 2차 실패(lockfile에 구버전 templateVersion 각인)했다.
            f. git status --short — enumerate ALL tracked drift (`^ M`) the build produced; stage EVERY one (esp. .omcustom.lock.json) before commit.
               (#1531 — .omcustom.lock.json missed staging across 4 consecutive releases after v1.1.29; root cause was no build step between version bump and commit.)   [on release/v{NEW}]
+              Before the commit, this check has to give exit code 0 (otherwise halt, repeat the generation of step d and stage the list again):
+              if [ -f scripts/generate-retired-template-paths.ts ]; then bun run scripts/generate-retired-template-paths.ts --check; else echo "::warning::generate-retired-template-paths.ts not found, list check skipped"; fi
            g. mgr-gitnerd commit: "chore(release): bump to v<NEW>" — MUST include the drift from step f.
               ⚠ do NOT add Closes/Fixes/Resolves keywords to this commit message (#1542) — this commit merges into
               develop later via the release PR; a close keyword here bypasses the PR-body mechanism auto-tag.yml

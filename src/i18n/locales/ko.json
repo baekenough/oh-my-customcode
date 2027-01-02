@@ -17,7 +17,7 @@
   "interruptedInit": "{{project}}에서 init이 중간에 끊겼습니다. 아무것도 쓰지 않았습니다. 다시 설치하려면 'omcustom init'을, 이전 상태로 되돌리려면 'omcustom init --rollback'을 실행하십시오.",
   "init": {
     "stopped": "init을 중단했습니다. 변경한 것은 없습니다. {{reason}}",
-    "callUnreadable": "훅이 부르는 {{path}}을(를) 읽거나 나열할 수 없습니다. 접근 권한을 주거나(예: chmod) 훅을 지운 뒤 'omcustom init'을 다시 실행하십시오.",
+    "callUnreadable": "설정에서 이어지는 {{path}}을(를) 읽거나 나열할 수 없습니다: {{ways}}. 접근 권한을 주거나(예: chmod) 이름이 적힌 항목을 모두 지운 뒤 'omcustom init'을 다시 실행하십시오.",
     "packageDamaged": "oh-my-customcode 패키지가 손상되었습니다({{path}}). 다시 설치하십시오: npm install -g oh-my-customcode@latest",
     "rolledBack": "init에 실패했습니다: {{reason}}. 프로젝트를 이전 상태로 되돌렸습니다.",
     "rolledBackEarlier": "이전 init이 중간에 끊겨 프로젝트를 되돌렸습니다.",
@@ -46,7 +46,8 @@
     "templateNotFound": "'{{name}}' 템플릿을 찾을 수 없습니다",
     "initializingTemplate": "템플릿으로 초기화 중: {{name}}",
     "promptOverwrite": "설정 파일이 이미 존재합니다. 덮어쓰시겠습니까?",
-    "aborted": "초기화가 취소되었습니다"
+    "aborted": "초기화가 취소되었습니다",
+    "putBack": "{{path}}에서 이 버전이 배포하지 않는 것을 백업에서 되돌려 놓았습니다. 설치 전에 확인한 이유: {{reason}}"
   },
   "editedMeanwhile": "교체하는 동안 {{path}}이(가) 수정되었습니다. 수정한 내용은 {{kept}}에 있습니다.",
   "originalUnread": "{{path}}을(를) 교체했지만 원본을 읽을 수 없습니다. 그 순간에 수정한 내용이 있다면 {{kept}}에만 있습니다.",
@@ -209,7 +210,7 @@
       "rootFilesWritten": "루트 파일을 썼습니다 ({{count}}개):",
       "rootFilesWouldWrite": "쓰게 될 루트 파일 ({{count}}개):",
       "componentFailed": "✗ {{component}} 실패: {{error}}",
-      "preservedFiles": "사용자 커스터마이징 파일 {{count}}개 보존됨",
+      "preservedFiles": "그대로 두는 파일·폴더: {{count}}개",
       "protectedBackedUp": "배포본과 다르지만 lockfile에 기록이 없어 사용자가 수정했을 수 있는 규칙 {{count}}개를 업데이트했습니다. 이전 파일은 {{path}}에 있습니다:",
       "ruleIndexNotSelected": "ℹ 조건부 규칙은 CLAUDE.md의 색인에 의존하는데, {{rules}} 행이 없거나 이전 내용입니다. 구성 요소 옵션 없이 'omcustom update'를 실행하면 CLAUDE.md도 업데이트합니다.",
       "ruleIndexPreserved": "ℹ 조건부 규칙은 CLAUDE.md의 색인에 의존하는데, {{rules}} 행이 없거나 이전 내용입니다. 보존 설정이 CLAUDE.md를 유지하므로 {{template}}에서 해당 행을 직접 복사하십시오",
@@ -634,5 +635,12 @@
     "repairing": "문제 수정 중...",
     "repaired": "문제 수정 완료",
     "repairFailed": "일부 문제를 수정하지 못했습니다"
+  },
+  "calls": {
+    "named": "{{file}}에 이 항목, 그 안의 파일, 그 상위 폴더 또는 이 항목으로 가는 링크가 아직 적혀 있습니다",
+    "namedBy": "{{file}}에 이 항목, 그 안의 파일, 그 상위 폴더 또는 이 항목으로 가는 링크가 아직 적혀 있습니다 ({{way}}에서 이어집니다)",
+    "unreadable": "{{file}}을(를) 읽거나 나열할 수 없어 무엇을 부르는지 알 수 없습니다",
+    "unreadableBy": "{{file}}을(를) 읽거나 나열할 수 없어 무엇을 부르는지 알 수 없습니다 ({{way}}에서 이어집니다)",
+    "noHookList": "이 패키지의 폐기된 훅 목록을 읽을 수 없어 필요로 하는 훅이 있는지 알 수 없습니다"
   }
 }

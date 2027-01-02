@@ -26,7 +26,7 @@
 ## 3. 커밋 스테이징과 버전 범프
 
 - 릴리즈 커밋과 `bun run build`를 수행한 모든 커밋의 스테이징은 양방향 검증입니다: (a) `git diff --cached --name-only`로 `dist/` 부재 확인, (b) `bun run build` 후 tracked 변경 잔존 = 누락, (c) 위임 직전 `git status --short | grep '^??'`로 포함/제외 경로 명시. 광범위 `git add`는 gitignored `dist/` force-add 위험이 있으므로 커밋 직전 `git diff --cached --name-only`를 실측합니다. (R017 「Release Commit Staging Hygiene」)
-- 버전 파일 3종(package.json, templates/manifest.json, 빌드 파생물 `.omcustom.lock.json`)은 원자적으로 갱신합니다: package.json+manifest 동시 범프 → `bun run build` → lockfile 스테이징(수동 범프 아님). 범프 위임 프롬프트에는 3파일을 전부 열거합니다. (R017 「버전 범프 원자 순서」)
+- 버전 파일 3종(package.json, templates/manifest.json, 빌드 파생물 `.omcustom.lock.json`)은 원자적으로 갱신합니다: package.json+manifest 동시 범프 → `bun run build` → lockfile 스테이징(수동 범프 아님). 범프 위임 프롬프트에는 3파일을 전부 열거합니다. `scripts/generate-retired-template-paths.ts`가 있으면 두 파일을 범프한 뒤 빌드 전에 `git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts`로 `templates/shipped-content.json`을 다시 생성하고, 커밋 전에 같은 스크립트의 `--check`가 종료 코드 0인지 확인해 함께 스테이징하며, 이 순서도 위임 프롬프트에 적습니다. (R017 「버전 범프 원자 순서」)
 
 ## 4. 테스트·CI·릴리즈 완료 판정
 
