@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { cp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { checkOrphans } from '../../src/cli/doctor.js';
 import { loadConfig, saveConfig } from '../../src/core/config.js';
 import { readLockfile } from '../../src/core/lockfile.js';
 import { findBrokenSkillReferences } from '../../src/core/skill-references.js';
@@ -143,6 +144,41 @@ it('removes all 19 unchanged folders without a copy and writes nothing on the ne
   expect(await run(project, {})).toMatchObject({ success: true, unchanged: true });
   expect(await tree()).toEqual(metadata);
   expect(await contentsBelow(project)).toEqual(before);
+});
+
+it.each([
+  ['the hooks of v2.0.51', false],
+  ['a hook of the user beside them', true],
+])('%s and a README.md with a pattern: update, its dry run and doctor agree', async (_name, hasOwn) => {
+  const project = await lab.copyOf(previous);
+  const fixture = join(import.meta.dir, '../fixtures/retired/settings-hooks-v2.0.51.json');
+  const { hooks } = JSON.parse(await readFile(fixture, 'utf-8'));
+  if (hasOwn) hooks.Stop.push({ hooks: [{ type: 'command', command: 'cat README.md' }] });
+  const local = '.claude/settings.local.json';
+  await put(project, local, JSON.stringify({ ...JSON.parse(await text(project, local)), hooks }));
+  await put(project, 'README.md', '- .claude/*\n');
+  const isKept = (lines: string[], name: string): boolean =>
+    lines.some(
+      (line) =>
+        line.includes(`Kept ${SKILLS}/${name}: still named in README.md`) && line.includes(local)
+    );
+
+  const details = (await checkOrphans(project))?.details ?? [];
+  const dry = await lab.update({ dryRun: true })(project);
+  const real = await lab.update()(project);
+
+  expect([dry.failure, real.failure]).toEqual([null, null]);
+  for (const name of RETIRED) {
+    expect([details, dry.output, real.output].map((lines) => isKept(lines, name))).toEqual([
+      hasOwn,
+      hasOwn,
+      hasOwn,
+    ]);
+    expect(
+      details.some((line) => line.includes(`${SKILLS}/${name} `) && line.includes('removes it'))
+    ).toBe(!hasOwn);
+    expect(existsSync(join(project, skill(name)))).toBe(hasOwn);
+  }
 });
 
 it('keeps an edited retired skill and backs up the edited predecessor of a notice byte for byte', async () => {

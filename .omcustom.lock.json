@@ -1,8 +1,8 @@
 {
   "lockfileVersion": 1,
-  "generatorVersion": "2.0.53",
-  "generatedAt": "2027-01-01T03:18:47.935Z",
-  "templateVersion": "2.0.53",
+  "generatorVersion": "2.0.54",
+  "generatedAt": "2027-01-02T03:22:09.345Z",
+  "templateVersion": "2.0.54",
   "files": {
     ".claude/agents/arch-documenter.md": {
       "templateHash": "72580a44e2b7b03c659084f72cb91383a321410ba82498723a688e425baa9653",
@@ -235,8 +235,8 @@
       "component": "agents"
     },
     ".claude/agents/tool-npm-expert.md": {
-      "templateHash": "824abecad247702c7734c41ec8c88721baca1c0d8f29e66743110370e4e77a80",
-      "size": 827,
+      "templateHash": "d355f7a2cc359f970760e08385e856860c0c2c9ebaf3f8d019444d4dbcd176ad",
+      "size": 1005,
       "component": "agents"
     },
     ".claude/agents/tool-optimizer.md": {
@@ -955,8 +955,8 @@
       "component": "skills"
     },
     ".claude/skills/npm-version/SKILL.md": {
-      "templateHash": "961cf3ae98d5ed544b6165349b77193be480c0bd5581fa9e21383df0caf95b3b",
-      "size": 4379,
+      "templateHash": "e5cfcc46c3f642d063d705d1c9da78953e2c283d3d2581fc509a542e2ddbccb6",
+      "size": 5269,
       "component": "skills"
     },
     ".claude/skills/omcustom-auto-improve/SKILL.md": {
@@ -1130,8 +1130,8 @@
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/17-release.yaml": {
-      "templateHash": "075f64449f8da5a48afbb29fe763ad087470fb3eb0b05659f4bc13c9d944167a",
-      "size": 25461,
+      "templateHash": "bcbbc13fb05f070cd1b30f0b57a5ddc14a25fa2a6ebccd7183406512b9f859f7",
+      "size": 26555,
       "component": "skills"
     },
     ".claude/skills/pipeline/workflows/auto-dev/18-ci-check.yaml": {

@@ -22,7 +22,9 @@ import { dirname, join } from 'node:path';
 import { initCommand } from '../../../src/cli/init.js';
 import { findRoots, InitTransaction, rollbackInit } from '../../../src/core/init-rollback.js';
 import { install } from '../../../src/core/installer.js';
+import { planReinstall } from '../../../src/core/reinstall.js';
 import * as retiredHooks from '../../../src/core/retired-hooks.js';
+import { SettingsSession } from '../../../src/core/settings-file.js';
 import { i18n } from '../../../src/i18n/index.js';
 import * as fsUtils from '../../../src/utils/fs.js';
 import { afterPlacing } from '../../helpers/before-placing.js';
@@ -87,7 +89,9 @@ describe('what comes back', () => {
       0o600
     );
     expect(await exists(project, 'guides/mine')).toBe(false);
-    expect(output).toContain(`${AGORA} is not shipped, but was put back from the backup`);
+    expect(output).toContain(
+      `Put back from the backup what this version does not ship of ${AGORA}.`
+    );
 
     // The settings: one in its place, one through its link
     expect(JSON.parse(await text(project, LOCAL)).mine).toBe(12);
@@ -263,6 +267,49 @@ describe('what comes back', () => {
   });
 });
 
+it.each([
+  ['a pattern', '- .claude/*\n'],
+  ['the folder of the skills', 'see [skills](.claude/skills/)\n'],
+])('README.md with %s: only a hook of the user makes it count', async (_name, readme) => {
+  const project = await lab.project('installed');
+  await put(project, `${AGORA}/SKILL.md`, 'MINE\n');
+  await put(project, 'README.md', readme);
+  const own = await lab.copyOf(project);
+  expect(await init(project)).not.toContain('Put back from the backup');
+  expect(await exists(project, AGORA)).toBe(false);
+
+  const settings = JSON.parse(await text(own, LOCAL));
+  settings.hooks.Stop.push(...hook('cat README.md').hooks.Stop);
+  await put(own, LOCAL, JSON.stringify(settings));
+  const lines = (await init(own)).split('\n');
+  const note = lines.find((line) => line.includes('Put back from the backup'));
+  expect(note).toContain('README.md');
+  expect(note).toContain(`reached from ${LOCAL}`);
+  expect(await text(own, `${AGORA}/SKILL.md`)).toBe('MINE\n');
+});
+
+it.skipIf(isRoot)(
+  'a README.md that cannot be read does not stop init for a shipped hook',
+  async () => {
+    const project = await lab.project('installed');
+    await put(project, 'README.md', 'x\n');
+    await chmod(join(project, 'README.md'), 0o000);
+    await init(project);
+  }
+);
+
+it('a skill that comes back is named with the nearest reason', async () => {
+  const project = await lab.project('installed');
+  await put(project, `${AGORA}/a.sh`, 'echo\n');
+  await put(project, `${AGORA}/z.sh`, 'echo\n');
+  await put(project, 'README.md', `${AGORA}/z.sh\n`);
+  await put(project, LOCAL, JSON.stringify(hook(`cat README.md ${AGORA}/a.sh`)));
+  const { output } = await lab.init(project);
+  const note = output.find((line) => line.includes(`does not ship of ${AGORA}.`));
+  expect(note).toContain(`still named in ${LOCAL}`);
+  expect(note).not.toContain('README.md');
+});
+
 describe('what stops it before the first change', () => {
   const stops = async (project: string, reason: string | RegExp): Promise<void> => {
     const before = await stateOf(project);
@@ -293,6 +340,38 @@ describe('what stops it before the first change', () => {
     await stops(project, '.omcustomrc.json');
   });
 
+  it.skipIf(isRoot)('a file that both settings files lead to is named with both ways', async () => {
+    const project = await lab.project('installed');
+    await put(project, 'README.md', 'x\n');
+    for (const path of [SHARED, LOCAL]) {
+      await put(project, path, JSON.stringify(hook('cat README.md')));
+    }
+    await chmod(join(project, 'README.md'), 0o000);
+    const { failure } = await lab.init(project);
+    expect(failure).toContain(`lead to it: ${SHARED} → README.md; ${LOCAL} → README.md. Allow`);
+  });
+
+  it.skipIf(isRoot)('settings that nothing is known of are named when no way is', async () => {
+    const project = await lab.project('installed');
+    const closed = '.claude/skills/closed';
+    await put(project, `${closed}/SKILL.md`, 'x\n');
+    await chmod(join(project, closed), 0o000);
+    try {
+      const session = await SettingsSession.of(project, {});
+      // init itself stops before this: it reads only settings that it knows
+      const sources = [
+        { content: { path: SHARED, settings: hook('ls .claude/skills/clos*') }, places: [SHARED] },
+        { content: { path: LOCAL, text: null }, places: [LOCAL] },
+      ];
+      Object.defineProperty(session, 'plannedSources', { value: sources });
+      expect(await failureOf(planReinstall(project, session, null))).toContain(
+        `${closed} cannot be read or listed, and your settings lead to it: ${LOCAL}. Allow`
+      );
+    } finally {
+      await chmod(join(project, closed), 0o755);
+    }
+  });
+
   it.skipIf(isRoot)('a called file or folder that cannot be read', async () => {
     for (const [path, mode] of [
       [`${AGORA}/run.sh`, 0o000],
@@ -304,7 +383,7 @@ describe('what stops it before the first change', () => {
       await chmod(join(project, path), mode);
       const { failure } = await lab.init(project);
       expect(failure).toContain(
-        `A hook calls ${path}, which cannot be read or listed. Allow access`
+        `${path} cannot be read or listed, and your settings lead to it: ${LOCAL} → ${path}. Allow access`
       );
       expect(await backupFolders(project)).toEqual([]);
       await chmod(join(project, path), 0o755);

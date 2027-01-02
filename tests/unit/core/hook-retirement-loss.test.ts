@@ -294,7 +294,9 @@ describe('3b. init that could not put a script back', () => {
     const { success, error } = await lab.init();
 
     expect(success).toBe(false);
-    expect(error).toContain(`A hook calls ${SCRIPT.reminder}, which cannot be read or listed.`);
+    expect(error).toContain(
+      `${SCRIPT.reminder} cannot be read or listed, and your settings lead to it:`
+    );
     expect(await localNames()).toContain(`user ${own}`);
     expect(await lab.has(SCRIPT.reminder)).toBe(true);
   });

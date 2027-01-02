@@ -1,0 +1,456 @@
+[
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/rtk-intercept.sh",
+    "event": "PreToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/rtk-intercept.sh"
+        }
+      ],
+      "matcher": "Bash",
+      "description": "RTK auto-intercept — transparently rewrites CLI commands through RTK proxy when available (R013 advisory)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/model-escalation-advisor.sh",
+    "event": "PreToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/model-escalation-advisor.sh"
+        }
+      ],
+      "matcher": "Task|Agent",
+      "description": "HUD statusline + R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/stale-todo-scanner.sh",
+    "event": "SessionStart",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/stale-todo-scanner.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Scan TODO.md files for stale items at session start"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/adaptive-harness-scan.sh",
+    "event": "SessionStart",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/adaptive-harness-scan.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Lightweight project profile staleness check for adaptive harness (#831)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/stall-detection-advisor.sh",
+    "event": "SubagentStop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/stall-detection-advisor.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Record agent outcomes + auto-continue workflow + R007/R008 drift advisory + failure advisory on subagent completion (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/auto-continue-guard.sh",
+    "event": "SubagentStop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/auto-continue-guard.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Record agent outcomes + auto-continue workflow + R007/R008 drift advisory + failure advisory on subagent completion (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/cwd-change-detector.sh",
+    "event": "CwdChanged",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/cwd-change-detector.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Auto-detect project type on working directory change (v2.1.83+)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/file-change-validator.sh",
+    "event": "FileChanged",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/file-change-validator.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Validate externally modified files — advisory staleness warning (v2.1.83+)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/cost-cap-advisor.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/cost-cap-advisor.sh",
+          "continueOnBlock": true
+        }
+      ],
+      "matcher": "Edit|Write|Bash|Task|Agent",
+      "description": "Advisory cost cap monitoring — warn when session cost approaches configurable limit"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/skill-count-reminder.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/skill-count-reminder.sh",
+          "continueOnBlock": true
+        }
+      ],
+      "matcher": "Write|Edit",
+      "description": "Advisory reminder to sync skill counts in 6 locations when a SKILL.md is created/modified (R021)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/auto-dev-token-tracker.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/auto-dev-token-tracker.sh"
+        }
+      ],
+      "matcher": "Task|Agent",
+      "description": "auto-dev token spend tracker — records per-phase token estimates during /pipeline auto-dev (Issue #1057, advisory)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/stop-console-audit.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/stop-console-audit.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Final console.log audit and session diagnostics before session ends"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/feedback-collector.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/feedback-collector.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Auto-extract failure patterns from session outcomes (advisory, exit 0)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/skill-extractor-analyzer.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/skill-extractor-analyzer.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Detect reusable skill candidates from session task outcomes (advisory, exit 0)"
+    }
+  },
+  {
+    "tag": "v1.1.91",
+    "script": ".claude/hooks/scripts/auto-dev-token-summary.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash .claude/hooks/scripts/auto-dev-token-summary.sh"
+        }
+      ],
+      "matcher": "*",
+      "description": "Print auto-dev token spend summary on session end (Issue #1057, advisory)"
+    }
+  },
+  {
+    "tag": "v1.1.106",
+    "script": ".claude/hooks/scripts/rtk-intercept.sh",
+    "event": "PreToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/rtk-intercept.sh\""
+        }
+      ],
+      "matcher": "Bash",
+      "description": "RTK auto-intercept — transparently rewrites CLI commands through RTK proxy when available (R013 advisory)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/model-escalation-advisor.sh",
+    "event": "PreToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/model-escalation-advisor.sh\""
+        }
+      ],
+      "matcher": "Task|Agent",
+      "description": "HUD statusline + R010 git delegation guard + R018 Agent Teams advisor on Agent/Task spawn"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/stale-todo-scanner.sh",
+    "event": "SessionStart",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stale-todo-scanner.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Scan TODO.md files for stale items at session start"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/adaptive-harness-scan.sh",
+    "event": "SessionStart",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/adaptive-harness-scan.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Lightweight project profile staleness check for adaptive harness (#831)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/stall-detection-advisor.sh",
+    "event": "SubagentStop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stall-detection-advisor.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Record agent outcomes + stall and consecutive-completion advisories + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/auto-continue-guard.sh",
+    "event": "SubagentStop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-continue-guard.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Record agent outcomes + stall and consecutive-completion advisories + R007/R008 drift advisory on subagent completion — advisory-only, never continues or blocks the workflow (autonomous-loop re-entry, #1545; #1631 replaced the self-referential prompt-type judge hook with an advisory-only command hook; #1880)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/cwd-change-detector.sh",
+    "event": "CwdChanged",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/cwd-change-detector.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Auto-detect project type on working directory change (v2.1.83+)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/file-change-validator.sh",
+    "event": "FileChanged",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/file-change-validator.sh\""
+        }
+      ],
+      "matcher": "CLAUDE.md|bun.lock|yarn.lock|Cargo.lock|poetry.lock|package-lock.json|pnpm-lock.yaml",
+      "description": "Warn on external changes to CLAUDE.md and the bun/yarn/Cargo/poetry/npm/pnpm lock files in the working directory — stderr shown to the user only, never blocks; the matcher lists literal filenames because CC registers each |-separated segment as a literal file to watch (v2.1.83+, #1775)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/cost-cap-advisor.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/cost-cap-advisor.sh\"",
+          "continueOnBlock": true
+        }
+      ],
+      "matcher": "Edit|Write|Bash|Task|Agent",
+      "description": "Advisory cost cap monitoring — warn when session cost approaches configurable limit"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/skill-count-reminder.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/skill-count-reminder.sh\"",
+          "continueOnBlock": true
+        }
+      ],
+      "matcher": "Write|Edit",
+      "description": "Advisory reminder to sync skill counts in 6 locations when a SKILL.md is created/modified (R021)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/auto-dev-token-tracker.sh",
+    "event": "PostToolUse",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-dev-token-tracker.sh\""
+        }
+      ],
+      "matcher": "Task|Agent",
+      "description": "auto-dev token spend tracker — records per-phase token estimates during /pipeline auto-dev (Issue #1057, advisory)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/stop-console-audit.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/stop-console-audit.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Final console.log audit and session diagnostics before session ends"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/feedback-collector.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/feedback-collector.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Auto-extract failure patterns from session outcomes (advisory, exit 0)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/skill-extractor-analyzer.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/skill-extractor-analyzer.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Detect reusable skill candidates from session task outcomes (advisory, exit 0)"
+    }
+  },
+  {
+    "tag": "v2.0.50",
+    "script": ".claude/hooks/scripts/auto-dev-token-summary.sh",
+    "event": "Stop",
+    "group": {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scripts/auto-dev-token-summary.sh\""
+        }
+      ],
+      "matcher": "*",
+      "description": "Print auto-dev token spend summary on session end (Issue #1057, advisory)"
+    }
+  }
+]

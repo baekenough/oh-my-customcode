@@ -488,7 +488,7 @@ describe('what is said while the script is kept or a file cannot be read', () =>
   const stillRun = (files: string): string =>
     i18n.t('cli.update.unitKept', {
       path: COST_CAP_SCRIPT,
-      reason: `still named in ${files}, or that file cannot be read`,
+      reason: i18n.t('calls.named', { file: files }),
     });
   const moved = (): string =>
     i18n.t('cli.doctor.checks.orphans.unmodified', { path: COST_CAP_SCRIPT });
@@ -577,7 +577,9 @@ describe('init over a previous installation', () => {
       expect(await commands(file)).toContain(command);
       expect(await text(COST_CAP_SCRIPT)).toBe(SHIPPED_SCRIPT);
       const warnings = result.warnings.join('\n');
-      expect(warnings).toContain(`${COST_CAP_SCRIPT} is not shipped, but was put back`);
+      expect(warnings).toContain(
+        `does not ship of ${COST_CAP_SCRIPT}. Found before installing: still named in ${file}`
+      );
       expect(warnings).not.toContain('CLAUDE_COST_CAP=9');
     });
   }

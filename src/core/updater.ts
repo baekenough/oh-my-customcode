@@ -122,13 +122,13 @@ import {
 } from './retired-template-paths.js';
 import {
   assertMovable,
+  callText,
   callViewOf,
   type Decision,
   decideRetirement,
   isProven,
   type KeepReason,
   moveUnit,
-  namedIn,
   ownershipOf,
   type RetiredLists,
   type RetirementContext,
@@ -294,9 +294,9 @@ export interface UpdateResult {
   /** True when nothing was done because the config file cannot be read or written */
   configError?: true;
   /**
-   * Files that were preserved (user customizations). Retired leftovers are listed here only when
-   * they were kept for a reason that needs attention (modified, unowned, ...); leftovers kept on
-   * purpose (`orphanRetirement.preserved` entries with `keptBy`) are not.
+   * Files and folders that stay as they are: the ones that the preserve settings name, edited MUST
+   * rules, and retired leftovers that were kept. Of the leftovers, the ones that the preserve settings
+   * name or the user declined to remove are not listed.
    */
   preservedFiles: string[];
   /** Backed up paths */
@@ -405,9 +405,10 @@ export interface UpdateResult {
    * Leftovers that oh-my-customcode no longer ships (templates/retired-template-paths.json,
    * #1935). `removed` were moved into `backupDir`, the backup folder at the project root
    * (`.omcustom-backup-<timestamp>/retired/`, #1938), where those in `sweptFiles` are gone again; dry-run lists them
-   * in `wouldRemove` instead and creates nothing. `preserved` were kept, with the reason; those
-   * without `keptBy` are also in `preservedFiles` and `warnings`, deliberate keeps (`keptBy`) are
-   * only here. Present when the retired list was evaluated.
+   * in `wouldRemove` instead and creates nothing. `preserved` were kept, with the reason. Those
+   * that the preserve settings name or the user declined are only here; the others are in
+   * `preservedFiles` as well, and in `warnings` unless they are the user's own. Present when the retired
+   * list was evaluated.
    */
   orphanRetirement?: {
     removed: string[];
@@ -865,8 +866,7 @@ const SHA256_HEX = /^[a-f0-9]{64}$/;
 /** What a run retires: decided, and where needed asked, before anything is written. */
 interface RetirementPlan extends LoadedLists {
   decisions: Decision[];
-  /** Whether the packaged file takes the place of the one at a path in this run */
-  isCopied: (path: string) => boolean;
+  copies: Copies;
 }
 
 interface LoadedLists {
@@ -915,17 +915,20 @@ function isUnitCovered(options: UpdateOptions, path: string, kind: RetirementKin
 
 /**
  * Decide what this run retires, with the settings as they will be, and ask the user about it. Writes
- * nothing. `isCopied`: whether the packaged file will take the place of the one at a path.
+ * nothing.
  */
 async function planRetirementOf(
   options: UpdateOptions,
   result: UpdateResult,
-  { config, lockfile }: Pick<UpdateContext, 'config' | 'lockfile'>,
+  context: CopyContext,
   loaded: LoadedLists,
-  isCopied: (path: string) => boolean
+  manifest: DeletionCustomizations
 ): Promise<RetirementPlan> {
   const { targetDir } = options;
-  const { session, plan } = await planSettings(options, config, isCopied);
+  const { config, lockfile } = context;
+  const preserved = preservedBy(config, manifest);
+  const copies = copiesOf(options, context, (path) => preserved(path) !== null);
+  const { session, plan } = await planSettings(options, config, copies.isCopied);
   const backup = new RunBackup(targetDir, BACKUP_PREFIX);
   await session.commit(new ReplaceGuard(targetDir, backup, { preview: true }));
   const decisions = await decideRetirement({
@@ -933,11 +936,11 @@ async function planRetirementOf(
     lists: loaded.lists,
     sources: callSourcesOf(session, plan),
     lockfile,
-    preserved: preservedBy(config, await loadDeletionCustomizations(options)),
+    preserved,
     isCovered: (path, kind) => isUnitCovered(options, path, kind),
-    isCopied,
+    isReplaced: copies.isReplaced,
   });
-  return { ...loaded, isCopied, decisions: await askAboutMoves(options, result, decisions) };
+  return { ...loaded, copies, decisions: await askAboutMoves(options, result, decisions) };
 }
 
 /** What a full update would decide about the files in `lists`; for `doctor`. Writes nothing. */
@@ -947,12 +950,13 @@ export async function previewRetirement(
   lists: LoadedLists['lists']
 ): Promise<Decision[]> {
   const options = { targetDir, dryRun: true };
-  const isPreserved = preservedBy(config, await loadDeletionCustomizations(options));
-  const context = { config, lockfile: await readLockfile(targetDir) };
+  const manifest = await loadDeletionCustomizations(options);
+  // With one that cannot be read every unit stays anyway
+  const customizations = manifest === UNREADABLE_MANIFEST ? null : manifest;
+  const context = { config, customizations, lockfile: await readLockfile(targetDir) };
   const loaded = { lists, retired: [...lists.retired] };
-  const isCopied = (path: string): boolean => isPreserved(path) === null;
   const result = createUpdateResult(options);
-  return (await planRetirementOf(options, result, context, loaded, isCopied)).decisions;
+  return (await planRetirementOf(options, result, context, loaded, manifest)).decisions;
 }
 
 /** Ask once about everything that would move, except for the RTK files, which go in any case. */
@@ -1037,10 +1041,10 @@ async function retireUnits(
   }
   if (moves.length === 0) return;
   const isFailed = result.failedComponents !== undefined || countFailures(result) > 0;
-  const isCopied = options.dryRun ? plan.isCopied : undefined;
+  const isReplaced = options.dryRun ? plan.copies.isReplaced : undefined;
   for (const { unit } of moves) {
     // For each of them: a move takes time, and the user can write meanwhile
-    const lastLook = () => reasonToKeep(options, unit, sourcesNow, isCopied);
+    const lastLook = () => reasonToKeep(options, unit, sourcesNow, isReplaced);
     await retireUnit(options, result, unit, plan, { lastLook, isFailed });
   }
 }
@@ -1050,15 +1054,15 @@ async function reasonToKeep(
   options: UpdateOptions,
   unit: UnitOnDisk,
   sourcesNow: () => Promise<CallSource[]>,
-  /** On a dry run, the real one has copied the files by then */
-  isCopied?: (path: string) => boolean
+  /** On a dry run: the real one has copied the files by then */
+  isReplaced?: (path: string) => Promise<boolean>
 ): Promise<{ why: KeepReason; reason: string } | null> {
   const { targetDir } = options;
   const { path } = unit;
   const { ownership, lockfile } = await readOwnership(targetDir);
-  const view = callViewOf(targetDir, lockfile, isCopied);
-  const callers = (await resolveCalls(await sourcesNow(), view)).possibleCallersOf(path);
-  if (callers.length > 0) return { why: 'called', reason: namedIn(callers) };
+  const view = callViewOf(targetDir, lockfile, isReplaced);
+  const reasons = (await resolveCalls(await sourcesNow(), view)).reasonsFor(path);
+  if (reasons.length > 0) return { why: 'called', reason: callText(reasons) };
   if (!isProven(unit, ownership)) return { why: 'unproven', reason: UNPROVEN };
   try {
     const { config } = await readConfig(targetDir);
@@ -1985,12 +1989,10 @@ function reportHooks(
 function dryRunCopies(
   options: UpdateOptions,
   result: UpdateResult,
-  config: OmccConfig,
-  customizations: CustomizationManifest | null
+  { copies }: RetirementPlan
 ): ((path: string) => boolean) | undefined {
-  if (!options.dryRun || !result.updatedComponents.includes('hooks')) return undefined;
-  const isKept = overwriteGuard(config, customizations, options);
-  return (path) => !isKept(path);
+  const hasCopied = options.dryRun && result.updatedComponents.includes('hooks');
+  return hasCopied ? copies.isCopied : undefined;
 }
 
 /** The success line of an update; none with a failure, which the CLI summary names. */
@@ -2087,7 +2089,7 @@ async function runPostProcessing(
     result.syncedRootFiles = synced;
     reportKeptPaths(result, preserved);
   }
-  const isCopied = dryRunCopies(options, result, config, customizations);
+  const isCopied = dryRunCopies(options, result, plan);
   const sources = await settleSettings(options, result, config, isCopied);
   await retireUnits(options, result, plan, sources);
   await retireOntologyRag(options, result, config, await loadDeletionCustomizations(options));
@@ -2531,14 +2533,13 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
 
     const hasWork = hasWorkToDo(options, result, upToDate);
     if ((hasWork || migrated) && (await isBlockedByConfig(options, result))) return;
-    const isKept = overwriteGuard(config, customizations, options);
     // Asked before the first write, so that a "no" with nothing else to do makes no folder
     const plan = await planRetirementOf(
       options,
       result,
       context,
       await loadRetiredLists(result),
-      (path) => hasWork && !isKept(path) && isCopiedNow(path, components, upToDate)
+      await loadDeletionCustomizations(options)
     );
     if (!hasWork) {
       await runWithoutCopies(options, result, context, plan, upToDate, migrated);
@@ -2571,14 +2572,80 @@ async function runUpdate(options: UpdateOptions, result: UpdateResult): Promise<
   }
 }
 
-/** Whether the component of a path is one that this run copies. */
-function isCopiedNow(
-  path: string,
-  components: readonly UpdateComponent[],
-  upToDate: ReadonlyMap<UpdateComponent, ComponentState>
-): boolean {
-  const component = resolveLockfileComponent(path);
-  return isUpdateComponent(component) && components.includes(component) && !upToDate.has(component);
+/** What decides which packaged files an update puts into the project. */
+type CopyContext = Pick<UpdateContext, 'config' | 'customizations' | 'lockfile'>;
+
+/** What an update does with the packaged file of a project path. Looks at that path only. */
+interface Copies {
+  /** Whether it is there after the copy, when nothing or another file is there now */
+  isCopied: (path: string) => boolean;
+  /** Whether it takes the place of the file that is there. Not clear is a no: that file counts then */
+  isReplaced: (path: string) => Promise<boolean>;
+}
+
+/**
+ * Whether the package has a file of exactly this name. Where the file system ignores case, a file in
+ * other letters leads to it as well, but the copy judges by the packaged name.
+ */
+async function isPackagedName(path: string): Promise<boolean> {
+  const folder = dirname(resolveTemplatePath(path));
+  const names: string[] = await readdir(folder).catch(() => []);
+  // Listed, because the real path of a hard link can be any of its names
+  if (!names.includes(basename(path))) return false;
+  const real = await realpath(folder).catch(() => null);
+  if (real === null) return false;
+  return real
+    .split(sep)
+    .join('/')
+    .endsWith(`/${posixDirname(path)}`);
+}
+
+/**
+ * The one answer for the plan of a run, its dry run and `doctor`. Whether a component is up to date does
+ * not matter: then each of its files is the packaged one, or one that the copy leaves alone.
+ * `isPreserved`: the wide reading of the preserve settings, with patterns and any case. The copy itself
+ * goes by the exact one.
+ */
+function copiesOf(
+  options: UpdateOptions,
+  { config, customizations, lockfile }: CopyContext,
+  isPreserved: (path: string) => boolean
+): Copies {
+  const isKept = overwriteGuard(config, customizations, options);
+  const components = componentsToUpdate(options);
+  const rootFiles = ROOT_LEVEL_FILES.map((name) => `${getProviderLayout().rootDir}/${name}`);
+  const isCopied = (path: string): boolean => {
+    const component = resolveLockfileComponent(path);
+    const isSelected = isUpdateComponent(component) && components.includes(component);
+    return !isKept(path) && (isSelected || (isFullUpdate(options) && rootFiles.includes(path)));
+  };
+  // Asked again before each move of a dry run; the package stays the same
+  const packagedNames = new Map<string, Promise<boolean>>();
+  const isPackaged = (path: string): Promise<boolean> => {
+    const known = packagedNames.get(path) ?? isPackagedName(path);
+    packagedNames.set(path, known);
+    return known;
+  };
+  return {
+    isCopied,
+    async isReplaced(path) {
+      if (!isCopied(path) || (!options.forceOverwriteAll && isPreserved(path))) return false;
+      // It is merged
+      if (path === `${getComponentPath('rules')}/${RULES_INDEX_FILE}`) return false;
+      if (!(await isPackaged(path))) return false;
+      const [template, place] = [resolveTemplatePath(path), join(options.targetDir, path)];
+      if (await isKeptEdit(options, path, lockfile, template, place)) return false;
+      // The guard of a run knows what it cannot replace, as a read-only file. This one writes nothing
+      const { guard } = writerOf(
+        options.targetDir,
+        createUpdateResult({ ...options, dryRun: true })
+      );
+      return guard.copyFile(template, place).then(
+        () => guard.changed.has(path),
+        () => false
+      );
+    },
+  };
 }
 
 /**
@@ -2753,20 +2820,6 @@ async function planProtectedFiles(
 }
 
 /**
- * Check if a directory entry's relative path matches a protected-file rule,
- * considering both the bare relative path and the component-prefixed path.
- */
-function isEntryProtected(relPath: string, componentRelativePrefix: string): boolean {
-  if (isProtectedFile(relPath)) {
-    return true;
-  }
-  const componentPrefixed = componentRelativePrefix
-    ? `${componentRelativePrefix}/${relPath}`
-    : relPath;
-  return isProtectedFile(componentPrefixed);
-}
-
-/**
  * Read directory entries, returning an empty array on error (e.g. directory not found).
  */
 async function safeReaddir(dir: string): Promise<import('node:fs').Dirent[]> {
@@ -2802,7 +2855,7 @@ async function findProtectedFilesInDir(
 
       if (entry.isDirectory()) {
         queue.push({ dir: fullPath, relDir: relPath });
-      } else if (entry.isFile() && isEntryProtected(relPath, componentRelativePrefix)) {
+      } else if (entry.isFile() && isProtectedFile(`${componentRelativePrefix}/${relPath}`)) {
         protected_.push(relPath);
       }
     }
@@ -3063,8 +3116,6 @@ interface UpdateContext {
 
 /** One template file of a component and its place in the project. */
 interface ComponentFile {
-  /** Relative to the component root */
-  file: string;
   /** Relative to the project root (the lockfile key) */
   path: string;
   templatePath: string;
@@ -3136,8 +3187,7 @@ async function inspectRulesIndex(
  * because the user edited a protected file (`edited`), or something (`outdated`).
  */
 async function inspectFile(
-  { file, path, templatePath, targetPath }: ComponentFile,
-  componentPath: string,
+  { path, templatePath, targetPath }: ComponentFile,
   { lockfile, lockfileAbsent }: UpdateContext,
   options: UpdateOptions
 ): Promise<'current' | 'edited' | 'outdated'> {
@@ -3157,9 +3207,20 @@ async function inspectFile(
   if (linkedPath !== null && !(await isPackagedFolder(linkedPath))) {
     if (await isWrittenElsewhere(linkedPath, path)) return 'current';
   }
-  if (options.forceOverwriteAll || !isEntryProtected(file, componentPath)) return 'outdated';
-  const origin = await originOf(targetPath, templatePath, path, lockfile);
-  return origin === 'edited' ? 'edited' : 'outdated';
+  const isEdit = await isKeptEdit(options, path, lockfile, templatePath, targetPath);
+  return isEdit ? 'edited' : 'outdated';
+}
+
+/** Whether the copy leaves a protected file alone: the lockfile says that the user edited it. */
+async function isKeptEdit(
+  options: UpdateOptions,
+  path: string,
+  lockfile: Lockfile | null,
+  templatePath: string,
+  targetPath: string
+): Promise<boolean> {
+  if (options.forceOverwriteAll || !isProtectedFile(path)) return false;
+  return (await originOf(targetPath, templatePath, path, lockfile)) === 'edited';
 }
 
 /**
@@ -3199,8 +3260,7 @@ async function inspectComponent(
     if (index !== null && file === RULES_INDEX_FILE) continue;
     const path = `${componentPath}/${file}`;
     const state = await inspectFile(
-      { file, path, templatePath: join(srcPath, file), targetPath: join(options.targetDir, path) },
-      componentPath,
+      { path, templatePath: join(srcPath, file), targetPath: join(options.targetDir, path) },
       context,
       options
     );

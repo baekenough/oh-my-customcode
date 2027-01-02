@@ -105,6 +105,48 @@ describe('a unit stays when the disk says something else than the plan', () => {
     expect(await exists(project, `${RTK}/run.sh`)).toBe(true);
   });
 
+  it('a shipped hook of an older version is there again: its script stays, and README.md keeps nothing', async () => {
+    const project = await withSkill();
+    const fixtures = join(import.meta.dir, '../../fixtures/retired');
+    const script = '.claude/hooks/scripts/cost-cap-advisor.sh';
+    const content = await readFile(join(fixtures, 'cost-cap-advisor-v2.0.50.sh'), 'utf-8');
+    const rows = JSON.parse(await readFile(join(fixtures, 'retired-script-hooks.json'), 'utf-8'));
+    const row = rows.find(
+      (one: { tag: string; script: string }) => one.tag === 'v2.0.50' && one.script === script
+    );
+    await put(project, script, content);
+    const lock = await json(project, LOCKFILE);
+    const entry = { templateHash: sha256(content), size: content.length, component: 'hooks' };
+    await put(
+      project,
+      LOCKFILE,
+      JSON.stringify({ ...lock, files: { ...lock.files, [script]: entry } })
+    );
+    spies.push(
+      spyOn(retiredLists, 'loadRetiredTemplatePaths').mockResolvedValue([
+        { path: script, sha256: [sha256(content)] },
+        { path: `${MAUVE}/run.sh`, sha256: [sha256(SHIPPED)] },
+      ])
+    );
+    await put(project, 'README.md', '- .claude/*\n');
+    // So that the local settings are written, and the other ones can change after that
+    const local = await json(project, LOCAL);
+    local.hooks.PreToolUse.push(...rtkHook.hooks.PreToolUse);
+    await put(project, LOCAL, JSON.stringify(local));
+    const isDone = beforeReplacing(project, LOCAL, () =>
+      put(project, SHARED, JSON.stringify({ hooks: { [row.event]: [row.group] } }))
+    );
+
+    const result = await run(project);
+
+    expect(isDone()).toBe(true);
+    expect(await exists(project, script)).toBe(true);
+    expect(result.failedRepairs).toEqual([
+      expect.stringContaining(`${script}: still named in ${SHARED}`),
+    ]);
+    expect(await exists(project, MAUVE)).toBe(false);
+  });
+
   type Change = (project: string) => Promise<void>;
   const preserve = async (project: string, path: string, content: object): Promise<void> =>
     writeFile(join(project, path), JSON.stringify(content));
@@ -166,7 +208,7 @@ describe('a unit stays when the disk says something else than the plan', () => {
 
 describe('a called script that cannot be read may call everything', () => {
   const SCRIPT = 'tools/desk.sh';
-  const reason = expect.stringContaining(`still named in ${SCRIPT}, or that file cannot be read`);
+  const reason = expect.stringContaining(`${SCRIPT} cannot be read or listed`);
 
   it.skipIf(process.getuid?.() === 0).each(['from the start', 'since the question'])(
     '%s',

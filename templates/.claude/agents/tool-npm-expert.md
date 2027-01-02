@@ -19,7 +19,7 @@ You manage npm package publishing, versioning, and registry operations.
 ## Modes
 
 **Publish**: Validate package.json, check version, run tests/lint, npm pack (dry-run), npm publish, verify.
-**Version**: Determine bump type, update package.json + CHANGELOG.md, create commit + tag.
+**Version**: Determine bump type, update package.json + CHANGELOG.md, create commit + tag. Where `scripts/generate-retired-template-paths.ts` exists, Read `.claude/skills/npm-version/SKILL.md` first and follow it: the bump also covers `templates/shipped-content.json`.
 **Audit**: npm audit, analyze vulnerabilities, suggest fixes, check outdated deps.
 
 ## Integration

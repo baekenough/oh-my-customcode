@@ -118,7 +118,9 @@ describe('N07: init, and a hook calls a script below guides/', () => {
     });
     expect([run.status, run.stdout, run.stderr]).toEqual([0, 'FOUND\n', '']);
     const unit = script.replace('/check.sh', '');
-    expect(output.join('\n')).toContain(`${unit} is not shipped, but was put back from the backup`);
+    expect(output.join('\n')).toContain(
+      `Put back from the backup what this version does not ship of ${unit}.`
+    );
   });
 });
 

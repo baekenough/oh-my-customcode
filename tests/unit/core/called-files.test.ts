@@ -69,6 +69,7 @@ const find = (source: CallSource, view: Partial<CallView> = {}): Promise<Calls> 
   resolveCalls([source], {
     targetDir: project,
     isShipped: async () => false,
+    registrations: async () => new Set<string>(),
     ...view,
   });
 
@@ -177,6 +178,20 @@ describe('what a command calls', () => {
   it('the name in other letters, which some file systems take for the same', async () => {
     expect(await isCalled('bash .claude/Skills/AGORA/scripts/run.sh', AGORA)).toBe(true);
   });
+});
+
+it.each([
+  ['hooks that are a text', `bash ${HOOK}`],
+  ['an event that is a text', { Stop: `bash ${HOOK}` }],
+  ['an event that is a group', { Stop: { hooks: [{ command: `bash ${HOOK}` }] } }],
+  ['a group that is a text', { Stop: [`bash ${HOOK}`] }],
+  ['a group without hooks', { Stop: [{ command: `bash ${HOOK}` }] }],
+  ['a group with one hook in place of a list', { Stop: [{ hooks: { command: `bash ${HOOK}` } }] }],
+  ['a hook that is a text', { Stop: [{ hooks: [`bash ${HOOK}`] }] }],
+])('%s: what they name is called', async (_name, hooks) => {
+  const calls = await find({ content: { path: LOCAL, settings: { hooks } }, places: [LOCAL] });
+  expect(calls.callersOf(HOOK)).toEqual([LOCAL]);
+  expect(calls.callersOf('.claude/hooks/scripts/stay.sh')).toEqual([]);
 });
 
 describe('links', () => {
@@ -346,7 +361,9 @@ describe('big and linked files', () => {
       await chmod(join(project, 'tools/one.sh'), 0o000);
       const calls = await look();
       expect(calls.unclear.map(({ path }) => path)).toEqual(['tools/one.sh']);
-      expect(calls.possibleCallersOf('.claude/skills/other')).toEqual(['tools/one.sh']);
+      expect(calls.reasonsFor('.claude/skills/other')).toEqual([
+        { kind: 'unreadable', way: [LOCAL, 'tools/one.sh'] },
+      ]);
     });
   });
 
@@ -403,7 +420,11 @@ it('names every settings file that calls something, each on its own', async () =
   const shared = { ...hook(`bash ${HOOK}`), places: [SHARED] };
   const calls = await resolveCalls(
     [{ ...shared, content: { ...shared.content, path: SHARED } }, hook(`bash ${HOOK} && ${AGORA}`)],
-    { targetDir: project, isShipped: async () => false }
+    {
+      targetDir: project,
+      isShipped: async () => false,
+      registrations: async () => new Set<string>(),
+    }
   );
   expect(calls.callersOf(HOOK)).toEqual([SHARED, LOCAL]);
   expect(calls.callersOf(AGORA)).toEqual([LOCAL]);

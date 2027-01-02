@@ -7,7 +7,7 @@ import { expect, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { chmod, link, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import * as shippedContent from '../../src/core/shipped-content.js';
+import * as backupSweep from '../../src/core/backup-sweep.js';
 import { type UpdateOptions, type UpdateResult, update } from '../../src/core/updater.js';
 import { envWithoutGit } from './git-env.js';
 import { contentsBelow, LOCKFILE, lab, put } from './loss-lab.js';
@@ -295,7 +295,8 @@ export async function compare(changes: readonly Change[], options: Partial<Updat
 
   expect(await contentsBelow(parent)).toEqual(before);
   expect(await fingerprint(parent)).toEqual(prints);
-  const spy = spyOn(shippedContent, 'loadShippedContent').mockRejectedValue(new Error('no sweep'));
+  // Not the list of what was shipped: with it, both runs tell the hooks of omcustom from others
+  const spy = spyOn(backupSweep, 'sweepBackup').mockRejectedValue(new Error('no sweep'));
   const real = await run(project, options).finally(() => spy.mockRestore());
   // Nothing outside the project is touched: no text, no mode, no time
   expect(outside(await fingerprint(parent))).toEqual(outside(prints));

@@ -1,7 +1,7 @@
 ---
 title: Pipeline
 type: skill
-updated: 2027-01-01
+updated: 2027-01-02
 sources:
   - .claude/skills/pipeline/SKILL.md
   - .claude/skills/pipeline/workflows/auto-dev.yaml
@@ -97,6 +97,7 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - A stale local `release` branch is deleted only when it holds no unpushed commit.
 - Version: the user's choice, else patch by default; minor only for a change in how the harness is used, major only for a compatibility break.
 - Branch first, bump, a full `mgr-sauron:watch` PASS on the committed tree before every push, then a 3-way version assertion.
+- Where `scripts/generate-retired-template-paths.ts` exists, the list of shipped content is generated again after the bump of both version files and before the build: the previous version enters it, so the bump makes it stale, and only a CI job that is not required finds that. The generator reads the local tags, and when the tag of the previous version is missing, `--check` accepts the incomplete list too. So the command fetches the tags of origin first; `mgr-gitnerd` runs it, and any exit code but 0 halts. The `--check` has to give exit code 0 before the bump commit; otherwise the step halts, the generation is repeated and the list is staged again. Without the script, generation and check only print a warning and are skipped.
 - Before the PR: the milestone gate (all scoped issues assigned to the open milestone) and `closes-check` (close keywords equal the resolved issues).
 - Merge is a plain merge after the required-checks verdict; `auto-tag.yml` tags and closes issues, `release.yml` publishes. Other projects tag and create the release themselves, with [[omcustom-release-notes]].
 
@@ -117,3 +118,4 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - History: earlier change notes are in the git log of this page. Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): step descriptions rewritten from the parts.
 - Sync check 2026-12-31 (v2.0.52): the source changed only its sentence on agent frontmatter `permissionMode` (it applies under a `default` or `dontAsk` parent and never raises to bypass); no statement on this page changes.
 - Content-drift resync 2027-01-01 (v2.0.53): the coverage gate sentence follows the split CI test jobs.
+- Content-drift resync 2027-01-02 (v2.0.54): the release step fetches the tags of origin, then generates and checks the list of shipped content after the version bump and before the build (`workflows/auto-dev/17-release.yaml`).

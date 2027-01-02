@@ -496,7 +496,7 @@ describe('checkOrphans', () => {
       const hooks = { PreToolUse: [{ hooks: [{ type: 'command', command }] }] };
       await writeProjectFile('.claude/settings.json', JSON.stringify({ hooks }));
       expect((await checkOrphans(tempDir, listFile))?.details).toEqual([
-        `Kept ${RTK_HOOK}: still named in .claude/settings.json, or that file cannot be read`,
+        `Kept ${RTK_HOOK}: still named in .claude/settings.json (itself, a file in it, a folder above it, or a link to it)`,
       ]);
     });
 
