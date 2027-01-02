@@ -170,7 +170,7 @@ FSD의 루프 드라이버는 **메인 대화(오케스트레이터) 자신**입
 | FSD 진입 시 1회(반복마다가 아님), 첫 동작 전에 자율 모드 인벤토리(워크플로우, 최근 run, publish 대상, 수동 개입 지점, 이번 작업이 트리거할 워크플로우)를 실측합니다 | R020 「Self-Check (Before Declaring Done)」, #1984 |
 | 반복 시작 시 무인 마커 갱신(`<state dir>/.claude-fsd-$PPID`) | 위 「무인 모드 마커」 |
 | `/pipeline auto-dev` 1회 → homework 아티팩트 1개 기록 → 열린 PR 처리 | 「Iteration Flow」 |
-| 반복 끝에 컨테이너(`docker ps -a`), 남은 프로세스(`hc-leftovers.sh <scratch>`), 유휴 herdr 자식(`hc-detect.sh --finished-children`), scratch 폴더를 확인하고 반납합니다. 끝난 자기 폴더는 작업 중에도 만든 쪽이 안전 래퍼로 치우며, homework 목록에는 남은 것만 적습니다 | R009 |
+| 반복 끝에 컨테이너(`docker ps -a`), 남은 프로세스(`hc-leftovers.sh <scratch>`), 유휴 herdr 자식(`hc-detect.sh --finished-children`), scratch 폴더를 확인하고 반납합니다. 끝난 자기 폴더는 작업 중에도 만든 쪽이 R001의 임시 파일 예외대로 바로 지우며, homework 목록에는 남은 것만 적습니다 | R009, R001 |
 | 반복 끝에 수렴 판정(적격 이슈 0 AND 명시적으로 보류한 것을 뺀 열린 PR 0)을 실측으로 수행하고, 선언 직전 **반복마다 homework 아티팩트 1개**를 확인합니다. 반복이 끝날 때 `/homework`가 Phase 6의 `기록:`에 알려 준 경로를 `[FSD Iteration N] homework: <경로>`로 출력하고, 선언 직전 이 목록의 경로가 서로 다르고 파일이 모두 있으며 크기가 0보다 큰지 `command ls -la <경로…>`로 확인합니다(크기 0은 작성이 중단된 기록이므로 누락으로 봅니다). 날짜 폴더의 파일 수는 다른 회고도 세므로 쓰지 않습니다. 이슈·PR 조회가 실패했으면 0건으로 보지 않고 수렴을 선언하지 않습니다 | R020, #1688 |
 | 종료 경로와 무관하게 마커 제거(`rm`, 안전 래퍼면 옵션 없이) | 「무인 모드 마커」 |
 | 반복의 릴리즈는 PR 생성 전에 auto-dev 릴리즈 단계의 마일스톤 배정 게이트가 PASS여야 합니다(마일스톤 vX.Y.Z가 open이고 스코프 이슈 전부가 배정됨) | auto-dev.yaml release 단계 "Milestone assignment gate", #1789 찐빠 #2(인라인 루프가 scope-selection의 마일스톤 생성·배정 부수효과를 건너뛰어 릴리즈가 마일스톤 없이 나감) |

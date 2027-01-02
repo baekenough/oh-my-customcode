@@ -63,7 +63,7 @@
 
 ## File Access
 
-읽기는 모든 소스·설정·문서에 허용합니다. 쓰기는 소스 코드·신규 프로젝트 파일·`.claude/**`(`bypassPermissions`)에 허용하고 .env, .git/config, 프로젝트 밖 경로에는 금지합니다. 삭제는 에이전트가 만든 임시 파일에 허용하고, 요청 없는 기존 파일 삭제와 디렉토리 전체 삭제는 금지합니다(파괴적 작업의 승인은 R001). `bypassPermissions`에서 `.claude/`·`.git/`·`.vscode/`는 프롬프트 없이 쓸 수 있으며 파괴적 작업은 계속 차단됩니다.
+읽기는 모든 소스·설정·문서에 허용합니다. 쓰기는 소스 코드·신규 프로젝트 파일·`.claude/**`(`bypassPermissions`)에 허용하고 .env, .git/config, 프로젝트 밖 경로에는 금지합니다. 삭제는 에이전트가 만든 임시 파일·폴더에 허용하고, 요청 없는 기존 파일 삭제와 그 밖의 디렉토리 전체 삭제는 금지합니다(파괴적 작업의 승인은 R001). `bypassPermissions`에서 `.claude/`·`.git/`·`.vscode/`는 프롬프트 없이 쓸 수 있으며 파괴적 작업은 계속 차단됩니다.
 
 <!-- DETAIL: File Access, visible wording until v2.0.44
 | Operation | Allowed | Prohibited |

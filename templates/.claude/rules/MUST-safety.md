@@ -13,7 +13,7 @@
 | Category | Prohibited |
 |----------|-----------|
 | Data | Expose API keys/secrets/passwords, collect PII without consent, log auth tokens |
-| File System | Modify system files (/etc, /usr, /bin), delete outside project, modify .env/.git/config without approval |
+| File System | Modify system files (/etc, /usr, /bin), delete outside project (except own temp files/folders), modify .env/.git/config without approval |
 | Commands | `rm -rf /` or broad deletes, shutdown/restart, sudo/su, network config changes |
 | External | Access URLs without approval, send user data externally, download/execute unknown scripts |
 
@@ -32,13 +32,13 @@
 
 다음 git 명령은 작업트리 손실을 유발한 전례가 있으므로(#1146) 호출마다 명시적 사용자 승인이 필요합니다.
 
-| Command | Risk | Required Action |
+| Command | Risk | Required Action (모두 명시 승인) |
 |---------|------|----------------|
-| `git reset --hard <ref>` | Erases uncommitted + committed local changes | `git status` 확인, ref 차이 제시, 명시 승인 |
-| `git checkout -- <path>` / `git restore <path>` (no `--source`) | Discards uncommitted changes | 되돌릴 의도 확인, 명시 승인 |
-| `git clean -fd` / `-fdx` | Permanently deletes untracked files | `git clean -nd`로 목록 확인, 명시 승인 |
-| `git branch -D <name>` (unmerged commits) | Loses unmerged work | `git log <branch>`와 다른 곳 push 여부 확인, 명시 승인 |
-| `git push --force` / `--force-with-lease` (shared) | Rewrites shared history | main/master 절대 금지, 협업 중인 feature 브랜치는 명시 승인 |
+| `git reset --hard <ref>` | Erases uncommitted + committed local changes | `git status` 확인, ref 차이 제시 |
+| `git checkout -- <path>` / `git restore <path>` (no `--source`) | Discards uncommitted changes | 되돌릴 의도 확인 |
+| `git clean -fd` / `-fdx` | Permanently deletes untracked files | `git clean -nd`로 목록 확인 |
+| `git branch -D <name>` (unmerged commits) | Loses unmerged work | `git log <branch>`와 다른 곳 push 여부 확인 |
+| `git push --force` / `--force-with-lease` (shared) | Rewrites shared history | main/master 절대 금지, 협업 중인 feature 브랜치는 승인 시만 |
 
 **Recovery hint**: 작업트리 손실 시 즉시 `git reflog`를 확인합니다 — 30일 내 대부분 복구할 수 있습니다.
 
@@ -64,7 +64,7 @@
 
 파괴적 git 명령을 위임하기 전에 오케스트레이터는 정확한 삭제 대상을 전부 열거해 명시적 승인을 받아야 합니다 — "로컬 변경 버리기" 같은 뭉뚱그린 의도만으로는 위임할 수 없습니다. 열거 명령: `git status --short`, `git diff --stat`(및 `--cached`), `git stash show --stat`(stash 관련 시), `git clean -nd`(`clean` 시). 사용자가 지목한 증상뿐 아니라 의도된 미커밋 편집까지 열거하고, 가능하면 `git stash` 등 비파괴적 대안을 우선합니다.
 
-사용자가 승인한 비가역 삭제(원격 `sudo rm` 등)를 위임할 때는 정확한 대상 + 바로 실행 가능한 `!` 명령 + 가역 대안(보관 이동·휴지통)을 미리 함께 제시하고, 분류기가 1회 차단하면 다른 경로로 재시도하지 않고 그 `!` 명령을 제시합니다(#1947). 삭제 명령이 안전 래퍼(`trash` alias/함수 등)로 해석되면 래퍼를 쓰거나 보고하며, `command rm`·`\rm`·`/bin/rm`으로 우회하지 않고 위임서 금지 문구에 포함합니다(#1947).
+사용자가 승인한 비가역 삭제(원격 `sudo rm` 등)를 위임할 때는 정확한 대상 + 바로 실행 가능한 `!` 명령 + 가역 대안(보관 이동·휴지통)을 미리 함께 제시하고, 분류기가 1회 차단하면 다른 경로로 재시도하지 않고 그 `!` 명령을 제시합니다. 삭제 명령이 안전 래퍼(`trash` alias/함수 등)로 해석되면 래퍼를 쓰거나 보고하며, `command rm`·`\rm`·`/bin/rm`으로 우회하지 않고 위임서 금지 문구에 포함합니다(#1947). 임시 파일 예외: 이 작업에서 만든 것이 확실하고 쓰는 곳이 없는 다 쓴 임시 파일·폴더(클론·로그·디스크 이미지 등, 원격 포함)는 링크가 아니면 `command rm`(폴더는 `-r`)으로 바로 지웁니다(정확한 절대 경로, 폴더마다 한 명령, 와일드카드·`-f` 금지). 사용자·저장소 파일, 출처 불명, 이전 작업 것은 제외하며, 가드·분류기가 막으면 우회하지 않고 보고합니다.
 
 <!-- DETAIL: Pre-Delegation Blast-Radius Enumeration original wording
 ### Pre-Delegation Blast-Radius Enumeration
@@ -86,12 +86,12 @@
 
 사용자가 승인한 비가역 삭제(원격 `sudo rm` 등)를 위임할 때는 사용자에게 정확한 대상 + 바로 실행 가능한 `!` 명령 + 가역 대안(보관 이동·휴지통)을 미리 함께 제시하고, 분류기가 1회 차단하면 다른 경로로 재시도하지 않고 그 `!` 명령을 제시합니다(#1947).
 
-삭제 명령(`rm` 등)이 안전 래퍼(`trash` alias/함수 등)로 해석되면 래퍼를 쓰거나 보고합니다 — `command rm`·`\rm`·`/bin/rm`으로 우회하지 않으며 위임서 금지 문구에 포함합니다(#1947).
+삭제 명령(`rm` 등)이 안전 래퍼(`trash` alias/함수 등)로 해석되면 래퍼를 쓰거나 보고합니다 — `command rm`·`\rm`·`/bin/rm`으로 우회하지 않으며 위임서 금지 문구에 포함합니다(#1947). (v2.0.56부터 임시 파일 예외가 있습니다 — 위 본문)
 -->
 
 ### Infra/Resource Deletion Blast-Radius (generalized)
 
-위 blast-radius 원칙은 모든 공유 인프라 삭제(터널·DNS·k8s·로드밸런서 등)에 일반화됩니다 — 사용자가 지목한 것 외 모든 엔드포인트를 열거합니다.
+위 blast-radius 원칙은 모든 공유 인프라 삭제(터널·DNS·k8s·로드밸런서 등)에 일반화됩니다.
 
 | Resource | Enumerate before delete |
 |----------|-------------------------|
@@ -100,7 +100,7 @@
 | k8s resource | 그것이 받치는 모든 selector/endpoint/route |
 | Load balancer / Security group | 연결된 모든 target/rule |
 
-삭제 전 전체 서빙 엔드포인트 목록을 제시해 명시적 승인을 받습니다 — 한 호스트명의 연결 0건이 전체 무사용의 증거는 아닙니다. 영구 삭제가 불필요하면 가역적 조치(비활성화/분리/중지)를 우선하고, 진행 전 복구 가능 여부를 명시합니다.
+삭제 전 지목하지 않은 것까지 전체 서빙 엔드포인트 목록을 제시해 명시적 승인을 받습니다 — 한 호스트명의 연결 0건이 전체 무사용의 증거는 아닙니다. 영구 삭제가 불필요하면 가역적 조치(비활성화/분리/중지)를 우선하고, 진행 전 복구 가능 여부를 명시합니다.
 
 <!-- DETAIL: Infra/Resource Deletion Blast-Radius (generalized) original wording
 ### Infra/Resource Deletion Blast-Radius (generalized)
@@ -153,7 +153,7 @@ Ask-before-scan(#1327): 크레덴셜/토큰이 필요하면 블라인드 디스�
 
 ### Infra-Diagnostic File Checks — Metadata, Not Contents (#1334 ①)
 
-인프라/상태 진단 중 파일 확인은 메타데이터 명령(`ls -la`: 존재·크기·권한·mtime)만 사용하며, `cat .env` 등 시크릿 내용을 트랜스크립트로 읽는 명령은 금지입니다. 존재 확인은 메타데이터 확인이고 값 읽기는 크레덴셜 스캔입니다. 값이 꼭 필요하면 사용자에게 특정 값을 요청합니다.
+인프라/상태 진단 중 파일 확인은 메타데이터 명령(`ls -la`: 존재·크기·권한·mtime)만 사용하며, `cat .env` 등 시크릿 내용을 트랜스크립트로 읽는 명령은 금지입니다(크레덴셜 스캔).
 
 <!-- DETAIL: Infra-Diagnostic File Checks — Metadata, Not Contents (#1334 ①) original wording
 ### Infra-Diagnostic File Checks — Metadata, Not Contents (#1334 ①)
@@ -171,7 +171,7 @@ Cross-ref: 위 Ask-before-scan, R010 STOP Protocol.
 
 ### Standing User-Deny + Classifier Block → Immediate user-runs Switch (#1335 ④)
 
-사용자의 상시 "X 건드리지 마" 제약이 있는데 safety classifier가 X에 대한 동작을 1회라도 차단하면, 즉시 `!` user-runs 패턴으로 전환해 사용자가 직접 실행할 정확한 명령을 제시하고 대기하며, 차단된 편집을 다른 메커니즘으로도 재시도하지 않습니다. 사용자가 승인한 비가역 삭제가 1회 차단된 경우(상시 거부 없음)도 `!` 경로를 따릅니다(#1947). 이때도 다른 경로로 재시도하지 않고 정확한 대상과 가역 대안을 함께 제시합니다.
+사용자의 상시 "X 건드리지 마" 제약이 있는데 safety classifier가 X에 대한 동작을 1회라도 차단하면, 즉시 `!` user-runs 패턴으로 전환해 사용자가 직접 실행할 정확한 명령을 제시하고 대기하며, 차단된 편집을 다른 메커니즘으로도 재시도하지 않습니다. 승인된 비가역 삭제가 막혀도 같습니다(#1947).
 
 <!-- DETAIL: Standing User-Deny + Classifier Block, visible wording until v2.0.47
 | Anti-pattern | Required |
@@ -221,6 +221,13 @@ Verify target, assess impact scope, check recoverability, get user approval.
 2. Preserve current state
 3. Report: what was detected, why it's risky, what action was taken
 4. Wait for instructions
+-->
+
+<!-- DETAIL: visible wording shortened when the temp file exception was added (visible until v2.0.55)
+- 「Destructive Git Commands」 table, rows 1-4 ended with ", 명시 승인" and row 5 with "협업 중인 feature 브랜치는 명시 승인"; the column header now asks for it in every row, as the sentence above the table does for every call.
+- 「Infra/Resource Deletion Blast-Radius」: … 일반화됩니다 — 사용자가 지목한 것 외 모든 엔드포인트를 열거합니다.
+- 「Infra-Diagnostic File Checks」: 존재 확인은 메타데이터 확인이고 값 읽기는 크레덴셜 스캔입니다. 값이 꼭 필요하면 사용자에게 특정 값을 요청합니다. (the request to the user stays in "Ask-before-scan")
+- 「Standing User-Deny + Classifier Block」: 사용자가 승인한 비가역 삭제가 1회 차단된 경우(상시 거부 없음)도 `!` 경로를 따릅니다(#1947). 이때도 다른 경로로 재시도하지 않고 정확한 대상과 가역 대안을 함께 제시합니다. (details stay in 「Pre-Delegation Blast-Radius Enumeration」)
 -->
 
 <!-- DETAIL: destructive git commands intro

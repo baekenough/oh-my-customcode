@@ -81,7 +81,7 @@ Excludes `decision-needed`, `needs-review`, `triage-complete`, `manual-action`, 
 
 ### implement
 
-Each issue: `in-progress` label and start comment, specialist agents per file domain, tests first where they apply, commits with `Refs #N` (never `Closes`), then `verify-ready`, or `needs-review` with the error. The orchestrator writes no file. Parts 05 to 14 hold the delegation rules: a standard delegation block, fixed constraints for text edits (verbatim quotes, mirrors, counts), mutation proof for behavior changes, evidence per claim, and checks that mimic CI (template and wiki sync with `CI=true`, validate-docs, security audit).
+Each issue: `in-progress` label and start comment, specialist agents per file domain, tests first where they apply, commits with `Refs #N` (never `Closes`), then `verify-ready`, or `needs-review` with the error. The orchestrator writes no file. Parts 05 to 14 hold the delegation rules: a standard delegation block (never bypass a delete wrapper, except for the own finished temp files and folders of [[r001]]), fixed constraints for text edits (verbatim quotes, mirrors, counts), mutation proof for behavior changes, evidence per claim, and checks that mimic CI (template and wiki sync with `CI=true`, validate-docs, security audit).
 
 ### verify-build
 
@@ -120,3 +120,4 @@ Each issue: `in-progress` label and start comment, specialist agents per file do
 - Content-drift resync 2027-01-01 (v2.0.53): the coverage gate sentence follows the split CI test jobs.
 - Content-drift resync 2027-01-02 (v2.0.54): the release step fetches the tags of origin, then generates and checks the list of shipped content after the version bump and before the build (`workflows/auto-dev/17-release.yaml`).
 - Content-drift resync 2027-01-02 (v2.0.55): the tests of the hook run with their own `HOME`; `release.yml` skips its tests only when the whole CI run succeeded. The implement-handoff part changed only an example path.
+- Content-drift resync 2027-01-02 (temp file exception): the standard delegation block carries R001's temp file exception.

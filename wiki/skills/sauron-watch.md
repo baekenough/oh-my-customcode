@@ -1,7 +1,7 @@
 ---
 title: Sauron Watch
 type: skill
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - .claude/skills/sauron-watch/SKILL.md
 related:
@@ -58,3 +58,4 @@ Phase 2 also runs four structural lints — Routing Coverage, Orphan Skill Detec
 - Content-drift resync 2026-12-31 (v2.0.51): the maker removes a named verdict directory after the citing push has read it.
 - Content-drift resync 2026-12-31 (v2.0.52): the fork count comes from `verify-fork-list.sh`.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): frontmatter-only fork count; wrong references go to `mgr-creator`.
+- Content-drift resync 2027-01-02 (temp file exception): a verdict directory that the delegation named is removed by its maker after the push has read it, as the temp file exception of [[r001]] says.
