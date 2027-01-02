@@ -1,7 +1,7 @@
 ---
 title: Hada Scout
 type: skill
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - .claude/skills/hada-scout/SKILL.md
 related:
@@ -57,3 +57,4 @@ The v1.0 design ran as an external K8s CronJob with a keyword-regex layer. That 
 - Content-drift resync 2026-12-31 (v2.0.52): duplicate check covers closed issues, compares exact URLs and fails closed.
 - Content-drift resync 2026-12-31 (v2.0.52, after review): duplicates are found by topic id, else by the whole URL.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): scope is `package`; `/scout` is used only when installed.
+- Content-drift resync 2027-01-02 (v2.0.55): the source's sample project description reads 95 skills; no behavior change.

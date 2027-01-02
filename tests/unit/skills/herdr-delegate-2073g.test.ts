@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
+import { endGroup } from '../../helpers/wait-for.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2073 review round 8 (Lows after an independent PASS):
@@ -38,6 +39,10 @@ const SKILL = process.env.HD_2073G_SKILL || join(REPO_ROOT, '.claude/skills/herd
 const SCRIPTS = process.env.HD_2073G_SCRIPTS || join(SKILL, 'scripts');
 const PYTHON3 = Bun.which('python3');
 const BASE_PATH = `${PYTHON3 ? `${dirname(PYTHON3)}:` : ''}/usr/bin:/bin`;
+// These limits only end a hang (#2156); the limit of a test is above that of its child. It is set
+// here, because tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+const TIMEOUT_MS = 30_000;
+setDefaultTimeout(60_000);
 const ID = { HC_TERMINAL_ID: 'tSELF' };
 
 // Stub hc. State in $STUB_LAB: calls.log; templates.json; run.json;
@@ -111,16 +116,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (root) {
-    stopLeftovers(root);
-    rmSync(root, { recursive: true, force: true });
-  }
+  if (root) rmSync(root, { recursive: true, force: true });
 });
-
-/** Stop a process this suite started that outlived its timed-out parent (matched by lab path). */
-function stopLeftovers(path: string): void {
-  Bun.spawnSync(['/usr/bin/pkill', '-f', path]);
-}
 
 function newLab(): Lab {
   labN += 1;
@@ -156,7 +153,7 @@ function labFile(lab: Lab, name: string): string {
   return existsSync(p) ? readFileSync(p, 'utf8') : '';
 }
 
-function run(lab: Lab, argv: string[], extra: Record<string, string> = {}, timeout = 10_000) {
+function run(lab: Lab, argv: string[], extra: Record<string, string> = {}, timeout = TIMEOUT_MS) {
   const inherited = skillEnv();
   const env: Record<string, string> = {
     ...inherited,
@@ -174,9 +171,15 @@ function run(lab: Lab, argv: string[], extra: Record<string, string> = {}, timeo
     throw new Error('test isolation: HOME and CODEX_HOME must be lab directories');
   }
   const t0 = Date.now();
-  const proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout });
+  const proc = Bun.spawnSync(argv, { cwd: lab.work, env, timeout, detached: true });
   const ms = Date.now() - t0;
-  stopLeftovers(lab.dir);
+  // What it left behind: `detached`, so nothing that this test did not start is in its group (#2156).
+  endGroup(proc);
+  if (proc.exitedDueToTimeout || proc.signalCode) {
+    throw new Error(
+      `the script was stopped (${proc.signalCode}) after ${ms} ms, it did not end by itself`
+    );
+  }
   return {
     code: proc.exitCode,
     stdout: proc.stdout.toString(),
@@ -223,19 +226,19 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
       const b = spacedBrief(lab);
       // Each space of the brief path widened to 160 spaces and the last
       // character changed: the old regex needed ~7 s at 80 spaces and grows
-      // polynomially, so without the limit this run is cut by run()'s 10 s
-      // timeout. The verdict rests on exit 9 and the timeout message; the
-      // < 6 s bound only catches a missing limit.
+      // polynomially, so without the limit this run is cut by run()'s
+      // TIMEOUT_MS. The verdict rests on exit 9 and the timeout message; the
+      // 20 s bound only catches a missing limit.
       const line = `${b.replace(/ /g, ' '.repeat(160)).slice(0, -1)}X`;
       writeFileSync(join(lab.dir, 'screen-line.txt'), `${line}\n`);
       term(lab, [getScript('none', null)], 'cat "$STUB_LAB/screen-line.txt"\n');
       const r = launch(lab, b, ['--no-report']);
       expect(r.code).toBe(9);
-      expect(r.ms).toBeLessThan(6000);
+      expect(r.ms).toBeLessThan(20_000);
       expect(r.stderr).toContain('ran out of its 2 s limit, so it counts as not found');
       expect(r.stderr).toContain('never resend blindly');
       expect(sendCalled(lab)).toBe(false);
-    }, 15_000);
+    });
 
     test('negative: the spaced brief path on the screen is still found (exit 0)', () => {
       const lab = newLab();
@@ -245,7 +248,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
       const r = launch(lab, b, ['--no-report']);
       expect(r.code).toBe(0);
       expect(r.stdout).toContain('the brief path is on the screen');
-    }, 15_000);
+    });
   });
 
   describe('L2: sent=false versus the launched argv', () => {
@@ -358,6 +361,7 @@ describe.skipIf(!PYTHON3 || !existsSync('/bin/bash'))('herdr-delegate #2073 roun
         join(SCRIPTS, 'hc-lib.sh'),
         b,
       ]);
+      expect(chk.code).toBe(0);
       expect(chk.stdout.trim()).toBe('rc=0 why=');
       for (const extra of [[], ['--no-report']]) {
         const l = newLab();

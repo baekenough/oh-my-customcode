@@ -2,7 +2,7 @@
  * Unit tests for codex-installer module
  */
 
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,28 +32,36 @@ const notInstalled: InstallerDeps['ask'] = () => {
   throw new Error('not found');
 };
 
-/** Deps whose ask answers that codex is not there before the install, and is there after it. */
-function installedAfter(): InstallerDeps['ask'] {
-  let asked = 0;
-  return () => {
-    asked++;
-    if (asked === 1) {
-      throw new Error('not found');
-    }
-    return '/usr/local/bin/codex';
-  };
-}
-
 /** Deps that record every command and question and never run anything. */
 function createRecordingDeps(): { deps: InstallerDeps; commands: string[] } {
   const commands: string[] = [];
-  const refuse = (cmd: string): never => {
-    commands.push(cmd);
-    throw new Error(`exec must not run in this test: ${cmd}`);
+  const refuse = (command: string): never => {
+    commands.push(command);
+    throw new Error(`exec must not run in this test: ${command}`);
   };
   const deps = createMockDeps({ ask: refuse, exec: refuse });
   return { deps, commands };
 }
+
+/** Where npm leaves a codex on the PATH. */
+const isThere: InstallerDeps['ask'] = () => '/usr/local/bin/codex';
+
+/** Deps where codex does not come; each call of `exec` is recorded, and then does what `run` does. */
+function createInstallDeps(
+  run: () => void,
+  overrides: Partial<InstallerDeps> = {}
+): { deps: InstallerDeps; calls: unknown[] } {
+  const calls: unknown[] = [];
+  const exec = (...call: unknown[]): string => {
+    calls.push(call);
+    run();
+    return '';
+  };
+  return { deps: createMockDeps({ ask: notInstalled, exec, ...overrides }), calls };
+}
+
+/** The whole call: a time limit or a shell would be one more entry. */
+const NPM_CALL = ['npm', ['install', '-g', '@openai/codex'], { stdio: 'inherit' }];
 
 // #1795: running the real `codex` binary writes under ~/.codex. The integration
 // tests below start real programs, but with an explicit PATH holding either a
@@ -89,36 +97,21 @@ function createProgramDeps(binDir: string): InstallerDeps {
   });
 }
 
-/**
- * Clear all three env-guard variables and return a restore function.
- * Always call restore() in a finally block.
- */
-function clearEnvGuards(): () => void {
-  const savedCI = process.env.CI;
-  const savedNodeEnv = process.env.NODE_ENV;
-  const savedBunEnv = process.env.BUN_ENV;
+const GUARDS = ['CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'NODE_ENV', 'BUN_ENV'] as const;
 
-  delete process.env.CI;
-  delete process.env.NODE_ENV;
-  delete process.env.BUN_ENV;
-
-  return () => {
-    if (savedCI !== undefined) {
-      process.env.CI = savedCI;
-    } else {
-      delete process.env.CI;
+/** Run `test` with only these of the variables that mark a CI or test run. */
+function withGuards<T>(env: Partial<Record<(typeof GUARDS)[number], string>>, test: () => T): T {
+  const saved = GUARDS.map((name) => [name, process.env[name]] as const);
+  for (const name of GUARDS) delete process.env[name];
+  Object.assign(process.env, env);
+  try {
+    return test();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
-    if (savedNodeEnv !== undefined) {
-      process.env.NODE_ENV = savedNodeEnv;
-    } else {
-      delete process.env.NODE_ENV;
-    }
-    if (savedBunEnv !== undefined) {
-      process.env.BUN_ENV = savedBunEnv;
-    } else {
-      delete process.env.BUN_ENV;
-    }
-  };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -178,237 +171,71 @@ describe('codex-installer', () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // installCodex — env-guard branches
-  // ---------------------------------------------------------------------------
-
-  describe('installCodex — env guards', () => {
-    it('should return false in test environment (BUN_ENV=test)', () => {
-      const originalBunEnv = process.env.BUN_ENV;
-      process.env.BUN_ENV = 'test';
-      try {
-        const { deps, commands } = createRecordingDeps();
-        expect(installCodex(deps)).toBe(false);
-        expect(commands).toEqual([]);
-      } finally {
-        if (originalBunEnv !== undefined) {
-          process.env.BUN_ENV = originalBunEnv;
-        } else {
-          delete process.env.BUN_ENV;
-        }
-      }
+  describe('installCodex', () => {
+    it.each([
+      { CI: 'true' },
+      { CI: '1' },
+      { GITHUB_ACTIONS: 'true' },
+      { TF_BUILD: 'True' },
+      { NODE_ENV: 'test' },
+      { BUN_ENV: 'test' },
+    ])('runs nothing in a CI or test run: %o', (env) => {
+      const { deps, commands } = createRecordingDeps();
+      expect(withGuards(env, () => installCodex(deps))).toBe(false);
+      expect(commands).toEqual([]);
     });
 
-    it('should return false when NODE_ENV=test', () => {
-      const originalBunEnv = process.env.BUN_ENV;
-      const originalNodeEnv = process.env.NODE_ENV;
-      delete process.env.BUN_ENV;
-      process.env.NODE_ENV = 'test';
-      try {
-        const { deps, commands } = createRecordingDeps();
-        expect(installCodex(deps)).toBe(false);
-        expect(commands).toEqual([]);
-      } finally {
-        if (originalBunEnv !== undefined) {
-          process.env.BUN_ENV = originalBunEnv;
-        }
-        if (originalNodeEnv !== undefined) {
-          process.env.NODE_ENV = originalNodeEnv;
-        } else {
-          delete process.env.NODE_ENV;
-        }
-      }
-    });
-
-    it('should return false when CI=true', () => {
-      const originalCI = process.env.CI;
-      const originalBunEnv = process.env.BUN_ENV;
-      const originalNodeEnv = process.env.NODE_ENV;
-      delete process.env.BUN_ENV;
-      delete process.env.NODE_ENV;
-      process.env.CI = 'true';
-      try {
-        const { deps, commands } = createRecordingDeps();
-        expect(installCodex(deps)).toBe(false);
-        expect(commands).toEqual([]);
-      } finally {
-        if (originalCI !== undefined) {
-          process.env.CI = originalCI;
-        } else {
-          delete process.env.CI;
-        }
-        if (originalBunEnv !== undefined) {
-          process.env.BUN_ENV = originalBunEnv;
-        }
-        if (originalNodeEnv !== undefined) {
-          process.env.NODE_ENV = originalNodeEnv;
-        }
-      }
-    });
-
-    it('should return false when CI is set to any truthy value', () => {
-      const originalCI = process.env.CI;
-      const originalBunEnv = process.env.BUN_ENV;
-      const originalNodeEnv = process.env.NODE_ENV;
-      delete process.env.BUN_ENV;
-      delete process.env.NODE_ENV;
-      process.env.CI = '1';
-      try {
-        const { deps, commands } = createRecordingDeps();
-        expect(installCodex(deps)).toBe(false);
-        expect(commands).toEqual([]);
-      } finally {
-        if (originalCI !== undefined) {
-          process.env.CI = originalCI;
-        } else {
-          delete process.env.CI;
-        }
-        if (originalBunEnv !== undefined) {
-          process.env.BUN_ENV = originalBunEnv;
-        }
-        if (originalNodeEnv !== undefined) {
-          process.env.NODE_ENV = originalNodeEnv;
-        }
-      }
-    });
-
-    it('should not run any command under the ambient test environment', () => {
-      // bun test sets NODE_ENV=test, so the env guard returns before any command
+    it('runs nothing under the environment of this test run', () => {
       const { deps, commands } = createRecordingDeps();
       expect(installCodex(deps)).toBe(false);
       expect(commands).toEqual([]);
     });
-  });
 
-  // ---------------------------------------------------------------------------
-  // installCodex — mock-based install branches
-  // ---------------------------------------------------------------------------
-
-  describe('installCodex — install branches (mock deps)', () => {
-    it('should return true immediately when codex is already installed', () => {
-      const restore = clearEnvGuards();
-      try {
-        const questions: string[] = [];
-        const commands: string[] = [];
-        const deps = createMockDeps({
-          ask: (command, args) => {
-            questions.push([command, ...args].join(' '));
-            return '/usr/local/bin/codex';
-          },
-          exec: (cmd) => {
-            commands.push(cmd);
-            return Buffer.from('');
-          },
-          getPlatform: () => 'darwin',
-        });
-        expect(installCodex(deps)).toBe(true);
-        expect(questions).toEqual(['which codex']);
-        expect(commands).toEqual([]);
-      } finally {
-        restore();
-      }
+    it.each(['false', '0'])('CI=%s is no CI run', (CI) => {
+      const { deps, calls } = createInstallDeps(() => undefined, { ask: isThere });
+      expect(withGuards({ CI }, () => installCodex(deps))).toBe(true);
+      expect(calls).toEqual([NPM_CALL]);
     });
 
-    it('should install via brew on darwin and return true', () => {
-      const restore = clearEnvGuards();
-      try {
-        const commands: string[] = [];
-        const deps = createMockDeps({
-          ask: installedAfter(),
-          exec: (cmd) => {
-            commands.push(cmd);
-            return Buffer.from('ok');
-          },
-          getPlatform: () => 'darwin',
-        });
-        expect(installCodex(deps)).toBe(true);
-        expect(commands).toEqual(['brew install openai-codex']);
-      } finally {
-        restore();
-      }
+    it.each([
+      'darwin',
+      'linux',
+    ] as const)('on %s: npm alone, started without a shell and without a time limit', (system) => {
+      const { deps, calls } = createInstallDeps(() => undefined, {
+        ask: isThere,
+        getPlatform: () => system,
+      });
+      expect(withGuards({}, () => installCodex(deps))).toBe(true);
+      expect(calls).toEqual([NPM_CALL]);
     });
 
-    it('should fall back to npm on darwin when brew fails, and return true', () => {
-      const restore = clearEnvGuards();
-      try {
-        const commands: string[] = [];
-        const deps = createMockDeps({
-          ask: installedAfter(),
-          exec: (cmd) => {
-            commands.push(cmd);
-            if (cmd.startsWith('brew')) {
-              throw new Error('brew failed');
-            }
-            return Buffer.from('ok');
-          },
-          getPlatform: () => 'darwin',
-        });
-        expect(installCodex(deps)).toBe(true);
-        expect(commands).toEqual(['brew install openai-codex', 'npm install -g @openai/codex']);
-      } finally {
-        restore();
-      }
+    it('runs nothing on another system', () => {
+      const { deps, calls } = createInstallDeps(() => undefined, { getPlatform: () => 'win32' });
+      expect(withGuards({}, () => installCodex(deps))).toBe(false);
+      expect(calls).toEqual([]);
     });
 
-    it('should install via npm on linux and return true', () => {
-      const restore = clearEnvGuards();
-      try {
-        const commands: string[] = [];
-        const deps = createMockDeps({
-          ask: installedAfter(),
-          exec: (cmd) => {
-            commands.push(cmd);
-            return Buffer.from('ok');
-          },
-          getPlatform: () => 'linux',
-        });
-        expect(installCodex(deps)).toBe(true);
-        expect(commands).toEqual(['npm install -g @openai/codex']);
-      } finally {
-        restore();
-      }
+    it('false when npm ends well and there is still no codex', () => {
+      const { deps } = createInstallDeps(() => undefined);
+      expect(withGuards({}, () => installCodex(deps))).toBe(false);
     });
 
-    it('should return false for unsupported OS', () => {
-      const restore = clearEnvGuards();
+    it.each<[string, object, boolean | 'stopped', number]>([
+      ['npm fails', { status: 1, signal: null }, false, 1],
+      ['npm is ended by another signal', { status: null, signal: 'SIGTERM' }, false, 1],
+      ['Ctrl+C ends npm', { status: null, signal: 'SIGINT' }, 'stopped', 0],
+      ['npm handles Ctrl+C and exits', { status: 130, signal: null }, 'stopped', 0],
+    ])('%s: one try, and a failure is only said when it is one', (_case, how, outcome, said) => {
+      const warnSpy = spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
-        const deps = createMockDeps({ ask: notInstalled, getPlatform: () => 'win32' });
-        expect(installCodex(deps)).toBe(false);
-      } finally {
-        restore();
-      }
-    });
-
-    it('should return false when all install methods fail (outer catch)', () => {
-      const restore = clearEnvGuards();
-      try {
-        // On linux, npm throws → outer catch returns false
-        const deps = createMockDeps({
-          ask: notInstalled,
-          exec: () => {
-            throw new Error('install failed');
-          },
-          getPlatform: () => 'linux',
+        const { deps, calls } = createInstallDeps(() => {
+          throw Object.assign(new Error('npm ended'), how);
         });
-        expect(installCodex(deps)).toBe(false);
+        expect(withGuards({}, () => installCodex(deps))).toBe(outcome);
+        expect(calls).toHaveLength(1);
+        expect(warnSpy).toHaveBeenCalledTimes(said);
       } finally {
-        restore();
-      }
-    });
-
-    it('should return false when darwin brew AND npm both fail (outer catch)', () => {
-      const restore = clearEnvGuards();
-      try {
-        const deps = createMockDeps({
-          ask: notInstalled,
-          exec: () => {
-            throw new Error('install failed');
-          },
-          getPlatform: () => 'darwin',
-        });
-        expect(installCodex(deps)).toBe(false);
-      } finally {
-        restore();
+        warnSpy.mockRestore();
       }
     });
   });

@@ -4940,7 +4940,7 @@ Opus 4.8에서 thinking blocks가 수정되어 API 오류가 발생하던 버그
 ### `claude -p`와 SDK 결과
 
 - CHANGELOG 원문: "Added `earlier_results` to `claude -p --output-format json`: the answers of earlier turns, when background work starts another turn"
-  (353) 배경 작업이 새 턴을 시작하면 `claude -p --output-format json` 출력의 `earlier_results`에 앞선 턴의 답이 담깁니다. (353) 이 저장소가 `claude -p`를 호출하는 `packages/serve/src/lib/server/claude-cli.ts`(40·86·117·174행)와 `.claude/hooks/scripts/playwright-compress.sh`(54행)는 이 출력 형식을 지정하지 않으므로 바꾸지 않습니다. (353)
+  (353) 배경 작업이 새 턴을 시작하면 `claude -p --output-format json` 출력의 `earlier_results`에 앞선 턴의 답이 담깁니다. (353) 이 저장소가 `claude -p`를 호출하는 `packages/serve/src/lib/server/claude-cli.ts`(40·86·117·174행)와 `.claude/hooks/scripts/playwright-compress.sh`(54행)는 이 출력 형식을 지정하지 않으므로 바꾸지 않습니다(`claude-cli.ts`는 v2.0.55에서 web UI와 함께 제거되었습니다). (353)
 - CHANGELOG 원문: "Fixed `claude -p` and the SDK returning an empty result when a reply switched to a fallback model partway through"
   (353) 응답 도중 대체 모델로 바뀐 경우 `claude -p`와 SDK가 빈 결과를 돌려주던 문제가 수정되었습니다. (353) 위 두 호출부는 텍스트 결과를 쓰므로 구버전에서는 이 조건의 빈 결과를 정상 답으로 읽지 않습니다. (353)
 - CHANGELOG 원문: "Fixed `structured_output` missing from `claude -p --output-format json --json-schema` when background work or another session's message started a later turn"

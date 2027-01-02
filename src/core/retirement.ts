@@ -7,9 +7,11 @@
  */
 
 import { type Dirent, constants as fsConstants, type Stats } from 'node:fs';
-import { access, lstat, readdir, realpath, rename } from 'node:fs/promises';
+import { access, lstat, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { i18n } from '../i18n/index.js';
+import { withoutCompanions } from '../utils/companion-files.js';
+import { assertNothingBeside, rename } from '../utils/disk.js';
 import { parseJsonText, readTextFile, resolveTemplatePath } from '../utils/fs.js';
 import {
   INSTRUCTION_BACKUP_SUFFIX,
@@ -262,6 +264,7 @@ async function lookAt(
   unit.isLink = found.isSymbolicLink();
   const problem = await placeProblem(targetDir, path, kind === 'rtk').catch(reasonOf);
   if (problem !== null) unit.problem = problem;
+  unit.problem ??= await assertNothingBeside(place).then(() => undefined, reasonOf);
   if (!found.isDirectory()) {
     unit.files = [await lookAtFile(targetDir, path)];
     unit.isLink ||= !found.isFile();
@@ -272,7 +275,10 @@ async function lookAt(
   if (shipped.has(path)) return { ...unit, problem: 'not a regular owned file' };
   const folders = [`${path} ${stateOf(found)}`];
   const list = async (dir: string): Promise<void> => {
-    const entries: Dirent[] = await readdir(join(targetDir, dir), { withFileTypes: true });
+    const all: Dirent[] = await readdir(join(targetDir, dir), { withFileTypes: true });
+    // Elsewhere nobody takes them along, and the folder in the backup would stay for them
+    const isMacos = process.platform === 'darwin';
+    const entries = isMacos ? await withoutCompanions(join(targetDir, dir), all) : all;
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const child = `${dir}/${entry.name}`;
       if (!entry.isDirectory()) unit.files.push(await lookAtFile(targetDir, child));

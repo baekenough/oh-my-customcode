@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { endRecorded, psOf, readPid, waitFor } from '../../helpers/wait-for.js';
 
 // #2065 (owner comment 2026-12-14, proposals 1 and 2): two herdr hooks.
 //   1. herdr-idle-advisor.sh — PreToolUse(Agent|Task) advisory naming idle/done herdr agents.
@@ -33,6 +34,9 @@ const REINJECT_MIRROR = join(REPO_ROOT, 'templates/.claude/hooks/scripts/claude-
 const SKILL_DIR = join(REPO_ROOT, '.claude/skills/herdr-delegate');
 const SELF = 't0';
 const TIMEOUT_MS = 15_000;
+// Above the limits of the runs and waits of one test, so that these end first (#2156). Set here,
+// because tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+setDefaultTimeout(90_000);
 const INSTRUCTION =
   'Use herdr-delegate: check idle herdr agents before every spawn/dispatch, not a wait; verification/review by another model family.';
 
@@ -62,6 +66,17 @@ interface Sandbox {
 
 let sb: Sandbox;
 
+/** The sleep of a hanging hc: no process but those of this test run has this time. */
+const HANG = `sleep 90.${process.pid}`;
+
+/** The stub hc processes that hung, of every run so far. */
+function hungPids(): number[] {
+  const file = join(sb.stub, 'hang.pid');
+  const lines = existsSync(file) ? readFileSync(file, 'utf-8').split('\n').filter(Boolean) : [];
+  return lines.map((line) => readPid(line, file));
+}
+const hungGone = (): boolean => hungPids().every((pid) => psOf(pid, 'stat') === '');
+
 beforeEach(() => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-herdr-2065-')));
   sb = {
@@ -86,7 +101,7 @@ beforeEach(() => {
       'mode=$(cat "$d/mode" 2>/dev/null) || mode=""',
       'case "$mode" in',
       '  fail) exit 1 ;;',
-      '  hang) echo $$ > "$d/hang.pid"; exec sleep 30 ;;',
+      `  hang) echo $$ >> "$d/hang.pid"; exec ${HANG} ;;`,
       'esac',
       'case "$1" in',
       '  ls) cat "$d/ls.json" ;;',
@@ -97,9 +112,11 @@ beforeEach(() => {
     ].join('\n')
   );
   chmodSync(sb.hc, 0o755);
+  writeFileSync(join(sb.stub, 'bash-env.sh'), WATCH_DETECTOR);
 });
 
 afterEach(() => {
+  endRecorded(hungPids(), [HANG]);
   rmSync(sb.root, { recursive: true, force: true });
 });
 
@@ -146,6 +163,7 @@ function hookEnv(extra: Record<string, string> = {}, inside = true): Record<stri
     HOME: sb.home,
     HC: sb.hc,
     HC_STUB_DIR: sb.stub,
+    BASH_ENV: join(sb.stub, 'bash-env.sh'),
     OMCUSTOM_STATE_DIR: sb.state,
     CLAUDE_PROJECT_DIR: REPO_ROOT,
     ...(inside ? { HC_TERMINAL_ID: SELF } : {}),
@@ -174,11 +192,17 @@ function run(script: string, env: Record<string, string>, input: string): Run {
     timeout: TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
+  const ms = performance.now() - t0;
+  if (p.exitedDueToTimeout || p.signalCode) {
+    throw new Error(
+      `the hook was stopped (${p.signalCode}) after ${Math.round(ms)} ms, it did not end by itself`
+    );
+  }
   return {
     exitCode: p.exitCode,
     stdout: p.stdout.toString(),
     stderr: p.stderr.toString(),
-    ms: performance.now() - t0,
+    ms,
   };
 }
 
@@ -194,20 +218,65 @@ function advise(extra: Record<string, string> = {}, inside = true, tool = 'Agent
 // DEADLINE_HIT_MS, is retried; it left no state behind, so a retry is a clean repeat. A silent call
 // that returned quickly, or one that is still silent after the last attempt, is returned as is
 // and fails the assertion.
-const DEADLINE_HIT_MS = 1_900;
+const DEADLINE_HIT_MS = 2_000;
 const ADVISE_ATTEMPTS = 3;
+
+// bash reads this file before each script (BASH_ENV): a detector that comes to its end writes that
+// down; one that is killed at the limit does not. $0 is the script only once it runs.
+const WATCH_DETECTOR =
+  'trap \'case "$0" in */hc-detect.sh) echo finished >> "$HC_STUB_DIR/finished.log" ;; esac\' EXIT\n';
+const finishedLog = (): string => join(sb.stub, 'finished.log');
+
+interface Traces {
+  called: number;
+  finished: number;
+}
+
+/** What the detector left in all runs so far: calls of the stub hc, and runs that came to their end. */
+function traces(): Traces {
+  const file = finishedLog();
+  const finished = existsSync(file) ? readFileSync(file, 'utf-8').split('\n').length - 1 : 0;
+  return { called: hcCalls().length, finished };
+}
+
+/** True when the detector was started after `before`, and did not finish. */
+function detectorCut(before: Traces): boolean {
+  const now = traces();
+  return now.called > before.called && now.finished === before.finished;
+}
+
+/** True for a silent run that the limit of the detector explains. `before`: traces() up to this run. */
+const hitDeadline = (r: Run, before: Traces): boolean =>
+  r.exitCode === 0 &&
+  r.stdout === '' &&
+  r.stderr === '' &&
+  r.ms >= DEADLINE_HIT_MS &&
+  detectorCut(before);
 
 /** The final advise() run for calls that must emit; retries only a detector-deadline miss. */
 function adviseShownRun(extra: Record<string, string> = {}, inside = true, tool = 'Agent'): Run {
+  let before = traces();
   let r = advise(extra, inside, tool);
-  for (
-    let attempt = 1;
-    attempt < ADVISE_ATTEMPTS && r.exitCode === 0 && r.stdout === '' && r.ms >= DEADLINE_HIT_MS;
-    attempt++
-  ) {
+  for (let i = 1; i < ADVISE_ATTEMPTS && hitDeadline(r, before); i++) {
+    before = traces();
     r = advise(extra, inside, tool);
   }
   return r;
+}
+
+/**
+ * The time of the fastest of up to ADVISE_ATTEMPTS runs: one slow run on a busy machine does not fail
+ * a time bound, while a limit at or above the bound does in every run (#2156). Stops at the first one
+ * below `boundMs`. Only a run in which a stub hc hung counts; Infinity when there was none.
+ */
+function fastestHang(boundMs: number, once: () => Run): number {
+  let fastest = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ADVISE_ATTEMPTS && fastest >= boundMs; i++) {
+    const before = hungPids().length;
+    const { ms } = once();
+    if (hungPids().length > before) fastest = Math.min(fastest, ms);
+  }
+  return fastest;
 }
 
 /** adviseShownRun().stdout after asserting the final run exited 0 with an empty stderr. */
@@ -218,6 +287,7 @@ function adviseShown(extra: Record<string, string> = {}, inside = true, tool = '
 }
 
 function contextOf(r: Run, event: string): string {
+  expect(r.exitCode).toBe(0);
   const parsed = JSON.parse(r.stdout) as {
     hookSpecificOutput: { hookEventName: string; additionalContext: string };
   };
@@ -515,8 +585,7 @@ describe('#2065 herdr-idle-advisor.sh', () => {
       { stdout: 'ignore', stderr: 'ignore' }
     );
     try {
-      for (let i = 0; i < 100 && !existsSync(ready); i++) Bun.sleepSync(50);
-      expect(existsSync(ready)).toBe(true);
+      await waitFor(() => existsSync(ready), 'the other process holds the lock');
       expectSilent(advise());
       // Under an inherited errexit (SHELLOPTS) the contention exit (75) still ends in exit 0.
       expectSilent(advise({ SHELLOPTS: 'errexit' }));
@@ -656,33 +725,30 @@ describe('#2065 herdr-idle-advisor.sh', () => {
     expect(hcCalls()).toEqual([]);
   });
 
-  it('hc hanging: silent after the 2 s bound, and the hung hc is killed with its group', () => {
+  it('hc hanging: silent after the 2 s bound, and the hung hc is killed with its group', async () => {
     setTerminals(IDLE_SET);
     setMode('hang');
-    const r = advise();
-    expectSilent(r);
-    expect(r.ms).toBeGreaterThanOrEqual(1_900);
-    expect(r.ms).toBeLessThan(5_000);
-    const pid = Number(readFileSync(join(sb.stub, 'hang.pid'), 'utf-8').trim());
-    expect(Number.isInteger(pid) && pid > 1).toBe(true);
-    let alive = true;
-    try {
-      process.kill(pid, 0);
-    } catch {
-      alive = false;
-    }
-    expect(alive).toBe(false);
+    const once = (): Run => {
+      const r = advise();
+      expectSilent(r);
+      expect(r.ms).toBeGreaterThanOrEqual(DEADLINE_HIT_MS);
+      return r;
+    };
+    expect(fastestHang(5_000, once)).toBeLessThan(5_000);
+    await waitFor(hungGone, 'the end of every hung hc');
   });
 
   it('OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS lowers the bound; values above 2000 are ignored', () => {
     setTerminals(IDLE_SET);
     setMode('hang');
-    const fast = advise({ OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS: '300' });
-    expectSilent(fast);
-    expect(fast.ms).toBeLessThan(1_800);
-    const capped = advise({ OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS: '9000' });
-    expectSilent(capped);
-    expect(capped.ms).toBeLessThan(5_000);
+    const silentWith = (limit: string) => (): Run => {
+      const r = advise({ OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS: limit });
+      expectSilent(r);
+      return r;
+    };
+    // 1000 and not less: the stub hc has to start within it, or the run does not count.
+    expect(fastestHang(1_800, silentWith('1000'))).toBeLessThan(1_800);
+    expect(fastestHang(5_000, silentWith('9000'))).toBeLessThan(5_000);
   });
 
   it('non-JSON stdin inside herdr: silent, exit 0', () => {
@@ -700,6 +766,7 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
   /** A project with a CLAUDE.md and the real skill linked in. */
   function project(): string {
     const dir = join(sb.root, 'project');
+    if (existsSync(dir)) return dir; // a repeated run
     mkdirSync(join(dir, '.claude/skills'), { recursive: true });
     writeFileSync(join(dir, 'CLAUDE.md'), '# fixture rules\n');
     symlinkSync(SKILL_DIR, join(dir, '.claude/skills/herdr-delegate'));
@@ -715,12 +782,41 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
     );
   }
 
+  const REINJECTED = '[claude-md-reinject] CLAUDE.md re-injection (source: compact)';
+
+  /** True for the run that the 2 s limit of the detector explains: all as expected but the block. */
+  function onlyBlockMissing(r: Run, bodyOff: boolean): boolean {
+    const hookSpecificOutput = {
+      hookEventName: 'SessionStart',
+      additionalContext: `${REINJECTED}\n\n# fixture rules`,
+    };
+    return (
+      r.exitCode === 0 &&
+      r.ms >= DEADLINE_HIT_MS &&
+      r.stdout === (bodyOff ? '' : `${JSON.stringify({ hookSpecificOutput })}\n`) &&
+      r.stderr === (bodyOff ? '' : `${REINJECTED}\n`)
+    );
+  }
+
+  /** reinject() for calls that must show the herdr block; repeated only when the limit explains it. */
+  function reinjectShown(extra: Record<string, string> = {}): Run {
+    const bodyOff = extra.OMCUSTOM_CLAUDEMD_REINJECT === 'off';
+    let before = traces();
+    let r = reinject(extra);
+    const again = (): boolean => onlyBlockMissing(r, bodyOff) && detectorCut(before);
+    for (let i = 1; i < ADVISE_ATTEMPTS && again(); i++) {
+      before = traces();
+      r = reinject(extra);
+    }
+    return r;
+  }
+
   const herdrBlock = (rows: string): string =>
     `[herdr-delegate] This session runs inside herdr. Terminals in this directory (address agent state):\n${rows}\n${INSTRUCTION}`;
 
   it('inside herdr: CLAUDE.md, then the terminal list and the instruction line', () => {
     setTerminals(IDLE_SET);
-    const r = reinject();
+    const r = reinjectShown();
     expect(r.exitCode).toBe(0);
     const ctx = contextOf(r, 'SessionStart');
     expect(ctx).toBe(
@@ -739,7 +835,7 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
         hooks: { Stop: [{ hooks: [{ type: 'command', command: 'bash .claude/hooks/x.sh' }] }] },
       })
     );
-    const ctx = contextOf(reinject(), 'SessionStart');
+    const ctx = contextOf(reinjectShown(), 'SessionStart');
     expect(ctx.endsWith(herdrBlock('- t1 codex idle'))).toBe(true);
   });
 
@@ -761,7 +857,7 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
 
   it('no candidate in this directory: the list says none', () => {
     setTerminals([]);
-    const ctx = contextOf(reinject(), 'SessionStart');
+    const ctx = contextOf(reinjectShown(), 'SessionStart');
     expect(ctx.endsWith(herdrBlock('- (none in this directory)'))).toBe(true);
   });
 
@@ -777,14 +873,17 @@ describe('#2065 claude-md-reinject.sh herdr block', () => {
   it('hc hanging: bounded, no herdr block', () => {
     setTerminals(IDLE_SET);
     setMode('hang');
-    const r = reinject();
-    expect(r.ms).toBeLessThan(5_000);
-    expect(contextOf(r, 'SessionStart')).not.toContain('[herdr-delegate]');
+    const once = (): Run => {
+      const r = reinject();
+      expect(onlyBlockMissing(r, false)).toBe(true);
+      return r;
+    };
+    expect(fastestHang(5_000, once)).toBeLessThan(5_000);
   });
 
   it('CLAUDE.md opted out and no task state: the herdr note alone', () => {
     setTerminals([{ address: 't1', app: 'codex', status: 'idle' }]);
-    const r = reinject({ OMCUSTOM_CLAUDEMD_REINJECT: 'off' });
+    const r = reinjectShown({ OMCUSTOM_CLAUDEMD_REINJECT: 'off' });
     expect(r.stderr).toBe('[claude-md-reinject] herdr note (source: compact)\n');
     expect(contextOf(r, 'SessionStart')).toBe(herdrBlock('- t1 codex idle'));
   });

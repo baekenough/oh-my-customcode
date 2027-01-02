@@ -33,7 +33,7 @@ Measured in a 200K window:
 
 ## Limits of these numbers
 
-- **The skill set has changed.** The measurements were made before v2.0.52 with 115 skills. There are now 96 (77 in a new install), so your numbers may differ.
+- **The skill set has changed.** The measurements were made before v2.0.52 with 115 skills. There are now 95 (77 in a new install), so your numbers may differ.
 - **More hits mean that skills are called more often.** That results get better was not shown.
 - **Test conditions**: 2026-12-30, Claude Code 2.1.358, Sonnet 5.6 only, run with `claude -p`. Only the skill frontmatter was copied into a temporary project, without CLAUDE.md, rules or agents. A hook recorded the first skill call and blocked it, so no skill ran.
 - **Requests**: 52, of which 46 needed a skill, with no tool other than the skill tool. The hit rates count those 46. Most rows have 138 runs (three per request); the `0.04` row has 92.

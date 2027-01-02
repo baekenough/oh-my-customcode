@@ -20,6 +20,7 @@ import {
   sayRolledBack,
 } from '../core/snapshot.js';
 import { i18n } from '../i18n/index.js';
+import { installMissingCodex } from './codex-step.js';
 import { printHookCalls, printHookChanges } from './hook-report.js';
 import { printReplacedFiles, printSome } from './replaced-files.js';
 import { getDefaultWizardResult, isInteractiveMode, runInitWizard } from './wizard.js';
@@ -256,15 +257,20 @@ async function refuseNewerProject(
  */
 export async function initCommand(options: InitCommandOptions): Promise<InitResult> {
   const targetDir = process.cwd();
+  let result: InitResult;
   try {
     // Also while a question is open: what the answers are for must not change meanwhile
-    return await lockProject(targetDir, 'init', () => runInit(targetDir, options), {
+    result = await lockProject(targetDir, 'init', () => runInit(targetDir, options), {
       marker: 'allow',
     });
   } catch (error) {
     if (!isLockError(error)) throw error;
     return stopWith(error.message);
   }
+  // Only a new installation has these; everything else has said its outcome
+  if (result.installedPaths === undefined) return result;
+  if (!result.failed) installMissingCodex();
+  return sayOutcome(result);
 }
 
 /** Undo an interrupted init. Null when there was none, or when it is undone and init may go on. */
@@ -339,7 +345,7 @@ async function runInit(targetDir: string, options: InitCommandOptions): Promise<
     sayUnfinished(installResult, targetDir);
     await recordInstall(targetDir);
 
-    return sayOutcome(initResult);
+    return initResult;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(i18n.t('cli.init.failed'), errorMessage);

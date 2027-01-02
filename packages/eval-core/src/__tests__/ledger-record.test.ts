@@ -1,4 +1,4 @@
-/** The rules that collect and the pages of packages/serve share: what is a call, when was it. */
+/** The rules of collect: what is a call, when was it. */
 import { describe, expect, it } from 'bun:test';
 import { timeOf, toLedgerRecord } from '../collect/ledger-record.js';
 

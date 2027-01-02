@@ -57,7 +57,7 @@ Then run `CI=true bash .github/scripts/verify-version-sync.sh`. It must exit 0 b
 
 Where `scripts/generate-retired-template-paths.ts` exists, `templates/shipped-content.json` belongs to the bump too. The new version makes this list stale, and the version check does not read it:
 
-1. After the bump of `package.json` and `templates/manifest.json` and before the build, run `git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts`. The generator reads the local tags.
+1. After the bump of `package.json` and `templates/manifest.json` and before the build, run `git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts`. The generator reads the local tags. If this command exits with any code but 0 (fetch or generator), stop and report, and do not run the generator without the fetch: a list made with missing tags is wrong.
 2. Before the version commit, `bun run scripts/generate-retired-template-paths.ts --check` must exit 0. Otherwise there is no commit: repeat 1.
 3. Stage `templates/shipped-content.json` with the version files, and again after a repeated generation.
 

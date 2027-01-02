@@ -5,18 +5,9 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import {
-  chmod,
-  link,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rmdir,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { chmod, link, mkdir, removeEmptyFolder, unlink, writeFile } from '../utils/disk.js';
 import { parseJson } from '../utils/parse.js';
 import { hasNoHardLinks } from './project-path.js';
 
@@ -289,7 +280,7 @@ export class RunBackup {
   async removeEmpty(): Promise<void> {
     for (const dir of [...this.created].sort((a, b) => b.length - a.length)) {
       try {
-        await rmdir(dir);
+        await removeEmptyFolder(dir);
         this.created.delete(dir);
       } catch {
         // Not empty (it holds a file that stays) or gone: keep it.

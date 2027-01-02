@@ -14,11 +14,8 @@ The option tables below follow `omcustom <command> --help`. Run it for the text 
 | `omcustom sync` | Check `.claude/` configuration drift or export a snapshot |
 | `omcustom doctor` | Verify installation health |
 | `omcustom security` | Scan hooks, settings, and templates for security issues |
-| `omcustom web` | Manage the Web UI server (`start`, `stop`, `status`, `open`) |
 | `omcustom projects` | List projects on this machine where oh-my-customcode is installed |
 | `omcustom unregister` | Remove a project from the local registry |
-| `omcustom serve` | Deprecated alias for `omcustom web start` |
-| `omcustom serve-stop` | Deprecated alias for `omcustom web stop` |
 
 ## Self-update
 
@@ -29,7 +26,7 @@ The option tables below follow `omcustom <command> --help`. Run it for the text 
 - Under `npx`, the re-run is pinned to the resolved version (`npx -y oh-my-customcode@<version>`).
 - If the running CLI is not under `npm root -g` (for example a pnpm, bun, or volta global, or `bunx`/`pnpm dlx`), nothing is installed and one line says to update it with the package manager that installed it. The rule is path-based: any install outside `npm root -g` is not auto-updated, gets this line on every run, and `--skip-self` silences it. Volta is an unmeasured example of such an install (its package directory is expected, not verified, to be outside `npm root -g`); detection has no Volta special case.
 - While the re-run child is running, Ctrl+C (SIGINT) is held by the parent until the child exits. If the child exits normally, its exit code is the one your shell sees; if the child is killed by SIGINT, the parent exits 130.
-- While any other child runs (`npm view`, `npm root -g`, `npm install -g`, the `--version` probe), Ctrl+C is also held until that child exits. If Ctrl+C ended that child (killed by SIGINT, or exited with code 130), the command stops with exit code 130 and does not continue into the update work; it is not reported as a failed lookup, install, or probe.
+- While any other child runs (`npm view`, `npm root -g`, `npm install -g`, the `--version` probe), Ctrl+C is also held until that child exits. If Ctrl+C ended that child (killed by SIGINT, or exited with code 130), the command stops with exit code 130 and does not continue into the update work (the [Codex step](#codex-cli) is different: nothing comes after it); it is not reported as a failed lookup, install, or probe.
 - CI runs the tests for this Ctrl+C handling on Linux (`ubuntu-latest`) only, not on macOS. Windows is not a supported platform. Windows may report a Ctrl+C-terminated child as an exit code (0xC000013A) rather than a signal; this has not been measured.
 - Every failure prints one line and the command continues with the current version:
   - A failed version lookup, install, `--version` probe, or re-run names `npm install -g oh-my-customcode@latest` and `--skip-self`.
@@ -49,7 +46,15 @@ If an old global CLI cannot update itself, install the latest once with `npm ins
 
 ## One command at a time
 
-Commands that write in a project (`init`, `update`, `doctor --fix`, and `sync --export` for both folders) lock it with a file in the project folder. While one of them runs, another one writes nothing, names the running command and exits with `1`; `update --all` reports the project as failed and goes on with the others. The next command takes over the lock of a process that is gone. When it cannot tell, for example because the lock is from another computer, the message names the files to delete. The pages of the Web UI that create an agent, a skill or a guide take the same lock: while a command runs, or after an interrupted `init`, they save nothing and say so.
+Commands that write in a project (`init`, `update`, `doctor --fix`, and `sync --export` for both folders) lock it with a file in the project folder. While one of them runs, another one writes nothing, names the running command and exits with `1`; `update --all` reports the project as failed and goes on with the others. The next command takes over the lock of a process that is gone. When it cannot tell, for example because the lock is from another computer, the message names the files to delete.
+
+## Codex CLI
+
+`init` and `update` install the Codex CLI with `npm install -g @openai/codex` when there is no `codex` on the PATH. It is the last step: once per command, also for `update --all`, when no project is locked any more. `init --from-snapshot`, `init --rollback`, a dry run and a CI run leave it out, and so does a command that got through no project without a failure. On systems other than macOS and Linux, the command only says how to install it.
+
+- There is no time limit. The download has about 150 MB.
+- Ctrl+C stops only this step. The command waits until npm has cleaned up, says that the installation was stopped and how to do it yourself.
+- This step never changes the exit code, not when it fails and not after Ctrl+C: the work in your projects is done before it starts, and Codex is optional.
 
 ## init
 
@@ -135,7 +140,7 @@ omcustom update [options]
 
 ### What is updated and what is skipped
 
-`update` compares content, not only version numbers. A component is skipped when its recorded version is current and copying it would change nothing: every file it would write is already there with the same content and executable bits, and the lockfile records it. A missing or changed file is written again, also at the same version. Files you keep (preserve settings, edited `MUST-*.md` rules) do not count.
+`update` compares content, not only version numbers. A component is skipped when its recorded version is current and copying it would change nothing: every file it would write is already there with the same content, no executable bit is missing, and the lockfile records it. An executable bit too many is no difference: a `.md` file that you made executable stays so. A missing or changed file is written again, also at the same version. Files you keep (preserve settings, edited `MUST-*.md` rules) do not count.
 
 - A run with nothing to do writes nothing in the project. It can still repair what is wrong: root files and `CLAUDE.md`, hook registrations, old hook commands, and retired files. A wrong number of skills in `CLAUDE.md` alone is no reason to write; a full run that writes something else corrects it. A skill is a folder with a `SKILL.md`.
 - With a domain in `.omcustomrc.json`, agents outside of it are not added. The ones that you have stay and are updated.
@@ -178,6 +183,7 @@ Before `init`, `init --from-snapshot` or `update` replaces a file with different
 - An edited shipped file is still replaced by `update`; add it to `preserveFiles` to keep it. Edited `MUST-*.md` rules are kept.
 - `update` makes no copy of a file that the lockfile proves to be unedited. A lockfile written before 2.0.46 proves nothing, so the first update after it saves every file that changes, up to a few MiB, also in a project without edits. At the end of a successful run, the copies that equal a shipped version are deleted again.
 - A file that cannot be saved is not written. The component is reported as failed, and the exit code is `1`. The same holds for a read-only file.
+- On exFAT and FAT32 drives, macOS keeps extra data about a file or folder `X` in a file `._X` beside it. When `X` is made, replaced or deleted, macOS overwrites or deletes `._X`, whatever is in it. The ones that macOS made are not listed or counted. When such a file is your own, for example `._CLAUDE.md`, a command does not touch the file or folder that it lies beside, and names your file; the exit code is usually `1`. Give your file another name and run the command again.
 - A folder may be a link to another folder of the same project, for example `.claude/skills` to `tools/skills`: it is written as usual, and backups use the path under `.claude/`. Nothing is written through a link that leads out of the project. That component is reported as failed, and the others go on; replace the link with a folder, or add it to `preserveFiles` so that `update` leaves it alone.
 - The same holds for a linked file, for example `CLAUDE.md` to `AGENTS.md`: the link stays, and the file it leads to is saved and written. When that file is one oh-my-customcode ships itself, it gets its own content. A file that is linked to a place outside the project is replaced by a regular file; the outside file stays as it is, and the command names both. This also holds for the files the command merges or keeps for itself: `.omcustom.lock.json`, `.omcustomrc.json`, the settings files and `.gitignore`. So a `settings.local.json` that is a link to another file of the project is a normal setup: hooks are registered in that file. When the file at the place of the lockfile is not a lockfile, for example your notes behind a link of that name, it is saved like any other file.
 - A link in the place of a shipped file can also lead to a folder. When the folder is in the project, `update` writes nothing through the link and does not remove it: the component is reported as failed with the path of the link, and the exit code is `1`. Delete the link and run the command again. `init` over an existing installation moves the link into its backup and installs the file. When the folder is outside the project, the link is replaced by a regular file, as for an outside file.
@@ -190,6 +196,17 @@ Before `init`, `init --from-snapshot` or `update` replaces a file with different
 - A `CLAUDE.md` without markers, from an older version or your own, is kept as it is below the new block. When it is an old copy of the shipped document, its headings are then there twice, for example `# AI Agent System`, and a run that processes the document says so. The command cannot tell whether you edited that copy, so it does not remove it: delete the part outside the markers that you do not need.
 - `rules/index.yaml` is merged with your entries. When the merge drops something, or you edited the file, the previous version is saved in the same folder as the others.
 - RTK leftovers go through the same backup folder in every run of `update`, see the README.
+
+Known limits:
+
+- Do not save `.claude/settings*.json` or `CLAUDE.md` in an editor in the very moment in which `update` replaces them. A save that falls into that fraction of a millisecond (up to about 2 ms on exFAT and FAT32) is lost.
+- On exFAT and FAT32 drives, a run that is killed can leave a new file empty or cut. Look at `.omcustomrc.json`, `.omcustom.lock.json`, `.claude/settings.json`, `.claude/settings.local.json` and `CLAUDE.md`: delete the one that is empty or cut, then run the same command again. It completes the other files.
+- If `settings.json` and `settings.local.json` are one file through a hard link, a killed update can leave two files. No setting is lost; make the link again.
+- A file `._X` that you save on an exFAT or FAT32 drive in the very moment in which a command writes `X` can be lost.
+- On macOS, a drive with another format than your system drive, for example HFS+, is treated like exFAT: a file `._X` of yours stops the write of `X`, also when macOS would keep it.
+- When your home folder is on an exFAT or FAT32 drive, a file of yours beside the project registry (`~/._.oh-my-customcode` or `~/.oh-my-customcode/._projects.json`) can keep `init` and `update` from adding a project to it, and they do not say so. `update --all` then leaves that project out. Give the file another name and run `omcustom update` in the project.
+- A killed run can leave a file such as `X.omcustom-<number>-<random>.tmp` beside `X`. It goes with the next `update` that handles `X`. When oh-my-customcode no longer ships `X`, it stays: delete it.
+- Network drives (SMB, NFS) are not tested.
 
 ### The backup folder after update
 
@@ -401,7 +418,7 @@ When `.claude/hooks/` is missing, the check fails; when it has no files, it warn
 
 ### Orphans check
 
-The `Config` check appears when `.omcustomrc.json` exists but cannot be used. It names the file and the reason. Until the file is fixed, `--fix` does not register hooks, because the file may forbid it (`preferences.autoRegisterHooks`). It still creates missing directories and installs a missing Codex CLI.
+The `Config` check appears when `.omcustomrc.json` exists but cannot be used. It names the file and the reason. Until the file is fixed, `--fix` does not register hooks, because the file may forbid it (`preferences.autoRegisterHooks`). It still creates missing directories.
 
 The `Orphans` check finds files on disk that an older version shipped and the current package no longer ships. Each one is reported as `update` would treat it: removed, kept (not owned by the lockfile, called by a settings file, or preserved by your settings), or yours, because its content was never shipped. Your own custom files are never flagged. The check is never auto-fixable: removal belongs to `omcustom update`.
 
@@ -436,52 +453,9 @@ omcustom security [options]
 
 The exit code is `1` when the scan fails.
 
-## web
+## Web UI (removed)
 
-Manage the Web UI server. `omcustom web` without a subcommand shows the status.
-
-```bash
-omcustom web [command]
-```
-
-### Subcommands
-
-| Subcommand | Description |
-|------------|-------------|
-| `web start` | Start the Web UI server in the background and wait until it answers |
-| `web stop` | Ask the Web UI server to end, and wait until it is gone |
-| `web status` | Show whether the Web UI server answers, and its address |
-| `web open` | Open the address of the running Web UI in the default browser, and print it |
-
-The npm package does not contain the server. The Web UI runs only in the oh-my-customcode source repository, after `( cd packages/serve && bun run build )`. A build made before v2.0.52 does not start any more: build it again once.
-
-`web start` waits up to 20 seconds for a new server and exits with `1` when the start fails, for example when the port is in use; the message gives the reason. When a server is already running, or another start is in progress, it says so and exits with `0`. With `--foreground` it runs until the server ends; press Ctrl+C to end it. `web status`, `web stop` and `web open` know only a server in the background. The output of a server in the background is in `~/.omcustom-serve.log`; each start empties this file.
-
-`web stop` never ends a process by its number. When the recorded server does not answer, or a version before v2.0.52 wrote the record, it exits with `1` and names the process, so that you can look at it. It also exits with `1` while a start is in progress, when there is no process to name yet, and when the record is damaged or cannot be read. `web open` exits with `1` when no server answers, when the server runs on another port than `--port`, or when no browser can be started.
-
-The server listens on `127.0.0.1` only, and refuses requests for another address or from another web site. It has no login. Known limit: other accounts of the same computer can reach the port, so do not run it on a shared computer.
-
-### Options for `web start`
-
-| Option | Description |
-|--------|-------------|
-| `-p, --port <port>` | Port number (default: `OMCUSTOM_PORT`, else `4321`) |
-| `--foreground` | Run in the foreground (do not detach) |
-
-### Options for `web open`
-
-| Option | Description |
-|--------|-------------|
-| `-p, --port <port>` | Open only when the Web UI runs on this port |
-
-## serve and serve-stop (deprecated)
-
-`omcustom serve` is a deprecated alias for `omcustom web start`, and `omcustom serve-stop` for `omcustom web stop`. Use the `web` subcommands instead.
-
-| Option | Description |
-|--------|-------------|
-| `-p, --port <port>` | `serve` only. Port number (default: `OMCUSTOM_PORT`, else `4321`) |
-| `--foreground` | `serve` only. Run in the foreground (do not detach) |
+The web UI was removed in 2.0.55. A server that still runs can be ended with the process number in `~/.omcustom-serve.pid`. Files in `~/.omcustom/evaluations` are kept.
 
 ## projects
 

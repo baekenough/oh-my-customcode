@@ -5,8 +5,9 @@
 
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants, type Stats } from 'node:fs';
-import { access, lstat, mkdir, readlink, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { access, lstat, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
+import { assertNothingBeside, mkdir, rename, unlink } from '../utils/disk.js';
 
 /** Upper bound on the links followed from one path. */
 const MAX_LINKS = 40;
@@ -241,6 +242,7 @@ export async function swapFile(
   file: string,
   make: (temporary: string) => Promise<void>
 ): Promise<void> {
+  await assertNothingBeside(file);
   const temporary = temporaryNameFor(file);
   try {
     await make(temporary);
@@ -261,6 +263,20 @@ export function stricterMode(old: number, next: number): number {
   const bits = (was & wanted) | 0o600;
   return bits | (wanted & 0o111 & (bits >> 2));
 }
+
+/**
+ * Whether a file lacks an executable bit that it ought to have. One too many is no reason to write it
+ * again: FAT and exFAT show every file as executable. Windows has no such bits.
+ */
+export const lacksExecutable = (mode: number, wanted: number): boolean =>
+  process.platform !== 'win32' && (wanted & ~mode & 0o111) !== 0;
+
+/**
+ * Whether a file is as private as `wanted`, and as executable: see {@link lacksExecutable}. Who can
+ * read or write it counts for everybody. An executable bit too many shows nobody the content.
+ */
+export const isModeRight = (mode: number, wanted: number): boolean =>
+  ((mode ^ wanted) & 0o666) === 0 && !lacksExecutable(mode, wanted);
 
 /** Make a folder of the project; throws when it would be made outside of it. */
 export async function makeProjectFolder(targetDir: string, dir: string): Promise<void> {

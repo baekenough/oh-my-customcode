@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { useSharedStubs } from '../../helpers/herdr-stub.js';
 import { skillEnv } from '../../helpers/skill-env.js';
+import { endGroup, endRecorded, psOf, readPid } from '../../helpers/wait-for.js';
 
 // ---------------------------------------------------------------------------
 // herdr-delegate #2087: the first REAL agy permission dialog (agy 1.5.31,
@@ -39,12 +40,30 @@ const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const SCRIPTS =
   process.env.HD_2087_SCRIPTS || join(REPO_ROOT, '.claude/skills/herdr-delegate/scripts');
 const PYTHON3 = Bun.which('python3');
-const TIMEOUT_MS = 8000;
+// How long agy-dialog.py waits for `agy --version` here (5 s in use): the first start of the
+// newly written fake agy can take longer on a busy machine (#2156). The test of the limit itself
+// sets its own.
+const AGY_VERSION_SECONDS = '60';
+// Above that limit, so that the script ends by itself; only a hang reaches it.
+const TIMEOUT_MS = 70_000;
 // Every test spawns several subprocesses; explicit per-test timeout because the
-// repo-wide 30 s default (tests/helpers/default-timeout.ts) reaches only the
+// repo-wide default (tests/helpers/default-timeout.ts) reaches only the
 // first file of a serial run.
-const SLOW_TEST_MS = 30_000;
-const test = (name: string, fn: () => void) => bunTest(name, fn, SLOW_TEST_MS);
+const SLOW_TEST_MS = 120_000;
+/** How long the helpers below wait for a process to stop or to be gone. */
+const PROCESS_WAIT_MS = 20_000;
+const test = (name: string, fn: () => void) =>
+  bunTest(
+    name,
+    () => {
+      try {
+        fn();
+      } finally {
+        endVersionRuns();
+      }
+    },
+    SLOW_TEST_MS
+  );
 
 // hc stub. get: status blocked (idle once keys.txt exists), foreground pid
 // and argv[0] from fgpid / fgargv0; from the second get on, the files
@@ -170,7 +189,7 @@ int main(int argc, char **argv) {
     execl("/bin/sh", "sh", script, (char *)0);
     return 127;
   }
-  sleep(30);
+  sleep(300);
   return 0;
 }
 `;
@@ -179,6 +198,8 @@ const linkStub = useSharedStubs();
 let root = '';
 let labN = 0;
 let fakeAgyBinary = '';
+/** Every "running agy" of this file, for a test that failed before it could stop its own. */
+const startedAgys: Array<{ kill(signal: 'SIGKILL'): void }> = [];
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'herdr-delegate-2087-')));
@@ -192,10 +213,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (root) {
-    stopLeftovers(root);
-    rmSync(root, { recursive: true, force: true });
-  }
+  for (const agy of startedAgys) agy.kill('SIGKILL');
+  if (root) rmSync(root, { recursive: true, force: true });
 });
 
 function newLab(screen = RECORDED): Lab {
@@ -231,17 +250,33 @@ function fakeAgy(lab: Lab, body: string, dir = lab.bin, log = 'agy-calls.log'): 
     copyFileSync(fakeAgyBinary, p);
     chmodSync(p, 0o755);
   }
-  writeFileSync(`${p}.version.sh`, `echo --version >> "${join(lab.dir, log)}"\n${body}\n`);
+  versionScripts.add(`${p}.version.sh`);
+  // Writes itself down first, for endVersionRuns().
+  writeFileSync(
+    `${p}.version.sh`,
+    `echo $$ >> "${join(root, 'agy.pids')}"\necho --version >> "${join(lab.dir, log)}"\n${body}\n`
+  );
   return p;
 }
 
 const printing = (version: string) => `printf '%s\\n' '${version}'`;
 
-/** Starts `bin` (no arguments: it sleeps) as the terminal's "running agy"; returns its pid and a stop function. */
-function startAgy(bin: string): { pid: number; stop: () => void } {
+interface RunningAgy {
+  pid: number;
+  freeze(): void;
+  stop(): void;
+}
+
+/** Starts `bin` (no arguments: it sleeps) as the terminal's "running agy". */
+function startAgy(bin: string): RunningAgy {
   const proc = Bun.spawn([bin], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  startedAgys.push(proc);
   // SIGKILL: a stopped (SIGSTOP) process would hold a SIGTERM pending.
-  return { pid: proc.pid, stop: () => proc.kill('SIGKILL') };
+  return {
+    pid: proc.pid,
+    freeze: () => proc.kill('SIGSTOP'),
+    stop: () => proc.kill('SIGKILL'),
+  };
 }
 
 function labFile(lab: Lab, name: string): string {
@@ -249,10 +284,27 @@ function labFile(lab: Lab, name: string): string {
   return existsSync(p) ? readFileSync(p, 'utf8') : '';
 }
 
-/** Stop a process this suite started that outlived its timed-out parent (matched by lab path). */
-function stopLeftovers(path: string): void {
-  Bun.spawnSync(['/usr/bin/pkill', '-f', path]);
+/**
+ * Ends what a run of `agy --version` left behind: agy-dialog.py gives it a session of its own. Of the
+ * processes that the fake agy wrote down, only those that still are what it started.
+ */
+function endVersionRuns(): void {
+  endRecorded(versionPids(), [...versionScripts, ...sleeps]);
+  rmSync(join(root, 'agy.pids'), { force: true });
 }
+
+/** Every process that the fake agys of the current test wrote down. */
+function versionPids(): number[] {
+  const file = join(root, 'agy.pids');
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  return lines.map((line) => readPid(line, file));
+}
+
+/** The scripts of the fake agys of this file, each below its own folder. */
+const versionScripts = new Set<string>();
+
+/** Two sleeps that only the fake agy of this run starts: the last digits are the pid of the test. */
+const sleeps = [90, 45].map((seconds) => `/bin/sleep ${seconds}.${process.pid}`);
 
 function spawn(
   lab: Lab,
@@ -271,6 +323,7 @@ function spawn(
     STUB_LAB: lab.dir,
     OMCUSTOM_STATE_DIR: lab.state,
     HERDR_DELEGATE_AGY_SETTLE_SECONDS: '0',
+    HERDR_DELEGATE_AGY_VERSION_SECONDS: AGY_VERSION_SECONDS,
     ...extra,
   };
   if (!env.HOME?.startsWith(`${root}/`) || !env.CODEX_HOME?.startsWith(`${root}/`)) {
@@ -281,10 +334,17 @@ function spawn(
     cwd: lab.work,
     env,
     timeout: TIMEOUT_MS,
+    detached: true,
     stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin),
   });
   const ms = Date.now() - t0;
-  stopLeftovers(lab.dir);
+  // What it left behind: `detached`, so nothing that this test did not start is in its group (#2156).
+  endGroup(proc);
+  if (proc.exitedDueToTimeout || proc.signalCode) {
+    throw new Error(
+      `the script was stopped (${proc.signalCode}) after ${ms} ms, it did not end by itself`
+    );
+  }
   return {
     code: proc.exitCode,
     stdout: proc.stdout.toString(),
@@ -307,11 +367,30 @@ interface DialogOpts {
   stopped?: boolean;
   cwd?: string | null;
   env?: Record<string, string>;
+  /** The test is about a time limit of the script, so a refusal because of one is returned. */
+  timeLimit?: boolean;
+}
+
+// What agy-dialog.py prints when a program it runs (agy --version, hc-lib.sh, ps) hits its time
+// limit. These start with `reject` as well, but say nothing about the screen.
+const HIT_TIME_LIMIT =
+  /did not finish in time|a child can write could not be determined|the state of .* could not be read/;
+
+/**
+ * `out`, or an error when the script refused only because it ran into a time limit: else a loose
+ * `/^reject /` would pass although the screen was accepted (#2156). `timeLimit`: see DialogOpts.
+ */
+function judged(out: string, timeLimit = false): string {
+  if (!timeLimit && HIT_TIME_LIMIT.test(out)) {
+    throw new Error(`agy-dialog.py ran into a time limit, the screen was not judged: ${out}`);
+  }
+  return out;
 }
 
 /**
  * agy-dialog.py on `screen`. By default the lab's fake agy (printing 1.5.31)
  * is both pinned and running in the "terminal" for the duration of the call.
+ * Throws when the script ran into a time limit, see judged().
  */
 function dialog(screen: string, opts: DialogOpts = {}, lab = newLab()): string {
   const args: string[] = [];
@@ -322,7 +401,7 @@ function dialog(screen: string, opts: DialogOpts = {}, lab = newLab()): string {
   const agyBin = opts.agyBin === undefined ? labAgy : opts.agyBin;
   if (agyBin !== null) args.push('--agy-bin', agyBin);
   const running = opts.agyPid === undefined ? startAgy(opts.running ?? labAgy) : null;
-  if (running && opts.stopped) stopProcess(running.pid);
+  if (running && opts.stopped) stopProcess(running);
   const agyPid = opts.agyPid === undefined ? String(running?.pid) : opts.agyPid;
   if (agyPid !== null) args.push('--agy-pid', agyPid);
   const argv0 = opts.argv0 === undefined ? 'agy' : opts.argv0;
@@ -330,13 +409,15 @@ function dialog(screen: string, opts: DialogOpts = {}, lab = newLab()): string {
   const cwd = opts.cwd === undefined ? lab.work : opts.cwd;
   if (cwd !== null) args.push('--cwd', cwd);
   try {
-    return spawn(
+    const r = spawn(
       lab,
       ['/bin/sh', '-c', 'python3 -I "$0" "$@"', join(SCRIPTS, 'agy-dialog.py'), ...args],
       opts.env,
       lab.path,
       screen
-    ).stdout.trim();
+    );
+    expect(r.code).toBe(0); // a refusal ends with 0 as well
+    return judged(r.stdout.trim(), opts.timeLimit);
   } finally {
     running?.stop();
   }
@@ -344,28 +425,26 @@ function dialog(screen: string, opts: DialogOpts = {}, lab = newLab()): string {
 
 const ON = { OMCUSTOM_HERDR_AGY_AUTOALLOW: '1' };
 
-/** SIGSTOP `pid` and wait until ps shows it stopped (T). */
-function stopProcess(pid: number): void {
-  process.kill(pid, 'SIGSTOP');
-  for (let i = 0; i < 40; i += 1) {
-    const st = Bun.spawnSync(['/bin/ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString();
-    if (st.includes('T')) return;
+/** SIGSTOP `agy` and wait until ps shows it stopped (T). */
+function stopProcess(agy: RunningAgy): void {
+  agy.freeze();
+  const deadline = Date.now() + PROCESS_WAIT_MS;
+  while (Date.now() < deadline) {
+    if (psOf(agy.pid, 'stat').includes('T')) return;
     Bun.sleepSync(25);
   }
-  throw new Error(`process ${pid} did not stop`);
+  throw new Error(`process ${agy.pid} did not stop`);
 }
 
-/** True while process `pid` exists (signal 0 probes without signalling). */
-function alive(pid: number): boolean {
-  for (let i = 0; i < 20; i += 1) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return false;
-    }
+/** Those of `pids` that still exist after PROCESS_WAIT_MS. */
+function survivors(pids: number[]): number[] {
+  const deadline = Date.now() + PROCESS_WAIT_MS;
+  for (;;) {
+    const last = Date.now() >= deadline;
+    const left = pids.filter((pid) => psOf(pid, 'stat') !== '');
+    if (left.length === 0 || last) return left;
     Bun.sleepSync(50);
   }
-  return true;
 }
 
 interface AnswerOpts {
@@ -395,7 +474,7 @@ function answer(
         : fakeAgy(lab, printing('1.5.31'))
       : opts.running;
   const running = bin ? startAgy(bin) : null;
-  if (running && opts.stopped) stopProcess(running.pid);
+  if (running && opts.stopped) stopProcess(running);
   for (const f of ['fgpid', 'fgargv0', 'getn']) rmSync(join(lab.dir, f), { force: true });
   if (opts.rawPid !== undefined) writeFileSync(join(lab.dir, 'fgpid'), opts.rawPid);
   else if (running) writeFileSync(join(lab.dir, 'fgpid'), String(running.pid));
@@ -801,15 +880,27 @@ describe('herdr-delegate #2087: unboxed agy 1.5.x permission dialog', () => {
 
     test('a hanging agy --version is cut at HERDR_DELEGATE_AGY_VERSION_SECONDS with its whole process group', () => {
       const lab = newLab();
-      const childPid = join(lab.dir, 'child.pid');
-      fakeAgy(lab, `/bin/sleep 30 &\necho $! > "${childPid}"\n/bin/sleep 6\n${printing('1.5.31')}`);
+      // Started once before it counts: the first start of a newly written program can be slow.
+      const agy = fakeAgy(lab, printing('1.5.31'));
+      expect(Bun.spawnSync([agy, '--version'], { stdin: 'ignore' }).exitCode).toBe(0);
+      // Without the limit it would answer after 45 s. 5 s, so that it has written down both of its
+      // children by then also after a slow start (#2156).
+      fakeAgy(
+        lab,
+        `${sleeps[0]} &\necho $! >> "${join(root, 'agy.pids')}"\n${sleeps[1]} &\necho $! >> "${join(root, 'agy.pids')}"\nwait $!\n${printing('1.5.31')}`
+      );
       const t0 = Date.now();
-      const out = dialog(RECORDED, { env: { HERDR_DELEGATE_AGY_VERSION_SECONDS: '1' } }, lab);
+      const out = dialog(
+        RECORDED,
+        { env: { HERDR_DELEGATE_AGY_VERSION_SECONDS: '5' }, timeLimit: true },
+        lab
+      );
       expect(out).toMatch(/^reject `\/\S+\/agy --version` did not finish in time/);
-      expect(Date.now() - t0).toBeLessThan(5000);
-      const pid = Number(labFile(lab, 'child.pid').trim());
-      expect(pid).toBeGreaterThan(0);
-      expect(alive(pid)).toBe(false);
+      expect(Date.now() - t0).toBeLessThan(30_000);
+      // The start before, the shell of this run and its two sleeps; looked at before the clean-up.
+      const pids = versionPids();
+      expect(pids).toHaveLength(4);
+      expect(survivors(pids)).toEqual([]);
     });
 
     test('agy --version runs only for an unboxed screen that matched; the boxed layout is not version-gated', () => {

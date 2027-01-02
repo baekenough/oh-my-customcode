@@ -50,6 +50,16 @@ read_version() {
   printf -v "$1" '%s' "${value}"
 }
 
+# The steps of a bump after the two version files, in the order of the release step (17-release.yaml).
+# The previous version enters templates/shipped-content.json, so that list is generated again.
+next_steps() {
+  echo "Then, in this order (a failed command, the tag fetch included, means stop):"
+  echo "  git fetch --tags origin && bun run scripts/generate-retired-template-paths.ts"
+  echo "  bun run build"
+  echo "Stage templates/shipped-content.json and .omcustom.lock.json; before the commit this must exit 0:"
+  echo "  bun run scripts/generate-retired-template-paths.ts --check"
+}
+
 read_version PKG_VERSION "${PACKAGE_JSON}" version
 read_version MANIFEST_VERSION "${MANIFEST_JSON}" version
 
@@ -65,6 +75,7 @@ if [ "${PKG_VERSION}" != "${MANIFEST_VERSION}" ]; then
   echo "Run version bump in both files atomically:"
   echo "  jq '.version = \"<NEW>\"' package.json > package.json.tmp && mv package.json.tmp package.json"
   echo "  jq '.version = \"<NEW>\"' templates/manifest.json > templates/manifest.json.tmp && mv templates/manifest.json.tmp templates/manifest.json"
+  next_steps
   exit 1
 fi
 
@@ -89,7 +100,8 @@ else
   if [ "${LOCK_GEN}" != "${PKG_VERSION}" ] || [ "${LOCK_TPL}" != "${PKG_VERSION}" ]; then
     echo "::error::Lockfile version mismatch (3-way): pkg=${PKG_VERSION} manifest=${MANIFEST_VERSION} lock.gen=${LOCK_GEN} lock.tpl=${LOCK_TPL}"
     echo "Cause: 'bun run build' ran before BOTH version bumps landed."
-    echo "Fix: bump package.json AND templates/manifest.json first, then re-run 'bun run build' and stage the lockfile."
+    echo "Fix: bump package.json AND templates/manifest.json first."
+    next_steps
     exit 1
   fi
   echo "[OK] Lockfile version sync verified: generatorVersion=${LOCK_GEN} templateVersion=${LOCK_TPL}"

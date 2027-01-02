@@ -422,6 +422,22 @@ async function runMigration(options: ProjectsOptions): Promise<string | null> {
   }
 }
 
+/** Remove stale entries from the registry; returns the reason when that fails. */
+async function runClean(): Promise<string | null> {
+  const { cleanRegistry } = await import('../core/registry.js');
+  try {
+    const removed = await cleanRegistry();
+    console.log(
+      removed > 0
+        ? `  정리 완료: ${removed}개 존재하지 않는 프로젝트가 레지스트리에서 제거되었습니다.`
+        : '  정리할 항목이 없습니다.'
+    );
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /**
  * Execute the projects command
  */
@@ -440,14 +456,10 @@ export async function projectsCommand(options: ProjectsOptions = {}): Promise<Pr
 
   // Clean mode: remove stale entries whose paths no longer exist
   if (options.clean) {
-    const { cleanRegistry } = await import('../core/registry.js');
-    const removed = await cleanRegistry();
-    if (removed > 0) {
-      console.log(
-        `  정리 완료: ${removed}개 존재하지 않는 프로젝트가 레지스트리에서 제거되었습니다.`
-      );
-    } else {
-      console.log('  정리할 항목이 없습니다.');
+    const cleanError = await runClean();
+    if (cleanError) {
+      console.error('  정리 실패:', cleanError);
+      return { success: false, projects: [], currentVersion, errors: [cleanError] };
     }
   }
 

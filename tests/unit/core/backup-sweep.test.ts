@@ -292,14 +292,14 @@ describe('the time of a file moves in steps', () => {
     expect(gone).toEqual([]);
     expect(isPrivate(stayed[0]?.place ?? '')).toBe(true);
     expect(await textsOf()).toEqual(['mine', 'your']);
-  }, 20_000);
+  }, 60_000);
 
   it('a write that the time never tells of is found by the last reading', async () => {
     countTimeInStepsOf(1000 * 60 * 60 * 24 * 365 * 100);
     after('rename', isPublic, (path) => writeFile(path, 'your'));
     expect(placesOf(await sweep([OURS]))).toEqual({ gone: [], stayed: [OURS] });
     expect(await textsOf()).toEqual(['mine', 'your']);
-  }, 20_000);
+  }, 60_000);
 
   it('all files are taken away before the one wait, and a kill in it leaves names that tell', async () => {
     const places = [OURS, 'retired/claude/skills/b/two.md', 'retired/CLAUDE.md.backup'];

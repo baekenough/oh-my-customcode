@@ -55,6 +55,7 @@ import {
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readPid } from '../../helpers/wait-for.js';
 
 // ── Canonical script path (tests always target templates/) ──
 const SCRIPTS_DIR = resolve(import.meta.dir, '../../../templates/.claude/hooks/scripts');
@@ -64,6 +65,14 @@ const SCRIPT =
   process.env.OMCUSTOM_TEST_REFLECTION_SCRIPT ?? join(SCRIPTS_DIR, 'session-reflection.sh');
 
 // ── Helpers ──
+
+/**
+ * The longest wait for a worker. Every wait goes on as soon as its condition holds, so this costs
+ * nothing on a fast machine.
+ */
+const WORKER_MS = 20_000;
+/** Releases a held worker when a test cannot: later than every wait, sooner than the test limit of 60 s */
+const FAILSAFE_MS = 25_000;
 
 /** One hook process spawned by the current test and the state dir its worker is created in. */
 interface Spawned {
@@ -105,7 +114,7 @@ function workerScripts(s: Spawned): string[] {
 }
 
 /** Poll until no tracked worker script exists (worker finished) or the deadline passes. */
-async function waitForWorkers(timeoutMs = 2000): Promise<void> {
+async function waitForWorkers(timeoutMs = WORKER_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!spawned.some((s) => workerScripts(s).length > 0)) return;
@@ -221,7 +230,11 @@ function toolResultLine(toolUseId: string): string[] {
  * single-write marker files only, never for the reflection log (see waitForLog).
  * Returns the file content (or '' on timeout/absent).
  */
-async function waitForText(path: string, expectedText: string, timeoutMs = 8000): Promise<string> {
+async function waitForText(
+  path: string,
+  expectedText: string,
+  timeoutMs = WORKER_MS
+): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(path)) {
@@ -247,7 +260,7 @@ async function waitForText(path: string, expectedText: string, timeoutMs = 8000)
 async function waitForLog(
   logPath: string,
   expectedText: string,
-  timeoutMs = 8000
+  timeoutMs = WORKER_MS
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -278,11 +291,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
   // Wait for the disowned background worker (its script file disappears when it is done)
-  // before deleting tmpRoot; bounded at 2000ms.
+  // before deleting tmpRoot; bounded at WORKER_MS.
   await waitForWorkers();
   await rm(join(STATE_DIR, `.claude-reflection-err-${process.pid}.log`), { force: true });
   await rm(tmpRoot, { recursive: true, force: true });
-});
+}, 60_000);
 
 /** Write a .jsonl transcript and return the expected log path. */
 async function writeTranscript(sessionId: string, lines: string[]): Promise<string> {
@@ -369,7 +382,10 @@ describe('session-reflection.sh — file existence', () => {
       child.on('close', () => done({ pid: child.pid, stdout }));
       child.stdin.end();
     });
-    const [ppid, selfPid] = probe.stdout.trim().split(/\s+/).map(Number);
+    const [ppid, selfPid] = probe.stdout
+      .trim()
+      .split(/\s+/)
+      .map((text) => readPid(text, 'the output of the probe'));
     expect(ppid).toBe(process.pid);
     expect(selfPid).toBe(probe.pid as number);
   });
@@ -488,7 +504,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     const releasePath = env.OMCC_WORKER_RELEASE as string;
     // A safety release prevents an inherited-pipe regression from hanging teardown.
     // No wall-clock speed threshold is asserted; the marker orders completion.
-    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), 8000);
+    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), FAILSAFE_MS);
     try {
       const input = stopInput(sid);
       const result = await runScript(input, env);
@@ -516,7 +532,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
       await writeFile(releasePath, 'release');
       await waitForWorkers();
     }
-  }, 15000);
+  }, 60_000);
 
   it('says that the analysis failed when owned jq exits with an error: no counts (#2137)', async () => {
     const sid = 'failed-worker-analysis';
@@ -542,7 +558,7 @@ describe('session-reflection.sh — detached worker lifecycle (#1800)', () => {
     );
     expect(diagnostic).not.toContain('[fixture] worker jq diagnostic');
     expect(diagnostic).toContain('[session-reflection] Analysis failed: no counts');
-  }, 15000);
+  }, 60_000);
 });
 
 describe('session-reflection.sh — unpredictable worker and err-log names (#2021)', () => {
@@ -573,7 +589,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const logPath = await transcriptFor(sid);
     const env = await workerJqEnv('hold');
     const releasePath = env.OMCC_WORKER_RELEASE as string;
-    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), 8000);
+    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), FAILSAFE_MS);
     try {
       const result = await runScript(stopInput(sid), env);
       expect(result.exitCode).toBe(0);
@@ -599,7 +615,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
       await writeFile(releasePath, 'release');
       await waitForWorkers();
     }
-  }, 15000);
+  }, 60_000);
 
   it('a FIFO planted at the err-log path does not hang the hook or the worker', async () => {
     const sid = 'errlog-fifo';
@@ -614,7 +630,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     expect(log).toContain('**R007 violations**: 0');
     await waitForWorkers();
     expect(statSync(errLog).isFIFO()).toBe(true);
-  }, 15000);
+  }, 60_000);
 
   it('a symlink planted at the err-log path is not followed; the victim is unchanged', async () => {
     const sid = 'errlog-symlink';
@@ -632,7 +648,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     await waitForWorkers();
     expect(readFileSync(victim, 'utf-8')).toBe('VICTIM\n');
     expect(lstatSync(errLog).isSymbolicLink()).toBe(true);
-  }, 15000);
+  }, 60_000);
 
   it('creates the err log on the first run under the state dir and logs completion there', async () => {
     const sid = 'errlog-create';
@@ -644,7 +660,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const diagnostic = await waitForText(errLog, '[session-reflection] Analysis complete:');
     expect(diagnostic).toContain('[session-reflection] Analysis complete:');
     expect(statSync(errLog).isFile()).toBe(true);
-  }, 15000);
+  }, 60_000);
 
   it('creates the worker under OMCUSTOM_STATE_DIR, not under /tmp (#2040)', async () => {
     const sid = 'state-dir-worker';
@@ -652,7 +668,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
     const { dir } = await stateDirEnv();
     const env: Record<string, string> = { ...(await workerJqEnv('hold')), OMCUSTOM_STATE_DIR: dir };
     const releasePath = env.OMCC_WORKER_RELEASE as string;
-    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), 8000);
+    const failsafe = setTimeout(() => writeFileSync(releasePath, 'release'), FAILSAFE_MS);
     try {
       const result = await runScript(stopInput(sid), env);
       expect(result.exitCode).toBe(0);
@@ -674,7 +690,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
       await writeFile(releasePath, 'release');
       await waitForWorkers();
     }
-  }, 15000);
+  }, 60_000);
 
   it('skips reflection when state_ok refuses the worker file: nothing runs (#2040)', async () => {
     // An `id` shim that reports another uid makes state_ok refuse the hook's own mktemp file, the
@@ -710,7 +726,7 @@ describe('session-reflection.sh — unpredictable worker and err-log names (#202
       await writeFile(releasePath, 'release');
       await waitForWorkers();
     }
-  }, 15000);
+  }, 60_000);
 });
 
 describe('session-reflection.sh — Fixture 1: clean transcript', () => {
@@ -742,7 +758,7 @@ describe('session-reflection.sh — Fixture 1: clean transcript', () => {
     expect(log).toContain('**R007 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
     expect(log).toContain('Total assistant turns analyzed: 2');
-  }, 15000);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -767,7 +783,7 @@ describe('session-reflection.sh — Fixture 2: R007 violation', () => {
     expect(log).toContain('**R007 violations**: 1');
     expect(log).toContain('Total assistant turns analyzed: 2');
     expect(log).toContain('[R007 turn');
-  }, 15000);
+  }, 60_000);
 
   it('treats ┌─ Agent: as valid R007 header', async () => {
     const sid = `r007-full-${Date.now()}`;
@@ -780,7 +796,7 @@ describe('session-reflection.sh — Fixture 2: R007 violation', () => {
 
     const log = await waitForLog(logPath, '**R007 violations**: 0');
     expect(log).toContain('**R007 violations**: 0');
-  }, 15000);
+  }, 60_000);
 
   it('treats [agent-name] shorthand as valid R007 header', async () => {
     const sid = `r007-shorthand-${Date.now()}`;
@@ -793,7 +809,7 @@ describe('session-reflection.sh — Fixture 2: R007 violation', () => {
 
     const log = await waitForLog(logPath, '**R007 violations**: 0');
     expect(log).toContain('**R007 violations**: 0');
-  }, 15000);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -831,7 +847,7 @@ describe('session-reflection.sh — Fixture 3: R008 violation', () => {
     expect(log).toContain('**R008 violations**: 1');
     expect(log).toContain('[R008 turn');
     expect(log).toContain('missing prefix');
-  }, 15000);
+  }, 60_000);
 
   it('does NOT flag tool_use when preceded by valid R008 prefix', async () => {
     const sid = `r008-ok-${Date.now()}`;
@@ -848,7 +864,7 @@ describe('session-reflection.sh — Fixture 3: R008 violation', () => {
 
     const log = await waitForLog(logPath, '**R008 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
-  }, 15000);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -912,7 +928,7 @@ describe('session-reflection.sh — sample cap', () => {
     // Count [R007 turn N] occurrences — must be ≤ 3
     const matches = log.match(/\[R007 turn \d+\]/g) ?? [];
     expect(matches.length).toBeLessThanOrEqual(3);
-  }, 15000);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -946,7 +962,7 @@ describe('session-reflection.sh — Fixture 6: turn reconstruction & sidechain',
     expect(log).toContain('Total assistant turns analyzed: 1');
     expect(log).toContain('**R007 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
-  }, 15000);
+  }, 60_000);
 
   it('scores R008 as a turn-level COUNT, not block adjacency (#1563 찐빠 #1)', async () => {
     // Twin of r007-r008-drift-advisor.test.ts Fixture 3b. The two scripts share this
@@ -980,7 +996,7 @@ describe('session-reflection.sh — Fixture 6: turn reconstruction & sidechain',
     // The reported sample is the trailing unannounced call of turn 2 — never turn 1.
     expect(log).toContain('[R008 turn 2]');
     expect(log).not.toContain('[R008 turn 1]');
-  }, 15000);
+  }, 60_000);
 
   it('accepts the R008 §Parallel Spawn notation (→ Spawning: + [N] lines)', async () => {
     const sid = `sr-spawn-${Date.now()}`;
@@ -1005,7 +1021,7 @@ describe('session-reflection.sh — Fixture 6: turn reconstruction & sidechain',
 
     const log = await waitForLog(logPath, '**R008 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
-  }, 15000);
+  }, 60_000);
 
   it('exempts the Skill tool from the R008 denominator (#1569)', async () => {
     // Twin of r007-r008-drift-advisor.test.ts Fixture 3c. R008 §"Tier-3 Interaction Tool
@@ -1043,7 +1059,7 @@ describe('session-reflection.sh — Fixture 6: turn reconstruction & sidechain',
     expect(log).toContain('[R008 turn 2]: Read');
     expect(log).not.toContain('[R008 turn 1]');
     expect(log).not.toContain('Skill, missing prefix');
-  }, 15000);
+  }, 60_000);
 
   it('excludes isSidechain:true (subagent) lines from the analysis', async () => {
     const sid = `sr-sidechain-${Date.now()}`;
@@ -1070,7 +1086,7 @@ describe('session-reflection.sh — Fixture 6: turn reconstruction & sidechain',
     expect(log).toContain('Total assistant turns analyzed: 1');
     expect(log).toContain('**R007 violations**: 0');
     expect(log).toContain('**R008 violations**: 0');
-  }, 15000);
+  }, 60_000);
 });
 
 describe('session-reflection.sh — Fixture 7: api-request-blob exclusion (#1876)', () => {
@@ -1101,7 +1117,7 @@ describe('session-reflection.sh — Fixture 7: api-request-blob exclusion (#1876
     const log = await waitForLog(logPath, '**R008 violations**');
     expect(log).toContain('**R008 violations**: 0');
     expect(log).toContain('Total assistant turns analyzed: 1');
-  }, 15000);
+  }, 60_000);
 
   it('a role=user api-request-blob with string content inside a turn does not split it (negative)', async () => {
     const sid = `sr-blob-user-${Date.now()}`;
@@ -1127,7 +1143,7 @@ describe('session-reflection.sh — Fixture 7: api-request-blob exclusion (#1876
     const log = await waitForLog(logPath, '**R007 violations**');
     expect(log).toContain('Total assistant turns analyzed: 1');
     expect(log).toContain('**R007 violations**: 0');
-  }, 15000);
+  }, 60_000);
 
   it('a real unannounced tool_use still counts exactly once with a blob copy present (positive)', async () => {
     const sid = `sr-blob-pos-${Date.now()}`;
@@ -1145,7 +1161,7 @@ describe('session-reflection.sh — Fixture 7: api-request-blob exclusion (#1876
 
     const log = await waitForLog(logPath, '**R008 violations**: 1');
     expect(log).toContain('**R008 violations**: 1');
-  }, 15000);
+  }, 60_000);
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -1251,7 +1267,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
         '',
       ].join('\n')
     );
-  }, 15000);
+  }, 60_000);
 
   it('S2: a mixed turn: calls of the text-less response are not reported as missing', async () => {
     const entry = await reflect([
@@ -1263,7 +1279,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
     expect(entry.body).toContain(
       '- **R008 violations**: 0\n- **R008 cannot be checked**: 2 (tool calls in responses without a text block; not counted as violations)\n- Total assistant turns analyzed: 1\n'
     );
-  }, 15000);
+  }, 60_000);
 
   it('S3: a fully text-less turn: no violation, every call counted as cannot be checked', async () => {
     const entry = await reflect([
@@ -1272,7 +1288,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       ...response('b', [tool('Write')]),
     ]);
     expect(entry).toMatchObject({ r007: 0, r008: 0, unchecked: 2, samples: [] });
-  }, 15000);
+  }, 60_000);
 
   it('S4: a real miss next to a text-less response: the sample names the checkable tool', async () => {
     const entry = await reflect([
@@ -1281,7 +1297,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       ...response('b', [thinking, tool('Bash')]),
     ]);
     expect(entry).toMatchObject({ r008: 1, unchecked: 1, samples: [missing(1, 'Edit')] });
-  }, 15000);
+  }, 60_000);
 
   it('S5: a record without a usable string id keeps the old verdict', async () => {
     for (const id of [undefined, '', 7]) {
@@ -1298,17 +1314,17 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
     });
     const entry = await reflect([...response('a', [tool('Read')]), record]);
     expect(entry).toMatchObject({ r008: 1, unchecked: null });
-  }, 15000);
+  }, 60_000);
 
   it('S7: an empty-string text block is not text', async () => {
     const entry = await reflect([...response('a', [text(''), tool('Read')])]);
     expect(entry).toMatchObject({ r008: 0, unchecked: 1 });
-  }, 15000);
+  }, 60_000);
 
   it('S8: Skill calls of a text-less response are exempt, not counted', async () => {
     const entry = await reflect([...response('a', [thinking, tool('Skill')])]);
     expect(entry).toMatchObject({ r008: 0, unchecked: null });
-  }, 15000);
+  }, 60_000);
 
   it('S9: several turns: counts add up and a response id is judged inside its turn', async () => {
     const entry = await reflect([
@@ -1325,7 +1341,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       unchecked: 3,
       samples: [missing(2, 'Edit')],
     });
-  }, 15000);
+  }, 60_000);
 
   it('S10: announces that cover every call of the turn: no cannot-be-checked line', async () => {
     const entry = await reflect([
@@ -1334,12 +1350,12 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       ...response('b', [thinking, tool('Bash')]),
     ]);
     expect(entry).toMatchObject({ r007: 0, r008: 0, unchecked: null, samples: [] });
-  }, 15000);
+  }, 60_000);
 
   it('S11: a whitespace-only text block is text: header and prefix are missing', async () => {
     const entry = await reflect([...response('a', [text(' \n'), tool('Bash')])]);
     expect(entry).toMatchObject({ r007: 1, r008: 1, unchecked: null });
-  }, 15000);
+  }, 60_000);
 
   it('S12: a numeric text block under its own id is no text, also after a normal header', async () => {
     const entry = await reflect([
@@ -1347,7 +1363,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       ...response('b', [text(5), tool('Bash')]),
     ]);
     expect(entry).toMatchObject({ turns: 1, r007: 0, r008: 0, unchecked: 1 });
-  }, 15000);
+  }, 60_000);
 
   for (const [label, value] of [
     ['number', 7],
@@ -1367,7 +1383,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       expect(first).toMatchObject(expected);
       const later = await reflect([...response('a', [text(HEADER), text(value)]), ...second]);
       expect(later).toMatchObject(expected);
-    }, 20000);
+    }, 60_000);
   }
 
   /** Valid JSON that is no record: a line that is no object, a `.message` that is none. */
@@ -1394,7 +1410,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
         unchecked: null,
         samples: ['- [R007 turn 1]: no header', missing(1, 'Read'), missing(2, 'Bash')],
       });
-    }, 15000);
+    }, 60_000);
   }
 
   it('S16: a record whose content is null or a number does not stop the analysis', async () => {
@@ -1407,7 +1423,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       ]);
       expect(entry).toMatchObject({ turns: 1, r007: 0, r008: 1, samples: [missing(1, 'Bash')] });
     }
-  }, 20000);
+  }, 60_000);
 
   it('S17: a very long tool name is cut in the samples and does not stop the analysis', async () => {
     const entry = await reflect([
@@ -1415,7 +1431,7 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
     ]);
     expect(entry).toMatchObject({ turns: 1, r008: 2 });
     expect(entry.samples).toEqual([missing(1, 'a'.repeat(128)), missing(1, `${'N'.repeat(128)}…`)]);
-  }, 20000);
+  }, 60_000);
 
   it('S18: lists of background tasks and crons beyond the argument limit reach the log', async () => {
     const task = { id: 'b1', status: 'running', description: 'd'.repeat(1_200_000) };
@@ -1440,9 +1456,9 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
     });
     expect(r.exitCode).toBe(0);
     // Throws when a worker script of this test is still there at the deadline.
-    await waitForWorkers(8000);
+    await waitForWorkers();
     expect(existsSync(join(notADir, '.claude'))).toBe(false);
-  }, 15000);
+  }, 60_000);
 
   it('S20: a header or an arrow on the border of a read block is still read', async () => {
     const blocksOf = (text: string): object => ({
@@ -1476,11 +1492,11 @@ describe('session-reflection.sh — Fixture 8: per-response R008 verdict (#2137)
       r008: 0,
       samples: [],
     });
-  }, 15000);
+  }, 60_000);
 
   it('S14: a session without an assistant turn is analyzed, not failed', async () => {
     const entry = await reflect([]);
     expect(entry).toMatchObject({ turns: 0, r007: 0, r008: 0 });
     expect(entry.body).not.toContain('Analysis failed');
-  }, 15000);
+  }, 60_000);
 });

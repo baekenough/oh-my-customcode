@@ -49,7 +49,7 @@ templates/
 ├── manifest.json                    # 배포 컴포넌트 카운트 및 메타데이터
 ├── .claude/
 │   ├── agents/                      # 에이전트 정의 파일 (*.md, 49개)
-│   ├── skills/                      # 스킬 모듈 (각 디렉토리에 SKILL.md, 96개)
+│   ├── skills/                      # 스킬 모듈 (각 디렉토리에 SKILL.md, 95개)
 │   ├── rules/                       # 전역 규칙 (R000–R023, 23개)
 │   ├── hooks/
 │   │   ├── hooks.json               # 훅 이벤트 설정 (PreToolUse/PostToolUse 등)
@@ -86,7 +86,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 | Manager | 6 |
 | System | 4 |
 
-### Skills (96)
+### Skills (95)
 
 `.claude/skills/*/SKILL.md` — 재사용 가능한 스킬 모듈.
 
@@ -95,7 +95,7 @@ CI의 `verify-template-sync.sh`가 소스와 templates/ 간 일치를 검증합�
 스킬 범위(`scope`):
 - `core` — 범용 개발 도구 (init 시 배포됨)
 - `harness` — 에이전트/스킬/룰 유지보수 도구 (init 시 배포됨)
-- `package` — 특정 용도의 도구와 옮긴 이름의 안내, 19개 (새 프로젝트에는 배포하지 않으며, 이미 있으면 계속 갱신함)
+- `package` — 특정 용도의 도구와 옮긴 이름의 안내, 18개 (새 프로젝트에는 배포하지 않으며, 이미 있으면 계속 갱신함)
 
 ### Rules (23)
 

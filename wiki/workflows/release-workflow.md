@@ -74,7 +74,7 @@ Phase 5: Push via mgr-gitnerd (only after a full sauron PASS whose verdict HEAD 
 
 All git operations are delegated to [[wiki/agents/mgr-gitnerd]]:
 1. Version bump in `manifest.json` and `package.json`
-   - Where `scripts/generate-retired-template-paths.ts` exists (v2.0.54): after this bump and before the build, the tags of origin are fetched and the list `templates/shipped-content.json` is generated again. Its `--check` has to give exit code 0 before the commit, and after a repeated generation the list is staged again.
+   - Where `scripts/generate-retired-template-paths.ts` exists (v2.0.54): after this bump and before the build, the tags of origin are fetched and the list `templates/shipped-content.json` is generated again. A failed fetch or generator (any exit code but 0) stops the release; the generator is not run without the fetch. Its `--check` has to give exit code 0 before the commit, and after a repeated generation the list is staged again.
 2. Commit: `chore: bump version to X.Y.Z`
    - Push gate (v2.0.32, #1993): after the bump commit lands and before the push delegation, run a full `mgr-sauron:watch` on the clean committed tree. The verdict records `HEAD:`, `Tree: clean` and `Verdict: PASS`; mgr-gitnerd pushes only when it matches `git rev-parse HEAD` and the tracked tree is clean. The tag push and any CI fix-commit push pass the same gate on the new HEAD.
 3. PR creation with structured body (summary, test plan)
@@ -118,3 +118,4 @@ Per [[wiki/rules/r020]], a release is only `[Done]` when:
 - Content-drift resync 2026-11-14 (v2.0.26, #1970)
 - Content-drift resync 2026-12-02 (v2.0.32, #1993): R017 split into a commit gate and a push gate; the release flow gained the push-gate watch after the bump commit.
 - Content-drift resync 2027-01-02 (v2.0.54): the list of shipped content is generated and checked after the version bump (`.claude/skills/pipeline/workflows/auto-dev/17-release.yaml`, `.claude/skills/npm-version/SKILL.md`).
+- Content-drift resync 2027-01-02 (v2.0.55): a failed tag fetch or generator stops the release.

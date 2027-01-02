@@ -10,8 +10,8 @@ import { ProjectBusyError, withProjectLock } from '../../src/core/project-lock.j
 
 const [project = '', signals = ''] = process.argv.slice(2);
 
-/** No child outlives a test that failed */
-const deadline = Date.now() + 20_000;
+/** No child outlives a test that failed. Below the limit of the test, which can need most of it */
+const deadline = Date.now() + 110_000;
 
 async function waitFor(name: string): Promise<void> {
   while (!existsSync(join(signals, name))) {

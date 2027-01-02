@@ -8,9 +8,17 @@
 
 import { execFile } from 'node:child_process';
 import type { Dirent } from 'node:fs';
-import { link, readlink, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { readlink, stat } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
+import {
+  assertNothingBeside,
+  link,
+  removeTree,
+  symlink,
+  unlink,
+  writeFile,
+} from '../utils/disk.js';
 import { createTempDir, readSortedDirectory } from '../utils/fs.js';
 import { debug, info, warn } from '../utils/logger.js';
 import { gitChildEnvLocationOnly } from './git-env.js';
@@ -51,6 +59,7 @@ function errorCode(err: unknown): string | undefined {
  * program behind. A symbolic link needs none: it is made again under the new name.
  */
 async function moveWithoutOverwrite(from: string, to: string, isLink: boolean): Promise<void> {
+  await assertNothingBeside(from);
   if (isLink) await symlink(await readlink(from), to);
   else await link(from, to);
   try {
@@ -259,7 +268,7 @@ async function ignoreStatusOfUpcoming(
     const { status } = await ignoreStatus(cwd, `${name}/`, ['-c', `core.excludesFile=${file}`]);
     return { status: status === 'none' ? 'negated' : 'none' };
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await removeTree(scratch);
   }
 }
 

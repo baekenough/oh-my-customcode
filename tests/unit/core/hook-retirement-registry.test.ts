@@ -168,6 +168,7 @@ describe('the generator', () => {
   beforeEach(async () => {
     repo = await mkdtemp(join(tmpdir(), 'omcustom-hook-registry-'));
     git('init', '-q', '-b', 'main');
+    await writeFile(join(repo, 'package.json'), '{"version": "1.9.0"}');
   });
   afterEach(async () => {
     await rm(repo, { recursive: true, force: true });

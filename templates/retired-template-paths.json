@@ -626,6 +626,14 @@
       ]
     },
     {
+      "path": ".claude/skills/omcustom-web/SKILL.md",
+      "sha256": [
+        "6d97f0aa78eb03f664771c184dd4cb15d5b999d97aa21934b7302393376ee17d",
+        "6dd05a8f67ae68fed492b088dcf1f18da228bd1132396cd251ee6913b38d8d23",
+        "fc82a30d918a88391da69b7810850ba954e37c4438eea10c23c0d5fd3b7a4fe1"
+      ]
+    },
+    {
       "path": ".claude/skills/peer-messaging/SKILL.md",
       "sha256": [
         "42eeb1b5ef13ad0a684eb8c58ba7a3a8fce2586c5d28bdc197be6ccbf4f46bd5",

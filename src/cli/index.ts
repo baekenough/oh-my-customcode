@@ -15,15 +15,8 @@ import { initAction } from './init.js';
 import { listCommand } from './list.js';
 import { projectsCommand } from './projects.js';
 import { securityCommand } from './security.js';
-import { serveCommand, serveStopCommand } from './serve-commands.js';
 import { syncCommand } from './sync.js';
 import { updateCommand } from './update.js';
-import {
-  webOpenCommand,
-  webStartCommand,
-  webStatusCommand,
-  webStopCommand,
-} from './web-commands.js';
 
 // Read version from package.json
 const require = createRequire(import.meta.url);
@@ -105,10 +98,11 @@ export function createProgram(): Command {
     .option('-f, --format <format>', 'Output format: table, json, or simple', 'table')
     .option('--verbose', 'Show detailed information')
     .action(async (type, options) => {
-      await listCommand(type, {
+      const result = await listCommand(type, {
         format: options.format,
         verbose: options.verbose,
       });
+      if (!result.success) process.exitCode = 1;
     });
 
   // omcustom sync [--check] [--reference <path>] [--export <path>]
@@ -136,69 +130,6 @@ export function createProgram(): Command {
       process.exitCode = result.success ? 0 : 1;
     });
 
-  // omcustom web — subcommand group for Web UI management
-  const web = program.command('web').description(i18n.t('cli.web.description'));
-
-  // omcustom web start [--port 4321] [--foreground]
-  web
-    .command('start')
-    .description(i18n.t('cli.web.start.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
-    .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
-    .action(async (options) => {
-      await webStartCommand(options);
-    });
-
-  // omcustom web stop
-  web
-    .command('stop')
-    .description(i18n.t('cli.web.stop.description'))
-    .action(async () => {
-      await webStopCommand();
-    });
-
-  // omcustom web status
-  web
-    .command('status')
-    .description(i18n.t('cli.web.status.description'))
-    .action(async () => {
-      await webStatusCommand();
-    });
-
-  // omcustom web open [--port 4321]
-  web
-    .command('open')
-    .description(i18n.t('cli.web.open.description'))
-    .option('-p, --port <port>', i18n.t('cli.web.open.portOption'))
-    .action(async (options) => {
-      await webOpenCommand(options);
-    });
-
-  // Default action for `omcustom web` (no subcommand): show status
-  web.action(async () => {
-    await webStatusCommand();
-  });
-
-  // omcustom serve — deprecated alias for `omcustom web start`
-  program
-    .command('serve')
-    .description('(Deprecated) Start the Web UI server — use `omcustom web start` instead')
-    .option('-p, --port <port>', i18n.t('cli.web.start.portOption'))
-    .option('--foreground', i18n.t('cli.web.start.foregroundOption'))
-    .action(async (options) => {
-      console.warn(i18n.t('cli.web.deprecated.serve'));
-      await serveCommand(options);
-    });
-
-  // omcustom serve-stop — deprecated alias for `omcustom web stop`
-  program
-    .command('serve-stop')
-    .description('(Deprecated) Stop the Web UI server — use `omcustom web stop` instead')
-    .action(async () => {
-      console.warn(i18n.t('cli.web.deprecated.serveStop'));
-      await serveStopCommand();
-    });
-
   // omcustom projects [--format table|json|simple] [--path <dir>] [--migrate] [--clean]
   program
     .command('projects')
@@ -216,12 +147,13 @@ export function createProgram(): Command {
     )
     .option('--clean', 'Remove registry entries whose project paths no longer exist on disk')
     .action(async (options) => {
-      await projectsCommand({
+      const result = await projectsCommand({
         format: options.format,
         paths: options.path,
         migrate: options.migrate,
         clean: options.clean,
       });
+      if (!result.success) process.exitCode = 1;
     });
 
   // omcustom unregister [path]
@@ -246,14 +178,6 @@ export function createProgram(): Command {
     const skipCheck = opts.skipVersionCheck || false;
 
     const cmdName = actionCommand.name();
-    const parentName = (actionCommand.parent as Command | undefined)?.name();
-
-    // Skip pre-flight for serve/serve-stop/web subcommands (fast server ops)
-    const isServeCmd = cmdName === 'serve' || cmdName === 'serve-stop';
-    const isWebCmd = cmdName === 'web' || parentName === 'web';
-    if (isServeCmd || isWebCmd) {
-      return;
-    }
 
     // Undoing an interrupted init needs neither the network nor another version
     if (cmdName === 'init' && actionCommand.opts().rollback) return;

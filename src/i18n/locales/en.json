@@ -173,6 +173,13 @@
       "wouldSave": "Would replace {{count}} file(s) that may hold your edits. The previous versions would be saved in .omcustom-backup-<timestamp>/retired first:",
       "wouldReplaceLinks": "Would replace {{count}} link(s). Nothing would be written through them:"
     },
+    "codex": {
+      "installing": "[Codex] Codex CLI is not installed. Installing it now, as the last step: about 150 MB, which can take minutes. Ctrl+C stops only this step.",
+      "installed": "[Codex] ✓ Codex CLI installed",
+      "notInstalled": "[Codex] There is still no Codex CLI on the PATH. To install it yourself: npm install -g @openai/codex",
+      "stopped": "[Codex] The installation was stopped. To install it yourself: npm install -g @openai/codex",
+      "unsupported": "[Codex] No Codex CLI was found, and omcustom does not install it on {{os}}. To install it yourself: npm install -g @openai/codex"
+    },
     "update": {
       "description": "Update agents and configurations to latest version",
       "checking": "Checking for updates...",
@@ -294,8 +301,6 @@
       "newVersionAvailable": "[Info] oh-my-customcode v{{latest}} available (current: v{{current}}). Run 'npm i -g oh-my-customcode' to upgrade.",
       "selfUpdateFailed": "⚠ Self-update check failed — continuing with external updates",
       "allProjectSkippedSource": "  ℹ Skipped: {{name}} (source project cannot self-update)",
-      "codexMissing": "[Codex] Codex CLI is not installed. Attempting installation...",
-      "codexInstalled": "[Codex] ✓ Codex CLI installed",
       "hooksUnregistered": "Unregistered {{count}} hook(s) that oh-my-customcode no longer ships:",
       "hooksWouldUnregister": "Would unregister {{count}} hook(s) that oh-my-customcode no longer ships:",
       "hooksReplaced": "Replaced {{count}} hook(s) of an older version by the current ones:",
@@ -331,6 +336,7 @@
       "showAll": "Showing all agents"
     },
     "doctor": {
+      "andMore": "... and {{count}} more",
       "notFixedUnreadableConfig": "Not fixed: {{name}}. The config file cannot be read, so what it allows is unknown.",
       "description": "Check and fix configuration issues",
       "fixOption": "Automatically fix issues that can be fixed",
@@ -440,60 +446,6 @@
         }
       }
     },
-    "web": {
-      "description": "Manage the Web UI server (start, stop, status, open)",
-      "invalidPort": "Invalid port in {{source}}: {{value}}. Use a whole number from 1 to 65535.",
-      "unconfirmed": "The recorded Web UI server (PID {{pid}}, port {{port}}) does not confirm that it runs. It can hang, or the process is another program by now. Nothing was ended. Look at it with: {{command}}. If it is not the Web UI, delete {{path}}.",
-      "unconfirmedOld": "{{path}} was written by an older version and names only PID {{pid}}, so this command cannot tell whether that is the Web UI server. Nothing was ended. Look at it with: {{command}}. If it is the server, end it yourself. Then delete {{path}}.",
-      "unreadable": "The record of the Web UI server, {{path}}, cannot be read ({{error}}), so this command cannot tell whether a server runs. Nothing was ended. Make the file readable and try again.",
-      "damaged": "The record of the Web UI server, {{path}}, is damaged, so this command cannot tell whether a server runs. Nothing was ended. If the Web UI still answers in the browser, end its process yourself. Then delete the file.",
-      "start": {
-        "description": "Start the Web UI server",
-        "portOption": "Port number (default: OMCUSTOM_PORT, else 4321)",
-        "openOption": "Open browser automatically after start",
-        "foregroundOption": "Run in foreground (not detached)",
-        "started": "Web UI started: {{url}}",
-        "failed": "Failed to start Web UI server",
-        "homeUnresolved": "Cannot start the Web UI server: the home directory cannot be resolved, either because HOME is a relative path or because HOME, the OS-reported home and the passwd entry are all empty, so the PID file location cannot be determined. Set HOME to an absolute path.",
-        "pidNotWritable": "Cannot start the Web UI server: the PID file {{path}} cannot be written ({{error}}). Check the PID file path and its parent directory.",
-        "alreadyRunning": "Web UI server is already running: {{url}} (PID {{pid}}); no new server was started.",
-        "startingElsewhere": "Another Web UI start is in progress; this command did not start a server.",
-        "buildMissing": "Cannot start the Web UI server: its files (packages/serve/build) were not found. The npm package of oh-my-customcode does not contain them. The Web UI runs only in the oh-my-customcode source repository, after: cd packages/serve && bun run build",
-        "portInUse": "Cannot start the Web UI server: another program already uses port {{port}}. End that program, or choose another port with --port.",
-        "exited": "The Web UI server ended before it was ready. If the source is newer than the build, build again: cd packages/serve && bun run build",
-        "notListening": "The Web UI server did not answer within {{seconds}} seconds and was ended.",
-        "notEnded": "The Web UI server that this command started (PID {{pid}}, port {{port}}) is not usable, and it could not be ended: its process still exists. Look at it with: {{command}}",
-        "foreground": "Starting the Web UI server in the foreground. Once it says \"Listening\", open {{url}}",
-        "log": "Its whole output is in {{path}}.",
-        "noLog": "Its output could not be saved."
-      },
-      "stop": {
-        "description": "Stop the Web UI server",
-        "stopped": "Web UI server stopped",
-        "notRunning": "Web UI server is not running",
-        "starting": "A start of the Web UI is in progress; nothing was stopped. Try again when it is done.",
-        "stillRunning": "The Web UI server (PID {{pid}}, port {{port}}) accepted the request to end, but its process still exists after {{seconds}} seconds. Look at it with: {{command}}"
-      },
-      "status": {
-        "description": "Show Web UI server status",
-        "running": "Web UI is running: {{url}}",
-        "notRunning": "Web UI is not running",
-        "startHint": "  Start with: omcustom web start",
-        "starting": "Web UI is starting; it does not answer yet"
-      },
-      "open": {
-        "description": "Open the Web UI in the default browser",
-        "portOption": "Open only when the Web UI runs on this port",
-        "notRunningWarn": "Web UI does not appear to be running. Start it with: omcustom web start",
-        "opening": "Opening {{url}}",
-        "noBrowser": "No browser could be started. Open this address yourself: {{url}}",
-        "otherPort": "Nothing was opened: the Web UI runs on port {{port}}, not on {{requested}}."
-      },
-      "deprecated": {
-        "serve": "[Deprecated] `omcustom serve` is deprecated. Use `omcustom web start` instead.",
-        "serveStop": "[Deprecated] `omcustom serve-stop` is deprecated. Use `omcustom web stop` instead."
-      }
-    },
     "sync": {
       "description": "Check .claude/ configuration drift or export snapshot",
       "forceOption": "With --export: also write into a folder that is not empty and not an earlier export. What is replaced is saved first",
@@ -565,12 +517,6 @@
         }
       }
     }
-  },
-  "install": {
-    "codex_installing": "Installing Codex CLI...",
-    "codex_success": "Codex CLI installed successfully",
-    "codex_already": "Codex CLI already installed",
-    "codex_install_failed": "Codex CLI installation failed"
   },
   "update": {
     "description": "Update agents and configurations",

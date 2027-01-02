@@ -6,9 +6,10 @@
  */
 
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
+import { mkdir, writeFile } from '../utils/disk.js';
 import { parseJsonWithoutBom } from '../utils/fs.js';
 import { resolveHomeDir } from '../utils/home.js';
 import { realPlace, swapFile } from './project-path.js';

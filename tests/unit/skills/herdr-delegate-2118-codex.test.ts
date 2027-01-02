@@ -1,6 +1,7 @@
 import { describe, expect } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { expectFourLooks, fakeClock } from '../../helpers/herdr-fake-clock.js';
 import {
   agy,
   answers,
@@ -27,6 +28,14 @@ import {
 // What it is about, and what was recorded: tests/helpers/herdr-trust-lab.ts.
 
 useTrustLabs();
+
+// For a refusal that must last, or a terminal that answers differently later: four looks (one before
+// each of 3 s, and the last one), on a fake clock, so that a slow look does not use up the limit and
+// no case waits for it (#2156).
+const severalLooks = (lab: Lab) => ({
+  HERDR_DELEGATE_REPORT_SECONDS: '3',
+  ...fakeClock(lab.dir),
+});
 
 describe('codex: the folder-trust dialog is answered once, by default', () => {
   test('one enter; the task is in its argv and is not sent again', async () => {
@@ -84,15 +93,15 @@ describe('codex: the folder-trust dialog is answered once, by default', () => {
     const lab = newLab();
     const argv = ['/opt/x/vendor/aarch64-apple-darwin/bin/codex', '--no-daemon', '@TASK@'];
     const foreground = { argv, cwd: lab.repo, name: 'codex', pid: codex.pid };
-    await launchCodex(lab, { gets: [codexGet(lab.repo, CODEX_TRUST, { foreground })] });
+    const r = await launchCodex(lab, { gets: [codexGet(lab.repo, CODEX_TRUST, { foreground })] });
+    expect(r.code).toBe(0);
     expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
   });
 
   for (const [name, arrange] of accepted) {
     test(`also answered: ${name}`, async () => {
       const lab = newLab();
-      const env = { HERDR_DELEGATE_REPORT_SECONDS: '5' };
-      const r = await launchCodex(lab, { ...arrange(lab), env });
+      const r = await launchCodex(lab, { ...arrange(lab), env: severalLooks(lab) });
       expect(r.stderr).not.toContain('not answered automatically');
       expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
       expect(r.code).toBe(0);
@@ -132,8 +141,7 @@ describe('codex: the folder-trust dialog is answered once, by default', () => {
       (l) => {
         const file = join(l.repo, '.git', 'worktrees', 'repo-wt', 'commondir');
         writeFileSync(join(l.dir, 'on-read.2.sh'), `echo '${l.wt}' > '${file}'\n`);
-        const env = { HERDR_DELEGATE_REPORT_SECONDS: '2' };
-        return { cwd: l.wt, screen: codexTrustScreen(l.wt, l.repo), env };
+        return { cwd: l.wt, screen: codexTrustScreen(l.wt, l.repo), env: severalLooks(l) };
       },
       /the folder that codex would trust changed after the launch/,
     ],
@@ -168,6 +176,7 @@ describe('codex: the folder-trust dialog is answered once, by default', () => {
         env: { HERDR_DELEGATE_REPORT_SECONDS: '0', ...env },
       });
       expectRefused(lab, r, why);
+      if (env && 'BASH_ENV' in env) expectFourLooks(lab.dir);
       expect(r.stderr).toContain('blocked by a startup dialog');
     });
   }
@@ -204,9 +213,9 @@ describe('codex: the first answer of hc is what every later one is compared with
     for (const firstMessage of [false, true]) {
       test(`${name}; ${firstMessage ? 'with' : 'without'} first_message`, async () => {
         const lab = newLab();
-        const env = { HERDR_DELEGATE_REPORT_SECONDS: '2' };
-        const r = await launchCodex(lab, { gets: gets(lab), firstMessage, env });
+        const r = await launchCodex(lab, { gets: gets(lab), firstMessage, env: severalLooks(lab) });
         expectRefused(lab, r, /the foreground process changed after the launch/);
+        expectFourLooks(lab.dir);
       });
     }
   }
@@ -226,14 +235,16 @@ describe('codex: the first answer of hc is what every later one is compared with
     for (const first of [{}, { first_message: { sent: true } }]) {
       const lab = newLab();
       ran(lab, { pid: agy.pid, ...first });
-      const env = { HERDR_DELEGATE_REPORT_SECONDS: '2' };
+      const env = severalLooks(lab);
       expectRefused(lab, await launchCodex(lab, { env }), /process changed after the launch/);
+      expectFourLooks(lab.dir);
     }
     // agy: the same rule for the other program and the send mode.
     const lab = newLab();
     ran(lab, { pid: codex.pid });
-    const env = { HERDR_DELEGATE_IDLE_SECONDS: '2' };
+    const env = { HERDR_DELEGATE_IDLE_SECONDS: '3', ...fakeClock(lab.dir) };
     expectRefused(lab, await launch(lab, { env }), /process changed after the launch/);
+    expectFourLooks(lab.dir);
   });
 
   test('a pid below `terminal` in the answer of hc run is compared as well', async () => {
@@ -246,8 +257,9 @@ describe('codex: the first answer of hc is what every later one is compared with
     for (const fields of nested) {
       const lab = newLab();
       ran(lab, fields);
-      const env = { HERDR_DELEGATE_REPORT_SECONDS: '2' };
+      const env = severalLooks(lab);
       expectRefused(lab, await launchCodex(lab, { env }), /process changed after the launch/);
+      expectFourLooks(lab.dir);
     }
   });
 
@@ -267,7 +279,7 @@ describe('codex: the first answer of hc is what every later one is compared with
     for (const fields of [{ pid: codex.pid }, { foreground }, both, { terminal: both }]) {
       const lab = newLab();
       ran(lab, fields);
-      await launchCodex(lab);
+      expect((await launchCodex(lab)).code).toBe(0);
       expect(labFile(lab, 'keys.txt')).toBe('keys t9 enter\n');
     }
   });
@@ -319,7 +331,9 @@ describe('blocked startup records (codex 0.178.0)', () => {
     );
     expect(r.code).toBe(5);
     answers(lab, 'get', codexGet(lab.wt, CODEX_TRUST));
-    expect((await watch(lab)).stdout).toContain('startup/trust (codex, permission)');
+    const trust = await watch(lab);
+    expect(trust.stdout).toContain('startup/trust (codex, permission)');
+    expect(trust.code).toBe(5);
     expect(labFile(lab, 'keys.txt')).toBe('');
   });
 
@@ -544,11 +558,11 @@ describe('terminal state x foreground x status: exit code and words', () => {
 
   test('hc-watch.sh: the gap lasts: exit 9 at the limit, after more than one question', async () => {
     const lab = arranged((l) => codexGet(l.repo, null));
-    const env = { HERDR_DELEGATE_REPORT_SECONDS: '2', HERDR_DELEGATE_MAX_SECONDS: '30' };
+    const env = { ...severalLooks(lab), HERDR_DELEGATE_MAX_SECONDS: '600' };
     const r = await watch(lab, env);
     expect(r.code).toBe(9);
-    expect(r.stdout).toMatch(/not reported for 2 s: .* do not resend, and leave it running/);
-    expect(labFile(lab, 'calls.log').match(/^get /gm)?.length).toBeGreaterThan(1);
+    expect(r.stdout).toMatch(/not reported for 3 s: .* do not resend, and leave it running/);
+    expectFourLooks(lab.dir);
   });
 
   const second: Array<[string, string | ((l: Lab) => string), RegExp]> = [

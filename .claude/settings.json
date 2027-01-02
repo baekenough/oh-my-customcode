@@ -507,7 +507,6 @@
     "templates:omcustom-improve-report": "off",
     "templates:omcustom-release-notes": "off",
     "templates:omcustom-takeover": "off",
-    "templates:omcustom-web": "off",
     "templates:optimize-analyze": "off",
     "templates:optimize-bundle": "off",
     "templates:optimize-report": "off",

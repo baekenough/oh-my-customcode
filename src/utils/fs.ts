@@ -4,6 +4,8 @@
 
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { companionsLast, withoutCompanions } from './companion-files.js';
+import * as disk from './disk.js';
 import { parseJson } from './parse.js';
 
 /**
@@ -133,17 +135,21 @@ async function isTaken(path: string): Promise<boolean> {
  * Ensure a directory exists, creating it if necessary, then with the permission bits `mode`
  */
 export async function ensureDirectory(path: string, mode?: number): Promise<void> {
-  const fs = await import('node:fs/promises');
-  await fs.mkdir(path, { recursive: true, mode });
+  await disk.mkdir(path, { recursive: true, mode });
 }
 
 const byName = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+const sortedByName = (entries: readonly import('node:fs').Dirent[]) =>
+  [...entries].sort((a, b) => byName(a.name, b.name));
 
-/** The entries of `dir` by name: the file system gives them in any order, on Linux not sorted. */
+/**
+ * The entries of `dir` by name: the file system gives them in any order, on Linux not sorted. Without
+ * the files that macOS adds for others, see `companion-files.ts`.
+ */
 export async function readSortedDirectory(dir: string): Promise<import('node:fs').Dirent[]> {
   const fs = await import('node:fs/promises');
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  return entries.sort((a, b) => byName(a.name, b.name));
+  return sortedByName(await withoutCompanions(dir, entries, true));
 }
 
 /**
@@ -192,9 +198,9 @@ async function copyPreservedSymlink(
 ): Promise<void> {
   const linkTarget = await fs.readlink(srcPath);
   if (destExists) {
-    await fs.unlink(destPath);
+    await disk.unlink(destPath);
   }
-  await fs.symlink(linkTarget, destPath);
+  await disk.symlink(linkTarget, destPath);
 }
 
 /**
@@ -217,9 +223,9 @@ async function copyFollowedSymlink(
   }
 
   if (destExists) {
-    await fs.unlink(destPath);
+    await disk.unlink(destPath);
   }
-  await fs.copyFile(realPath, destPath);
+  await disk.copyFile(realPath, destPath);
 }
 
 /**
@@ -236,11 +242,11 @@ async function handleFile(
     return;
   }
 
-  await fs.copyFile(srcPath, destPath);
+  await disk.copyFile(srcPath, destPath);
 
   if (options.preserveTimestamps) {
     const stats = await fs.stat(srcPath);
-    await fs.utimes(destPath, stats.atime, stats.mtime);
+    await disk.utimes(destPath, stats.atime, stats.mtime);
   }
 }
 
@@ -290,9 +296,12 @@ async function copyTree(
     await ensureDirectory(dest, mode);
   }
 
-  const entries = await readSortedDirectory(src);
+  // A backup is whole. What is installed or exported gets the companions of its own disk
+  const entries = options.guard
+    ? await readSortedDirectory(src)
+    : sortedByName(await fs.readdir(src, { withFileTypes: true }));
 
-  for (const entry of entries) {
+  for (const entry of companionsLast(entries)) {
     if (shouldSkipEntry(entry.name, options)) {
       continue;
     }
@@ -350,9 +359,8 @@ export function parseJsonWithoutBom(content: string, file?: string): unknown {
  * Write data to a JSON file
  */
 export async function writeJsonFile(path: string, data: unknown): Promise<void> {
-  const fs = await import('node:fs/promises');
   const content = JSON.stringify(data, null, 2);
-  await fs.writeFile(path, content, 'utf-8');
+  await disk.writeFile(path, content, 'utf-8');
 }
 
 /**
@@ -406,9 +414,9 @@ export async function remove(path: string): Promise<void> {
   const stat = await fs.stat(path);
 
   if (stat.isDirectory()) {
-    await fs.rm(path, { recursive: true, force: true });
+    await disk.removeTree(path);
   } else {
-    await fs.unlink(path);
+    await disk.unlink(path);
   }
 }
 
@@ -487,30 +495,27 @@ export async function getFileStats(path: string): Promise<{
  * Copy a single file
  */
 export async function copyFile(src: string, dest: string): Promise<void> {
-  const fs = await import('node:fs/promises');
   await ensureDirectory(dirname(dest));
-  await fs.copyFile(src, dest);
+  await disk.copyFile(src, dest);
 }
 
 /**
  * Move a file or directory
  */
 export async function move(src: string, dest: string): Promise<void> {
-  const fs = await import('node:fs/promises');
   await ensureDirectory(dirname(dest));
-  await fs.rename(src, dest);
+  await disk.rename(src, dest);
 }
 
 /**
  * Create a temporary directory
  */
 export async function createTempDir(prefix = 'omcustom-'): Promise<string> {
-  const fs = await import('node:fs/promises');
   const os = await import('node:os');
   const path = await import('node:path');
 
   // A folder of its own also for two runs that start at the same time
-  return fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  return disk.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
 /**

@@ -655,12 +655,15 @@ function spawnRaw(
  * Set the full mode including special bits. `chmodSync` from Bun drops sticky/setgid (0o1700 ends up
  * 0o700 — measured on Bun 1.3.14), so the system `chmod` is used; the resulting mode is asserted so a
  * test cannot silently run against a different mode than it names. Returns false when the platform
- * refuses (e.g. setgid for a foreign group).
+ * refuses setgid for a foreign group: with an error, or by dropping the bit and exiting 0 (macOS, in
+ * a folder that inherited the group wheel from /private/tmp).
  */
 function setMode(path: string, mode: number): boolean {
   const r = Bun.spawnSync(['chmod', mode.toString(8).padStart(4, '0'), path]);
   if (r.exitCode !== 0) return false;
-  expect(statSync(path).mode & 0o7777).toBe(mode);
+  const set = statSync(path).mode & 0o7777;
+  if (set !== mode && set === (mode & ~0o2000)) return false;
+  expect(set).toBe(mode);
   return true;
 }
 

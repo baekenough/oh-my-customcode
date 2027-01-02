@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { psOf, readPid, waitFor } from '../../helpers/wait-for.js';
 
 /**
  * post-edit-checks.sh: PostToolUse Edit. Format, then store the hash, then check (v2.0.51).
@@ -34,6 +35,8 @@ const VALIDATOR = join(SCRIPTS, 'content-hash-validator.sh');
 const SLOW_TEST_MS = 60_000;
 // The limits below are 3 s, not less: the hook counts whole seconds and keeps one back for the end of a
 // tool, so with 2 s a start just before a new second leaves no time and the tool is never started.
+// Where a signal ends the tool the limit plays no part: 44 s, the most that can be set. A formatter gets
+// 10 s of them.
 
 const SYSTEM_TOOLS =
   'bash sh env jq cat head cut sleep rm mktemp readlink grep cksum md5 md5sum mkdir mv find id getconf basename dirname sed awk ls ln wc cmp cp stat mkfifo';
@@ -82,7 +85,13 @@ function put(path: string, text: string, mode = 0o644): string {
 function stub(name: string, body: string, path = join(bin, name)): string {
   const trace = `printf '%s %s %s\\n' '${name}' "$PWD" "$*" >> '${log}'`;
   const last = 'for last in "$@"; do :; done';
-  return put(path, `#!/bin/bash\n${trace}\n${last}\n${body}\n`, 0o755);
+  const first = '[ "$1" != first-start ] || exit 0';
+  return put(path, `#!/bin/bash\n${first}\n${trace}\n${last}\n${body}\n`, 0o755);
+}
+
+/** macOS checks a new program at its first start: not within a limit of 3 s. Leaves no trace. */
+function startOnce(tool: string): void {
+  spawnSync(tool, ['first-start']);
 }
 
 const calls = (): string[] =>
@@ -120,6 +129,9 @@ function runScript(script: string, input: string, env: Record<string, string> = 
     encoding: 'utf-8',
     timeout: 25_000,
   });
+  // Whatever a test checks: a hook that hangs is a failure
+  if ((child.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw child.error;
+  expect(child.signal).toBeNull();
   return { code: child.status, stdout: child.stdout, stderr: child.stderr } satisfies Result;
 }
 
@@ -158,12 +170,12 @@ function prettierProject(): void {
   put(join(project, 'package.json'), '{ "devDependencies": { "prettier": "3" } }');
 }
 
-/** A project with a stub tsc that prints `lines` and exits 2. */
-function tscProject(lines: string[], before = ''): void {
+/** A project with a stub tsc that prints `lines` and exits 2. Returns the path of the tsc. */
+function tscProject(lines: string[], before = ''): string {
   put(join(project, 'package.json'), '{}');
   put(join(project, 'tsconfig.json'), '{}');
   const text = put(join(lab, 'tsc.out'), `${lines.join('\n')}\n`);
-  stub('tsc', `${before}\ncat '${text}'\nexit 2`, join(project, 'node_modules/.bin/tsc'));
+  return stub('tsc', `${before}\ncat '${text}'\nexit 2`, join(project, 'node_modules/.bin/tsc'));
 }
 
 describe('post-edit-checks.sh: order and hash', () => {
@@ -539,7 +551,7 @@ fi`;
     ])(
       `${label} writes half of the text and %s: the old text stays, and so does its hash (F-01)`,
       (_what, body) => {
-        stub(tool, half(body, only));
+        startOnce(stub(tool, half(body, only)));
         put(join(project, marker), config);
         const file = put(join(project, name), ORIGINAL);
         const result = edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '3' });
@@ -567,10 +579,10 @@ fi`;
             TMPDIR: lab,
             CLAUDE_PROJECT_DIR: project,
             OMCUSTOM_STATE_DIR: state,
-            OMCUSTOM_POST_EDIT_LIMIT: '3',
+            OMCUSTOM_POST_EDIT_LIMIT: '44',
           },
         });
-        while (!existsSync(ready)) await Bun.sleep(10);
+        await waitFor(() => existsSync(ready), `the half text of ${tool}`);
         child.kill(signal);
         await child.exited;
         expect(readFileSync(file, 'utf-8')).toBe(ORIGINAL);
@@ -594,7 +606,7 @@ fi`;
       const file = put(join(project, 'a.go'), 'first edit\n');
       runScript(VALIDATOR, payload(file));
       const before = storedHash(file);
-      stub('gofmt', `cat; echo formatted; printf 'second edit\\n' > '${file}'; ${end}`);
+      startOnce(stub('gofmt', `cat; echo formatted; printf 'second edit\\n' > '${file}'; ${end}`));
       edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '3' });
       expect(readFileSync(file, 'utf-8')).toBe('second edit\n');
       expect(storedHash(file)).toBe(before);
@@ -836,15 +848,19 @@ describe('post-edit-checks.sh: time limit', () => {
       .trim()
       .split(' ')
       .every((pid) => {
-        const probe = spawnSync('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf-8' });
-        return probe.stdout.trim() === '' || probe.stdout.trim().startsWith('Z');
+        const state = psOf(readPid(pid, 'the numbers of tsc and its child'), 'stat');
+        return state === '' || state.startsWith('Z');
       });
   }
 
+  /** What was killed can need a moment to go; what was not killed stays for 60 s. */
+  const allGone = (pids: string) =>
+    waitFor(() => gone(readFileSync(pids, 'utf-8')), 'the end of tsc and its child');
+
   it(
     'stops a hanging tsc with everything it started; the hash is already stored',
-    () => {
-      tscProject([], STUCK);
+    async () => {
+      startOnce(tscProject([], STUCK));
       const file = put(join(project, 'src/a.ts'), 'x\n');
       const pids = join(lab, 'pids');
       const start = performance.now();
@@ -852,7 +868,7 @@ describe('post-edit-checks.sh: time limit', () => {
       expect(performance.now() - start).toBeLessThan(15_000);
       expect(text).toContain('tsc was stopped by the time limit; the types were not checked.');
       expect(storedHash(file)).toBe(md5(file));
-      expect(gone(readFileSync(pids, 'utf-8'))).toBe(true);
+      await allGone(pids);
     },
     SLOW_TEST_MS
   );
@@ -861,7 +877,7 @@ describe('post-edit-checks.sh: time limit', () => {
     'a hanging formatter uses up the limit, and the hash is stored all the same',
     () => {
       put(join(project, 'pyproject.toml'), '[tool.ruff]');
-      stub('ruff', STUCK);
+      startOnce(stub('ruff', STUCK));
       stub('ty', 'exit 1');
       const file = put(join(project, 'a.py'), 'x\n');
       const text = context(
@@ -880,13 +896,15 @@ describe('post-edit-checks.sh: time limit', () => {
     ['ends by itself', ':', 'exit 0', false],
   ])(
     'no child is left when the tool %s (F-02)',
-    (_label, trap, end, stopped) => {
+    async (_label, trap, end, stopped) => {
       // The child ignores the first signal.
-      tscProject([], `(trap '' TERM; exec sleep 60) &\necho "$!" > "$OMC_PIDS"\n${trap}\n${end}`);
+      startOnce(
+        tscProject([], `(trap '' TERM; exec sleep 60) &\necho "$!" > "$OMC_PIDS"\n${trap}\n${end}`)
+      );
       const file = put(join(project, 'src/a.ts'), 'x\n');
       const pids = join(lab, 'pids');
       const text = context(edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '3', OMC_PIDS: pids }));
-      expect(gone(readFileSync(pids, 'utf-8'))).toBe(true);
+      await allGone(pids);
       expect(text.includes('tsc was stopped by the time limit')).toBe(stopped);
     },
     SLOW_TEST_MS
@@ -898,10 +916,10 @@ describe('post-edit-checks.sh: time limit', () => {
       put(join(project, 'ruff.toml'), '');
       stub('ruff', '[ "$1" = format ] || exit 0\nexec sleep 60');
       const file = put(join(project, 'a.py'), 'x\n');
-      const start = performance.now();
-      edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '13' });
-      expect(performance.now() - start).toBeLessThan(15_000);
+      const text = context(edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '13' }));
+      expect(text).toContain('ruff format was stopped by the time limit');
       expect(callNames()).toEqual(['ruff']);
+      expect(readFileSync(file, 'utf-8')).toBe('x\n');
     },
     SLOW_TEST_MS
   );
@@ -912,7 +930,7 @@ describe('post-edit-checks.sh: time limit', () => {
       const sleep = Bun.which('sleep') ?? 'sleep';
       rmSync(join(bin, 'sleep'));
       stub('sleep', `exec '${sleep}' "$@"`);
-      tscProject([], `exec '${sleep}' 60`);
+      startOnce(tscProject([], `exec '${sleep}' 60`));
       const file = put(join(project, 'src/a.ts'), 'x\n');
       const text = context(edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '3' }));
       expect(text).toContain('tsc was stopped by the time limit');
@@ -923,13 +941,13 @@ describe('post-edit-checks.sh: time limit', () => {
 
   it(
     'also ends a child that outlives the tool it belongs to',
-    () => {
+    async () => {
       // The tool ends at the first signal, its child ignores it.
-      tscProject([], `(trap '' TERM; exec sleep 60) &\necho "$!" > "$OMC_PIDS"\nwait`);
+      startOnce(tscProject([], `(trap '' TERM; exec sleep 60) &\necho "$!" > "$OMC_PIDS"\nwait`));
       const file = put(join(project, 'src/a.ts'), 'x\n');
       const pids = join(lab, 'pids');
       edit(file, {}, { OMCUSTOM_POST_EDIT_LIMIT: '3', OMC_PIDS: pids });
-      expect(gone(readFileSync(pids, 'utf-8'))).toBe(true);
+      await allGone(pids);
     },
     SLOW_TEST_MS
   );
@@ -952,11 +970,10 @@ describe('post-edit-checks.sh: time limit', () => {
           OMC_PIDS: pids,
         },
       });
-      while (!existsSync(pids) || statSync(pids).size === 0) await Bun.sleep(20);
+      await waitFor(() => existsSync(pids) && statSync(pids).size > 0, 'the start of tsc');
       child.kill('SIGTERM');
       await child.exited;
-      for (let i = 0; i < 100 && !gone(readFileSync(pids, 'utf-8')); i++) await Bun.sleep(20);
-      expect(gone(readFileSync(pids, 'utf-8'))).toBe(true);
+      await allGone(pids);
       expect(readdirSync(lab).filter((name) => name.startsWith('omcustom-post-edit'))).toEqual([]);
     },
     SLOW_TEST_MS

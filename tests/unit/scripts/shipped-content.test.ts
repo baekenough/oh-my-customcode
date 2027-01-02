@@ -10,6 +10,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
+  generateRetiredHooks,
   generateShippedContent,
   main,
   serializeShippedContent,
@@ -145,6 +146,52 @@ describe('the files', () => {
     expect(versions).not.toContain('0.46.0');
   });
 
+  describe('a release without a tag', () => {
+    const idOf = (name: string): string =>
+      execFileSync('git', ['rev-parse', name], {
+        cwd: repo,
+        env: envWithoutGit({ pinConfig: true }),
+        encoding: 'utf-8',
+      }).trim();
+
+    it('counts by its commit, also when somebody tagged another one', async () => {
+      await commit({ [AGENT]: 'untagged\n', 'guides/old.md': 'old\n' });
+      const untagged = new Map([['1.1.60', idOf('HEAD')]]);
+      await commit({ [AGENT]: 'later\n' });
+      const before = generateShippedContent(repo, new Map());
+      const after = generateShippedContent(repo, untagged);
+      expect(after.versions).toEqual([...before.versions, '1.1.60'].sort());
+      expect(after.files).toEqual({
+        ...before.files,
+        [AGENT]: [sha256('v1\n'), sha256('untagged\n')].sort(),
+        'guides/old.md': [sha256('old\n')],
+      });
+
+      git('tag', 'v1.1.60');
+      expect(generateShippedContent(repo, untagged)).toEqual(after);
+    });
+
+    it('is an error when its commit is missing, and of no matter to an older checkout', async () => {
+      const gone = new Map([['1.1.60', 'f'.repeat(40)]]);
+      expect(() => generateShippedContent(repo, gone)).toThrow(
+        `lacks commit ${'f'.repeat(40)}, from which 1.1.60 was published without a tag`
+      );
+      expect(generateShippedContent(repo, new Map([['1.2.0', 'f'.repeat(40)]])).versions).toEqual([
+        '1.1.53',
+      ]);
+    });
+
+    it('is an error when the repository has something else under that hash', () => {
+      const tree = new Map([['1.1.60', idOf('HEAD^{tree}')]]);
+      expect(() => generateShippedContent(repo, tree)).toThrow('lacks commit ');
+    });
+
+    it('2.0.0 is one: this repository has no such commit, and the run says so', async () => {
+      await setVersion('2.0.1');
+      expect(() => generateShippedContent(repo)).toThrow('from which 2.0.0 was published');
+    });
+  });
+
   it('a script counts as well, and the order of the tags does not matter', async () => {
     await put('templates/.claude/hooks/scripts/one.sh', 'echo\n');
     await chmod(join(repo, 'templates/.claude/hooks/scripts/one.sh'), 0o755);
@@ -154,6 +201,20 @@ describe('the files', () => {
     expect(files['.claude/hooks/scripts/one.sh']).toEqual([sha256('echo\n')]);
     expect(files[AGENT]).toEqual([sha256('v1\n'), sha256('late fix\n')].sort());
     expect(Object.keys(files)).toEqual(Object.keys(files).sort());
+  });
+});
+
+describe('the retired hooks', () => {
+  it('are described as the newest release did that had them, v1.1.100 after v1.1.99', async () => {
+    const shipAs = (description: string, tag?: string): Promise<void> => {
+      const hooks = { PreToolUse: [{ ...group, description }] };
+      return commit({ '.claude/hooks/hooks.json': JSON.stringify({ hooks }) }, tag);
+    };
+    await shipAs('Newer words', 'v1.1.100');
+    await shipAs('Older words', 'v1.1.99');
+    await commit({ '.claude/hooks/hooks.json': '{"hooks":{}}' });
+    const { hooks } = generateRetiredHooks(repo);
+    expect(hooks.map(({ description }) => description)).toEqual(['Newer words']);
   });
 });
 
@@ -294,5 +355,19 @@ describe('the packaged list', () => {
     expect(Object.keys(files).length).toBeGreaterThan(400);
     expect(entryDocs.length).toBeGreaterThan(50);
     expect(registrations.length).toBeGreaterThan(200);
+  });
+
+  it('has 2.0.0, which npm offers and no tag names', async () => {
+    const text = await readFile(resolveTemplatePath('shipped-content.json'), 'utf-8');
+    const { files, versions } = parseShippedContent(JSON.parse(text));
+    expect(versions).toContain('2.0.0');
+    const onlyThere = {
+      '.claude/rules/SHOULD-memory-integration.md': '6311b3b104c5',
+      'guides/external-tools/ecc-absorption-decisions.md': '31367acb0072',
+      'guides/multi-provider-exec/README.md': '104bcb6c9580',
+    };
+    for (const [path, start] of Object.entries(onlyThere)) {
+      expect(files[path]?.filter((hash) => hash.startsWith(start))).toHaveLength(1);
+    }
   });
 });

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
+import { endRecorded, psOf, readPid, waitFor } from '../../helpers/wait-for.js';
 
 // #2145: hc-leftovers.sh lists the orphaned processes whose arguments name one folder, and never
 // sends a signal. Two kinds of runs: real probe processes that this file starts and ends itself
@@ -27,6 +28,12 @@ const PYTHON3 = Bun.which('python3') ?? 'python3';
 const DARWIN = process.platform === 'darwin';
 const UID = process.getuid?.() ?? 0;
 const TIMEOUT_MS = 30_000;
+/** Above TIMEOUT_MS and the limit of one wait, so that these end first and say what is missing. */
+const SLOW_TEST_MS = 90_000;
+/** How long a wait for a process may last (#2156). */
+const WAIT_MS = 20_000;
+/** How long one `ps` may take, as in tests/helpers/wait-for.ts. */
+const PS_MS = 10_000;
 
 let root: string;
 let bin: string;
@@ -35,6 +42,10 @@ let cwd: string;
 let folder: string;
 /** Probe processes of the current test; only these are ever signalled. */
 let probes: number[] = [];
+/** The last words of every sleeper, and of no process of another test run: it holds this pid. */
+const SLEEP_MARK = `time.sleep(120.${process.pid})`;
+/** Named by the shell of the ancestor test. */
+const answerFile = (): string => join(root, 'out.txt');
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-leftovers-')));
@@ -49,13 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const pid of probes) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // already gone
-    }
-  }
+  endRecorded(probes, [SLEEP_MARK, answerFile()]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -91,6 +96,11 @@ function run(args: string[], vars: Record<string, string> = env()): Run {
     stderr: 'pipe',
     timeout: TIMEOUT_MS,
   });
+  if (p.exitedDueToTimeout || p.signalCode) {
+    throw new Error(
+      `hc-leftovers.sh was stopped (${p.signalCode}) within ${TIMEOUT_MS} ms, it did not end by itself`
+    );
+  }
   return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
 }
 
@@ -110,7 +120,7 @@ function listed(r: Run): number[] {
 // Real processes
 // ---------------------------------------------------------------------------
 
-const SLEEP = 'import time; time.sleep(120)';
+const SLEEP = `import time; ${SLEEP_MARK}`;
 
 /** Starts a sleeper whose launching shell exits at once, in its own process group. */
 function orphan(...args: string[]): number {
@@ -118,32 +128,31 @@ function orphan(...args: string[]): number {
     ['bash', '-c', '"$@" >/dev/null 2>&1 </dev/null & echo $!', '_', PYTHON3, '-c', SLEEP, ...args],
     { env: env(), cwd, stdout: 'pipe', stderr: 'pipe', detached: true }
   );
-  const pid = Number(p.stdout.toString().trim());
-  expect(pid).toBeGreaterThan(1);
+  const pid = readPid(p.stdout.toString(), 'the output of the shell that starts a sleeper');
   probes.push(pid);
   return pid;
 }
 
 /** The parent of one of this test's own processes, once its launching shell is gone. */
 async function parentOf(pid: number, gone?: number): Promise<number> {
+  const deadline = Date.now() + WAIT_MS;
   for (let i = 0; ; i++) {
-    const p = Bun.spawnSync(['ps', '-o', 'ppid=', '-p', String(pid)], { stdout: 'pipe' });
+    const last = Date.now() >= deadline;
+    const p = Bun.spawnSync(['ps', '-o', 'ppid=', '-p', String(pid)], {
+      stdout: 'pipe',
+      timeout: PS_MS, // psOf() cannot ask for the parent
+      killSignal: 'SIGKILL',
+    });
+    if (p.exitedDueToTimeout) throw new Error(`ps did not answer within ${PS_MS} ms`);
     const parent = Number(p.stdout.toString().trim());
-    if (i > 100 || (parent > 0 && parent !== gone && (parent === 1 || i > 20))) {
+    if (last || (parent > 0 && parent !== gone && (parent === 1 || i > 20))) {
       return parent;
     }
     await Bun.sleep(50);
   }
 }
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+const alive = (pid: number): boolean => psOf(pid, 'stat') !== '';
 
 describe('hc-leftovers.sh with real processes', () => {
   // Only a process whose parent is 1 is listed. Where orphans go to a subreaper instead (some Linux
@@ -181,7 +190,7 @@ describe('hc-leftovers.sh with real processes', () => {
       expect(existsSync(folder)).toBe(false); // it need not exist
       await expectListed(want, skip);
     },
-    TIMEOUT_MS
+    SLOW_TEST_MS
   );
 
   test(
@@ -191,19 +200,26 @@ describe('hc-leftovers.sh with real processes', () => {
       const skip = [orphan(`${folder}/a b/../../log`)];
       await expectListed(want, skip);
     },
-    TIMEOUT_MS
+    SLOW_TEST_MS
   );
 
   test(
     'a process whose parent is alive is not listed',
     async () => {
-      const child = Bun.spawn([PYTHON3, '-c', SLEEP, folder], { env: env(), cwd });
+      // Detached: in the process group of this test, which is also that of the script, it would be
+      // left out for that reason, whoever its parent is (#2156).
+      const child = Bun.spawn([PYTHON3, '-c', SLEEP, folder], { env: env(), cwd, detached: true });
       probes.push(child.pid);
-      await Bun.sleep(100);
+      // Before ps shows it, an empty list would prove nothing.
+      await waitFor(
+        () => psOf(child.pid, 'command').includes(folder),
+        `ps shows ${folder} in the arguments of process ${child.pid}`,
+        WAIT_MS
+      );
       expect(listed(run([folder]))).toEqual([]);
       expect(alive(child.pid)).toBe(true);
     },
-    TIMEOUT_MS
+    SLOW_TEST_MS
   );
 
   test(
@@ -216,14 +232,14 @@ describe('hc-leftovers.sh with real processes', () => {
       const inC = listed(run([`${folder}/`], env({ LC_ALL: 'C' })));
       expect(inC).toEqual((await parentOf(want[0] ?? 0)) === 1 ? want : []);
     },
-    TIMEOUT_MS
+    SLOW_TEST_MS
   );
 
   test(
     'its own ancestor that names the folder is not listed, even from another process group',
     async () => {
       const other = orphan(`${folder}/kept`);
-      const out = join(root, 'out.txt');
+      const out = answerFile();
       // An orphaned shell whose arguments name the folder; `set -m` gives the script its own group,
       // so only the ancestor rule can leave that shell out.
       const p = Bun.spawnSync(
@@ -238,18 +254,16 @@ describe('hc-leftovers.sh with real processes', () => {
         ],
         { env: env(), cwd, stdout: 'pipe', stderr: 'pipe', detached: true }
       );
-      const ancestor = Number(p.stdout.toString().trim());
+      const ancestor = readPid(p.stdout.toString(), 'the output of the shell that starts it');
       probes.push(ancestor);
-      for (let i = 0; i < 200 && !existsSync(out); i++) {
-        await Bun.sleep(50);
-      }
+      await waitFor(() => existsSync(out), 'the answer of hc-leftovers.sh in its file', WAIT_MS);
       const rows = readFileSync(out, 'utf-8');
       probes = probes.filter((pid) => pid !== ancestor); // it ends once the answer is written
       const pids = listed({ code: 0, stdout: rows, stderr: '' });
       expect(pids).not.toContain(ancestor);
       expect(pids).toEqual((await parentOf(other)) === 1 ? [other] : []);
     },
-    TIMEOUT_MS
+    SLOW_TEST_MS
   );
 });
 

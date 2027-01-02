@@ -8,7 +8,12 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { outsideFolderReason } from '../../../src/core/project-path.js';
-import { ReplaceGuard, RunBackup, retiredBackupPath } from '../../../src/core/replace-guard.js';
+import {
+  type GuardOptions,
+  ReplaceGuard,
+  RunBackup,
+  retiredBackupPath,
+} from '../../../src/core/replace-guard.js';
 import { filesBelow, put } from '../../helpers/loss-lab.js';
 
 const { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink } = fsPromises;
@@ -442,12 +447,82 @@ describe('the backup folder', () => {
 });
 
 describe('what a killed run left beside the files it wrote', () => {
-  it('goes with the next file that is written into that folder, and nothing else does', async () => {
-    const left = 'a.md.omcustom-123-0123456789ab.tmp';
+  it('goes when that file is written again, or is right already, and nothing else does', async () => {
+    const left = (name: string): string => `${name}.omcustom-123-0123456789ab.tmp`;
+    // Nothing of ours has the name `notes.md`, so only the user can have made the last one
     const others = ['a.md.omcustom-123-0123456789ab.aside', 'a.md.omcustom-x.tmp', 'b.tmp'];
-    for (const name of [left, ...others, `other/${left}`]) await put(project, name, 'x');
-    await guard().writeText(join(project, 'b.md'), 'text');
-    expect(await projectFiles()).toEqual([...others, 'b.md', `other/${left}`].sort());
+    others.push(`other/${left('a.md')}`, left('notes.md'), left('same.md'));
+    for (const name of [left('a.md'), left('b.md'), ...others]) await put(project, name, 'x');
+    await put(project, 'same.md', 'text');
+    // Nor did omcustom ever make a link with such a name
+    const link = 'b.md.omcustom-124-0123456789ab.tmp';
+    await symlink('elsewhere', join(project, link));
+    others.push(link);
+    const g = guard();
+    for (const name of ['a.md', 'b.md']) await g.writeText(join(project, name), 'text');
+    expect(await projectFiles()).toEqual([...others, 'a.md', 'b.md', 'same.md'].sort());
+    await g.writeText(join(project, 'same.md'), 'text');
+    expect(g.changed.has('same.md')).toBe(false);
+    expect(await projectFiles()).not.toContain(left('same.md'));
+  });
+});
+
+// exFAT and FAT32 show every file as executable, whatever it was written with
+describe('a file with the right content', () => {
+  const modeOf = async (name: string): Promise<number> =>
+    (await stat(join(project, name))).mode & 0o777;
+  const copyOver = async (from: number, to: number, options: GuardOptions = {}) => {
+    await chmod(source, from);
+    await put(project, 'a.md', 'NEW');
+    await chmod(join(project, 'a.md'), to);
+    const g = new ReplaceGuard(project, new RunBackup(project, '.omcustom-backup-'), options);
+    await g.copyFile(source, join(project, 'a.md'));
+    return { isWritten: g.changed.has('a.md'), mode: await modeOf('a.md') };
+  };
+
+  it.each<[string, number, number, GuardOptions, boolean, number]>([
+    ['executable, and need not be: stays', 0o644, 0o700, {}, false, 0o700],
+    ['executable for all, and need not be: stays', 0o644, 0o755, {}, false, 0o755],
+    ['not executable, and ought to be: written', 0o755, 0o644, {}, true, 0o755],
+    ['executable for some who ought to be: written', 0o755, 0o744, {}, true, 0o755],
+    [
+      'in an export, executable for its owner only',
+      0o644,
+      0o700,
+      { replaceLinks: true },
+      false,
+      0o700,
+    ],
+    ['in an export, open to others', 0o600, 0o644, { replaceLinks: true }, true, 0o600],
+    ['in an export, executable for others', 0o644, 0o755, { replaceLinks: true }, false, 0o755],
+    ['in an export, others can write', 0o644, 0o666, { replaceLinks: true }, true, 0o644],
+  ])('%s', async (_what, from, to, options, isWritten, mode) => {
+    expect(await copyOver(from, to, options)).toEqual({ isWritten, mode });
+  });
+
+  it.each([
+    [0o700, 0o600, false],
+    [0o644, 0o600, true],
+  ])('and mode %o is written as a text with mode %o: %p', async (mode, wanted, isWritten) => {
+    await put(project, 'a.json', 'SAME');
+    await chmod(join(project, 'a.json'), mode);
+    const read = Buffer.from('SAME');
+    const { changed } = await guard().replaceText(join(project, 'a.json'), {
+      read,
+      next: read,
+      mode: wanted,
+    });
+    expect(changed).toBe(isWritten);
+  });
+
+  it('is never written for its mode on Windows, which has no such bits', async () => {
+    const { platform } = process;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      expect((await copyOver(0o755, 0o644)).isWritten).toBe(false);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    }
   });
 });
 
@@ -458,15 +533,11 @@ describe('no other code writes files into a project unseen', () => {
    * why it cannot reach a file of the user.
    */
   const DIRECT: Record<string, { calls: Record<string, number>; why: string }> = {
-    'cli/serve.ts': {
-      calls: { chmod: 1, link: 2, open: 1, rename: 2, unlink: 1, writeFile: 4 },
-      why: 'the PID file of the web server and its log, in the home folder',
-    },
     'core/backup-layout.ts': {
       calls: {
         createTempDir: 1,
         link: 1,
-        rm: 1,
+        removeTree: 1,
         symlink: 1,
         unlink: 2,
         writeFile: 1,
@@ -474,7 +545,7 @@ describe('no other code writes files into a project unseen', () => {
       why: 'renames instruction files inside a backup folder, never over another file; asks git with a pattern file in a temporary folder',
     },
     'core/backup-sweep.ts': {
-      calls: { link: 1, rename: 1, rmdir: 1, unlink: 2 },
+      calls: { link: 1, removeEmptyFolder: 1, rename: 1, unlink: 2 },
       why: 'takes out of the backup folder of this run what is proven to come from omcustom',
     },
     'core/config.ts': {
@@ -482,11 +553,11 @@ describe('no other code writes files into a project unseen', () => {
       why: 'makes the project folder itself; deleteConfig, a public function that no command calls',
     },
     'core/hooks-settings-sync.ts': {
-      calls: { mkdir: 1, mkdtemp: 1, rm: 1, writeFile: 1 },
+      calls: { mkdir: 1, mkdtemp: 1, removeTree: 1, writeFile: 1 },
       why: 'a scratch copy in the temporary folder',
     },
     'core/init-rollback.ts': {
-      calls: { mkdir: 4, rename: 3, rmdir: 1, swapFile: 1, unlink: 3, writeFile: 2 },
+      calls: { mkdir: 4, removeEmptyFolder: 1, rename: 3, swapFile: 1, unlink: 3, writeFile: 2 },
       why: 'init: moves the old installation into the backup and back, whole; the marker and the record of the run',
     },
     'core/installer.ts': {
@@ -526,7 +597,7 @@ describe('no other code writes files into a project unseen', () => {
       why: 'moves a retired file or folder into the backup',
     },
     'core/run-backup.ts': {
-      calls: { chmod: 2, link: 1, mkdir: 2, rmdir: 1, unlink: 3, writeFile: 2 },
+      calls: { chmod: 2, link: 1, mkdir: 2, removeEmptyFolder: 1, unlink: 3, writeFile: 2 },
       why: 'the backup folder of a run, and the notes in it',
     },
     'core/self-update.ts': {
@@ -538,7 +609,7 @@ describe('no other code writes files into a project unseen', () => {
       why: 'copies with the guard as an option; makes the project folder itself',
     },
     'core/sync.ts': {
-      calls: { chmod: 1, mkdir: 2, rmdir: 1 },
+      calls: { chmod: 1, mkdir: 2, removeEmptyFolder: 1 },
       why: 'makes the folder that the user named for the export, and those above it, after it was checked, and removes them, empty, when it is locked; gives the owner its bits on a .gitignore made there',
     },
     'core/updater.ts': {
@@ -546,7 +617,7 @@ describe('no other code writes files into a project unseen', () => {
         copyDirectory: 1,
         copyFile: 1,
         ensureDirectory: 2,
-        rmdir: 1,
+        removeEmptyFolder: 1,
       },
       why: 'makes the project folder itself; copies for --backup; removes the folders that retired files left empty',
     },
@@ -556,14 +627,38 @@ describe('no other code writes files into a project unseen', () => {
         copyFile: 3,
         link: 3,
         mkdir: 1,
+        removeEmptyFolder: 1,
         rename: 8,
-        rmdir: 1,
         symlink: 1,
         unlink: 3,
         utimes: 1,
         writeFile: 1,
       },
       why: 'the one way to replace a file, whose original the backup holds then; without hard links the original itself moves there, and back when that fails',
+    },
+    'utils/companion-files.ts': {
+      calls: { openSync: 1, removeEmptyFolder: 1, rmdir: 1 },
+      why: 'the helper itself: removes a folder with nothing in it but what macOS made; opens to read',
+    },
+    'utils/disk.ts': {
+      calls: {
+        chmod: 1,
+        copyFile: 2,
+        link: 2,
+        mkdir: 2,
+        mkdirSync: 2,
+        mkdtemp: 2,
+        open: 2,
+        removeTree: 1,
+        rename: 2,
+        rm: 1,
+        symlink: 2,
+        unlink: 2,
+        utimes: 1,
+        writeFile: 2,
+        writeFileSync: 2,
+      },
+      why: 'the only calls of the file system itself: whoever uses one of them is in this list',
     },
     'utils/fs.ts': {
       calls: {
@@ -575,8 +670,8 @@ describe('no other code writes files into a project unseen', () => {
         mkdtemp: 1,
         move: 1,
         remove: 1,
+        removeTree: 1,
         rename: 1,
-        rm: 1,
         symlink: 1,
         unlink: 3,
         utimes: 1,
@@ -587,7 +682,7 @@ describe('no other code writes files into a project unseen', () => {
     },
   };
   const WRITES =
-    /\b(appendFile|chmod|chown|copyDirectory|copyFile|cp|createTempDir|createWriteStream|ensureDirectory|link|mkdir|mkdtemp|move|moveFile|open|remove|rename|rm|rmdir|swapFile|symlink|truncate|unlink|utimes|writeFile|writeJsonFile|(?:appendFile|chmod|copyFile|cp|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile)Sync|Bun\.write)\(/g;
+    /\b(appendFile|chmod|chown|copyDirectory|copyFile|cp|createTempDir|createWriteStream|ensureDirectory|link|mkdir|mkdtemp|move|moveFile|open|remove|removeEmptyFolder|removeTree|rename|rm|rmdir|swapFile|symlink|truncate|unlink|utimes|writeFile|writeJsonFile|(?:appendFile|chmod|copyFile|cp|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile)Sync|Bun\.write)\(/g;
 
   const directWrites = (source: string): Record<string, number> => {
     const code = source

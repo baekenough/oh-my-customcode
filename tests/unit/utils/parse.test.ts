@@ -107,7 +107,7 @@ describe('the parsers are called in one place each', () => {
   const DIRECT: Record<string, Record<string, number>> = {
     'utils/parse.ts': { 'JSON.parse': 1 },
     'utils/parse-yaml.ts': { parseDocument: 1 },
-    // Copied into packages/serve, so it imports nothing of src; it never shows an error of the parser
+    // It never shows an error of the parser
     'core/project-lock.ts': { 'JSON.parse': 1 },
   };
   const PARSERS =

@@ -9,33 +9,30 @@
  * the rename loses it.
  */
 
-import { constants as fsConstants, type Stats } from 'node:fs';
+import { type Dirent, constants as fsConstants, type Stats } from 'node:fs';
+import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
+  assertNothingBeside,
   chmod,
   copyFile,
   link,
-  lstat,
   mkdir,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
+  removeEmptyFolder,
   rename,
-  rmdir,
-  stat,
   symlink,
   unlink,
   utimes,
   writeFile,
-} from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+} from '../utils/disk.js';
 import { warn } from '../utils/logger.js';
 import {
   assertFolderWritable,
   assertReplaceable,
   type FilePlace,
   hasNoHardLinks,
+  isModeRight,
   lstatOrNull,
   nameBeside,
   outsideFolderReason,
@@ -159,13 +156,17 @@ const LEFTOVER = /^(.+)\.omcustom-\d+-[0-9a-f]{12}\.tmp$/;
 const BESIDE = /^(.+)\.omcustom-\d+-[0-9a-f]{12}\.(?:aside|original)$/;
 
 /**
- * Remove the unfinished files of killed runs in `folder`, or only the ones of the file `name`. With
- * the project locked, no run uses them.
+ * Remove the unfinished files of killed runs for the file `name` in `folder`. With the project locked,
+ * no run uses them. Only for a file that omcustom writes: beside any other one, a file with such a name
+ * can only be the user's. `entries`: what is in the folder, when that is known.
  */
-export async function removeLeftovers(folder: string, name?: string): Promise<void> {
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
-    const [, original] = LEFTOVER.exec(entry.name) ?? [];
-    if (original === undefined || !entry.isFile() || (name ?? original) !== original) continue;
+export async function removeLeftovers(
+  folder: string,
+  name: string,
+  entries?: readonly Dirent[]
+): Promise<void> {
+  for (const entry of entries ?? (await readdir(folder, { withFileTypes: true }))) {
+    if (!entry.isFile() || LEFTOVER.exec(entry.name)?.[1] !== name) continue;
     await unlink(join(folder, entry.name)).catch(() => undefined);
   }
 }
@@ -317,6 +318,7 @@ async function withTemporary<T>(
   make: MakeFile,
   use: (temporary: string) => Promise<T>
 ): Promise<T> {
+  await assertNothingBeside(file);
   const temporary = temporaryNameFor(file);
   try {
     await make(temporary);
@@ -441,7 +443,7 @@ export async function putBackOriginals(targetDir: string): Promise<LeftOriginal[
     if (found === null) {
       await forgetNote(notePath);
       // Of a run that was killed before anything else was in it
-      await rmdir(folder).catch(() => undefined);
+      await removeEmptyFolder(folder).catch(() => undefined);
       continue;
     }
     const told = async (): Promise<void> => {
@@ -480,12 +482,13 @@ export async function makeNewLink(path: string, target: string): Promise<void> {
 }
 
 /** Give `file` the second name `name`, where nothing is. */
-export const makeSecondName = (file: string, name: string): Promise<void> =>
-  link(file, name).catch(async (err: unknown) => {
+export async function makeSecondName(file: string, name: string): Promise<void> {
+  await link(file, name).catch(async (err: unknown) => {
     if (codeOf(err) === 'EEXIST') throw new ChangedMeanwhileError();
     if (!hasNoHardLinks(err)) throw err;
     await copyFile(file, name, fsConstants.COPYFILE_EXCL);
   });
+}
 
 /** Put what `make` writes in the place of the link at `path` with the text `target`. */
 export const replaceLink = (path: string, target: string, make: MakeFile): Promise<void> =>
@@ -514,10 +517,11 @@ export async function replaceUserFile(
   if (!isSamePlace) throw new ChangedMeanwhileError();
   const found = await stat(file).catch(() => null);
   const mode = finalMode(found, replacedLink !== null, change.mode);
-  const isSame = found !== null && read?.equals(next) && mode === (found.mode & 0o777);
+  const isSame = found !== null && read?.equals(next) && isModeRight(found.mode, mode ?? 0);
   if (isSame && replacedLink === null) return { changed: false };
 
   await assertReplaceable(file);
+  await assertNothingBeside(file);
   const name = relative(targetDir, path).split(sep).join('/');
   const isKeeping = replacedLink === null && read !== null;
   const linkResult = { changed: true, ...(replacedLink === null ? {} : { replacedLink }) };

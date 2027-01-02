@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 import { silentUtf8Locale } from '../../helpers/silent-locale.js';
+import { endGroup, endRecorded, psOf, readPid, waitFor } from '../../helpers/wait-for.js';
 
 // #2143 proposal 1: herdr-finished-children-advisor.sh (PreToolUse Agent|Task) names the herdr
 // children of this session that finished a turn and are still open, before a commit/push delegation
@@ -26,9 +27,14 @@ const HOOK = join(REPO_ROOT, HOOK_REL);
 const DETECT = join(REPO_ROOT, DETECT_REL);
 const SELF = 't13';
 const TIMEOUT_MS = 15_000;
+/** A hook that lives longer than this with its stdin closed hangs. */
+const HUNG_AFTER_MS = 20_000;
+// Above the limits of the runs and waits of one test, so that these end first (#2156). Set here,
+// because tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+setDefaultTimeout(90_000);
 // The hook kills its detector after 2000 ms and then stays silent; under `bun test --parallel` a
 // stub run can miss that deadline, so a slow silent run is repeated (as in herdr-hooks-2065).
-const DEADLINE_HIT_MS = 1_900;
+const DEADLINE_HIT_MS = 2_000;
 const ATTEMPTS = 3;
 
 type Row = Record<string, unknown>;
@@ -57,7 +63,19 @@ let work: string;
 let stub: string;
 let hc: string;
 
+/** The sleep of a hanging hc: no process but those of this test run has this time. */
+const HANG = `sleep 90.${process.pid}`;
+
+/** The stub hc processes that hung, of every run so far. */
+function hungPids(): number[] {
+  const file = join(stub, 'hang.pid');
+  const lines = existsSync(file) ? readFileSync(file, 'utf-8').split('\n').filter(Boolean) : [];
+  return lines.map((line) => readPid(line, file));
+}
+const hungGone = (): boolean => hungPids().every((pid) => psOf(pid, 'stat') === '');
+
 beforeEach(() => {
+  hookRuns = 0;
   root = realpathSync(mkdtempSync(join(tmpdir(), 'omcc-herdr-2143-')));
   work = join(root, 'work');
   stub = join(root, 'stub');
@@ -74,7 +92,7 @@ beforeEach(() => {
       'mode=$(cat "$d/mode" 2>/dev/null) || mode=""',
       'case "$mode" in',
       '  fail) exit 1 ;;',
-      '  hang) echo $$ > "$d/hang.pid"; exec sleep 30 ;;',
+      `  hang) echo $$ >> "$d/hang.pid"; exec ${HANG} ;;`,
       '  fail-after) cat "$d/ls.json"; exit 17 ;;',
       'esac',
       'case "$1" in',
@@ -85,9 +103,11 @@ beforeEach(() => {
     ].join('\n')
   );
   chmodSync(hc, 0o755);
+  writeFileSync(join(stub, 'bash-env.sh'), WATCH_DETECTOR);
 });
 
 afterEach(() => {
+  endRecorded(hungPids(), [HANG]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -125,6 +145,7 @@ function env(extra: Record<string, string> = {}, inside = true): Record<string, 
     HOME: join(root, 'home'),
     HC: hc,
     HC_STUB_DIR: stub,
+    BASH_ENV: join(stub, 'bash-env.sh'),
     CLAUDE_PROJECT_DIR: REPO_ROOT,
     ...(inside ? { HC_TERMINAL_ID: SELF } : {}),
     ...extra,
@@ -149,11 +170,17 @@ function spawn(argv: string[], vars: Record<string, string>, input = ''): Run {
     timeout: TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
+  const ms = performance.now() - t0;
+  if (p.exitedDueToTimeout || p.signalCode) {
+    throw new Error(
+      `the script was stopped (${p.signalCode}) after ${Math.round(ms)} ms, it did not end by itself`
+    );
+  }
   return {
     exitCode: p.exitCode,
     stdout: p.stdout.toString(),
     stderr: p.stderr.toString(),
-    ms: performance.now() - t0,
+    ms,
   };
 }
 
@@ -183,11 +210,52 @@ function payload(p: Payload = {}): string {
   });
 }
 
-/** One hook run; a run that hit the detector deadline without output is repeated. */
+/** A line for a stand-in detector: it writes down that it was started. */
+const TRACE = 'echo started >> "$HC_STUB_DIR/detector.log"\n';
+
+/** How often a stand-in was started so far: the stub hc or a detector with TRACE. */
+function starts(): number {
+  const log = join(stub, 'detector.log');
+  return `${hcCalls()}${existsSync(log) ? readFileSync(log, 'utf-8') : ''}`.split('\n').length - 1;
+}
+
+// bash reads this file before each script (BASH_ENV): a detector that comes to its end writes that
+// down; one that is killed at the limit does not. $0 is the script only once it runs.
+const WATCH_DETECTOR =
+  'trap \'case "$0" in */hc-detect.sh) echo finished >> "$HC_STUB_DIR/finished.log" ;; esac\' EXIT\n';
+const finishedLog = (): string => join(stub, 'finished.log');
+
+/** How often a detector came to its end so far. */
+function finishes(): number {
+  const file = finishedLog();
+  const finished = existsSync(file) ? readFileSync(file, 'utf-8').split('\n').length - 1 : 0;
+  return finished;
+}
+
+/**
+ * True for a silent run that the limit of the detector explains: it was started and did not finish.
+ * `before`: starts() and finishes() up to this run.
+ */
+const hitDeadline = (r: Run, before: [number, number]): boolean =>
+  r.exitCode === 0 &&
+  r.stdout === '' &&
+  r.stderr === '' &&
+  r.ms >= DEADLINE_HIT_MS &&
+  starts() > before[0] &&
+  finishes() === before[1];
+
+/** The runs of hook() in the current test, repeated ones included: each asks hc once. */
+let hookRuns = 0;
+
+/** One hook run; only a run that hit the detector deadline is repeated. */
 function hook(p: Payload = {}, extra: Record<string, string> = {}, inside = true): Run {
+  let before: [number, number] = [starts(), finishes()];
   let r = spawn([HOOK], env(extra, inside), payload(p));
-  for (let i = 1; i < ATTEMPTS && r.stdout === '' && r.ms >= DEADLINE_HIT_MS; i++) {
+  hookRuns += 1;
+  for (let i = 1; i < ATTEMPTS && hitDeadline(r, before); i++) {
+    before = [starts(), finishes()];
     r = spawn([HOOK], env(extra, inside), payload(p));
+    hookRuns += 1;
   }
   return r;
 }
@@ -461,7 +529,7 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
     expect(contextOf(hook())).toBe(
       advisory('t1 (agent codex, name count01, done); t4 (agent unknown, no name, idle)')
     );
-    expect(hcCalls()).toBe('ls --json\n');
+    expect(hcCalls()).toBe('ls --json\n'.repeat(hookRuns));
   });
 
   it.each([
@@ -528,37 +596,28 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
   it('detector timeout: silent within the deadline, and the hanging hc is killed', async () => {
     setRows([child('t1')]);
     writeFileSync(join(stub, 'mode'), 'hang');
-    const pidFile = join(stub, 'hang.pid');
     // The bound is the timeout hooks.json gives this hook. The fastest of ATTEMPTS runs counts, so
     // one slow run on a loaded runner does not fail it, while a limit at or above the bound does.
+    // Only a run in which a stub hc hung counts.
     let fastest = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < ATTEMPTS && (fastest >= hookTimeoutMs() || !existsSync(pidFile)); i++) {
+    for (let i = 0; i < ATTEMPTS && fastest >= hookTimeoutMs(); i++) {
+      const before = hungPids().length;
       const r = spawn([HOOK], env(), payload());
       expectSilent(r);
-      fastest = Math.min(fastest, r.ms);
+      if (hungPids().length > before) fastest = Math.min(fastest, r.ms);
     }
     expect(fastest).toBeLessThan(hookTimeoutMs());
-    const pid = Number(readFileSync(pidFile, 'utf-8').trim());
-    expect(pid).toBeGreaterThan(1);
-    const alive = (): boolean => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (let i = 0; i < 50 && alive(); i++) {
-      await Bun.sleep(100);
-    }
-    expect(alive()).toBe(false);
+    await waitFor(hungGone, 'the end of every hanging hc');
   });
 
   /** A project whose detector finishes after `seconds` and lists t1. */
   function slowProject(seconds: number): Record<string, string> {
     const project = fakeProject('t1\tcodex\tslow\tdone\nfinished-children: 1\n');
     const dir = project.CLAUDE_PROJECT_DIR ?? '';
-    writeFileSync(join(dir, DETECT_REL), `sleep ${seconds}\ncat '${join(dir, 'out.txt')}'\n`);
+    writeFileSync(
+      join(dir, DETECT_REL),
+      `${TRACE}sleep ${seconds}\ncat '${join(dir, 'out.txt')}'\n`
+    );
     return project;
   }
 
@@ -585,13 +644,14 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
     expect(contextOf(r)).toContain('t1 (agent codex, name slow, done)');
   });
 
-  // The detector needs 4 s: a value above 2000 taken as the limit would let it finish.
+  // The detector needs 3 s: above the 2 s limit, and 2 s below the smallest value here, so that a
+  // value taken as the limit would let it finish also after a slow start (#2156).
   it.each([
     '5000',
     '9999',
     '99999',
   ])('OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS=%s does not raise the limit', (value) => {
-    const vars = env({ ...slowProject(4), OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS: value });
+    const vars = env({ ...slowProject(3), OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS: value });
     expectSilent(spawn([HOOK], vars, payload()));
   });
 
@@ -636,7 +696,7 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
     const project = join(root, 'fake');
     mkdirSync(join(project, DETECT_REL, '..'), { recursive: true });
     writeFileSync(join(project, 'out.txt'), output);
-    writeFileSync(join(project, DETECT_REL), `cat '${join(project, 'out.txt')}'\n`);
+    writeFileSync(join(project, DETECT_REL), `${TRACE}cat '${join(project, 'out.txt')}'\n`);
     return { CLAUDE_PROJECT_DIR: project };
   }
 
@@ -735,9 +795,12 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
       cwd: work,
       detached: true,
     });
-    const code = await Promise.race([p.exited, Bun.sleep(8_000).then(() => 'hung' as const)]);
+    const code = await Promise.race([
+      p.exited,
+      Bun.sleep(HUNG_AFTER_MS).then(() => 'hung' as const),
+    ]);
     if (code === 'hung') {
-      process.kill(-p.pid, 'SIGKILL');
+      endGroup(p);
     }
     expect(code).toBe(0);
     expect(await new Response(p.stdout).text()).toBe('');
@@ -766,7 +829,7 @@ describe('#2143 herdr-finished-children-advisor.sh', () => {
     expectSilent(hook());
     writeFileSync(join(stub, 'mode'), 'fail');
     expectSilent(hook());
-    expect(hcCalls()).toBe('ls --json\nls --json\n');
+    expect(hcCalls()).toBe('ls --json\n'.repeat(hookRuns));
   });
 
   it('a project without the detector: silent', () => {

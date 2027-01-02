@@ -100,14 +100,19 @@ jobs:
           # 3) PR head already contained the base (strict up-to-date), so CI's test-merge tree == PR-head tree
           git merge-base --is-ancestor "$P1" "$P2" 2>/dev/null || run_suite "base parent is not an ancestor of the PR head (PR was not up to date)"
 
-          # ... but only a merge that is in develop had the base that CI tested against. Read from the remote now: a merge made by hand on an old develop is not on its first-parent line, and a branch ref of the checkout can be stale
+          # ... but only a merge that is in develop had the base that CI tested against. Read from the remote now: a merge made by hand on an old develop is not on its first-parent line, and a branch ref of the checkout can be stale.
+          # This assumes that develop is never rewritten: after a force push to an older commit, a PR can be merged into a base that its CI run did not have
           GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin refs/heads/develop 2>/dev/null || run_suite "cannot fetch develop"
           DEVELOP="$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" || run_suite "fetched develop unavailable"
           ON_DEVELOP="$(git rev-list --first-parent --parents "$DEVELOP" 2>/dev/null | grep -cxF "$SHA $P1 $P2")"
           [ "$ON_DEVELOP" = "1" ] || run_suite "merge $SHA is not on the first-parent line of develop ($DEVELOP)"
 
-          # 4) the proof comes from the PR's own copy of ci.yml and of what it runs, so it counts only if the PR changed none of that
-          git diff-tree -r --quiet "$P1" "$P2" -- .github/workflows .github/scripts .github/tests-without-coverage.txt bunfig.toml 2>/dev/null || run_suite "the PR changed workflows, CI scripts, the test list or bunfig.toml (or the comparison failed)"
+          # 4) the proof comes from the PR's own copy of ci.yml and of what it runs, so it counts only if the PR changed none of that.
+          # Besides the CI files: what `bun install` reads or runs (.npmrc, scripts/setup-hooks.sh, the scripts of the packages), and what bun loads for the tests (its version, bunfig.toml and its preload, .env*, tsconfig.json with its `paths`).
+          # Not here: bun.lock and the dependencies, which are part of what is tested, and packages/*/bunfig.toml, which bun does not read when it starts in the root
+          git diff-tree -r --quiet "$P1" "$P2" -- .github/workflows .github/scripts .github/tests-without-coverage.txt \
+            .bun-version .npmrc bunfig.toml scripts/setup-hooks.sh tests/helpers/default-timeout.ts '.env*' '*tsconfig.json' 'packages/*/package.json' \
+            2>/dev/null || run_suite "the PR changed workflows, CI scripts, the test list or another file that decides how the tests run (or the comparison failed)"
           SCRIPTS1="$(git show "${P1}:package.json" 2>/dev/null | jq -cS '.scripts' 2>/dev/null)" || run_suite "cannot read package.json of the base parent"
           SCRIPTS2="$(git show "${P2}:package.json" 2>/dev/null | jq -cS '.scripts' 2>/dev/null)" || run_suite "cannot read package.json of the PR head"
           [ -n "$SCRIPTS1" ] && [ "$SCRIPTS1" = "$SCRIPTS2" ] || run_suite "the PR changed the scripts of package.json"
@@ -132,8 +137,8 @@ jobs:
           RUN_OK="$(printf '%s' "$CI_RUNS" | jq -r --arg sha "$P2" --argjson run "$RUN_ID" --argjson attempt "$ATTEMPT" '
             .total_count == 1 and (.workflow_runs | length) == 1 and (.workflow_runs[0]
               | .id == $run and .run_attempt == $attempt and .head_sha == $sha and .event == "pull_request"
-                and .path == ".github/workflows/ci.yml" and .status == "completed")')"
-          [ "$RUN_OK" = "true" ] || run_suite "run $RUN_ID attempt $ATTEMPT is not the only CI run of PR head $P2, completed and for a pull request"
+                and .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success")')"
+          [ "$RUN_OK" = "true" ] || run_suite "run $RUN_ID attempt $ATTEMPT is not the only CI run of PR head $P2, successful and for a pull request"
           JOBS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100")" || run_suite "jobs lookup failed for run $RUN_ID attempt $ATTEMPT"
           BOTH_RAN="$(printf '%s' "$JOBS" | jq -r --arg sha "$P2" --argjson judge "$JOB_ID" --argjson run "$RUN_ID" --argjson attempt "$ATTEMPT" '
             .total_count as $total | .jobs as $jobs
@@ -192,7 +197,6 @@ jobs:
           path: |
             dist/
             packages/*/dist/
-            packages/*/build/
           retention-days: 1
 
   docs-validate:

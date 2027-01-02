@@ -45,9 +45,8 @@ describe('installer Codex paths and RTK retirement', () => {
   });
 
   it('does not execute RTK probes or downloads during init', async () => {
-    const installedProbe = mock(() => true);
     mock.module('../../../src/core/codex-installer.js', () => ({
-      isCodexInstalled: installedProbe,
+      isCodexInstalled: () => true,
       installCodex: mock(() => {
         throw new Error('installed Codex must not be installed again');
       }),
@@ -66,7 +65,6 @@ describe('installer Codex paths and RTK retirement', () => {
       const { install } = await import('../../../src/core/installer.js');
       const result = await install({ targetDir: tempDir, skipConfirm: true });
       expect(result.success).toBe(true);
-      expect(installedProbe).toHaveBeenCalledTimes(1);
       expect(execSpy).not.toHaveBeenCalled();
       expect(result.warnings.filter((warning) => /rtk/i.test(warning))).toEqual([]);
     } finally {
@@ -74,37 +72,22 @@ describe('installer Codex paths and RTK retirement', () => {
     }
   });
 
-  it('should add warning when Codex not installed and installCodex fails (lines 398-405)', async () => {
-    // Mock codex-installer: Codex not installed, installation fails
+  it('leaves Codex to the command: it neither looks for it nor installs it', async () => {
+    const isCodexInstalled = mock(() => false);
+    const installCodex = mock(() => false);
     mock.module('../../../src/core/codex-installer.js', () => ({
-      isCodexInstalled: () => false,
-      installCodex: () => false,
-      getCodexVersion: () => null,
+      ...realCodexInstaller,
+      isCodexInstalled,
+      installCodex,
     }));
-
     const { install } = await import('../../../src/core/installer.js');
 
     const result = await install({ targetDir: tempDir, skipConfirm: true });
 
     expect(result.success).toBe(true);
-    expect(result.warnings.some((w) => w.includes('Codex CLI installation failed'))).toBe(true);
-  });
-
-  it('should log success when Codex not installed but installCodex succeeds (lines 398-402)', async () => {
-    // Mock codex-installer: Codex not installed, but installation succeeds
-    mock.module('../../../src/core/codex-installer.js', () => ({
-      isCodexInstalled: () => false,
-      installCodex: () => true,
-      getCodexVersion: () => null,
-    }));
-
-    const { install } = await import('../../../src/core/installer.js');
-
-    const result = await install({ targetDir: tempDir, skipConfirm: true });
-
-    expect(result.success).toBe(true);
-    // No Codex warning when install succeeds
-    expect(result.warnings.some((w) => w.includes('Codex CLI installation failed'))).toBe(false);
+    expect(isCodexInstalled).not.toHaveBeenCalled();
+    expect(installCodex).not.toHaveBeenCalled();
+    expect(result.warnings.filter((warning) => /codex/i.test(warning))).toEqual([]);
   });
 
   it('should filter agents by domain when domain option is set (lines 608-613)', async () => {

@@ -364,12 +364,6 @@ describe('routing skills in the main conversation (decision 7)', () => {
     expect(delegating).toEqual([]);
   });
 
-  test('the skill generator does not ask for a fork in routing skills', () => {
-    const prompt = read('packages/serve/src/lib/server/claude-cli.ts');
-    expect(prompt).toContain('Do not add "context: fork" to a skill that routes, delegates');
-    expect(prompt).not.toContain('only for routing/orchestration skills');
-  });
-
   test('R006 states the number of fork skills', () => {
     const { status, stdout } = spawnSync('bash', ['.github/scripts/verify-fork-list.sh'], {
       cwd: REPO,

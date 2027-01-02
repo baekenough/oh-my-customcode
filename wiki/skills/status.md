@@ -1,7 +1,7 @@
 ---
 title: Status
 type: skill
-updated: 2026-12-31
+updated: 2027-01-02
 sources:
   - .claude/skills/status/SKILL.md
 related:
@@ -28,7 +28,7 @@ Displays a comprehensive system status: rules loaded, agent counts by category, 
 ## Relationships
 
 - **Used by agents**: orchestrator
-- **Related skills**: [[lists]] (also help for one command), [[omcustom-web]] (Web UI server status and control)
+- **Related skills**: [[lists]] (also help for one command)
 - **See also**: [[R017]]
 
 ## Sources
@@ -37,3 +37,4 @@ Displays a comprehensive system status: rules loaded, agent counts by category, 
 - Content-drift resync 2026-10-25: source sample output now shows "Total: 114 skills" (was 115); no other change.
 - Content-drift resync 2026-11-24 (#1987): source gained a `## Measurement` section stating "Every count in the output is measured at run time from the files present in the project."; example output uses `{N}` placeholders; the `Commands: 60+ available` line and the `R000-R023` range were removed.
 - Content-drift resync 2026-12-31 (v2.0.52, #2148 stage 2): links to merged or removed skills point to their successors.
+- Content-drift resync 2027-01-02 (v2.0.55): removed the link to the deleted `omcustom-web` page.

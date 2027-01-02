@@ -13,7 +13,7 @@
 
 **[English Documentation](./README.md)**
 
-49개 에이전트. 96개 스킬. 23개 규칙. 명령어 하나.
+49개 에이전트. 95개 스킬. 23개 규칙. 명령어 하나.
 
 ```bash
 npm install -g oh-my-customcode && cd your-project && omcustom init
@@ -134,7 +134,7 @@ Agent(arch-documenter):haiku      ┘
 
 ---
 
-### 스킬 (96개)
+### 스킬 (95개)
 
 | 카테고리 | 수 | 포함 |
 |---------|-----|------|
@@ -146,12 +146,12 @@ Agent(arch-documenter):haiku      ┘
 | 품질 & 가드레일 | 4 | ambiguity-gate, deep-verify, stuck-recovery, systematic-debugging |
 | 지식 & 탐색 | 5 | wiki, wiki-rag, crg-integration, semble-integration, skills-sh-search |
 | 제품 & 디자인 | 5 | idea, grill-with-docs, product-strategy, design-shotgun, impeccable-design |
-| 패키지 | 14 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, claude-native, hada-scout, scout, omcustom-auto-improve, omcustom-improve-report, omcustom-web, profile, archify-integration, stack-diagram-integration — 두 다이어그램 스킬은 얇은 래퍼이며, 이들이 연결하는 외부 도구의 설치는 사용자가 직접 실행하고 oh-my-customcode는 설치하지 않습니다 |
+| 패키지 | 13 | npm-publish, npm-version, npm-audit, monitoring-setup, token-efficiency-audit, claude-native, hada-scout, scout, omcustom-auto-improve, omcustom-improve-report, profile, archify-integration, stack-diagram-integration — 두 다이어그램 스킬은 얇은 래퍼이며, 이들이 연결하는 외부 도구의 설치는 사용자가 직접 실행하고 oh-my-customcode는 설치하지 않습니다 |
 | 최적화 | 2 | optimize-analyze, optimize-bundle |
 | 보안 | 2 | adversarial-review, cve-triage |
 | 옮긴 이름 | 5 | help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper — 새 명령만 알려 주는 짧은 안내이며, 이후 릴리즈에서 없어집니다 |
 
-스킬은 3-tier scope 시스템을 사용합니다: `core` (범용), `harness` (에이전트/스킬 관리), `package` (위 패키지 스킬 14개와 옮긴 이름 5개이며, 아직 없는 프로젝트에는 설치되지 않습니다).
+스킬은 3-tier scope 시스템을 사용합니다: `core` (범용), `harness` (에이전트/스킬 관리), `package` (위 패키지 스킬 13개와 옮긴 이름 5개이며, 아직 없는 프로젝트에는 설치되지 않습니다).
 
 v2.0.52에서 스킬 24개를 통합하거나 제거했습니다. 옛 이름마다 그 기능을 지금 어디에서 찾는지는 [바뀐 이름 표](docs/reference/skills.md)(영어)에 있습니다.
 
@@ -192,12 +192,6 @@ v2.0.52에서 스킬 24개를 통합하거나 제거했습니다. 옛 이름마�
 | `/omcustom:update-docs` | 프로젝트 구조와 문서 동기화 |
 | `/omcustom:sauron-watch` | 전체 구조 검증 (5+3 라운드) |
 | `/omcustom-feedback` | 피드백을 GitHub 이슈로 등록 |
-
-### Web UI
-
-| 커맨드 | 기능 |
-|--------|------|
-| `/omcustom:web` | 내장 Web UI 제어 (start, stop, status, open). 새 프로젝트에는 설치되지 않음 |
 
 ### 패키지 & 릴리즈
 
@@ -281,15 +275,13 @@ omcustom doctor --fix          # 문제 자동 수정
 omcustom security              # 보안 이슈 스캔
 omcustom projects              # 관리 프로젝트 목록 및 버전 상태
 omcustom update --all          # 등록된 모든 설치를 확인하고, 차이가 있는 곳에만 씁니다
-omcustom web start             # 내장 Web UI 시작 (oh-my-customcode 소스 저장소에서만 동작)
-omcustom web stop              # Web UI 중지
 ```
 
 - **Agent Teams 플래그**: 기본적으로 `init`은 프로젝트 `.claude/settings.json`에 `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"`을 기록합니다. 다른 키와 env 항목은 유지되며, 해당 키의 기존 값은 절대 덮어쓰지 않습니다. 파일이 JSON 객체가 아니면 `init`은 파일 이름을 알리고 첫 변경 전에 중단합니다. `--no-agent-teams`는 아무것도 기록하지 않으며, `--from-snapshot`에는 적용되지 않습니다(팀의 settings를 그대로 복사). 이는 기본값이 `false`인 `.omcustomrc.json`의 `teamMode`와 별개입니다. 이 변수는 의도만 표현합니다. Agent Teams는 사용 중인 Claude Code 버전이 Agent Teams 도구를 제공할 때만 동작합니다.
 - **init 배너와 자체 업데이트**: init 배너에 CLI 버전(`oh-my-customcode vX.Y.Z`)이 표시됩니다. `omcustom init`과 `omcustom update`는 작업을 시작하기 전에 항상 npm에서 최신 CLI를 확인합니다. 매번 새로 조회하며(24시간 캐시 없음), 프롬프트 없이 TTY와 비TTY에서 동일하게 동작합니다. 더 새로운 버전이 있으면 `npm install -g oh-my-customcode@<latest>`를 실행하고 설치된 바이너리의 버전을 확인한 뒤, `OMCUSTOM_SKIP_SELF_UPDATE=true`를 설정해 같은 명령을 다시 실행합니다. 종료 코드는 자식 프로세스의 것입니다. 새 버전을 `--version`으로 실행해 기대한 버전이 보고될 때만 다시 실행하며, 그렇지 않으면 다시 실행하지 않고 `npm install -g oh-my-customcode@latest`를 언급하는 안내를 한 줄 출력한 뒤 현재 버전으로 계속 진행합니다. npx로 실행한 경우에는 전역 설치 대신 확인된 버전(`npx -y oh-my-customcode@<version>`)으로 다시 실행합니다. 실행 중인 CLI가 `npm root -g` 아래에 있지 않으면(pnpm/bun/volta로 설치했거나 bunx/pnpm dlx로 실행한 경우) 설치하지 않고 설치한 도구로 업데이트하라는 안내를 한 줄 출력합니다(npm 명령이 아니라 `--skip-self`를 언급합니다). 조회, 설치 또는 재실행이 실패하면 `npm install -g oh-my-customcode@latest`와 `--skip-self`를 언급하는 안내를 한 줄 출력하고 계속 진행합니다(치명적 오류가 아닙니다). 비어 있지 않은 `CI`, `GITHUB_ACTIONS`, `TF_BUILD` 중 값이 `false`/`0`이 아닌 것이 있으면(`CI=1`, `CI=True`도 해당하며 `CI=false`/`CI=0`은 CI가 아닙니다), 또는 `OMCUSTOM_SKIP_SELF_UPDATE=true`, 전역 `--skip-version-check`, `--skip-self`(`init`과 `update` 모두에서 사용 가능)인 경우에는 자체 업데이트를 건너뜁니다. `update --dry-run`도 자체 업데이트를 건너뛰며 그 사실을 알립니다.
 - **백업(`--backup`)**: 백업은 `.claude`를 `claude/`로, `CLAUDE.md`를 `CLAUDE.md.backup`으로 저장하므로 백업의 최상위 `.claude`와 `CLAUDE.md`는 더 이상 활성 Claude Code 설정으로 로드되지 않습니다. 백업(`--backup` 사본과 `retired/` 폴더 모두) 안의 모든 깊이에 있는 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`에는 대소문자를 구분하지 않고 `.backup` 접미사가 붙습니다. `--backup` 사본에서는 같은 폴더에 그 이름이 이미 있으면 아무것도 덮어쓰지 않고 `.backup-1`, `.backup-2`, …로 저장하며, `retired/`에서는 이름이 충돌하면 해당 이동이 실패하고 원본은 제자리에 남으며 경고가 출력됩니다. 복원할 때는 충돌하지 않은 파일에 한해 접미사 전체를 제거하십시오. CLI는 복원용 이름 변경(`CLAUDE.md.backup -> CLAUDE.md`, `claude -> .claude`)을 출력하며 중첩된 `*.md.backup` 파일도 안내합니다. 충돌한 `--backup` 파일(`.backup-1` 등으로 저장된 파일)은 안내가 각각 `<path>.backup-N -> <path>`로 명시하며, 바로 옆의 기존 `.backup` 파일은 사용자의 것이므로 그대로 남는다고 알려줍니다. `update` 백업은 `.omcustom-backup-<timestamp>/`, `init` 백업은 `.claude-backup-<timestamp>/`를 사용합니다. 이러한 디렉터리가 git 작업 트리 안에 있고 무시되지 않으면, `init`/`update`가 `# oh-my-customcode backups`와 `.omcustom-backup-*/`(init 백업은 `.claude-backup-*/`도)를 `.gitignore`에 추가하며, 파일이 없으면 생성합니다. 백업 디렉터리가 무시되는지는 git 자체(`git check-ignore`)가 판단하므로 `.gitignore`, `.git/info/exclude`, 전역 excludes 파일의 `!` 부정 규칙이 존중됩니다. 접두사(`.omcustom-backup-`, `.claude-backup-`)마다 따로 판단하며, git이 답하지 못하면 `.gitignore` 텍스트를 대신 검사합니다. 여러 번 실행해도 결과는 같고 `--dry-run`에서는 아무것도 기록하지 않습니다. CRLF `.gitignore`는 CRLF를 유지하며, 마지막 줄바꿈이 없으면 같은 줄바꿈 형식으로 추가합니다.
 - **`update` 뒤에 남는 것**: 실패 없이 끝난 실행은 마지막에 백업 폴더에서 oh-my-customcode가 배포했거나 생성했다고 확인한 내용을 지우고, 남는 것이 없으면 폴더도 없앱니다. 사본은 oh-my-customcode가 배포하지도 생성하지도 않은 것이 들어 있을 때만 남으며, 확인할 수 없는 것도 남깁니다. 따라서 직접 수정한 파일이 교체되거나 옮겨졌을 때, 실행이 실패하거나 끊겼을 때, `--backup`을 썼을 때, 직접 만든 항목이 있는 규칙 색인이나 `.mcp.json`처럼 확인하지 못한 파일이 있을 때 폴더가 남습니다. 수정하지 않은 폐기 파일은 사본이 남지 않으므로 이전 npm 버전에서 가져오십시오. 이전 실행의 폴더는 지우지 않으며 직접 수정한 내용이 들어 있을 수 있습니다. [확인하는 방법](docs/guide/commands.md#folders-of-earlier-runs)(영어)을 보십시오. 마지막에 폴더를 없애는 경우에도 `.gitignore`에 줄이 추가될 수 있습니다. 전체 경우는 [The backup folder after update](docs/guide/commands.md#the-backup-folder-after-update)(영어)에 있습니다.
-- **스킬 범위**: `update`는 `init`과 같은 범위 규칙을 따릅니다. package 범위 스킬 14개(`archify-integration`, `claude-native`, `hada-scout`, `monitoring-setup`, `npm-audit`, `npm-publish`, `npm-version`, `omcustom-auto-improve`, `omcustom-improve-report`, `omcustom-web`, `profile`, `scout`, `stack-diagram-integration`, `token-efficiency-audit`)와 옮긴 이름의 안내 5개는 아직 없는 프로젝트에 설치되지 않으며, 이미 설치된 스킬은 유지되고 계속 업데이트됩니다. 설치된 `CLAUDE.md`에는 `.claude/skills` 아래에서 `SKILL.md` 파일이 있는 폴더 수를 표시합니다. 숨김 폴더는 제외하고 사용자가 만든 스킬과 심볼릭 링크로 연결한 스킬 폴더도 셉니다. 수가 틀렸다는 이유만으로는 업데이트를 시작하지 않습니다. 다른 변경으로 전체 업데이트를 실행하면 `CLAUDE.md`를 보존하도록 지정한 경우를 제외하고 다시 계산합니다. 기존 설치본 위에서 실행하는 `init`은 보존된 파일을 복원한 뒤 다시 계산합니다. 이 수를 갱신하지 못해도 설치는 경고와 함께 성공합니다.
+- **스킬 범위**: `update`는 `init`과 같은 범위 규칙을 따릅니다. package 범위 스킬 13개(`archify-integration`, `claude-native`, `hada-scout`, `monitoring-setup`, `npm-audit`, `npm-publish`, `npm-version`, `omcustom-auto-improve`, `omcustom-improve-report`, `profile`, `scout`, `stack-diagram-integration`, `token-efficiency-audit`)와 옮긴 이름의 안내 5개는 아직 없는 프로젝트에 설치되지 않으며, 이미 설치된 스킬은 유지되고 계속 업데이트됩니다. 설치된 `CLAUDE.md`에는 `.claude/skills` 아래에서 `SKILL.md` 파일이 있는 폴더 수를 표시합니다. 숨김 폴더는 제외하고 사용자가 만든 스킬과 심볼릭 링크로 연결한 스킬 폴더도 셉니다. 수가 틀렸다는 이유만으로는 업데이트를 시작하지 않습니다. 다른 변경으로 전체 업데이트를 실행하면 `CLAUDE.md`를 보존하도록 지정한 경우를 제외하고 다시 계산합니다. 기존 설치본 위에서 실행하는 `init`은 보존된 파일을 복원한 뒤 다시 계산합니다. 이 수를 갱신하지 못해도 설치는 경고와 함께 성공합니다.
 - **ontology-rag 제거 (v2.0.24)**: ontology-rag를 완전히 제거했습니다. Python 패키지, ontology-rag MCP 서버와 `.mcp.json` 항목, `.claude/ontology/` 그래프 데이터, `.venv`를 만들고 ontology-rag를 설치하던 `init` 단계, update 시 재설치 단계가 모두 없어집니다. R019는 이제 Wiki-RAG enrichment만 다룹니다(라우팅 신뢰도가 90% 미만이면 라우팅 스킬이 `wiki/index.yaml`을 조회하며, advisory입니다). 이유: 이 저장소 자체의 개발 세션 트랜스크립트 5,055건(서브에이전트 포함, 사용자 텔레메트리 아님; 2026-06-21 ~ 2026-11-11)에서 ontology-rag MCP 호출이 0건이었고, 실제 프로브에서 라우팅 질의 4건 중 2건만 정답이었습니다. 새 설치(`omcustom init`)는 더 이상 `.venv`, `.mcp.json`, `.claude/ontology`를 만들지 않습니다. 기존 프로젝트에서는 전체 `omcustom update`(`--rules` 같은 부분 update 제외)가 다음을 수행합니다: 배포본 `.claude/ontology/**` 파일은 아래 "잔존 파일"에 설명된 것과 같은 경로로 퇴역 처리되므로, 이전 lockfile이 같은 hash로 소유하고 수정되지 않은 파일만 폐기합니다(`.omcustom-backup-<timestamp>/retired/claude/ontology/`를 거치며, 수정되지 않은 것은 성공한 실행의 끝에 지웁니다). 대화형 터미널에서는 update가 먼저 확인을 요청합니다(기본 답은 아니오이므로 파일이 유지되고 다음 update에서 다시 묻습니다). 유지되는 파일과 omcustom이 배포한 적 없는 파일(예: `.claude/ontology/.cache/`)은 제자리에 남으며, update가 `.claude/ontology`가 아직 남아 있고 더 이상 사용되지 않으니 직접 삭제해도 된다고 출력합니다. `.mcp.json` 항목 제거는 이 확인 질문을 거치지 않고 전체 update마다 실행되며, `ontology-rag` 항목은 omcustom이 기록한 형태(`.venv/bin/python` 또는 `python`으로 `-m ontology_rag.mcp_server` 실행)와 정확히 일치할 때만 제거되며, 원본 파일은 `.omcustom-backup-<timestamp>/retired/mcp.json`에 백업되고, 다른 서버는 유지되며, omcustom이 안전하게 다시 쓸 수 없는 항목(직접 수정, preserve 설정 적용, 심볼릭 링크, 읽을 수 없음)은 유지되고 보고됩니다. `.venv`는 삭제하지 않으며 ontology-rag가 들어 있으면 update가 한 줄 안내를 출력합니다. `--dry-run`은 제거 대상을 보고하고 아무것도 쓰지 않습니다.
 - **잔존 파일**: `omcustom update`는 이전 버전에서 남은 파일을 다음 조건을 모두 만족할 때만 폐기합니다: 경로가 `templates/retired-template-paths.json`(oh-my-customcode가 과거에 배포한 파일)에 있고, 내용이 배포된 버전과 일치하며, 이전 lockfile이 같은 hash로 해당 파일을 소유하고(lockfile 기록이 전혀 없으면 내용만으로 판단합니다), 어떤 settings 파일도 부르지 않으며, 경로가 preserve 설정에 없어야 합니다. 그렇지 않으면 파일은 유지됩니다. 폐기된 스킬이나 가이드 토픽은 폴더 전체가 폐기되거나 남습니다. 사용자의 내용이 있는 잔존 파일은 사용자 파일로 나열하고, settings 파일이 부르거나 소유권을 증명할 수 없는 파일은 경고와 함께 유지하며, settings 파일이나 훅이 부르는 파일 중 하나라도 읽을 수 없으면 모든 잔존 파일을 유지합니다. omcustom이 배포한 그대로의 훅에서는 훅이 실행하는 스크립트만 호출로 봅니다. 사용자의 훅이나 수정한 훅에서는 모든 단어를 봅니다. 따라서 그 훅에 이름이 적힌 파일은 읽고, 그 파일에 이름이 적힌 것도 남깁니다. `update`, `update --dry-run`, `doctor`는 settings 파일과 거기서 이어지는 파일의 이름을 알려 줍니다. preserve 설정이나 customization manifest의 `modifiedFiles`에 포함된 파일, 그리고 확인 질문에서 거절한 파일은 조용히 유지되며, `update`가 개수를 한 줄로 출력합니다. `templates/deprecated-files.json`에 나열된 파일도 내용이 배포된 버전과 일치하면 같은 방식으로 처리합니다. customization manifest를 읽을 수 없으면 모든 잔존 파일을 경고와 함께 유지합니다. 파일은 먼저 그 실행의 백업 폴더로 옮기고, 수정하지 않은 것은 끝에 거기서 지웁니다(위 "`update` 뒤에 남는 것" 참조). `--dry-run`은 실제 실행이 폐기할 대상을 나열합니다(preserve된 항목, 없는 항목, 안전하지 않은 위치의 항목은 제외). 한 번의 update 실행은 첫 이동 시 만들어지는 프로젝트 루트의 백업 폴더 하나 `.omcustom-backup-<timestamp>/retired/`를 사용하며, 이동은 기존 파일을 덮어쓰지 않고 실패하면 원본을 유지합니다. 이미 최신인 프로젝트라도 여러 프로젝트가 등록되어 있을 때 해당 프로젝트 디렉터리에서 `omcustom update`를 실행하면 이 정리가 수행됩니다. 폴더 안에서 맨 앞의 `.claude/` 폴더는 `claude/`로 저장되므로 Claude Code가 백업된 스킬이나 에이전트를 로드하지 않습니다. 폴더에 남아 있는 파일을 복원하려면 같은 경로로 다시 옮기십시오(백업의 `claude/`는 `.claude/`를 뜻하며 CLAUDE.md / CLAUDE.local.md / AGENTS.md는 `.backup` 접미사를 제거합니다. CLI 안내도 같은 내용입니다). 복원한 파일은 더 이상 oh-my-customcode가 설치한 파일로 추적되지 않으므로 업데이트할 때마다, 그리고 `omcustom doctor`에서 이름이 표시됩니다. 계속 사용하려면 `.omcustomrc.json`의 `preserveFiles`에 해당 경로를 추가하십시오. 그러면 업데이트가 조용히 유지합니다. 아래 확인 질문에 아니오로 답하고 다시 묻지 않게 하면서 파일을 유지하려는 경우에도 같은 곳에 경로를 추가하십시오. 같은 실행에서 `--backup`도 사용하면 파일은 해당 실행의 백업 폴더 안 `retired/`로 이동됩니다. 사용하지 않은 경우(예: 업데이트할 구성 요소가 없을 때) 백업 폴더에는 `retired/`만 들어 있습니다. `--dry-run`은 폐기 대상을 나열하며 아무것도 생성하지 않고, 이동으로 비게 된 디렉터리는 삭제됩니다. 대화형 터미널에서는 `omcustom update`가 파일을 나열하고 제거할지 확인을 요청합니다. 기본 답은 아니오이므로 파일은 유지되며 다음 업데이트에서 다시 묻습니다. `--yes`, `--all`, 비대화형 실행(TTY 없음), CI에서는 묻지 않고 폐기합니다. `--dry-run`은 묻지 않습니다. `.omcustom-backup-*` 폴더는 `.gitignore`에 자동으로 추가됩니다(위 백업 항목 참조).
 - **Orphans 검사**: `omcustom doctor`는 이러한 잔존 파일을 나열하고, 각 파일마다 `omcustom update`가 폐기하는지 직접 처리해야 하는지(lockfile 미소유, preserve 지정, 수정됨)를 알려줍니다. lockfile은 템플릿 파일과 이미 소유하던 retired 파일을 기록하지만, 소유한 적 없는 잔존 파일(예: 이전 설치 위에 init을 다시 실행해 남은 파일)은 기록하지 않으므로, "lockfile OK"만으로는 잔존 파일이 없다는 증거가 되지 않습니다.
@@ -308,7 +300,7 @@ your-project/
 ├── CLAUDE.md                   # 진입점
 ├── .claude/
 │   ├── agents/                 # 49개 에이전트 정의
-│   ├── skills/                 # 96개 스킬 모듈
+│   ├── skills/                 # 95개 스킬 모듈
 │   ├── rules/                  # 23개 거버넌스 규칙 (R000-R023)
 │   ├── hooks/                  # 36개 라이프사이클 훅 스크립트 (hooks.json이 소스; settings.json으로 컴파일됨)
 │   ├── schemas/                # 도구 입력 검증 스키마

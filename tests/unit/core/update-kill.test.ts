@@ -110,7 +110,8 @@ describe('a kill at every file operation of update', () => {
       .slice(firstOfSweep - 1)
       .filter((line) => !line.includes('.omcustom-lock'))
       .map((line) => Number.parseInt(line, 10));
-    expect(ofSweep.length).toBeGreaterThan(8);
+    // Two copies are deleted, and no folder is empty afterwards
+    expect(ofSweep.length).toBeGreaterThan(2);
     await atEveryFileOp(async (n) => {
       const at = ofSweep[n - 1];
       if (at === undefined) return false;

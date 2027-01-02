@@ -4,7 +4,7 @@
 
 ## 1. System Overview
 
-oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 49 pre-built subagents, 96 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
+oh-my-customcode is a batteries-included agent harness for Claude Code. It ships 49 pre-built subagents, 95 skills, 23 governing rules, and a comprehensive hook system — all wired together so that any Claude Code session inherits a complete multi-agent operating model without additional configuration. The reference library ships 56 guide documents spanning agent design, best practices, and integration patterns. The core philosophy is: **"No expert? CREATE one, connect knowledge, and USE it."** When a task arrives with no matching specialist, the system auto-creates one by discovering relevant skills and guides, then immediately executes the task.
 
 The harness operates on three engineering pillars — **Context Engineering** (what goes into the prompt), **Architectural Constraints** (rules that shape agent behavior), and **Entropy Management** (hooks, verification, and observability that keep the system coherent at scale).
 
@@ -92,7 +92,7 @@ The takeover pattern — reverse-compiling an existing codebase into structured 
 
 Each agent is defined in `.claude/agents/{name}.md` with YAML frontmatter specifying model, tools, skills, memory scope, and optional features (soul identity, isolation mode).
 
-### 3.3 Skill Catalog (96 skills)
+### 3.3 Skill Catalog (95 skills)
 
 **Routing skills (4)**
 
@@ -113,9 +113,9 @@ The routing skills do not use `context: fork`: a fork does not see the conversat
 
 go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, typescript-best-practices, java-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, supabase-postgres-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, alembic-best-practices
 
-**Slash command / user-invocable skills (41)**
+**Slash command / user-invocable skills (40)**
 
-analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
+analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
 
 **System / internal skills (17)**
 
@@ -129,7 +129,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
 
-These are short notices that name the new command. v2.0.52 merged or removed 24 skills; `docs/reference/skills.md` lists each old name with the place of its function now. 19 skills have `scope: package` (14 tools and these 5 notices): they are not installed into projects that do not already have them.
+These are short notices that name the new command. v2.0.52 merged or removed 24 skills; `docs/reference/skills.md` lists each old name with the place of its function now. 18 skills have `scope: package` (13 tools and these 5 notices): they are not installed into projects that do not already have them.
 
 ### 3.4 Guide Library (56 topics)
 
@@ -459,7 +459,7 @@ MCP saves are non-blocking — failure does not prevent session end.
   <img src="assets/diagrams/10-feedback-loop.png" alt="Feedback Analysis Loop" width="800" />
 </p>
 
-The task-outcome-recorder hook (wired to SubagentStop only) records each subagent completion per agent type. SubagentStop carries no failure signal and no model, so every entry is outcome=success with model "inherit". Among the hooks, the ledger is read by `eval-core-batch-save.sh`, which reads it through eval-core (`parseOutcomeFile` in `packages/eval-core/src/collect/outcome-parser.ts`, run via `eval-core collect --ppid`), so eval-core is that hook's read path, not a separate reader. Outside the hooks it is also read, among other readers, by the skill-extractor skill, by the sys-memory-keeper agent at session end and by the serve Web UI (`analytics.ts` and `eval-reader.ts` in `packages/serve/src/lib/server/`, reading all `.claude-task-outcomes-*` files in the per-user state directory). Notes on the ledger follow:
+The task-outcome-recorder hook (wired to SubagentStop only) records each subagent completion per agent type. SubagentStop carries no failure signal and no model, so every entry is outcome=success with model "inherit". Among the hooks, the ledger is read by `eval-core-batch-save.sh`, which reads it through eval-core (`parseOutcomeFile` in `packages/eval-core/src/collect/outcome-parser.ts`, run via `eval-core collect --ppid`), so eval-core is that hook's read path, not a separate reader. Outside the hooks it is also read, among other readers, by the skill-extractor skill and by the sys-memory-keeper agent at session end. Notes on the ledger follow:
 
 **Model Escalation**: since v2.0.51 no hook advises it. `model-escalation-advisor.sh` was removed: the recorder only writes outcome=success, so its failure-based path could not be reached (recording failure rows into this ledger was evaluated and not adopted, #1912). Whether to respawn at a higher model is the orchestrator's decision; the criteria are in the `stuck-recovery` skill, "Moving an agent to a higher model".
 
@@ -540,9 +540,9 @@ Version tagging is automated via `auto-tag.yml`: when a `release/*` PR is merged
 
 ### 8.3 Packages
 
-Three workspace packages are tracked in git: `eval-core`, `memory-mcp-server` and `serve`. (Directories such as `packages/eval-web` may exist in a local checkout but have no tracked files.)
+Two workspace packages are tracked in git: `eval-core` and `memory-mcp-server`. (Directories such as `packages/eval-web` may exist in a local checkout but have no tracked files.)
 
-`packages/eval-core/` is a standalone SQLite-backed evaluation package introduced in v0.38.0. It imports the hook outcome ledger (`eval-core collect --ppid`), deriving sessions and projects from the ledger records' `session_id` and `cwd` fields, with dedup on reruns, for measuring agent performance outside the main harness runtime. The former `.omx` (oh-my-codex) session/turn input and per-turn counts were removed. `serve` reads eval-core's database at `~/.omcustom/eval.db` and resolves the project root from `OMCUSTOM_PROJECT_ROOT` (the old `OMX_PROJECT_ROOT` name is not supported).
+`packages/eval-core/` is a standalone SQLite-backed evaluation package introduced in v0.38.0. It imports the hook outcome ledger (`eval-core collect --ppid`), deriving sessions and projects from the ledger records' `session_id` and `cwd` fields, with dedup on reruns, for measuring agent performance outside the main harness runtime. The former `.omx` (oh-my-codex) session/turn input and per-turn counts were removed. The database is at `~/.omcustom/eval.db` by default.
 
 ```
 packages/eval-core/
@@ -580,17 +580,6 @@ The interactive setup flow at `src/cli/wizard.ts` guides first-time users throug
 ### 8.5 Takeover Pattern
 
 The omcustom-takeover skill enables reverse compilation: analyzing an existing codebase and generating structured agent/skill specs from observed patterns. This is the primary onboarding mechanism for new projects that already have code but lack agent harness configuration.
-
-### 8.6 Built-in Web UI (packages/serve/)
-
-`packages/serve/` is a SvelteKit application providing a dashboard for inspecting agents, skills, guides, rules, and evaluations. Features include:
-- Dashboard with analytics (session counts, success rates, top agents/skills)
-- Project overview with resource counts
-- Evaluations page with session summaries from eval-core SQLite
-- Project selection via `?project=X` query parameter
-- **Dependency graph** (`/graph`): D3.js force-directed interactive visualization of agent→skill→guide relationships with zoom, pan, drag, search, and type filters
-- **Graph accessibility**: WCAG-compliant keyboard navigation (circular arrows, Enter/Space activation), aria-live announcements, skip link, focus-visible styling, prefers-reduced-motion support
-- **Playwright E2E tests**: 11 accessibility tests with axe-core audit, `.pw.ts` extension for bun test isolation
 
 ---
 

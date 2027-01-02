@@ -7,7 +7,7 @@ import { constants, promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureBackupGitignore } from '../core/backup-layout.js';
-import { getCodexVersion, installCodex, isCodexInstalled } from '../core/codex-installer.js';
+import { getCodexVersion, isCodexInstalled } from '../core/codex-installer.js';
 import { ConfigUnreadableError, isCustomPath, loadConfig } from '../core/config.js';
 import { checkFrameworkVersion } from '../core/doctor-framework.js';
 import {
@@ -227,7 +227,7 @@ async function countAgents(agentsDir: string): Promise<number> {
   let count = 0;
 
   try {
-    const entries = await fs.readdir(agentsDir, { withFileTypes: true });
+    const entries = await readSortedDirectory(agentsDir);
 
     for (const entry of entries) {
       // Count .md files (flat structure in official Claude Code format)
@@ -682,7 +682,7 @@ export async function checkCodex(): Promise<CheckResult> {
       name: 'Codex',
       status: 'warn',
       message: 'Codex CLI not installed — install manually: npm install -g @openai/codex',
-      fixable: true,
+      fixable: false,
     };
   }
 
@@ -870,7 +870,6 @@ async function fixSingleIssue(
     Skills: () => createMissingDirectory(targetDir, path.join(rootDir, 'skills')),
     Guides: () => createMissingDirectory(targetDir, 'guides'),
     Contexts: () => createMissingDirectory(targetDir, path.join(rootDir, 'contexts')),
-    Codex: async () => Promise.resolve(installCodex()),
   };
 
   const fixer = fixMap[check.name];
@@ -967,7 +966,8 @@ export function printCheck(check: CheckResult): void {
       console.log(`         - ${detail}`);
     }
     if (check.details.length > shown) {
-      console.log(`         ... and ${check.details.length - shown} more`);
+      const count = String(check.details.length - shown);
+      console.log(`         ${i18n.t('cli.doctor.andMore', { count })}`);
     }
   }
 }

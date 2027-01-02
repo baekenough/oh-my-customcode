@@ -21,6 +21,7 @@ import {
 } from '../../../src/core/self-update.js';
 import { initI18n } from '../../../src/i18n/index.js';
 import { isCiEnvironment } from '../../../src/utils/ci.js';
+import { endGroup, processesLike, waitFor } from '../../helpers/wait-for.js';
 
 const PKG = 'test-package';
 const ENTRY = '/fake/prefix/lib/node_modules/test-package/dist/cli/index.js';
@@ -655,19 +656,7 @@ describe('SIGINT while a child runs (#1948)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Kills a still-running parent (whole group when detached); ESRCH means it already ended. */
-  function killParent(pid: number | undefined, detached: boolean): void {
-    if (pid === undefined) return;
-    try {
-      process.kill(detached ? -pid : pid, 'SIGKILL');
-    } catch {
-      // already gone
-    }
-  }
-
-  function leftoverProcesses(): string {
-    return spawnSync('pgrep', ['-f', dir]).stdout.toString().trim();
-  }
+  const leftoverProcesses = () => processesLike(dir);
 
   it('removes its handler once the run returns, even when it throws', () => {
     const before = process.listenerCount('SIGINT');
@@ -686,23 +675,27 @@ describe('SIGINT while a child runs (#1948)', () => {
     /** `group`: SIGINT goes to the whole process group like a terminal Ctrl+C. */
     target: 'parent' | 'group';
     guard: boolean;
-    /** True: the child handles SIGINT and exits 7 later; false: the child has no handler. */
+    /** True: the child handles SIGINT and exits 7 when released; false: the child has no handler. */
     childTraps: boolean;
   }
 
   /** Runs a parent that re-runs a child with spawnSync and delivers SIGINT per the scenario. */
   async function interrupt({ runtime, target, guard, childTraps }: Scenario) {
     const marker = join(dir, 'child-after-sigint');
+    const release = join(dir, 'release');
     const childPath = join(dir, 'child.js');
     const parentPath = join(dir, 'parent.mjs');
     writeFileSync(
       childPath,
       `${childTraps ? "process.on('SIGINT', () => {});" : ''}
 console.log('child-ready');
-setTimeout(() => {
-  require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'done');
+const { existsSync, writeFileSync } = require('node:fs');
+setInterval(() => {
+  if (!existsSync(${JSON.stringify(release)})) return;
+  writeFileSync(${JSON.stringify(marker)}, 'done');
   process.exit(7);
-}, 1200);
+}, 20);
+setTimeout(() => process.exit(8), 60_000); // does not outlive a test that failed
 `
     );
     let moduleUrl = selfUpdateSource;
@@ -738,21 +731,22 @@ process.exit(exitCodeForChild(child));
       parent.on('exit', (code, signal) => resolve({ code, signal }))
     );
     try {
-      for (let i = 0; i < 100 && !ready.includes('child-ready'); i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(ready).toContain('child-ready');
+      await waitFor(() => ready.includes('child-ready'), 'the start of the child');
       if (target === 'group') {
-        process.kill(-(parent.pid as number), 'SIGINT');
+        endGroup(parent, 'SIGINT');
       } else {
         parent.kill('SIGINT');
       }
+      // Without the guard the parent ends at once. With it, the child must still run when the signal
+      // comes, so it is released only now
+      if (!guard) await result;
+      writeFileSync(release, '');
       const exited = await result;
-      // let any orphaned child finish so no process outlives the test
-      await new Promise((r) => setTimeout(r, 1500));
-      return { ...exited, markerWritten: await Bun.file(marker).exists() };
+      await waitFor(() => leftoverProcesses().length === 0, 'the end of every process');
+      return { ...exited, markerWritten: existsSync(marker) };
     } finally {
-      killParent(parent.pid, target === 'group');
+      if (target === 'group') endGroup(parent);
+      else parent.kill('SIGKILL');
     }
   }
 
@@ -775,6 +769,8 @@ esac
 `
     );
     chmodSync(join(dir, 'npm'), 0o755);
+    // macOS checks a new program at its first start: not within the 3 s of the lookup
+    spawnSync(join(dir, 'npm'), ['first-start']);
     let moduleUrl = selfUpdateSource;
     if (runtime === 'node') {
       const built = spawnSync(
@@ -808,16 +804,13 @@ process.exit(99); // reached only when the interrupt did not stop the flow
       parent.on('exit', (code, signal) => resolve({ code, signal }))
     );
     try {
-      for (let i = 0; i < 100 && !existsSync(started); i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(existsSync(started)).toBe(true);
-      process.kill(-(parent.pid as number), 'SIGINT');
+      await waitFor(() => existsSync(started), 'npm view');
+      endGroup(parent, 'SIGINT');
       const exited = await result;
-      await new Promise((r) => setTimeout(r, 2200)); // let the orphaned `sleep` end
+      await waitFor(() => leftoverProcesses().length === 0, 'the end of every process');
       return { ...exited, continued: existsSync(continued) };
     } finally {
-      killParent(parent.pid, true);
+      endGroup(parent);
     }
   }
 
@@ -834,8 +827,8 @@ process.exit(99); // reached only when the interrupt did not stop the flow
         expect(out.signal).toBeNull();
         expect(out.code).toBe(7);
         expect(out.markerWritten).toBe(true);
-        expect(leftoverProcesses()).toBe('');
-      }, 20000);
+        expect(leftoverProcesses()).toEqual([]);
+      }, 60_000);
     }
 
     it(`${runtime}, SIGINT to group: a child killed by SIGINT gives exit code 130`, async () => {
@@ -844,8 +837,8 @@ process.exit(99); // reached only when the interrupt did not stop the flow
       expect(out.signal).toBeNull();
       expect(out.code).toBe(130);
       expect(out.markerWritten).toBe(false);
-      expect(leftoverProcesses()).toBe('');
-    }, 20000);
+      expect(leftoverProcesses()).toEqual([]);
+    }, 60_000);
 
     it(`${runtime}, SIGINT during npm view stops with 130 and does not continue`, async () => {
       const out = await interruptLookup(runtime);
@@ -853,15 +846,15 @@ process.exit(99); // reached only when the interrupt did not stop the flow
       expect(out.signal).toBeNull();
       expect(out.code).toBe(130);
       expect(out.continued).toBe(false);
-      expect(leftoverProcesses()).toBe('');
-    }, 20000);
+      expect(leftoverProcesses()).toEqual([]);
+    }, 60_000);
 
     it(`${runtime}, negative control: without the guard the parent dies on SIGINT`, async () => {
       const out = await interrupt({ runtime, target: 'parent', guard: false, childTraps: true });
 
       expect(out.signal).toBe('SIGINT');
       expect(out.markerWritten).toBe(true); // the child outlived the parent
-      expect(leftoverProcesses()).toBe('');
-    }, 20000);
+      expect(leftoverProcesses()).toEqual([]);
+    }, 60_000);
   }
 });

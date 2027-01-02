@@ -8,7 +8,8 @@ import type { Dirent } from 'node:fs';
 import { access, lstat, readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { i18n } from '../i18n/index.js';
-import { parseJsonText, resolveTemplatePath } from '../utils/fs.js';
+import { companionsLast, isOfTheUser } from '../utils/companion-files.js';
+import { parseJsonText, readSortedDirectory, resolveTemplatePath } from '../utils/fs.js';
 import { type Calls, resolveCalls, unitOf } from './called-files.js';
 import { CONFIG_FILE } from './config.js';
 import type { InitTransaction } from './init-rollback.js';
@@ -338,14 +339,24 @@ class PutBack {
       if (here !== null && !here.isDirectory()) return;
       await this.guard.all(async () => void (await this.guard.enterDirectory(dest)));
       const entries: Dirent[] = await readdir(source, { withFileTypes: true });
-      for (const { name } of entries) await this.copy(join(place, name), join(dest, name));
+      for (const { name } of companionsLast(entries)) {
+        await this.copy(join(place, name), join(dest, name));
+      }
     } else if (found.isFile()) {
-      if (here !== null) return;
+      if (here !== null) return this.nameHidden(source, dest);
       this.count++;
       await this.guard.all(() => this.guard.copyBack(source, dest));
     } else {
       this.notes.push(`${relative(this.targetDir, dest)} is no file. It is only in the backup`);
     }
+  }
+
+  /** macOS has made its own `._X` with the new `X`, and a text of the user had that name. */
+  private async nameHidden(source: string, dest: string): Promise<void> {
+    const isHidden = basename(dest).startsWith('._') && isOfTheUser(source) && !isOfTheUser(dest);
+    if (!isHidden) return;
+    const path = relative(this.targetDir, dest);
+    this.notes.push(`macOS has a file of its own at ${path} now. Yours is only in the backup`);
   }
 
   /** The text of a link in the new place: the old one, unless its folder was behind a link. */
@@ -402,8 +413,8 @@ export async function findReplacedOldFiles(
   const visit = async (path: string, place: string): Promise<void> => {
     const old = await lstatOrNull(place).catch(() => null);
     if (old?.isDirectory()) {
-      const names = await readdir(place).catch(() => []);
-      for (const name of names.sort()) await visit(`${path}/${name}`, join(place, name));
+      const entries = await readSortedDirectory(place).catch(() => []);
+      for (const { name } of entries) await visit(`${path}/${name}`, join(place, name));
     } else if (old !== null && !settingsPaths.has(path)) {
       const isKept = await isSameEntry(place, join(targetDir, path));
       if (!isKept) found.set(path, place);

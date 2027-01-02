@@ -751,17 +751,30 @@ describe('a config that cannot be read', () => {
 });
 
 describe('file modes', () => {
-  it.each([
-    ['skills', SKILL, 0o755, 0o644],
-    ['hooks', HOOK, 0o744, 0o755],
-  ])(
-    'a changed executable bit is restored in either direction: %s',
-    async (component, path, from, to) => {
+  it(
+    'a missing executable bit is put right',
+    async () => {
       await installAndUpdate();
-      await chmod(join(project, path), from);
-      const result = await run();
-      expect(result.updatedComponents).toEqual([component as UpdateComponent]);
-      expect(await modeOf(path)).toBe(to);
+      await chmod(join(project, HOOK), 0o744);
+      expect((await run()).updatedComponents).toEqual(['hooks']);
+      expect(await modeOf(HOOK)).toBe(0o755);
+    },
+    SLOW_TEST_MS
+  );
+
+  // exFAT and FAT32 show every file so: each run would write all of them again
+  it(
+    'nothing is written when every file is executable',
+    async () => {
+      await installAndUpdate();
+      for (const entry of await readdir(project, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) await chmod(join(entry.parentPath, entry.name), 0o700);
+      }
+      const before = await backdate();
+      const result = await run({ hard: true });
+      expect(result).toMatchObject({ success: true, updatedComponents: [] });
+      expect(result.syncedRootFiles ?? []).toEqual([]);
+      expect(await changedSince(before)).toEqual([]);
     },
     SLOW_TEST_MS
   );

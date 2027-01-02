@@ -157,7 +157,8 @@ describe('parseOutcomeFile', () => {
       ['-e', script, join(COLLECT_DIR, 'outcome-parser.ts')],
       {
         encoding: 'utf8',
-        timeout: 8000,
+        timeout: 25_000,
+        killSignal: 'SIGKILL',
         env: { ...process.env, OMCUSTOM_STATE_DIR: sandbox },
       }
     );

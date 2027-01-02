@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -59,7 +59,9 @@ const REFUSED_DIR = '/dev/null/omcustom-state-refused';
 const UID = process.getuid?.() ?? -1;
 const PID = process.pid;
 const IS_ROOT = UID === 0;
-const TIMEOUT_MS = 10_000;
+/** Only ends a hang, so a busy machine may take its time; the test limit leaves room for two calls. */
+const TIMEOUT_MS = 60_000;
+setDefaultTimeout(120_000);
 
 // -------------------------------------------------------------------
 // Harness
@@ -146,8 +148,10 @@ function spawnRun(argv: string[], env: Record<string, string>, input = '', cwd =
 
 function writeShim(name: string, body: string): void {
   const path = join(sb.bin, name);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
+  writeFileSync(path, `#!/bin/sh\n[ "$1" != first-start ] || exit 0\n${body}\n`);
   chmodSync(path, 0o755);
+  // macOS checks a new program at its first start. Here, without a limit, and not in the run under test
+  Bun.spawnSync([path, 'first-start']);
 }
 
 /** getconf shim: logs its argv, prints $GETCONF_OUT, exits $GETCONF_RC. */

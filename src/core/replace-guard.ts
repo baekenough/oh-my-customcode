@@ -5,20 +5,10 @@
  * not through a link. The folder can be any project, not only the current one.
  */
 
-import { constants as fsConstants, type Stats } from 'node:fs';
-import {
-  access,
-  chmod,
-  lstat,
-  mkdir,
-  readFile,
-  readlink,
-  stat,
-  symlink,
-  utimes,
-  writeFile,
-} from 'node:fs/promises';
+import { type Dirent, constants as fsConstants, type Stats } from 'node:fs';
+import { access, lstat, readdir, readFile, readlink, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { assertNothingBeside, chmod, mkdir, symlink, utimes, writeFile } from '../utils/disk.js';
 import {
   type CopyEntryOptions,
   type CopyGuard,
@@ -28,6 +18,8 @@ import {
 import { warn } from '../utils/logger.js';
 import {
   assertFolderWritable,
+  isModeRight,
+  lacksExecutable,
   linkedPathOf,
   lstatOrNull,
   outsideFolderReason,
@@ -142,7 +134,8 @@ export class ReplaceGuard implements CopyGuard {
   private readonly refused: string[] = [];
   /** The first name under which this run wrote to a real place */
   private readonly written = new Map<string, string>();
-  private readonly tidied = new Set<string>();
+  /** What was in a folder when this run came to it */
+  private readonly found = new Map<string, readonly Dirent[]>();
   /** The paths whose content this run changed, or on a preview would change */
   readonly changed = new Set<string>();
 
@@ -249,7 +242,10 @@ export class ReplaceGuard implements CopyGuard {
       // A link that stays in the project stays a link: its file is written
       const target = linkedPath === null ? dest : join(this.targetDir, linkedPath);
       const place = await this.claimPlace(target, path);
-      if (!this.options.preview) await this.makeFolder(dirname(target));
+      if (!this.options.preview) {
+        await this.makeFolder(dirname(target));
+        await this.tidy(target);
+      }
       const current = await lstatOrNull(target);
       if (current === null) await this.putNew(target, path, next);
       else if (current.isSymbolicLink()) {
@@ -301,14 +297,14 @@ export class ReplaceGuard implements CopyGuard {
     ) {
       return;
     }
-    if (this.options.preview) await assertFolderWritable(dirname(dest));
+    if (this.options.preview) await this.assertPlaceable(dest);
     else await replaceLink(dest, target, await this.makerOf(dest, path, next, current));
     this.changed.add(path);
     this.links.push({ path, target });
   }
 
   private async putNew(dest: string, path: string, next: NewContent): Promise<void> {
-    if (this.options.preview) await assertFolderWritable(dirname(dest));
+    if (this.options.preview) await this.assertPlaceable(dest);
     else if ('link' in next) await makeNewLink(dest, next.link);
     else await makeNewFile(dest, await this.makerOf(dest, path, next, null));
     this.changed.add(path);
@@ -325,8 +321,10 @@ export class ReplaceGuard implements CopyGuard {
     const mode = 'bytes' in next ? next.mode : undefined;
     const wanted = mode === undefined ? current.mode : stricterMode(current.mode, mode);
     // In an export, a file that is private now is private there too, also with the same content
-    const relevant = this.options.replaceLinks ? 0o777 : 0o111;
-    if (isSame && ((wanted ^ current.mode) & relevant) === 0) return;
+    const isRight = this.options.replaceLinks
+      ? isModeRight(current.mode, wanted)
+      : !lacksExecutable(current.mode, wanted);
+    if (isSame && isRight) return;
     // The rename would replace it all the same
     await access(dest, fsConstants.W_OK).catch(() => {
       throw new Error('it is read-only');
@@ -344,11 +342,17 @@ export class ReplaceGuard implements CopyGuard {
     this.changed.add(path);
   }
 
+  /** For a preview: what the write itself asks before it starts. */
+  private async assertPlaceable(dest: string): Promise<void> {
+    await assertFolderWritable(dirname(dest));
+    await assertNothingBeside(dest);
+  }
+
   private async previewReplacing(dest: string, path: string, saving: boolean): Promise<void> {
     await access(this.targetDir, fsConstants.W_OK).catch((err: unknown) => {
       throw new Error(`it may hold your edits and could not be backed up (${reasonOf(err)})`);
     });
-    await assertFolderWritable(dirname(dest));
+    await this.assertPlaceable(dest);
     if (saving) this.recordSaved(path, this.backup.placeFor(path));
   }
 
@@ -380,11 +384,13 @@ export class ReplaceGuard implements CopyGuard {
     this.saved.push(this.entryOf(path, place));
   }
 
-  /** Once per run and folder: remove the unfinished files that a killed run left there. */
-  private async tidy(folder: string): Promise<void> {
-    if (this.tidied.has(folder)) return;
-    this.tidied.add(folder);
-    await removeLeftovers(folder).catch(() => undefined);
+  /** Remove the unfinished files of `dest` that a killed run left. Each folder is read once per run. */
+  private async tidy(dest: string): Promise<void> {
+    const folder = dirname(dest);
+    const entries =
+      this.found.get(folder) ?? (await readdir(folder, { withFileTypes: true }).catch(() => []));
+    this.found.set(folder, entries);
+    await removeLeftovers(folder, basename(dest), entries);
   }
 
   /** How to make `next` for the place `dest`, where `current` is. */
@@ -396,7 +402,6 @@ export class ReplaceGuard implements CopyGuard {
   ): Promise<(temporary: string) => Promise<void>> {
     const found = current === null ? null : await stat(dest).catch(() => null);
     const old = found?.isFile() ? found.mode : this.options.formerModes?.get(path);
-    await this.tidy(dirname(dest));
     return (temporary) => makeFile(temporary, next, current, old);
   }
 

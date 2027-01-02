@@ -15,7 +15,8 @@
  * later: older ones wrote no hooks into settings) wrote it and the working tree no longer does. Only
  * what a release really wrote is recorded, in the exact form it wrote.
  *
- * The shipped content is what the releases before the version in package.json shipped, by their tags:
+ * The shipped content is what the releases before the version in package.json shipped, by their tags (and
+ * by a commit where a release has no tag):
  * it changes only when that version does, and has to be generated again then.
  *
  * Runs without installed packages in CI: it and what it imports use Node's own modules only.
@@ -284,6 +285,20 @@ const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
  * goes from 0.45.3 to 0.46.1. A list that counts such a tag is stale in every other clone, as in CI.
  */
 const UNRELEASED_TAGS: ReadonlySet<string> = new Set(['v0.46.0']);
+/**
+ * Releases without a tag, and the commit that npm names for the package. 2.0.0 was published by mistake
+ * in place of 1.1.107: its tag and its GitHub release are gone, the package is still there. The commit is
+ * in the history of develop.
+ */
+const UNTAGGED_RELEASES: ReadonlyMap<string, string> = new Map([
+  ['2.0.0', '05a7975a001430d3852267b13093601049a02fac'],
+]);
+
+interface Release {
+  version: string;
+  /** The tag or the commit */
+  ref: string;
+}
 
 const RETIRED_HOOKS_DESCRIPTION =
   'Hook registrations that a release of oh-my-customcode (v1.1.53 and later) wrote into project ' +
@@ -357,16 +372,54 @@ export function parseClassification(source: string): ClassificationEntry[] {
   return entries;
 }
 
-/** The tags of all releases, oldest first. */
-function listReleaseTags(repoRoot: string): string[] {
-  const tags = runGit(repoRoot, ['tag', '-l', 'v*', '--sort=version:refname'])
+const numbersOf = (version: string): number[] =>
+  version
+    .replace(/^v|-.*$/g, '')
+    .split('.')
+    .map(Number);
+
+/** Below 0 when the first version is the older one. */
+function compareVersions(first: string, second: string): number {
+  const other = numbersOf(second);
+  const differences = numbersOf(first).map((number, at) => number - other[at]);
+  return differences.find((difference) => difference !== 0) ?? 0;
+}
+
+const readOwnVersion = (repoRoot: string): string =>
+  (JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as { version: string })
+    .version;
+
+/**
+ * All releases, oldest first. One of `untagged` counts when it is older than the checkout, and then its
+ * commit goes before a tag that somebody made.
+ * @throws when the tags or such a commit are missing: the lists would lack a release without saying so
+ */
+function listReleases(
+  repoRoot: string,
+  untagged: ReadonlyMap<string, string> = UNTAGGED_RELEASES
+): Release[] {
+  const tags = runGit(repoRoot, ['tag', '-l', 'v*'])
     .toString('utf-8')
     .split('\n')
     .filter((tag) => RELEASE_TAG.test(tag) && !UNRELEASED_TAGS.has(tag));
   if (!tags.includes(FIRST_RELEASE_WITH_HOOKS)) {
     throw new Error(`${repoRoot} lacks the release tags (git fetch --tags)`);
   }
-  return tags;
+  const refs = new Map(tags.map((tag) => [tag.slice(1), tag]));
+  const own = readOwnVersion(repoRoot);
+  for (const [version, commit] of untagged) {
+    if (compareVersions(version, own) >= 0) continue;
+    if (resolveIds(repoRoot, [`${commit}^{commit}`])[0] !== commit) {
+      throw new Error(
+        `${repoRoot} lacks commit ${commit}, from which ${version} was published without a tag: ` +
+          'it is in the history of develop of baekenough/oh-my-customcode'
+      );
+    }
+    refs.set(version, commit);
+  }
+  return [...refs]
+    .map(([version, ref]) => ({ version, ref }))
+    .sort((a, b) => compareVersions(a.version, b.version));
 }
 
 /** The ids of objects by name; what does not exist has the name in place of an id. */
@@ -380,9 +433,9 @@ function resolveIds(repoRoot: string, names: readonly string[]): string[] {
 /** Every distinct pair of hooks.json and converter that a release shipped, oldest first. */
 function readReleases(
   repoRoot: string,
-  tags = listReleaseTags(repoRoot)
+  releases: readonly Release[]
 ): Array<{ hooksJson: string; converter: string }> {
-  const names = tags.flatMap((tag) => [`${tag}:${HOOKS_JSON}`, `${tag}:${CONVERTER}`]);
+  const names = releases.flatMap(({ ref }) => [`${ref}:${HOOKS_JSON}`, `${ref}:${CONVERTER}`]);
   const ids = resolveIds(repoRoot, names);
   const pairs = new Set<string>();
   for (let index = 0; index < names.length; index += 2) {
@@ -428,7 +481,8 @@ function findSuccessor(old: Registration, current: readonly Registration[]): str
 }
 
 /**
- * Compute the retired hook registrations of the checkout at `repoRoot`.
+ * Compute the retired hook registrations of the checkout at `repoRoot`, which has to have a package.json:
+ * a release without a tag counts when it is older than that version.
  * @throws when git fails, the release tags are missing or a release is not understood
  */
 export function generateRetiredHooks(repoRoot: string): RetiredHooksFile {
@@ -438,7 +492,7 @@ export function generateRetiredHooks(repoRoot: string): RetiredHooksFile {
   const shipped = new Set(current.map(({ identity }) => identity));
   // Later releases win: their groups say what stood next to a hook when it was last shipped
   const retired = new Map<string, RetiredHook>();
-  for (const { hooksJson, converter } of readReleases(repoRoot)) {
+  for (const { hooksJson, converter } of readReleases(repoRoot, listReleases(repoRoot))) {
     const registrations = listRegistrations(
       JSON.parse(hooksJson) as RawHooksJson,
       parseClassification(converter)
@@ -476,30 +530,15 @@ const PROJECT_FILE = /^(?:\.claude|guides)\//;
 /** What a release makes the CLAUDE.md of a project from. */
 const ENTRY_DOC = /^CLAUDE\.md\.(?:en|ko)$/;
 
-/** The tags of the releases before the version in package.json, oldest first. */
-function listEarlierTags(repoRoot: string): string[] {
-  const { version } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as {
-    version: string;
-  };
-  const numbersOf = (text: string): number[] =>
-    text
-      .replace(/^v|-.*$/g, '')
-      .split('.')
-      .map(Number);
-  const own = numbersOf(version);
-  return listReleaseTags(repoRoot).filter((tag) => {
-    const numbers = numbersOf(tag);
-    const index = numbers.findIndex((number, at) => number !== own[at]);
-    return index !== -1 && numbers[index] < own[index];
-  });
-}
-
 /** The regular files in the templates of these releases: blob ids by path. */
-function readTemplateTrees(repoRoot: string, tags: readonly string[]): Map<string, Set<string>> {
+function readTemplateTrees(
+  repoRoot: string,
+  releases: readonly Release[]
+): Map<string, Set<string>> {
   const blobs = new Map<string, Set<string>>();
   const trees = resolveIds(
     repoRoot,
-    tags.map((tag) => `${tag}:templates`)
+    releases.map(({ ref }) => `${ref}:templates`)
   ).filter((id) => /^[0-9a-f]+$/.test(id));
   for (const tree of new Set(trees)) {
     const entries = runGit(repoRoot, ['ls-tree', '-r', '-z', tree]).toString('utf-8').split('\0');
@@ -514,12 +553,18 @@ function readTemplateTrees(repoRoot: string, tags: readonly string[]): Map<strin
 
 /**
  * Compute `templates/shipped-content.json` of the checkout at `repoRoot`.
- * @throws when git fails, the checkout is shallow or lacks the release tags
+ * @throws when git fails, the checkout is shallow or lacks a release
  */
-export function generateShippedContent(repoRoot: string): ShippedContentFile {
+export function generateShippedContent(
+  repoRoot: string,
+  untagged?: ReadonlyMap<string, string>
+): ShippedContentFile {
   assertFullHistory(repoRoot);
-  const tags = listEarlierTags(repoRoot);
-  const blobs = readTemplateTrees(repoRoot, tags);
+  const own = readOwnVersion(repoRoot);
+  const releases = listReleases(repoRoot, untagged).filter(
+    ({ version }) => compareVersions(version, own) < 0
+  );
+  const blobs = readTemplateTrees(repoRoot, releases);
   const paths = sortCodeUnits(blobs.keys()).filter((path) => PROJECT_FILE.test(path));
   const idsOf = (path: string): string[] => [...(blobs.get(path) ?? [])];
   const hashes = readBlobs(repoRoot, paths.flatMap(idsOf));
@@ -531,12 +576,12 @@ export function generateShippedContent(repoRoot: string): ShippedContentFile {
   // Some releases had templates with a version of their own, which projects recorded
   const manifests = resolveIds(
     repoRoot,
-    tags.map((tag) => `${tag}:templates/manifest.json`)
+    releases.map(({ ref }) => `${ref}:templates/manifest.json`)
   ).filter((id) => /^[0-9a-f]+$/.test(id));
   const versions = readBlobs(repoRoot, manifests, (content) =>
     String((JSON.parse(content.toString('utf-8')) as { version?: unknown }).version)
   );
-  const registrations = readReleases(repoRoot, tags).flatMap(({ hooksJson, converter }) => {
+  const registrations = readReleases(repoRoot, releases).flatMap(({ hooksJson, converter }) => {
     const { hooks } = convertHooksJson(
       JSON.parse(hooksJson) as RawHooksJson,
       parseClassification(converter)
@@ -549,7 +594,7 @@ export function generateShippedContent(repoRoot: string): ShippedContentFile {
     description: SHIPPED_CONTENT_DESCRIPTION,
     schemaVersion: SHIPPED_CONTENT_SCHEMA_VERSION,
     versions: sortCodeUnits(
-      new Set([...tags.map((tag) => tag.slice(1)), ...versions.values()])
+      new Set([...releases.map(({ version }) => version), ...versions.values()])
     ).filter((version) => /^\d+\.\d+\.\d+$/.test(version)),
     files: Object.fromEntries(
       paths.map((path) => [

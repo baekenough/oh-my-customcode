@@ -4,7 +4,7 @@
 
 ## 1. 시스템 개요
 
-oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 49개의 사전 구축된 서브에이전트, 96개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
+oh-my-customcode는 Claude Code를 위한 배터리 포함형 에이전트 하네스입니다. 49개의 사전 구축된 서브에이전트, 95개의 스킬, 23개의 거버넌스 규칙, 훅 시스템이 모두 연결되어 있어 추가 설정 없이 Claude Code 세션에 완전한 멀티 에이전트 운영 모델이 적용됩니다. 레퍼런스 라이브러리에는 에이전트 설계, 베스트 프랙티스, 통합 패턴을 다루는 56개의 가이드 문서가 포함됩니다. 핵심 철학: **"전문가가 없으면? 만들고, 지식을 연결하고, 사용한다."** 매칭되는 전문가가 없는 작업이 들어오면 시스템이 자동으로 관련 스킬과 가이드를 탐색하여 새 에이전트를 생성한 뒤 즉시 작업을 실행합니다.
 
 npm 패키지명 `oh-my-customcode`, CLI: `omcustom`. 현재 버전은 `package.json` 참조.
 
@@ -80,7 +80,7 @@ oh-my-customcode는 에이전트 시스템을 "소스 코드"로, 실행 중인 
 | 시스템 | 4 | sys-memory-keeper, sys-naggy, wiki-curator, tracker-checkpoint |
 | **합계** | **49** | |
 
-### 3.3 스킬 카탈로그 (96개)
+### 3.3 스킬 카탈로그 (95개)
 
 **라우팅 스킬 (4개)**
 
@@ -101,9 +101,9 @@ deep-plan, professor-triage, roundtable-debate
 
 go-best-practices, go-backend-best-practices, python-best-practices, rust-best-practices, typescript-best-practices, java-best-practices, web-design-guidelines, fastapi-best-practices, springboot-best-practices, django-best-practices, flutter-best-practices, docker-best-practices, aws-best-practices, supabase-postgres-best-practices, kafka-best-practices, dbt-best-practices, spark-best-practices, snowflake-best-practices, airflow-best-practices, alembic-best-practices
 
-**슬래시 커맨드 / 사용자 직접 호출 스킬 (41개)**
+**슬래시 커맨드 / 사용자 직접 호출 스킬 (40개)**
 
-analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, omcustom-web, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
+analysis, create-agent, update-docs, update-external, audit-agents, fix-refs, dev-review, dev-refactor, monitoring-setup, npm-publish, npm-version, npm-audit, optimize-analyze, optimize-bundle, research, sauron-watch, structured-dev-cycle, omcustom-release-notes, omcustom-takeover, skill-extractor, lists, status, adversarial-review, ambiguity-gate, scout, release-plan, deep-verify, omcustom-improve-report, omcustom-feedback, fsd, sdd-dev, sdd, goal, idea, homework, profile, pipeline, wiki, wiki-rag, token-efficiency-audit
 
 **시스템 / 내부 스킬 (17개)**
 
@@ -117,7 +117,7 @@ design-shotgun, archify-integration, stack-diagram-integration, impeccable-desig
 
 help, optimize-report, harness-eval, instinct-extractor, sec-agentshield-wrapper
 
-새 명령을 알려 주는 짧은 안내입니다. v2.0.52에서 스킬 24개를 통합하거나 제거했으며, 옛 이름마다 그 기능의 현재 위치는 `docs/reference/skills.md`에 있습니다. `scope: package` 스킬은 19개(도구 14개와 이 안내 5개)이며, 아직 없는 프로젝트에는 설치되지 않습니다.
+새 명령을 알려 주는 짧은 안내입니다. v2.0.52에서 스킬 24개를 통합하거나 제거했으며, 옛 이름마다 그 기능의 현재 위치는 `docs/reference/skills.md`에 있습니다. `scope: package` 스킬은 18개(도구 13개와 이 안내 5개)이며, 아직 없는 프로젝트에는 설치되지 않습니다.
 
 ### 3.4 가이드 라이브러리 (56개 토픽)
 
@@ -386,7 +386,7 @@ MCP 저장은 논블로킹 -- 실패해도 세션 종료를 막지 않습니다.
   <img src="assets/diagrams/10-feedback-loop.png" alt="Feedback Analysis Loop" width="800" />
 </p>
 
-`task-outcome-recorder.sh` 훅(SubagentStop에만 배선)이 서브에이전트 완료를 에이전트 타입별로 기록합니다. SubagentStop에는 실패 신호와 모델 정보가 없으므로 모든 항목은 outcome=success, model "inherit"입니다. 훅 중에서는 `eval-core-batch-save.sh`가 이 원장을 읽습니다. 이 훅은 eval-core(`packages/eval-core/src/collect/outcome-parser.ts`의 `parseOutcomeFile`, `eval-core collect --ppid`로 실행)를 통해 읽으므로, eval-core는 별도 독자가 아니라 이 훅의 읽기 경로입니다. 훅 외에도 skill-extractor 스킬, 세션 종료 시 sys-memory-keeper 에이전트, serve 웹 UI(`packages/serve/src/lib/server/`의 `analytics.ts`와 `eval-reader.ts`, 사용자 전용 상태 디렉터리의 `.claude-task-outcomes-*` 파일 전체를 읽음) 등이 읽습니다. 아래는 원장에 관한 설명입니다.
+`task-outcome-recorder.sh` 훅(SubagentStop에만 배선)이 서브에이전트 완료를 에이전트 타입별로 기록합니다. SubagentStop에는 실패 신호와 모델 정보가 없으므로 모든 항목은 outcome=success, model "inherit"입니다. 훅 중에서는 `eval-core-batch-save.sh`가 이 원장을 읽습니다. 이 훅은 eval-core(`packages/eval-core/src/collect/outcome-parser.ts`의 `parseOutcomeFile`, `eval-core collect --ppid`로 실행)를 통해 읽으므로, eval-core는 별도 독자가 아니라 이 훅의 읽기 경로입니다. 훅 외에도 skill-extractor 스킬, 세션 종료 시 sys-memory-keeper 에이전트 등이 읽습니다. 아래는 원장에 관한 설명입니다.
 
 v2.0.51부터 모델 에스컬레이션을 자동으로 권고하는 훅은 없습니다. `model-escalation-advisor.sh`는 제거했습니다: 레코더가 outcome=success만 기록하므로 그 훅의 실패 기반 경로에는 도달할 수 없었습니다(원장에 실패 행을 기록하는 방안은 채택하지 않았습니다, #1912). 상위 모델로 다시 스폰할지는 오케스트레이터가 결정하며, 기준은 `stuck-recovery` 스킬의 "Moving an agent to a higher model"에 있습니다.
 
@@ -396,7 +396,7 @@ haiku -> sonnet -> opus (에스컬레이션 경로)
 
 | 메트릭 | 기록 위치 | 용도 |
 |--------|----------|------|
-| 에이전트별 완료 기록(현재는 항상 success) | 사용자 전용 상태 디렉터리의 `.claude-task-outcomes-$PPID` | eval-core 수집, serve 화면, skill-extractor 스킬 |
+| 에이전트별 완료 기록(현재는 항상 success) | 사용자 전용 상태 디렉터리의 `.claude-task-outcomes-$PPID` | eval-core 수집, skill-extractor 스킬 |
 | 비용 누적량 | statusline API | 상태줄 표시 (비용 상한 없음) |
 | 컨텍스트 사용량 | statusline API | Ecomode 트리거 |
 
@@ -482,9 +482,9 @@ npm 배포는 CI/CD 파이프라인의 `release/*` 브랜치에서만 트리거�
 
 ### 9.3 패키지
 
-git에 추적되는 워크스페이스 패키지는 `eval-core`, `memory-mcp-server`, `serve` 3개입니다. (`packages/eval-web` 등의 디렉토리는 로컬 체크아웃에 있을 수 있으나 추적되는 파일이 없습니다.)
+git에 추적되는 워크스페이스 패키지는 `eval-core`, `memory-mcp-server` 2개입니다. (`packages/eval-web` 등의 디렉토리는 로컬 체크아웃에 있을 수 있으나 추적되는 파일이 없습니다.)
 
-`packages/eval-core/`는 v0.38.0에서 추가된 독립형 SQLite 기반 평가 패키지입니다. 메인 하네스 런타임 외부에서 에이전트 성능을 측정하기 위해 훅 결과 원장을 가져오며(`eval-core collect --ppid`), 원장 레코드의 `session_id`와 `cwd` 필드에서 세션과 프로젝트를 도출하고 재실행 시 중복을 제거합니다. 기존 `.omx`(oh-my-codex) 세션/턴 입력과 턴 수 집계는 제거되었습니다. `serve`는 `~/.omcustom/eval.db`의 eval-core 데이터베이스를 읽고, 프로젝트 루트는 `OMCUSTOM_PROJECT_ROOT`로 정합니다(이전 `OMX_PROJECT_ROOT` 이름은 지원하지 않습니다).
+`packages/eval-core/`는 v0.38.0에서 추가된 독립형 SQLite 기반 평가 패키지입니다. 메인 하네스 런타임 외부에서 에이전트 성능을 측정하기 위해 훅 결과 원장을 가져오며(`eval-core collect --ppid`), 원장 레코드의 `session_id`와 `cwd` 필드에서 세션과 프로젝트를 도출하고 재실행 시 중복을 제거합니다. 기존 `.omx`(oh-my-codex) 세션/턴 입력과 턴 수 집계는 제거되었습니다. 데이터베이스의 기본 위치는 `~/.omcustom/eval.db`입니다.
 
 ```
 packages/eval-core/
@@ -511,17 +511,6 @@ packages/memory-mcp-server/
 ### 9.4 Init 위자드
 
 `src/cli/wizard.ts`의 대화형 설정 플로우는 첫 사용자가 프로젝트를 초기화할 수 있도록 안내합니다: 대상 언어/프레임워크 선택, 관련 에이전트 및 스킬 설치, `.claude/` 설정 작성. `omcustom init`으로 실행합니다.
-
-### 9.5 내장 Web UI (packages/serve/)
-
-`packages/serve/`는 에이전트, 스킬, 가이드, 규칙, 평가를 검사할 수 있는 대시보드를 제공하는 SvelteKit 애플리케이션입니다. 주요 기능:
-- 분석 포함 대시보드 (세션 수, 성공률, 상위 에이전트/스킬)
-- 리소스 카운트 포함 프로젝트 개요
-- eval-core SQLite 기반 세션 요약 평가 페이지
-- `?project=X` 쿼리 파라미터를 통한 프로젝트 선택
-- **의존성 그래프** (`/graph`): D3.js force-directed 인터랙티브 시각화 — 에이전트→스킬→가이드 관계를 줌, 팬, 드래그, 검색, 타입 필터로 탐색
-- **그래프 접근성**: WCAG 키보드 탐색 (순환 화살표, Enter/Space 활성화), aria-live 알림, 스킵 링크, focus-visible 스타일링, prefers-reduced-motion 지원
-- **Playwright E2E 테스트**: axe-core 감사 포함 11개 접근성 테스트, bun test 격리를 위한 `.pw.ts` 확장자
 
 ---
 

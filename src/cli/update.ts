@@ -27,6 +27,7 @@ import {
 } from '../core/updater.js';
 import { i18n } from '../i18n/index.js';
 import { isCiEnvironment } from '../utils/ci.js';
+import { installMissingCodex } from './codex-step.js';
 import {
   printAuditLogNotice,
   printHookCalls,
@@ -232,18 +233,19 @@ export async function updateCommand(
     await checkCliVersion(cliVersionCheck);
   }
 
+  const results: UpdateResult[] = [];
   try {
     if (options.all) {
-      await updateAllProjects(options);
+      await updateAllProjects(options, results);
       return;
     }
 
     if (process.stdout.isTTY && !options.dryRun) {
-      const didInteractive = await maybeRunInteractiveUpdate(options);
+      const didInteractive = await maybeRunInteractiveUpdate(options, results);
       if (didInteractive) return;
     }
 
-    await updateSingleProject(process.cwd(), options);
+    await updateSingleProject(process.cwd(), options, results);
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error(i18n.t('cli.update.summaryFailed', { error: errorMessage }));
@@ -251,16 +253,26 @@ export async function updateCommand(
   } finally {
     // Every ending of a dry run goes through here
     if (options.dryRun) console.log(i18n.t('cli.update.dryRunNothingWritten'));
+    if (results.some(wentThrough)) installMissingCodex();
   }
+}
+
+/** Whether a real run ended in a project without any failure, also when there was nothing to write. */
+function wentThrough(result: UpdateResult): boolean {
+  const { success, dryRun, notInstalled, skippedSource } = result;
+  const isRun = success && !dryRun && !notInstalled && !skippedSource;
+  return isRun && describeFailures(result) === null;
 }
 
 /**
  * Update a single project directory. Any failure, also of one component or repair, sets a non-zero
  * exit code; the process goes on, so that the report and the other selected projects are complete.
+ * Every result is added to `results`.
  */
 async function updateSingleProject(
   targetDir: string,
-  options: UpdateCommandOptions
+  options: UpdateCommandOptions,
+  results: UpdateResult[]
 ): Promise<void> {
   // Build components list from flags
   const components = buildComponentsList(options);
@@ -286,6 +298,7 @@ async function updateSingleProject(
   };
 
   const result = await update(updateOptions);
+  results.push(result);
 
   // Print results
   printUpdateResults(result, targetDir);
@@ -418,7 +431,10 @@ function printHookWarnings({ hookWarnings = [] }: UpdateResult): void {
  * the version the registry states (#2127).
  * Runs sequentially so progress output is readable.
  */
-async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
+async function updateAllProjects(
+  options: UpdateCommandOptions,
+  results: UpdateResult[]
+): Promise<void> {
   const { findProjects } = await import('./projects.js');
   const { cleanRegistry, findStaleProjects } = await import('../core/registry.js');
   const currentVersion = packageJson.version as string;
@@ -452,7 +468,6 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
   console.log(i18n.t('cli.update.allProjectsFound', { count: String(projects.length) }));
 
   const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, wouldFail: 0 };
-  const results: UpdateResult[] = [];
 
   for (const [index, project] of projects.entries()) {
     const current = String(index + 1);
@@ -504,7 +519,10 @@ async function updateAllProjects(options: UpdateCommandOptions): Promise<void> {
  * single-project update. Only registered projects are preselected: a folder that was merely found
  * (empty registry) can be a copy, so the user has to pick it.
  */
-async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise<boolean> {
+async function maybeRunInteractiveUpdate(
+  options: UpdateCommandOptions,
+  results: UpdateResult[]
+): Promise<boolean> {
   const { findProjects } = await import('./projects.js');
   const currentVersion = packageJson.version as string;
 
@@ -541,7 +559,7 @@ async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise
   }
   console.log(i18n.t('cli.update.interactiveUpdating'));
   for (const projectPath of selected) {
-    await updateSingleProject(projectPath, options).catch(reportProjectFailure);
+    await updateSingleProject(projectPath, options, results).catch(reportProjectFailure);
   }
 
   // The checkbox disables projects already at the CLI version, so the current directory would
@@ -550,7 +568,7 @@ async function maybeRunInteractiveUpdate(options: UpdateCommandOptions): Promise
   const cwd = process.cwd();
   const isRegistered = (p: (typeof projects)[number]): boolean => p.detectionMethod === 'registry';
   if (projects.some((p) => p.status === 'latest' && isRegistered(p) && isSamePath(p.path, cwd))) {
-    await updateSingleProject(cwd, options).catch(reportProjectFailure);
+    await updateSingleProject(cwd, options, results).catch(reportProjectFailure);
   }
 
   return true;

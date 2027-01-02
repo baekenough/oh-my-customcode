@@ -22,7 +22,7 @@ const BEGIN_MARK = '# BEGIN ci-coverage-floor (ONE Bash call)';
 const END_MARK = '# END ci-coverage-floor';
 const CI_REL = '.github/workflows/ci.yml';
 const HALT_PREFIX = '[verify-build] HALT: ';
-const SPAWN_TIMEOUT_MS = 10000;
+const SPAWN_TIMEOUT_MS = 25_000;
 const TEST_TIMEOUT_MS = 30000;
 
 // Mutation A: count only numeric assignments (the pre-advisory form).
@@ -97,7 +97,14 @@ interface Outcome {
 }
 
 function run(sh: Shell, block: string, cwd: string): Outcome {
-  const proc = Bun.spawnSync(sh.argv(block), { cwd, env: childEnv(), timeout: SPAWN_TIMEOUT_MS });
+  const proc = Bun.spawnSync(sh.argv(block), {
+    cwd,
+    env: childEnv(),
+    timeout: SPAWN_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  });
+  // SIGKILL, so that a block that hangs cannot choose an exit code: it is a failure in every test
+  expect(proc.signalCode ?? null).toBeNull();
   return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }
 

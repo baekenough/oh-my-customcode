@@ -151,19 +151,11 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'config.invalid_preserve_path': 'Ignored invalid preserve path: {{path}} ({{reason}})',
 
     // Info/warn messages (#1771) — keys used by info()/warn() call sites
-    'codex.already_installed': 'Codex CLI is already installed',
-    'codex.installing_brew': 'Installing Codex CLI via Homebrew...',
-    'codex.installing_npm': 'Installing Codex CLI via npm...',
     'codex.install_failed': 'Failed to install Codex CLI: {{error}}',
-    'codex.unsupported_os': 'Codex CLI auto-install is not supported on {{os}}',
-    'install.codex_installing': 'Installing Codex CLI...',
-    'install.codex_success': 'Codex CLI installed successfully',
-    'install.codex_already': 'Codex CLI is already installed',
     'backup.instruction_rename_failed':
       'Could not give {{path}} a .backup name (left as it was): {{error}}',
     'preserve_files.invalid_path':
       'Ignored invalid preserve_files entry from {{source}}: {{path}} ({{reason}})',
-    'update.codex_missing': 'Codex CLI is not installed',
     'update.self_update_skipped': 'Skipped update: source project cannot update itself',
     'update.deprecated_file_invalid_path':
       'Skipped deprecated file with invalid path: {{path}} ({{reason}})',
@@ -275,19 +267,11 @@ const MESSAGES: Record<string, Record<string, string>> = {
     'config.invalid_preserve_path': '유효하지 않은 보존 경로를 무시했습니다: {{path}} ({{reason}})',
 
     // Info/warn messages (#1771) — keys used by info()/warn() call sites
-    'codex.already_installed': 'Codex CLI가 이미 설치되어 있습니다',
-    'codex.installing_brew': 'Homebrew로 Codex CLI를 설치합니다...',
-    'codex.installing_npm': 'npm으로 Codex CLI를 설치합니다...',
     'codex.install_failed': 'Codex CLI 설치에 실패했습니다: {{error}}',
-    'codex.unsupported_os': '{{os}}에서는 Codex CLI 자동 설치를 지원하지 않습니다',
-    'install.codex_installing': 'Codex CLI를 설치합니다...',
-    'install.codex_success': 'Codex CLI를 설치했습니다',
-    'install.codex_already': 'Codex CLI가 이미 설치되어 있습니다',
     'backup.instruction_rename_failed':
       '{{path}}에 .backup 이름을 붙이지 못했습니다(원래 상태 유지): {{error}}',
     'preserve_files.invalid_path':
       '{{source}}의 유효하지 않은 preserve_files 항목을 무시했습니다: {{path}} ({{reason}})',
-    'update.codex_missing': 'Codex CLI가 설치되어 있지 않습니다',
     'update.self_update_skipped':
       '업데이트를 건너뜁니다: 소스 프로젝트는 스스로 업데이트할 수 없습니다',
     'update.deprecated_file_invalid_path':

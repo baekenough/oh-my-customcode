@@ -68,7 +68,6 @@ omcustom의 유사 개념은 `guides/harness-engineering/README.md` 3절에 제�
 | 패턴 | 이유 |
 |------|------|
 | AgentCore Runtime 직접 종속 | AWS 생태계 락인, 로컬 Claude Code 철학과 충돌 |
-| Cognito/CloudFront 기반 Web UI | `omcustom-web`과 team-auth로 대체할 수 있습니다. `omcustom-web`은 새 설치에 포함되지 않습니다. |
 | Bedrock 전용 모델 호출 | Claude Code native API와 이중화 비효율 |
 
 ## Recommendation

@@ -6,22 +6,24 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { endRecorded, psOf, readPid } from '../../helpers/wait-for.js';
 
 const CORE = join(import.meta.dir, '../../../src/core');
 const NODE = Bun.which('node') ?? '';
-/** How long a program stays when nobody ends it: far longer than every limit below */
-const STAYS_S = 30;
+/** How a program stays when nobody ends it: far longer than every limit below. The number of this
+ * process is a mark. */
+const STAYS = `sleep 30.${process.pid}`;
 /** What a busy machine may need besides the limit */
 const MARGIN_MS = 5000;
 
-const HANGS = `exec sleep ${STAYS_S}`;
-const IGNORES_TERM = `trap '' TERM\nexec sleep ${STAYS_S}`;
+const HANGS = `exec ${STAYS}`;
+const IGNORES_TERM = `trap '' TERM\nexec ${STAYS}`;
 /** The child has the output of its parent open, and lives on for a while */
-const CHILD_STAYS = `trap '' TERM\nsleep ${STAYS_S} &\necho $! >> "$PIDS"\nwait`;
+const CHILD_STAYS = `trap '' TERM\n${STAYS} &\necho $! >> "$PIDS"\nwait`;
 
 let dir: string;
 
@@ -30,26 +32,19 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const pid of pids().filter(isAlive)) process.kill(pid, 'SIGKILL');
+  const stubs = ['brew', 'claude', 'npm', 'codex'].map((name) => join(dir, name));
+  endRecorded(pids(), [...stubs, STAYS]);
   await rm(dir, { recursive: true, force: true });
 });
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const isAlive = (pid: number) => !/^(Z|$)/.test(psOf(pid, 'stat'));
 
 /** Of every stub that started */
 function pids(): number[] {
-  try {
-    return readFileSync(join(dir, 'pids'), 'utf-8').trim().split('\n').map(Number);
-  } catch {
-    return [];
-  }
+  const path = join(dir, 'pids');
+  if (!existsSync(path)) return [];
+  const lines = readFileSync(path, 'utf-8').trim().split('\n');
+  return lines.map((line) => readPid(line, path));
 }
 
 interface Question {
@@ -119,8 +114,11 @@ const QUESTIONS: [string, Question][] = [
 function ask({ module, ask, silent, others = {}, answer }: Question, script: string): number {
   const stubs = { ...others, ...Object.fromEntries(silent.map((name) => [name, ''])) };
   for (const [name, before] of Object.entries(stubs)) {
-    writeFileSync(join(dir, name), `#!/bin/sh\n${before}echo $$ >> "$PIDS"\n${script}\n`);
+    const lines = ['#!/bin/sh', '[ "$1" != first-start ] || exit 0', `${before}echo $$ >> "$PIDS"`];
+    writeFileSync(join(dir, name), `${lines.join('\n')}\n${script}\n`);
     chmodSync(join(dir, name), 0o755);
+    // macOS checks a new program at its first start: not within the limit under test
+    spawnSync(join(dir, name), ['first-start']);
   }
   const source = join(CORE, `${module}.ts`);
   const built = spawnSync(

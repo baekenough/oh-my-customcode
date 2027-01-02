@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defined, envWithoutGit } from '../../helpers/git-env.js';
 import { silentUtf8Locale } from '../../helpers/silent-locale.js';
+import { endGroup } from '../../helpers/wait-for.js';
 
 // #2146: herdr-idle-advisor.sh never ended when its stdin was closed, and wrote to stderr when
 // OMCUSTOM_HERDR_ADVISOR_TIMEOUT_MS held a character that bash counts inside [0-9]. Same stub-hc
@@ -23,9 +24,12 @@ const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const ADVISOR = join(REPO_ROOT, '.claude/hooks/scripts/herdr-idle-advisor.sh');
 const SELF = 't0';
 const TIMEOUT_MS = 15_000;
-const HUNG_AFTER_MS = 8_000;
+const HUNG_AFTER_MS = 20_000;
+// Above the limits of the runs and waits of one test, so that these end first (#2156). Set here,
+// because tests/helpers/default-timeout.ts reaches only the first file of a serial run.
+setDefaultTimeout(90_000);
 // The advisor kills its detector after 2000 ms and then stays silent; a slow silent run is repeated.
-const DEADLINE_HIT_MS = 1_900;
+const DEADLINE_HIT_MS = 2_000;
 const ATTEMPTS = 3;
 
 let root: string;
@@ -59,6 +63,7 @@ beforeEach(() => {
     ].join('\n')
   );
   chmodSync(hc, 0o755);
+  writeFileSync(join(stub, 'bash-env.sh'), WATCH_DETECTOR);
   writeFileSync(
     join(stub, 'ls.json'),
     JSON.stringify({ terminals: [{ address: 't1', state: 'live' }] })
@@ -90,6 +95,7 @@ function env(extra: Record<string, string> = {}): Record<string, string> {
     HOME: join(root, 'home'),
     HC: hc,
     HC_STUB_DIR: stub,
+    BASH_ENV: join(stub, 'bash-env.sh'),
     HC_TERMINAL_ID: SELF,
     OMCUSTOM_STATE_DIR: state,
     CLAUDE_PROJECT_DIR: REPO_ROOT,
@@ -122,18 +128,57 @@ function once(extra: Record<string, string>): Run {
     timeout: TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
+  const ms = performance.now() - t0;
+  if (p.exitedDueToTimeout || p.signalCode) {
+    throw new Error(
+      `the hook was stopped (${p.signalCode}) after ${Math.round(ms)} ms, it did not end by itself`
+    );
+  }
   return {
     exitCode: p.exitCode,
     stdout: p.stdout.toString(),
     stderr: p.stderr.toString(),
-    ms: performance.now() - t0,
+    ms,
   };
 }
 
+/** How often the stub hc was called so far. */
+function hcCalls(): number {
+  const log = join(stub, 'calls.log');
+  return existsSync(log) ? readFileSync(log, 'utf-8').split('\n').length - 1 : 0;
+}
+
+// bash reads this file before each script (BASH_ENV): a detector that comes to its end writes that
+// down; one that is killed at the limit does not. $0 is the script only once it runs.
+const WATCH_DETECTOR =
+  'trap \'case "$0" in */hc-detect.sh) echo finished >> "$HC_STUB_DIR/finished.log" ;; esac\' EXIT\n';
+const finishedLog = (): string => join(stub, 'finished.log');
+
+/** How often the detector came to its end so far. */
+function finishes(): number {
+  const file = finishedLog();
+  const finished = existsSync(file) ? readFileSync(file, 'utf-8').split('\n').length - 1 : 0;
+  return finished;
+}
+
+/**
+ * True for a silent run that the limit of the detector explains: it was started (the stub hc was
+ * called) and did not finish. `before`: hcCalls() and finishes() up to this run.
+ */
+const hitDeadline = (r: Run, before: [number, number]): boolean =>
+  r.exitCode === 0 &&
+  r.stdout === '' &&
+  r.stderr === '' &&
+  r.ms >= DEADLINE_HIT_MS &&
+  hcCalls() > before[0] &&
+  finishes() === before[1];
+
 /** A run that must print: repeated only when it hit the detector deadline. */
 function shown(extra: Record<string, string> = {}): Run {
+  let before: [number, number] = [hcCalls(), finishes()];
   let r = once(extra);
-  for (let i = 1; i < ATTEMPTS && r.stdout === '' && r.ms >= DEADLINE_HIT_MS; i++) {
+  for (let i = 1; i < ATTEMPTS && hitDeadline(r, before); i++) {
+    before = [hcCalls(), finishes()];
     r = once(extra);
   }
   return r;
@@ -162,7 +207,7 @@ describe('#2146 herdr-idle-advisor.sh closed stdin', () => {
       Bun.sleep(HUNG_AFTER_MS).then(() => 'hung' as const),
     ]);
     if (code === 'hung') {
-      process.kill(-p.pid, 'SIGKILL');
+      endGroup(p);
     }
     expect(code).toBe(0);
     expect(await new Response(p.stdout).text()).toBe('');
